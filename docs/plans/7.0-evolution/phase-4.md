@@ -77,3 +77,5 @@
 固定新管道，只替换 AionUi 客户端，两组各跑五次。全部样本保留原始输入、迁移备份及重启后的可见消息。冷打开的配对差中位数为 0 毫秒，范围 −437 至 +187 毫秒，最长主线程任务由 1,477 毫秒变为 1,451 毫秒，配对差中位数为 −23 毫秒。回执为 `renderer-sidebar-pair-v1/{manifest,summary,candidate-cold-open-cpu-profile}.json` 和 `native-sidebar-layout-directory-picker-source.log`。冷打开采样可使用 `verify-large-legacy-history.mjs --profile-cold-open`。
 
 额外的布局隔离诊断在十轮合成输入的分页前置检查处结束，当时已从第 1 轮展示。另生成 64 轮、962 个事件和 5 MiB 文本的合成历史。默认布局与试验布局均从第 40 轮加载到第 15 轮，成功跳转第 20、42、64 轮。重启前后可见消息一致，输入和备份校验通过，页面错误为零。该轮与核心回归并行，只用于验证分页和选择优化方向。回执为 `synthetic-history-paged-v0-manifest.json` 和 `renderer-paged-history-{baseline,contained}.json`。
+
+64 轮样本的最近窗口有 25 条各约 40,956 字符的原生助手答复。Desktop 在每条答复挂载后最多检查 128 个文本节点的长度，对达到 32,768 个 UTF-16 码元的答复启用屏幕外布局延迟。原有大列表处理保留，打印使用完整布局。14 项渲染测试通过。Windows 源码 Electron 实测 10 轮和 64 轮样本在屏幕及打印模式下的计算样式，重启后仍分别识别 10 条和 25 条大答复，消息尾部、输入和备份均保持一致。64 轮样本也通过更早消息分页和原生跳转。回执为 `renderer-long-assistant-{wide,paged}-screen-print.json`。

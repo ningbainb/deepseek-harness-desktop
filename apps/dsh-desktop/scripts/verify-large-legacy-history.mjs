@@ -21,6 +21,7 @@ assert.ok(process.argv[2], 'provide an explicit legacy session.jsonl.zstd input'
 const input = resolve(process.argv[2])
 const output = process.argv[3] ? resolve(process.argv[3]) : undefined
 const navigateHistory = process.argv.includes('--navigate-history')
+const verifyLongAssistantRows = process.argv.includes('--verify-long-assistant-rows')
 const profileNavigation = process.argv.includes('--profile-navigation')
 const profileColdOpen = process.argv.includes('--profile-cold-open')
 const profileHostReads = process.argv.includes('--profile-host-reads')
@@ -379,6 +380,27 @@ try {
       report.coldOpenProfile = report.navigationProfile
       delete report.navigationProfile
     }
+    let longAssistantRows
+    if (verifyLongAssistantRows) {
+      stage = `screen-and-print-layout-${run + 1}`
+      const marked = page.locator('[data-chat-flow-kind="assistant-step"][data-dsh-long-chat-row]:not([hidden]):not(:empty)')
+      await marked.first().waitFor({ state: 'attached' })
+      longAssistantRows = await marked.count()
+      const screen = await marked.first().evaluate(row => {
+        const style = getComputedStyle(row)
+        return { visibility: style.contentVisibility, display: style.display }
+      })
+      assert.equal(screen.visibility, 'auto')
+      assert.ok(screen.display !== 'contents' && screen.display !== 'none', 'a marked assistant row must own a layout box')
+      try {
+        await page.emulateMedia({ media: 'print' })
+        const print = await marked.first().evaluate(row => {
+          const style = getComputedStyle(row)
+          return { visibility: style.contentVisibility, reservedHeight: style.containIntrinsicBlockSize }
+        })
+        assert.deepEqual(print, { visibility: 'visible', reservedHeight: 'none' })
+      } finally { await page.emulateMedia({ media: 'screen' }) }
+    }
     stage = `interact-${run + 1}`
     const settingsStart = stamp()
     await page.getByRole('button', { name: '账号菜单', exact: true }).click()
@@ -397,6 +419,7 @@ try {
       heapBytes: performance.memory?.usedJSHeapSize, ...window.historyUIProbe }))
     const memory = await app.evaluate(({ app }) => app.getAppMetrics().reduce((sum, item) => sum + item.memory.workingSetSize * 1024, 0))
     report.runs.push({ startupMs, listMs, initiallyRenderedUsers, firstMessageMs, settingsMs, loadingFeedback,
+      ...(longAssistantRows === undefined ? {} : { longAssistantRows }),
       ...metrics, electronWorkingSetBytes: memory })
     if (navigateHistory && run === 0) {
       stage = 'load-earlier'

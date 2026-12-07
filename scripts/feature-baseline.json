@@ -1132,6 +1132,7 @@
         "native-bottom-action-deduplication",
         "navigation-remount-and-empty-session-roundtrip",
         "offscreen-message-layout-with-native-content-retained",
+        "offscreen-large-assistant-steps-defer-screen-layout-and-print-in-full",
         "stream-token-mutations-do-not-trigger-sidebar-layout-sweeps-or-flow-recounts",
         "context-tooltip-does-not-trap-fixed-position-in-accessory-blur",
         "offscreen-native-panels-cannot-scroll-the-desktop-grid-away",
