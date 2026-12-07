@@ -356,6 +356,10 @@ const CORE_SUITES = [
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--local-recap'],
   }, {
+    name: 'Task Board Repeated Review and Revocation',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-repeated-reviews'],
+  }, {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',
     args: [],

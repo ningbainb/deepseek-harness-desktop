@@ -74,7 +74,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         >
           + {t('board.new')}
         </button>
-        {controller.hasReviewService() && <TaskReviewSettings />}
+        {controller.hasReviewService() && <TaskReviewSettings tasks={snapshot.tasks} onOpenTask={openTask} />}
         <button
           type="button"
           className={css.ghostButton}

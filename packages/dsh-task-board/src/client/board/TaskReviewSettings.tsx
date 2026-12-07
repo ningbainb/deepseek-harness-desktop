@@ -3,8 +3,12 @@ import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_STATS_PATH, type Ta
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
+import type { TaskRecord } from '../../core/tasks.ts'
 
-export function TaskReviewSettings() {
+export function TaskReviewSettings({ tasks, onOpenTask }: {
+  tasks: readonly TaskRecord[]
+  onOpenTask: (id: string) => void
+}) {
   const [open, setOpen] = useState(false)
   const [stats, setStats] = useState<TaskReviewStats | null>()
   const [saving, setSaving] = useState(false)
@@ -50,6 +54,11 @@ export function TaskReviewSettings() {
     }
   }
 
+  const repeats = stats?.repeatedTasks?.flatMap(receipt => {
+    const task = tasks.find(item => item.id === receipt.taskId)
+    return task === undefined ? [] : [{ task, accepted: receipt.accepted }]
+  }) ?? []
+
   return (
     <>
       <button className={css.ghostButton} type="button" onClick={() => { setOpen(true) }}>{t('taskReview.title')}</button>
@@ -85,6 +94,22 @@ export function TaskReviewSettings() {
                     {t('taskReview.lastRecap')} {formatTime(stats.lastRecap.completedAt)}
                     {' · '}{t('taskReview.accepted')} {stats.lastRecap.accepted} · {t('taskReview.needsWork')} {stats.lastRecap.needsWork}
                   </p>
+                )}
+                {repeats.length > 0 && (
+                  <section aria-label={t('taskReview.repeatedTasks')}>
+                    <h3 className={css.fieldLabel}>{t('taskReview.repeatedTasks')}</h3>
+                    <ul className={css.reviewTasks}>
+                      {repeats.map(({ task, accepted }) => (
+                        <li key={task.id}>
+                          <button className={css.ghostButton} type="button" disabled={saving} onClick={() => {
+                            close()
+                            onOpenTask(task.id)
+                          }}>{task.title}</button>
+                          <span>{t('taskReview.accepted')} {accepted}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 )}
               </>
             )}

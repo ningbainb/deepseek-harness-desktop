@@ -33,6 +33,7 @@ const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
 const statsPath = '/api/dsh-task-board/v3/review-stats'
 const withRecap = process.argv.includes('--local-recap')
+const withRepeatedReviews = process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
 let stage = 'setup'
@@ -195,6 +196,47 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork,
   await control.dialog.getByRole('button', { name: '关闭', exact: true }).click()
 }
 
+async function verifyRepeatedReviews(page, board, completed, task) {
+  const closed = await openReviewSettings(board, 'off')
+  await setReviewMode(page, closed, 'active', 4, 0, 0)
+  const freshExecutions = []
+  for (let index = 1; index <= 2; index++) {
+    await completed().click()
+    await board.getByRole('dialog').getByRole('button', { name: '重新执行', exact: true }).click()
+    const next = await waitForAsyncPageFunction(page, async ({ taskId, total }) => {
+      const response = await fetch('/api/dsh-task-board/v3')
+      if (!response.ok) throw new Error('Task Board read failed during rerun')
+      const document = await response.json()
+      const match = document.tasks.find(item => item.id === taskId)
+      const execution = match?.executions.at(-1)
+      const evidenceId = match?.runs?.at(-1)?.evidenceId
+      return match?.executions.length === total && execution?.result === 'succeeded' && evidenceId
+        && document.evidences.some(item => item.evidenceId === evidenceId) ? execution : undefined
+    }, { taskId: task.id, total: task.executions.length + index }, { timeout: 45_000, polling: 300 })
+    await completed().click()
+    const review = board.getByRole('region', { name: '成果验收' })
+    await review.getByText('待验收', { exact: true }).waitFor()
+    const decision = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
+    assert.equal(decision.sessionId, next.sessionId)
+    assert.equal(decision.startedAt, next.startedAt)
+    assert.equal(decision.finishedAt, next.finishedAt ?? next.endedAt)
+    freshExecutions.push(next.id)
+    await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  }
+  assert.equal(new Set(freshExecutions).size, 2)
+  const active = await openReviewSettings(board, 'active')
+  const candidates = active.dialog.getByRole('region', { name: '多次获验收的任务', exact: true })
+  await candidates.getByText('验收通过 2', { exact: true }).waitFor()
+  await candidates.getByRole('button', { name: task.title, exact: true }).click()
+  await board.getByRole('region', { name: '成果验收' }).getByText('已验收通过', { exact: true }).waitFor()
+  await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  await setReviewMode(page, await openReviewSettings(board, 'active'), 'off', 5, 0, 0)
+  const revoked = await openReviewSettings(board, 'off')
+  assert.equal(await revoked.dialog.getByRole('region', { name: '多次获验收的任务' }).count(), 0)
+  await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  return freshExecutions.length
+}
+
 try {
   await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
   await seedPrimaryRuntimePermissionForTest({ userData })
@@ -314,8 +356,13 @@ try {
     await verifyLocalGrowth(page, '已关闭')
   }
   assert.deepEqual(await ledger(page), settled)
+  let repeatedReviews
+  if (withRepeatedReviews) {
+    stage = 'repeated task acceptance and revocation'
+    repeatedReviews = await verifyRepeatedReviews(page, board, completed, settled.tasks.find(item => item.title === title))
+  }
   assert.deepEqual(rendererErrors, [])
-  assert.equal(modelTurns, 1)
+  assert.equal(modelTurns, 1 + (repeatedReviews ?? 0))
   await closeIsolatedElectron(app)
   app = undefined
 
@@ -333,8 +380,10 @@ try {
     }
     finally { db.close() }
   }
-  assert.deepEqual(rows.map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
-  assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: 3, mode: 'off' }])
+  assert.deepEqual(rows.filter(row => row.decision === null).map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
+  assert.equal(rows.length, 1 + (repeatedReviews ?? 0))
+  assert.ok(rows.filter(row => row.decision !== null).every(row => row.decision === 'accepted' && row.revision === 1 && row.reviewed_at > 0))
+  assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: withRepeatedReviews ? 5 : 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
   assert.equal(reviewRecaps, 0)
   assert.equal(settlementWrites.length, 1)
@@ -342,7 +391,7 @@ try {
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
-    nativeGrowthSummary: withRecap, pageErrors: 0 }))
+    nativeGrowthSummary: withRecap, repeatedReviews, pageErrors: 0 }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

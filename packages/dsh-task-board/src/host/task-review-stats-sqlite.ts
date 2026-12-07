@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { RunFeedbackReceipt } from '../core/run-feedback.ts'
 import {
-  EMPTY_TASK_REVIEW_STATS, isTaskReviewMode, type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
+  EMPTY_TASK_REVIEW_STATS, MAX_REPEATED_TASK_REVIEWS, isTaskReviewMode, type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
 } from '../core/task-review-stats.ts'
 import { transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
@@ -50,6 +50,13 @@ export function openTaskReviewStats(db: DatabaseSync) {
     WHERE m.principal_id = ?
     GROUP BY m.principal_id
   `)
+  const listRepeatedTasks = db.prepare(`
+    SELECT s.task_id, count(*) AS accepted
+    FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
+    WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision = 'accepted'
+    GROUP BY s.task_id HAVING count(*) >= 2
+    ORDER BY accepted DESC, max(s.reviewed_at) DESC, s.task_id LIMIT ?
+  `)
   const saveMode = db.prepare('INSERT OR REPLACE INTO task_review_mode_v1 VALUES (?, ?, ?)')
   const clear = db.prepare('DELETE FROM task_review_sources_v1 WHERE principal_id = ?')
   const getMode = db.prepare('SELECT mode, revision FROM task_review_mode_v1 WHERE principal_id = ?')
@@ -85,6 +92,11 @@ export function openTaskReviewStats(db: DatabaseSync) {
     if (!isTaskReviewMode(row?.mode)) return { ...EMPTY_TASK_REVIEW_STATS }
     const stats: TaskReviewStats = { mode: row.mode, revision: Number(row.revision), accepted: Number(row.accepted), needsWork: Number(row.needs_work) }
     if (stats.mode === 'off') return stats
+    if (stats.accepted >= 2) {
+      const repeatedTasks = listRepeatedTasks.all(principalId, now - RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
+        .map(item => ({ taskId: String(item.task_id), accepted: Number(item.accepted) }))
+      if (repeatedTasks.length > 0) stats.repeatedTasks = repeatedTasks
+    }
     const recap = getRecap.get(principalId)
     if (recap === undefined) return stats
     const completedAt = Number(recap.completed_at)

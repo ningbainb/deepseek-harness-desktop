@@ -1,4 +1,5 @@
 export const TASK_REVIEW_STATS_PATH = '/api/dsh-task-board/v3/review-stats'
+export const MAX_REPEATED_TASK_REVIEWS = 10
 
 export type TaskReviewMode = 'off' | 'active' | 'paused'
 
@@ -16,8 +17,14 @@ export interface TaskReviewRecap extends TaskReviewCounts {
   completedAt: number
 }
 
+export interface RepeatedTaskReview {
+  taskId: string
+  accepted: number
+}
+
 export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
   lastRecap?: TaskReviewRecap
+  repeatedTasks?: RepeatedTaskReview[]
 }
 
 export type TaskReviewStatsResult =
@@ -39,12 +46,25 @@ export function parseTaskReviewModeChange(value: unknown): TaskReviewModeChange 
 export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefined {
   const settings = parseTaskReviewModeChange(value)
   if (settings === undefined) return undefined
-  const { accepted, needsWork, lastRecap } = value as Partial<TaskReviewStats>
+  const { accepted, needsWork, lastRecap, repeatedTasks } = value as Partial<TaskReviewStats>
   if (!isCount(accepted) || !isCount(needsWork)) return undefined
   const recap = lastRecap && isCount(lastRecap.completedAt) && isCount(lastRecap.accepted) && isCount(lastRecap.needsWork)
     ? { completedAt: lastRecap.completedAt, accepted: lastRecap.accepted, needsWork: lastRecap.needsWork }
     : undefined
-  return { ...settings, accepted, needsWork, ...(recap === undefined ? {} : { lastRecap: recap }) }
+  const repeats = Array.isArray(repeatedTasks) && repeatedTasks.length <= MAX_REPEATED_TASK_REVIEWS
+    ? repeatedTasks.flatMap(row => {
+      const taskId = row?.taskId
+      const count = row?.accepted
+      return typeof taskId === 'string' && taskId.length > 0 && taskId.length <= 128 && isCount(count) && count >= 2
+        ? [{ taskId, accepted: count }]
+        : []
+    })
+    : []
+  return {
+    ...settings, accepted, needsWork,
+    ...(recap === undefined ? {} : { lastRecap: recap }),
+    ...(settings.mode === 'off' || repeats.length === 0 ? {} : { repeatedTasks: repeats }),
+  }
 }
 
 function isCount(value: unknown): value is number {

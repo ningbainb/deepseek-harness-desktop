@@ -22,12 +22,12 @@ function completedTask(id: string) {
   return settleExecution(running.task, 'run', 'succeeded', 3, undefined)
 }
 
-async function decide(store: HostTaskStoreV3, taskId: string, decision: 'accepted' | 'needs-work' | null) {
-  const target = { taskId, executionId: 'run' }
-  const current = await store.runFeedback(target, owner)
+async function decide(store: HostTaskStoreV3, taskId: string, decision: 'accepted' | 'needs-work' | null, executionId = 'run', reviewer = owner) {
+  const target = { taskId, executionId }
+  const current = await store.runFeedback(target, reviewer)
   if (current.status !== 'ok') throw new Error('Missing run feedback')
   const { sourceVersion, revision } = current.receipt
-  expect(await store.runFeedback(target, owner, { sourceVersion, revision, decision })).toMatchObject({
+  expect(await store.runFeedback(target, reviewer, { sourceVersion, revision, decision })).toMatchObject({
     status: 'ok', receipt: { decision },
   })
 }
@@ -72,6 +72,46 @@ it('captures only explicit reviews during active consent and drops displaced evi
   } finally {
     await first.close()
     await other.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('lists repeated acceptance only for distinct current executions and the authorized reviewer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-review-repeat-'))
+  const path = join(root, 'tasks-v3.json')
+  let now = day * 40
+  const first = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const reopened = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const otherOwner = () => 'another-owner'
+  const target = 'repeatable'
+  const again = startExecution(completedTask(target), 4, 'second-run')
+  again.execution.sessionId = 'session-repeatable-second'
+  const repeated = settleExecution(again.task, 'second-run', 'succeeded', 5, undefined)
+  try {
+    await first.save([repeated, completedTask('single-run')])
+    await decide(first, target, 'accepted')
+    await first.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await first.taskReviewStats(otherOwner, { mode: 'active', revision: 0 })
+    await decide(first, target, 'accepted', 'second-run', otherOwner)
+    await decide(first, target, 'accepted', 'second-run')
+    await decide(first, 'single-run', 'accepted')
+    expect(await first.taskReviewStats(owner)).not.toHaveProperty('stats.repeatedTasks')
+    now += day
+    await decide(first, target, 'needs-work')
+    await decide(first, target, 'accepted')
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({ stats: { repeatedTasks: [{ taskId: target, accepted: 2 }] } })
+    expect(await reopened.taskReviewStats(otherOwner)).not.toHaveProperty('stats.repeatedTasks')
+    await reopened.taskReviewStats(owner, { mode: 'paused', revision: 1 })
+    expect(await first.taskReviewStats(owner)).toMatchObject({ stats: { mode: 'paused', repeatedTasks: [{ taskId: target, accepted: 2 }] } })
+    now += day * 30
+    expect(await reopened.taskReviewStats(owner)).not.toHaveProperty('stats.repeatedTasks')
+    now -= day * 30
+    await decide(first, target, null, 'second-run')
+    expect(await reopened.taskReviewStats(owner)).not.toHaveProperty('stats.repeatedTasks')
+    expect(await reopened.taskReviewStats(owner, { mode: 'off', revision: 2 })).not.toHaveProperty('stats.repeatedTasks')
+  } finally {
+    await first.close()
+    await reopened.close()
     await rm(root, { recursive: true, force: true })
   }
 })
