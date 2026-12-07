@@ -6,7 +6,7 @@ import { cpus, homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
-import { MessageId, freezeMessage } from "@deepseek-ai/dsh-llm";
+import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { scopeParentOf } from "@deepseek-ai/dsh-scope";
 //#region src/task-scheduler-contract.ts
 /** The task execution fields and decision shared by Host and browser scheduling. */
 const EFFECTIVE_ISOLATION_MODES = ["shared-workspace", "git-worktree"];
@@ -5945,7 +5946,7 @@ function detachObservationText(value) {
 }
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/;
 const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i;
-const metadata = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/;
+const metadata$1 = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/;
 const safetyNotice = /^[ \t]*(?:CHALLENGE:|### (?:Error|Modal state|Open tabs)|(?:- )?(?:alert|alertdialog)(?:\s|:|$))/im;
 const hasNativeNotice = (text) => safetyNotice.test(text);
 const numberedRef = /^\[\d+\]\s+/;
@@ -6073,7 +6074,7 @@ function renderObservation(text, options, selection, goal, plan, semantic) {
 		start = end < 0 ? text.length : end + 1;
 		const line = source.trimStart();
 		if (!line) continue;
-		if (metadata.test(line)) {
+		if (metadata$1.test(line)) {
 			if (header.length >= 8) return text;
 			header.push(line);
 			continue;
@@ -9745,14 +9746,16 @@ var ConnectorRegistryService = class {
 		return entry;
 	}
 	installSkillProvider() {
-		const skills = this.ctx.get?.("skills");
+		const skills = this.ctx.get?.("skills", false);
 		if (!skills?.registerProvider) return;
 		const unregister = skills.registerProvider((control) => {
 			this.skillControl = control;
 			return {
 				name: "desktop-connectors",
-				discover: async () => {
+				list: async ({ signal }) => {
+					signal?.throwIfAborted();
 					await this.refreshConfig();
+					signal?.throwIfAborted();
 					return {
 						complete: true,
 						candidates: this.connectedEntries().map((item) => ({
@@ -9770,8 +9773,10 @@ var ConnectorRegistryService = class {
 						}))
 					};
 				},
-				get: async (locator) => {
+				get: async ({ locator }, { signal }) => {
+					signal?.throwIfAborted();
 					await this.refreshConfig();
+					signal?.throwIfAborted();
 					const item = this.connectedEntries().find((candidate) => candidate.entry.id === locator);
 					if (!item) return void 0;
 					const guide = item.entry.auth.guideSteps.zh.join("\n");
@@ -12999,6 +13004,203 @@ function createSkillEvaluationModel(ctx) {
 		prepare
 	};
 }
+//#endregion
+//#region src/skill-release-provider.ts
+const provider = "desktop-skill-trials";
+const invocation = {
+	userInvocable: true,
+	modelInvocable: false
+};
+function metadata(skill) {
+	return {
+		name: skill.name,
+		description: skill.description,
+		source: "custom",
+		provider,
+		invocation
+	};
+}
+function makeProvider(registry, agent, source, control, entry) {
+	const sessionId = String(agent.session.id);
+	async function existingSkills({ cwd, signal }) {
+		const inherited = await registry.snapshot({
+			cwd,
+			signal,
+			scope: scopeParentOf(agent)
+		});
+		return inherited.complete ? new Set(inherited.skills.filter((skill) => skill.provider !== provider).map((skill) => skill.name)) : void 0;
+	}
+	return {
+		name: provider,
+		async list(options) {
+			if (control.signal.aborted) return {
+				candidates: [],
+				complete: false
+			};
+			const skills = await source.catalog(sessionId);
+			options.signal?.throwIfAborted();
+			if (skills === void 0 || control.signal.aborted) return {
+				candidates: [],
+				complete: false
+			};
+			if (skills.length === 0) return [];
+			const existing = await existingSkills(options);
+			options.signal?.throwIfAborted();
+			const candidates = existing === void 0 ? [] : skills.filter((skill) => !existing.has(skill.name)).map((skill) => ({
+				...metadata(skill),
+				rank: Number.MAX_SAFE_INTEGER,
+				locator: skill
+			}));
+			return {
+				candidates: control.signal.aborted ? [] : candidates,
+				complete: false
+			};
+		},
+		async get(candidate, options) {
+			const step = entry.step;
+			if (control.signal.aborted || step === void 0 || step.outgoing !== void 0 || options.signal !== step.signal) return void 0;
+			const existing = await existingSkills(options);
+			if (existing === void 0 || existing.has(candidate.name)) return void 0;
+			options.signal?.throwIfAborted();
+			if (control.signal.aborted || entry.step !== step) return void 0;
+			const reference = candidate.locator;
+			const claim = {
+				marker: `dsh-trial:${randomUUID()}`,
+				reference
+			};
+			step.claims.set(candidate.name, claim);
+			return {
+				...metadata(reference),
+				content: claim.marker
+			};
+		}
+	};
+}
+function isRemoteUser(message) {
+	return message.source.kind === "user" && "principal" in message.source && message.source.principal !== void 0;
+}
+function trialClaim(message, step) {
+	const { source } = message;
+	if (source.kind !== "skill-invocation" || source.form !== "instructions") return void 0;
+	const claim = step.claims.get(source.name);
+	return claim !== void 0 && message.content.some((block) => block.type === "text" && block.text.includes(claim.marker)) ? claim : void 0;
+}
+function installSkillReleaseProviders(ctx, source) {
+	const agents = /* @__PURE__ */ new Map();
+	let active = true;
+	const attach = (agent) => {
+		if (!active || agents.has(agent)) return;
+		try {
+			const entry = { remove: async () => {} };
+			entry.remove = agent.ctx.inject(["skills"], (sessionCtx) => {
+				const registry = sessionCtx.skills;
+				const unregister = registry.registerProvider((control) => {
+					entry.control = control;
+					return makeProvider(registry, agent, source, control, entry);
+				});
+				return () => {
+					entry.control = void 0;
+					unregister();
+				};
+			}).dispose;
+			agents.set(agent, entry);
+		} catch {
+			ctx.logger?.warn?.("dsh-desktop-compat: could not register skill trials for the session");
+		}
+	};
+	ctx.on("agent/created", ({ agent }) => {
+		attach(agent);
+	});
+	ctx.on("agent/disposed", ({ agent }) => {
+		agents.delete(agent);
+	});
+	ctx.on("agent/pre-step", async ({ agent, messages, signal }, next) => {
+		const entry = agents.get(agent);
+		if (entry === void 0) return next();
+		entry.step = void 0;
+		const userInput = messages.filter((message) => message.source.kind === "user");
+		if (userInput.length === 0 || userInput.some(isRemoteUser)) return next();
+		const step = {
+			signal,
+			claims: /* @__PURE__ */ new Map()
+		};
+		entry.step = step;
+		try {
+			const decision = await next();
+			if (decision.kind !== "enter") {
+				entry.step = void 0;
+				return decision;
+			}
+			const inputIds = new Set(userInput.map((message) => message.id));
+			const instructions = [];
+			const admitted = decision.messages.filter((message) => {
+				const claim = trialClaim(message, step);
+				if (claim === void 0) return true;
+				instructions.push({
+					message,
+					claim
+				});
+				return false;
+			});
+			if (instructions.length > 0 && admitted.some((message) => inputIds.has(message.id)) && !admitted.some(isRemoteUser)) step.outgoing = {
+				inputIds,
+				instructions
+			};
+			else entry.step = void 0;
+			return instructions.length > 0 ? {
+				...decision,
+				messages: admitted
+			} : decision;
+		} catch (error) {
+			entry.step = void 0;
+			throw error;
+		}
+	}, { prepend: true });
+	ctx.on("llm/stream", async function* (request, next) {
+		const agent = request.sessionId === void 0 || !isAgentLoopRequest(request) ? void 0 : ctx.agents.get(request.sessionId);
+		const entry = agent && agents.get(agent);
+		const step = entry?.step;
+		const outgoing = step?.outgoing;
+		if (!entry || !step || !outgoing || request.signal !== step.signal || !request.messages.some((message) => message.id !== void 0 && outgoing.inputIds.has(message.id))) {
+			yield* next();
+			return;
+		}
+		entry.step = void 0;
+		const instructions = [];
+		for (const { message, claim } of outgoing.instructions) {
+			step.signal.throwIfAborted();
+			const loaded = await source.load(String(request.sessionId), claim.reference);
+			step.signal.throwIfAborted();
+			if (!loaded || !active) continue;
+			instructions.push(createUserMessage({
+				source: message.source,
+				content: message.content.map((block) => block.type === "text" ? {
+					...block,
+					text: block.text.replaceAll(claim.marker, () => loaded.body)
+				} : block)
+			}));
+		}
+		if (instructions.length === 0 || !active) {
+			yield* next();
+			return;
+		}
+		yield* this.stream({
+			...request,
+			messages: [...request.messages, ...instructions]
+		});
+	}, { prepend: true });
+	for (const agent of ctx.agents.list()) attach(agent);
+	const unsubscribe = source.subscribe(() => {
+		Array.from(agents.values()).find((entry) => entry.control && !entry.control.signal.aborted)?.control?.invalidate();
+	});
+	return async () => {
+		active = false;
+		unsubscribe();
+		const pending = [...agents.values()].map(({ remove }) => remove());
+		agents.clear();
+		await Promise.all(pending);
+	};
+}
 const PATCH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -13231,6 +13433,20 @@ const inject = [
 function apply(ctx) {
 	new DesktopSkinStateService(ctx);
 	ctx.provide("desktopSkillEvaluationModel", createSkillEvaluationModel(ctx));
+	ctx.inject([
+		"skills",
+		"agents",
+		"taskBoardSkillReleaseSource"
+	], (skillCtx) => {
+		const source = skillCtx.get("taskBoardSkillReleaseSource", false);
+		if (!source) return;
+		const dispose = installSkillReleaseProviders(skillCtx, source);
+		const ready = skillCtx.provide("desktopSkillReleaseRuntime", true);
+		return async () => {
+			await ready();
+			await dispose();
+		};
+	});
 	const connectorRegistry = new ConnectorRegistryService(ctx);
 	connectorRegistry.init().catch((error) => {
 		ctx.logger?.warn?.(`dsh-desktop-compat: connector registry init failed: ${error instanceof Error ? error.message : String(error)}`);

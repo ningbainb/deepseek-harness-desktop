@@ -48,12 +48,15 @@ function EvaluationReceipt({ report }: { report: SkillEvaluationReport }) {
   </li>
 }
 
-export function SkillCandidateEvaluation({ candidate }: { candidate: SkillCandidate }) {
+export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated }: {
+  candidate: SkillCandidate; activeVersion?: number; onEvaluated: () => void
+}) {
   const [providers, setProviders] = useState<string[] | null>()
   const [models, setModels] = useState<string[] | null>()
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
-  const [baselineVersion, setBaselineVersion] = useState(0)
+  const comparableActive = activeVersion !== undefined && activeVersion < candidate.version ? activeVersion : 0
+  const [baselineVersion, setBaselineVersion] = useState(comparableActive)
   const [repetitions, setRepetitions] = useState(1)
   const [cases, setCases] = useState([{ input: '', expected: '' }])
   const [approved, setApproved] = useState(false)
@@ -133,6 +136,7 @@ export function SkillCandidateEvaluation({ candidate }: { candidate: SkillCandid
       } else {
         await response.json()
         retryId.current = undefined
+        if (!controller.signal.aborted) onEvaluated()
       }
     } catch {
       if (!controller.signal.aborted) setError('skillEvaluation.disconnected')
@@ -147,6 +151,8 @@ export function SkillCandidateEvaluation({ candidate }: { candidate: SkillCandid
   }
 
   const caseReady = cases.every(fixture => fixture.input.trim() && fixture.expected.trim())
+  const earlierVersions = new Set([comparableActive, candidate.version - 1, baselineVersion])
+  earlierVersions.delete(0)
   return <section className={css.skillDraftForm} aria-label={t('skillEvaluation.title')}>
     <form onSubmit={event => { void evaluate(event) }}>
       {providers?.length ? <>
@@ -179,7 +185,9 @@ export function SkillCandidateEvaluation({ candidate }: { candidate: SkillCandid
             reviseForm()
           }}>
             <option value={0}>{t('skillEvaluation.noSkill')}</option>
-            {candidate.version > 1 && <option value={candidate.version - 1}>{t('skillEvaluation.baselineVersion', { version: String(candidate.version - 1) })}</option>}
+            {[...earlierVersions].map(version => <option key={version} value={version}>
+              {t(version === comparableActive ? 'skillEvaluation.activeBaseline' : 'skillEvaluation.baselineVersion', { version: String(version) })}
+            </option>)}
           </select>
         </label>
         <label className={css.field}>

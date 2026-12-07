@@ -31,6 +31,26 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
     }
   })
 
+  it('supplies a complete discovery result to the official skill registry when no connector is connected', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-skill-catalog-'))
+    dirs.push(dir)
+    const ctx = new Context()
+    type Register = Context['skills']['registerProvider']
+    let provider: ReturnType<Parameters<Register>[0]> | undefined
+    const unregister = vi.fn()
+    const registerProvider: Register = factory => {
+      provider = factory({ signal: new AbortController().signal, invalidate: vi.fn() })
+      return unregister
+    }
+    const detach = ctx.provide('skills', { registerProvider } as Context['skills'])
+    const service = new ConnectorRegistryService(ctx, { dshHome: dir })
+    try {
+      await service.init()
+      expect(provider?.name).toBe('desktop-connectors')
+      expect(await provider!.list({})).toEqual({ candidates: [], complete: true })
+    } finally { service.dispose(); detach() }
+  })
+
   it('preserves edits to different connectors across two live registries', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-shared-config-'))
     dirs.push(dir)
@@ -355,14 +375,12 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
       }),
       probe: vi.fn(async () => ({ ok: true })),
     }
-    let skillProvider: {
-      discover(): Promise<{ candidates: Array<Record<string, unknown>>; complete: boolean }>
-      get(locator: unknown): Promise<Record<string, unknown> | undefined>
-    } | undefined
+    type SkillProviderFactory = Parameters<Context['skills']['registerProvider']>[0]
+    let skillProvider: ReturnType<SkillProviderFactory> | undefined
     const skillInvalidates = vi.fn()
     const skills = {
-      registerProvider: vi.fn((factory: (control: { invalidate(): void }) => typeof skillProvider) => {
-        skillProvider = factory({ invalidate: skillInvalidates })
+      registerProvider: vi.fn((factory: SkillProviderFactory) => {
+        skillProvider = factory({ signal: new AbortController().signal, invalidate: skillInvalidates })
         return () => {}
       }),
     }
@@ -384,7 +402,7 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
     await service.init()
 
     expect(promptRenderFn?.({})).toBe('')
-    expect((await skillProvider!.discover()).candidates).toEqual([])
+    expect(await skillProvider!.list({})).toEqual({ candidates: [], complete: true })
 
     // Verify missing required secret stops with friendly unauthenticated guidance
     await service.configure('tencent-docs', { enabled: true, consentAccepted: true })
@@ -407,7 +425,11 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
       headers: { Authorization: 'Bearer td-secret-token-xyz' },
     }))
     expect(mcpRegistrations.get('connector_tencent-docs')?.disposed).toBe(false)
-    expect((await skillProvider!.discover()).candidates.map(c => c.name)).toContain('connector-tencent-docs')
+    const discovered = await skillProvider!.list({})
+    if (!('candidates' in discovered)) throw new Error('missing connector catalog')
+    const connector = discovered.candidates.find(item => item.name === 'connector-tencent-docs')
+    expect(connector).toBeDefined()
+    expect(await skillProvider!.get(connector!, {})).toMatchObject({ name: 'connector-tencent-docs', content: expect.stringContaining('Driver:') })
     expect(promptRenderFn?.({})).toContain('tencent-docs')
 
     // Config persists without storing secrets, and vault stores ciphertext only
@@ -420,7 +442,8 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
     // Disconnecting immediately unmounts MCP, removes skill, and clears prompt index
     await service.disconnect('tencent-docs')
     expect(mcpRegistrations.get('connector_tencent-docs')?.disposed).toBe(true)
-    expect((await skillProvider!.discover()).candidates).toEqual([])
+    expect(await skillProvider!.list({})).toEqual({ candidates: [], complete: true })
+    expect(await skillProvider!.get(connector!, {})).toBeUndefined()
     expect(promptRenderFn?.({})).toBe('')
   })
 

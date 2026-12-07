@@ -561,6 +561,8 @@
         "keeps-new-acceptance-sources-when-the-skill-body-is-unchanged",
         "requires-the-admitted-host-owner-for-private-skill-candidate-requests",
         "pairs-owner-approved-candidate-evaluations-through-configured-sdk-models-with-local-grading-and-durable-usage",
+        "enables-owner-approved-skill-trials-with-matching-baseline-evidence-and-restores-immutable-versions-through-the-sdk",
+        "keeps-private-trial-instructions-out-of-history-and-rechecks-authorization-for-requests-in-the-same-session",
         "keeps-queued-edits-when-a-host-refresh-returns-the-already-saved-revision",
         "keeps-host-verified-run-reviews-available-during-unrelated-task-draft-conflicts",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",

@@ -559,6 +559,22 @@
       "owner": "task-board and Desktop Compat"
     },
     {
+      "pluginId": "dsh-task-board-skill-releases",
+      "sourcePath": "packages/dsh-task-board/src/host/skill-release-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/skill-releases",
+      "method": "GET and POST",
+      "requestSchema": "candidate identity or approved transition with immutable version digest, expected release revision and request ID",
+      "responseSchema": "owner-scoped trial state, eligible evaluation, rollback history or committed transition receipt",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer, same-origin private runtime and current Desktop task-review owner",
+      "workspaceScope": "current desktop profile and immutable candidate versions belonging to its owner",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "4 KiB request limit, optimistic revision, idempotent request ID and a committed state check before each SDK body read",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe and an agent-scoped SDK provider",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board and Desktop Compat"
+    },
+    {
       "pluginId": "dsh-ssh",
       "sourcePath": "packages/dsh-ssh/src/index.ts",
       "endpoint": "/api/dsh-ssh/*",

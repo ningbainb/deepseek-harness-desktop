@@ -3,16 +3,18 @@ import type { RunFeedbackChange } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest } from '../core/skill-candidates.ts'
 import type { SkillEvaluationCommand } from '../core/skill-evaluation.ts'
+import type { SkillReleaseCommand } from '../core/skill-releases.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
 import { openSkillCandidatesSqlite } from './skill-candidates-sqlite.ts'
 import { openSkillEvaluationsSqlite } from './skill-evaluation-sqlite.ts'
+import { openSkillReleasesSqlite } from './skill-releases-sqlite.ts'
 
 export function openSqliteEndpoint({ path }: { path: string }) {
   const db = openPrivateSqlite(path)
   try {
-    const { feedback, skillCandidates, skillEvaluations } = transaction(db, () => {
+    const { feedback, skillCandidates, skillEvaluations, skillReleases } = transaction(db, () => {
       const current = Number(db.prepare('PRAGMA user_version').get()?.user_version)
       if (current !== 0 && current !== 1) throw new Error('Unsupported task ledger database')
       if (current === 0) db.exec(`
@@ -26,9 +28,9 @@ export function openSqliteEndpoint({ path }: { path: string }) {
       `)
       const feedback = openRunFeedbackSqlite(db)
       const skillCandidates = openSkillCandidatesSqlite(db, feedback.review)
-      return { feedback, skillCandidates, skillEvaluations: openSkillEvaluationsSqlite(db) }
+      return { feedback, skillCandidates, skillEvaluations: openSkillEvaluationsSqlite(db), skillReleases: openSkillReleasesSqlite(db) }
     })
-    return makeLedgerEndpoint(db, feedback, skillCandidates, skillEvaluations)
+    return makeLedgerEndpoint(db, feedback, skillCandidates, skillEvaluations, skillReleases)
   } catch (error) { db.close(); throw error }
 }
 
@@ -37,6 +39,7 @@ function makeLedgerEndpoint(
   feedback: ReturnType<typeof openRunFeedbackSqlite>,
   skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>,
   skillEvaluations: ReturnType<typeof openSkillEvaluationsSqlite>,
+  skillReleases: ReturnType<typeof openSkillReleasesSqlite>,
 ) {
   const readMetadata = db.prepare('SELECT revision, fields FROM ledger WHERE id = 1')
   const ordered = db.prepare('SELECT payload FROM ledger_rows WHERE kind = ? ORDER BY position')
@@ -88,6 +91,10 @@ function makeLedgerEndpoint(
       if (operation === 'skill-evaluations') {
         const [principal, now, command] = args as [string, number, SkillEvaluationCommand]
         return skillEvaluations(principal, now, command)
+      }
+      if (operation === 'skill-releases') {
+        const [principal, now, command] = args as [string, number, SkillReleaseCommand]
+        return skillReleases(principal, now, command)
       }
       if (operation === 'task-review-stats') {
         const [principalId, now, change] = args as [string, number, TaskReviewModeChange | undefined]

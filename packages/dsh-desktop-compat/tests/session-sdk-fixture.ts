@@ -1,5 +1,7 @@
 import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 
+export { createUserMessage, markAgentLoopRequest, type GenerateOptions, type UserMessage } from '@deepseek-ai/dsh-llm'
+export { renderSkillContent } from '@deepseek-ai/dsh-skill'
 export type { SessionEvent }
 
 export function createScheduledSessionFixture() {

@@ -3,10 +3,12 @@ import {
   SKILL_CANDIDATE_PAGE_SIZE, TASK_SKILL_CANDIDATES_PATH,
   type SkillCandidate, type SkillCandidatePage, type SkillCandidateSummary,
 } from '../../core/skill-candidates.ts'
+import type { SkillReleaseState } from '../../core/skill-releases.ts'
 import { t } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
 import { SkillCandidateEvaluation } from './SkillCandidateEvaluation.tsx'
+import { SkillCandidateRelease } from './SkillCandidateRelease.tsx'
 
 function versionUrl(name: string, version: number): string {
   return `${TASK_SKILL_CANDIDATES_PATH}?${new URLSearchParams({ name, version: String(version) })}`
@@ -36,6 +38,8 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   const [candidate, setCandidate] = useState<SkillCandidate | null>()
   const [compare, setCompare] = useState(false)
   const [evaluate, setEvaluate] = useState(false)
+  const [release, setRelease] = useState<SkillReleaseState>()
+  const [releaseReload, setReleaseReload] = useState(0)
   const [previous, setPrevious] = useState<SkillCandidate | null>()
 
   useEffect(() => {
@@ -69,6 +73,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
     setCandidate(undefined)
     setCompare(false)
     setEvaluate(false)
+    setRelease(undefined)
     setPrevious(undefined)
   }
 
@@ -114,7 +119,10 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
           {candidate.latestVersion === candidate.version && canRevise(candidate.taskId)
             && <button className={css.ghostButton} type="button" onClick={() => onRevise(candidate)}>{t('taskReview.reviseCandidate')}</button>}
         </div>
-        {evaluate && <SkillCandidateEvaluation key={candidate.digest} candidate={candidate} />}
+        <SkillCandidateRelease key={candidate.digest + '-release'} candidate={candidate} state={release} onState={setRelease}
+          reload={releaseReload} onReload={() => setReleaseReload(value => value + 1)} />
+        {evaluate && <SkillCandidateEvaluation key={candidate.digest} candidate={candidate} activeVersion={release?.current?.version}
+          onEvaluated={() => setReleaseReload(value => value + 1)} />}
       </article>)}
   </section>
 }

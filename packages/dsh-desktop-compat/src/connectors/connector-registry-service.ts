@@ -46,14 +46,6 @@ interface McpManagerLike {
   probe?(name: string): Promise<{ ok?: boolean; error?: string }>
 }
 
-interface SkillRegistryLike {
-  registerProvider?(factory: (control: { invalidate(): void }) => {
-    name: string
-    discover(): Promise<{ candidates: Array<Record<string, unknown>>; complete: boolean }>
-    get(locator: unknown): Promise<Record<string, unknown> | undefined>
-  }): () => void
-}
-
 interface VerificationTarget {
   config: ConnectorUserConfig
   configRevision?: string
@@ -835,14 +827,16 @@ export class ConnectorRegistryService {
   }
 
   private installSkillProvider(): void {
-    const skills = (this.ctx as { get?: (key: string) => unknown }).get?.('skills') as SkillRegistryLike | undefined
+    const skills = this.ctx.get?.('skills', false)
     if (!skills?.registerProvider) return
     const unregister = skills.registerProvider((control) => {
       this.skillControl = control
       return {
         name: 'desktop-connectors',
-        discover: async () => {
+        list: async ({ signal }) => {
+          signal?.throwIfAborted()
           await this.refreshConfig()
+          signal?.throwIfAborted()
           return {
             complete: true,
             candidates: this.connectedEntries().map(item => ({
@@ -857,8 +851,10 @@ export class ConnectorRegistryService {
             })),
           }
         },
-        get: async (locator) => {
+        get: async ({ locator }, { signal }) => {
+          signal?.throwIfAborted()
           await this.refreshConfig()
+          signal?.throwIfAborted()
           const item = this.connectedEntries().find(candidate => candidate.entry.id === locator)
           if (!item) return undefined
           const guide = item.entry.auth.guideSteps.zh.join('\n')

@@ -6,6 +6,7 @@ declare module '@deepseek-ai/cordis' {
     interface Context {
         desktopReviewDeviceGate?: () => Promise<boolean>;
         desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>;
+        desktopSkillReleaseRuntime?: true;
     }
 }
 /** Install Desktop-only compatibility behavior through public DSH hooks. */

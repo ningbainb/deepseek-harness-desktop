@@ -10,6 +10,7 @@ export default clientBundle('@ningbainb/dsh-desktop-compat', [
   lib: { plugins: [bundlePictographPlugin('index.js')] },
   libExternal: [
     '@deepseek-ai/dsh-agent',
+    '@deepseek-ai/dsh-scope',
     '@deepseek-ai/dsh-tools',
   ],
 })

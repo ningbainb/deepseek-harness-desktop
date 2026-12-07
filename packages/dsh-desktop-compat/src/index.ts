@@ -35,6 +35,7 @@ import { AcpAgentManager } from './acp/acp-agent-manager.ts'
 import { registerAcpRoutes } from './acp/acp-routes.ts'
 import { registerEncryptedSyncScopeRoute } from './encrypted-sync-scope.ts'
 import { createSkillEvaluationModel } from './skill-evaluation-model.ts'
+import { installSkillReleaseProviders, type SkillReleaseSource } from './skill-release-provider.ts'
 
 export const name = 'desktop-compat'
 // The import route resolves the optional log-backed title service through
@@ -47,6 +48,7 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     desktopReviewDeviceGate?: () => Promise<boolean>
     desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>
+    desktopSkillReleaseRuntime?: true
   }
 }
 
@@ -54,6 +56,16 @@ declare module '@deepseek-ai/cordis' {
 export function apply(ctx: Context): void {
   new DesktopSkinStateService(ctx)
   ctx.provide('desktopSkillEvaluationModel', createSkillEvaluationModel(ctx))
+  ctx.inject(['skills', 'agents', 'taskBoardSkillReleaseSource'] as never, skillCtx => {
+    const source = skillCtx.get('taskBoardSkillReleaseSource' as never, false) as SkillReleaseSource | undefined
+    if (!source) return
+    const dispose = installSkillReleaseProviders(skillCtx, source)
+    const ready = skillCtx.provide('desktopSkillReleaseRuntime', true)
+    return async () => {
+      await ready()
+      await dispose()
+    }
+  })
   const connectorRegistry = new ConnectorRegistryService(ctx)
   void connectorRegistry.init().catch((error) => {
     ctx.logger?.warn?.(`dsh-desktop-compat: connector registry init failed: ${error instanceof Error ? error.message : String(error)}`)

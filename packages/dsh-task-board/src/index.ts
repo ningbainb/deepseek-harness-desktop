@@ -29,6 +29,8 @@ import {
   type SkillDraftArchive, type SkillDraftArtifacts,
 } from './host/run-feedback-route.ts'
 import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
+import { makeTaskBoardSkillReleaseRoute } from './host/skill-release-route.ts'
+import { createSkillReleaseSource, privateSkillTrialOwner } from './host/skill-release-source.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
@@ -163,12 +165,13 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       return scope?.source === 'desktop' && userScope.canAccess(scope, { kind: 'principal', principalId: scope.principalId }).allowed
         ? scope : undefined
     }
-    const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionId => {
+    const sessionOwner = (sessionId: string) => {
       const scope = localScope()
       if (scope === undefined || !userScope.canAccess(scope, { kind: 'session', sessionId: sessionId as SessionId }).allowed) return undefined
       const ownsRun = userScope.snapshot().sessions.some(session => session.sessionId === sessionId && session.createdByPrincipalId === scope.principalId)
       return ownsRun ? scope.principalId : undefined
-    })
+    }
+    const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionOwner)
     const owner = () => localScope()?.principalId
     taskReviewOwner = owner
     const skillDraftArchive = () => {
@@ -188,7 +191,20 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
         ? model : undefined
     })
-    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillEvaluations].map(route => feedbackCtx.webServer.register(route))
+    feedbackCtx.inject(['agents'] as never, trialCtx => {
+      const agents = trialCtx.get('agents' as never, false) as { get(sessionId: SessionId): unknown } | undefined
+      if (!agents || typeof agents.get !== 'function') return
+      const trialOwner = privateSkillTrialOwner(userScope,
+        sessionId => fieldValue(config?.enabled, true) && agents.get(sessionId) != null)
+      const source = createSkillReleaseSource(v3Store, trialOwner)
+      const disposeSource = trialCtx.provide('taskBoardSkillReleaseSource' as never, source as never)
+      const skillReleases = makeTaskBoardSkillReleaseRoute(v3Store, owner,
+        () => trialCtx.get('desktopSkillReleaseRuntime' as never, false) === true, source.changed)
+      const disposeRoute = trialCtx.webServer.register(skillReleases)
+      return () => { disposeRoute(); disposeSource() }
+    })
+    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillEvaluations]
+      .map(route => feedbackCtx.webServer.register(route))
     return () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
       for (const dispose of disposers) dispose()

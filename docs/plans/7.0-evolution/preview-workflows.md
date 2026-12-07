@@ -20,7 +20,11 @@
 
 ### 配对评测候选版本
 
-在已保存版本中打开 **候选评测**。选择已配置的服务商、文本模型及无技能基线或上一候选版本。为每个用例填写输入和预期答案，核对调用次数后勾选确认。两边使用相同输入和相同模型设置。技能正文和评测输入按当前隐私规则发送，预期答案在本机判分。可以停止后续请求并刷新查看已记录的结果。记录展示每边的匹配数、调用状态及模型报告的 Token 用量。候选的启用仍通过技能中心操作。
+在已保存版本中打开 **候选评测**。选择已配置的服务商、文本模型和基线。为每个用例填写输入和预期答案，核对调用次数后勾选确认。两边使用相同输入和相同模型设置。技能正文和评测输入按当前隐私规则发送，预期答案在本机判分。可以停止后续请求并刷新查看已记录的结果。记录展示每边的匹配数、调用状态及模型报告的 Token 用量。
+
+### 试用和恢复已评测的版本
+
+使用 **当前试用版** 作为评测基线，首次启用时选 **无技能基线**。候选通过完整配对评测后，可选 **启用试用** 并确认。之后在自己尚未共享的桌面会话中输入 `/技能名称`。试用正文只在该次模型请求中加载。同名技能按已有会话的发现规则优先使用。选 **停用试用** 可结束试用，打开启用过的旧版本并选 **恢复此版本** 可回滚。启用与回滚记录显示版本变化和时间。
 
 ## English
 
@@ -42,4 +46,8 @@ To keep several versions, enter a reason and choose **Save candidate version**. 
 
 ### Run a paired evaluation
 
-Open **Candidate evaluation** in a saved version. Choose a configured text model and either an earlier candidate or the baseline without a skill. Enter inputs and expected answers, check the request limit, and approve the calls. Both sides use the same input and model settings. Your current privacy rules apply to instructions and inputs sent to the provider. Expected answers are graded locally. Stop an evaluation to cancel further calls, then refresh the receipt history to see recorded results and reported token usage. Use Skill Center to enable a skill.
+Open **Candidate evaluation** in a saved version. Choose a configured text model and a baseline. Enter inputs and expected answers, check the request limit, and approve the calls. Both sides use the same input and model settings. Your current privacy rules apply to instructions and inputs sent to the provider. Expected answers are graded locally. Stop an evaluation to cancel further calls, then refresh the receipt history to see recorded results and reported token usage.
+
+### Try or restore an evaluated version
+
+Use **Current trial** as the baseline, or choose the baseline without a skill for the first activation. When the candidate passes a completed paired evaluation, choose **Enable trial** and confirm. Type `/skill-name` in an unshared Desktop conversation you own. The instructions load for that model request. Existing skills with the same name keep their usual precedence. Choose **Disable trial** to stop using it, or open a previously enabled version and choose **Restore this version**. The history shows when each transition took effect.

@@ -36,15 +36,23 @@ const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
 const statsPath = '/api/dsh-task-board/v3/review-stats'
 const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
 const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
+const releasePath = '/api/dsh-task-board/v3/skill-releases'
+const trialName = 'fixture-owned-candidate'
+const initialEvaluationPrompt = 'Return the evaluation marker for the original synthetic report.'
 const evaluationPrompt = 'Return the paired evaluation marker for the synthetic report.'
+const initialAnswer = 'Verified the approved total.'
 const heldOutAnswer = 'Independently verified subtotal.'
+const originalSkillLine = 'Verify its total.'
 const updatedSkillLine = 'Verify the subtotal independently.'
+const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withRecap = withDeviceGate || process.argv.includes('--local-recap')
 const withRepeatedReviews = process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
 const evaluationCalls = []
+const trialCalls = []
+let trialPrompt
 let stage = 'setup'
 let app
 let fixtureError
@@ -55,18 +63,26 @@ const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
-    if (body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(evaluationPrompt))) {
+    const userMessages = body.messages.filter(message => message.role === 'user')
+    const initial = userMessages.some(message => JSON.stringify(message.content).includes(initialEvaluationPrompt))
+    if (initial || userMessages.some(message => JSON.stringify(message.content).includes(evaluationPrompt))) {
       assert.ok(!body.tools?.length)
       assert.equal(body.max_completion_tokens ?? body.max_tokens, 384)
-      assert.ok(!JSON.stringify(body).includes(heldOutAnswer))
+      assert.ok(!JSON.stringify(body).includes(heldOutAnswer) && !JSON.stringify(body).includes(initialAnswer))
       assert.ok(!JSON.stringify(body).includes(prompt))
       const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
       const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
-      assert.deepEqual(body.messages.filter(message => message.role === 'user').map(message => contentText(message.content)), [evaluationPrompt])
+      assert.deepEqual(userMessages.map(message => contentText(message.content)), [initial ? initialEvaluationPrompt : evaluationPrompt])
       evaluationCalls.push(system)
-      const answer = system.some(text => text.includes(updatedSkillLine)) ? heldOutAnswer : 'Review complete.'
+      const marker = initial ? originalSkillLine : updatedSkillLine
+      const answer = system.some(text => text.includes(marker)) ? (initial ? initialAnswer : heldOutAnswer) : 'Review complete.'
       return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, { role: 'assistant', content: answer }, 'stop',
         { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 })
+    }
+    if (trialPrompt && body.tools?.some(tool => tool.function?.name === 'skill')
+      && userMessages.some(message => JSON.stringify(message.content).includes(trialPrompt))) {
+      const wire = JSON.stringify(body.messages)
+      trialCalls.push([originalSkillLine, updatedSkillLine, collisionLine].filter(line => wire.includes(line)))
     }
     if (body.tools?.length && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))) modelTurns++
     writeFixtureCompletion(response, { id: randomUUID(), model: provider },
@@ -330,21 +346,26 @@ async function verifySkillDraftArchive(page, candidates) {
   await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
 }
 
-async function verifyPairedEvaluations(page, history, candidate, earlier, earlierDigest) {
+async function verifyPairedEvaluations(page, history, candidate, baseline) {
   stage = 'candidate paired evaluation'
+  const firstRequest = evaluationCalls.length
+  const isInitial = baseline === undefined
+  const fixtureInput = isInitial ? initialEvaluationPrompt : evaluationPrompt
+  const fixtureAnswer = isInitial ? initialAnswer : heldOutAnswer
+  const baselineVersions = isInitial ? [0] : [0, baseline.version]
   await history.getByRole('button', { name: '候选评测', exact: true }).click()
   const panel = history.getByRole('region', { name: '候选评测' })
   await panel.getByRole('combobox', { name: '评测服务商' }).selectOption(provider)
   await panel.getByRole('combobox', { name: '评测模型' }).selectOption(provider)
-  await panel.getByRole('textbox', { name: '评测输入' }).fill(evaluationPrompt)
-  await panel.getByRole('textbox', { name: '预期答案' }).fill(heldOutAnswer)
+  await panel.getByRole('textbox', { name: '评测输入' }).fill(fixtureInput)
+  await panel.getByRole('textbox', { name: '预期答案' }).fill(fixtureAnswer)
   const start = panel.getByRole('button', { name: '开始配对评测', exact: true })
   const consent = panel.getByRole('checkbox', { name: '同意向所选模型发起以上请求' })
-  for (const baselineVersion of [0, 1]) {
+  for (const [index, baselineVersion] of baselineVersions.entries()) {
     stage = `candidate paired evaluation, baseline v${baselineVersion}: user confirmation`
     await panel.getByRole('combobox', { name: '基线', exact: true }).selectOption(String(baselineVersion))
     assert.equal(await start.isDisabled(), true)
-    assert.equal(evaluationCalls.length, baselineVersion * 2)
+    assert.equal(evaluationCalls.length, firstRequest + index * 2)
     await consent.check()
     stage = `candidate paired evaluation, baseline v${baselineVersion}: response headers`
     const [reply] = await Promise.all([
@@ -362,19 +383,21 @@ async function verifyPairedEvaluations(page, history, candidate, earlier, earlie
     assert.equal(report.status, 'completed')
     assert.equal(report.plan.candidateDigest, candidate.digest)
     assert.equal(report.plan.baselineVersion, baselineVersion)
-    assert.equal(report.plan.baselineDigest, baselineVersion === 0 ? null : earlierDigest)
+    assert.equal(report.plan.baselineDigest, baselineVersion === 0 ? null : baseline.digest)
     assert.equal(report.unsettled, false)
     assert.deepEqual(report.observations.map(({ variant, outcome, matched, usage }) => [variant, outcome, matched, usage.totalTokens]),
       [['baseline', 'stop', false, 17], ['candidate', 'stop', true, 17]])
     assert.ok(/^[a-f0-9]{64}$/u.test(report.observations[0].controlsDigest))
     assert.equal(report.observations[0].controlsDigest, report.observations[1].controlsDigest)
-    assert.ok(!JSON.stringify(report).includes(heldOutAnswer) && !JSON.stringify(report).includes(evaluationPrompt))
+    assert.ok(!JSON.stringify(report).includes(fixtureAnswer) && !JSON.stringify(report).includes(fixtureInput))
   }
-  assert.deepEqual(evaluationCalls, [[], [candidate.body], [earlier], [candidate.body]])
+  const expectedCalls = [[], [candidate.body]]
+  if (baseline) expectedCalls.push([baseline.body], [candidate.body])
+  assert.deepEqual(evaluationCalls.slice(firstRequest), expectedCalls)
   stage = 'candidate paired evaluation: rendered receipts'
   const summaries = panel.locator('summary').filter({ hasText: '评测已完成' })
-  await summaries.nth(1).waitFor()
-  assert.equal(await summaries.count(), 2)
+  await summaries.nth(baselineVersions.length - 1).waitFor()
+  assert.equal(await summaries.count(), baselineVersions.length)
   for (const summary of await summaries.all()) {
     await summary.click()
     const receipt = summary.locator('..')
@@ -384,10 +407,74 @@ async function verifyPairedEvaluations(page, history, candidate, earlier, earlie
   stage = 'repeated task acceptance and revocation'
 }
 
+async function readSkillCandidate(page, version) {
+  return page.evaluate(async url => {
+    const reply = await fetch(url)
+    if (!reply.ok) throw new Error('Missing skill candidate version')
+    return reply.json()
+  }, `${candidatePath}?name=${trialName}&version=${version}`)
+}
+
+async function changeTrial(page, history, action, revision, fromVersion, toVersion) {
+  stage = `skill trial: ${action}, revision ${revision}`
+  const label = { enable: '启用试用', restore: '恢复此版本', disable: '停用试用' }[action]
+  const region = history.getByRole('region', { name: '技能试用', exact: true })
+  await region.getByRole('button', { name: label, exact: true }).click()
+  const confirm = history.getByRole('alertdialog', { name: new RegExp(label, 'u') })
+  const [reply] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === releasePath && item.request().method() === 'POST'),
+    confirm.getByRole('button', { name: label, exact: true }).click(),
+  ])
+  assert.equal(reply.status(), 200)
+  const { event } = await reply.json()
+  assert.equal(event.revision, revision)
+  assert.equal(event.action, action)
+  assert.equal(event.fromVersion, fromVersion)
+  assert.equal(event.toVersion, toVersion)
+  if (action === 'enable') assert.equal(typeof event.evaluationId, 'string')
+  await region.getByRole('status').getByText(toVersion === null ? '暂无试用版本' : `正在试用 v${toVersion}`, { exact: true }).waitFor()
+}
+
+async function verifyTrialInvocation(page, expected, {
+  cwd = workspace, sessionId, invoke = true, visible = expected.length > 0, checkBefore = true,
+} = {}) {
+  stage = 'skill trial: official session catalog and invocation'
+  sessionId ??= (await rpc(page, 'session/create', { cwd, agentPreset: 'standard' })).sessionId
+  if (checkBefore) {
+    const deadline = Date.now() + 10_000
+    let listed
+    do {
+      const catalog = await rpc(page, 'skills/list', { sessionId })
+      listed = catalog.skills.some(skill => skill.name === trialName)
+      if (listed === visible) break
+      await page.waitForTimeout(150)
+    } while (Date.now() < deadline)
+    assert.equal(listed, visible)
+  }
+  const before = await rpc(page, 'session/state', { sessionId })
+  const offset = trialCalls.length
+  const input = `${invoke ? `/${trialName} ` : ''}Check synthetic worksheet turn ${offset + 1}.`
+  trialPrompt = input
+  try {
+    assert.equal((await rpc(page, 'session/prompt', {
+      sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: input }],
+    })).accepted, true)
+    const completed = await rpc(page, 'session/wait', { sessionId, timeoutMs: 15_000, afterSeq: before.cursor })
+    if (fixtureError) throw fixtureError
+    assert.equal(completed.reason, 'idle')
+    assert.deepEqual(trialCalls.slice(offset), [expected])
+  } finally { trialPrompt = undefined }
+  const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId }, maxMessages: 48 })
+  const durable = JSON.stringify(history)
+  assert.ok(durable.includes(input))
+  assert.ok(!durable.includes(originalSkillLine) && !durable.includes(updatedSkillLine), 'Private trial instructions entered durable history')
+  return sessionId
+}
+
 async function verifySkillCandidateVersions(page, dialog, repeats, executions, sessionId) {
-  const name = 'fixture-owned-candidate'
+  const name = trialName
   const description = 'Reconcile one report after an approved review'
-  const body = '## Steps\nRead the report.\n\n## Acceptance\nVerify its total.'
+  const body = `## Steps\nRead the report.\n\n## Acceptance\n${originalSkillLine}`
   const updatedBody = `${body}\n${updatedSkillLine}`
   const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
   const history = dialog.getByRole('region', { name: '技能候选版本', exact: true })
@@ -409,6 +496,14 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   await save('Record the repeatable checks', 1)
   await history.getByRole('button', { name: `${name} v1`, exact: true }).click()
   await history.getByText('有效验收来源 2', { exact: true }).waitFor()
+  const draftCatalog = await rpc(page, 'skills/list', { sessionId })
+  assert.ok(Array.isArray(draftCatalog.skills) && draftCatalog.skills.every(skill => skill.name !== name))
+  const initial = await readSkillCandidate(page, 1)
+  assert.equal(initial.body, body)
+  await verifyPairedEvaluations(page, history, initial)
+  await changeTrial(page, history, 'enable', 1, null, 1)
+  const trialSessionId = await verifyTrialInvocation(page, [originalSkillLine])
+  await verifyTrialInvocation(page, [], { sessionId: trialSessionId, invoke: false, visible: true })
   await history.getByRole('button', { name: '修订此版本', exact: true }).click()
   assert.equal(await instructions.inputValue(), body)
   await instructions.fill(updatedBody)
@@ -421,21 +516,28 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   const manifest = await current.textContent()
   assert.ok(manifest.endsWith(updatedBody + '\n') && !manifest.includes(prompt))
   assert.deepEqual(parseSkillFrontmatter(manifest), { name, description })
-  const detail = await page.evaluate(async url => {
-    const reply = await fetch(url)
-    if (!reply.ok) throw new Error('Missing skill candidate version')
-    return reply.json()
-  }, `${candidatePath}?name=${name}&version=2`)
+  const detail = await readSkillCandidate(page, 2)
   assert.equal(detail.digest, createHash('sha256').update(manifest).digest('hex'))
   assert.deepEqual(detail.sources.map(source => source.executionId), executions)
-  await verifyPairedEvaluations(page, history, detail, body, createHash('sha256').update(await earlier.textContent()).digest('hex'))
+  assert.equal(initial.digest, createHash('sha256').update(await earlier.textContent()).digest('hex'))
+  await verifyPairedEvaluations(page, history, detail, initial)
   const destination = await prepareSkillDownload(page, `${name}-v2.zip`)
   await history.getByRole('link', { name: '导出草案 ZIP', exact: true }).click()
   assert.equal(await readDownloadedSkill(destination, name), manifest)
   await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
-  const catalog = await rpc(page, 'skills/list', { sessionId })
-  assert.ok(Array.isArray(catalog.skills) && catalog.skills.every(skill => skill.name !== name))
-  return name
+  await changeTrial(page, history, 'enable', 2, 1, 2)
+  await verifyTrialInvocation(page, [originalSkillLine, updatedSkillLine], { sessionId: trialSessionId })
+  const collisionWorkspace = join(root, 'existing-skill-workspace')
+  const skillDirectory = join(collisionWorkspace, '.dsh', 'skills', name)
+  await mkdir(skillDirectory, { recursive: true })
+  const collisionManifest = `---\nname: ${name}\ndescription: Workspace instructions\n---\n\n${collisionLine}\n`
+  await writeFile(join(skillDirectory, 'SKILL.md'), collisionManifest)
+  await verifyTrialInvocation(page, [collisionLine], { cwd: collisionWorkspace })
+  assert.equal(await readFile(join(skillDirectory, 'SKILL.md'), 'utf8'), collisionManifest)
+  await history.getByRole('button', { name: `${name} v1`, exact: true }).click()
+  await changeTrial(page, history, 'restore', 3, 2, 1)
+  await verifyTrialInvocation(page, [originalSkillLine], { sessionId: trialSessionId })
+  return { name, trialSessionId }
 }
 
 async function verifyRepeatedReviews(page, board, completed, task) {
@@ -515,12 +617,12 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   assert.equal(await revoked.dialog.getByText(/首次验收通过/u).count(), 0)
   assert.equal(await revoked.dialog.locator('[data-task-review-duration]').count(), 0)
   await revoked.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
-  await revoked.dialog.getByRole('button', { name: `${savedCandidate} v2`, exact: true }).click()
+  await revoked.dialog.getByRole('button', { name: `${savedCandidate.name} v2`, exact: true }).click()
   await revoked.dialog.getByText('有效验收来源 0', { exact: true }).waitFor()
   assert.equal(await revoked.dialog.getByRole('button', { name: '修订此版本', exact: true }).count(), 0)
   await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
   console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
-  return freshExecutions.length
+  return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId }
 }
 
 try {
@@ -655,7 +757,21 @@ try {
   let repeatedReviews
   if (withRepeatedReviews) {
     stage = 'repeated task acceptance and revocation'
-    repeatedReviews = await verifyRepeatedReviews(page, board, completed, settled.tasks.find(item => item.title === title))
+    const result = await verifyRepeatedReviews(page, board, completed, settled.tasks.find(item => item.title === title))
+    repeatedReviews = result.repeatedReviews
+    stage = 'skill trial: restart with restored version'
+    await closeIsolatedElectron(app)
+    app = undefined
+    page = await launch()
+    board = await showBoard(page)
+    const restored = await openReviewSettings(board, 'off')
+    await restored.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
+    const history = restored.dialog.getByRole('region', { name: '技能候选版本', exact: true })
+    await history.getByRole('button', { name: `${trialName} v1`, exact: true }).click()
+    await history.getByRole('status').getByText('正在试用 v1', { exact: true }).waitFor()
+    await verifyTrialInvocation(page, [originalSkillLine], { sessionId: result.trialSessionId, checkBefore: false })
+    await changeTrial(page, history, 'disable', 4, 1, null)
+    await verifyTrialInvocation(page, [], { sessionId: result.trialSessionId })
   }
   assert.deepEqual(rendererErrors, [])
   assert.equal(modelTurns, 1 + (repeatedReviews ?? 0))
@@ -669,6 +785,7 @@ try {
   let reviewRecaps = 0
   let skillSources = 0
   const evaluationRows = []
+  const releaseRows = []
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
     try {
@@ -679,6 +796,7 @@ try {
       skillVersions.push(...db.prepare('SELECT version FROM task_skill_candidates_v1 ORDER BY version').all().map(row => row.version))
       skillSources += db.prepare('SELECT count(*) AS count FROM task_skill_candidate_sources_v1').get().count
       evaluationRows.push(...db.prepare('SELECT status, plan, observations FROM task_skill_evaluations_v1').all())
+      releaseRows.push(...db.prepare('SELECT action, from_version, to_version, evaluation_id FROM task_skill_release_events_v1 ORDER BY revision').all())
     }
     finally { db.close() }
   }
@@ -692,9 +810,11 @@ try {
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
-  assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort(), withRepeatedReviews ? [0, 1] : [])
+  assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort(), withRepeatedReviews ? [0, 0, 1] : [])
   assert.ok(evaluationRows.every(row => row.status === 'completed' && JSON.parse(row.observations).length === 2))
   assert.ok(!JSON.stringify(evaluationRows).includes(heldOutAnswer) && !JSON.stringify(evaluationRows).includes(evaluationPrompt))
+  assert.deepEqual(releaseRows.map(row => [row.action, row.from_version, row.to_version, row.evaluation_id !== null]),
+    withRepeatedReviews ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, false], ['disable', 1, null, false]] : [])
   assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
@@ -703,7 +823,9 @@ try {
     nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews,
     privateSkillVersions: skillVersions.length, skillSourcesAfterRevocation: skillSources, pageErrors: 0,
     ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
-      configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true } : {}),
+      configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true,
+      trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
+      trialReadAfterRestart: true, privateTrialInstructionsRequestOnly: true } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
