@@ -3,10 +3,12 @@ import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_OPPORTUNITIES_PATH,
   type TaskReviewMode, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import { parseSkillDistillationReply, TASK_SKILL_DISTILLATION_PATH } from '../../core/skill-distillation.ts'
+import { TASK_SKILL_AUTOMATION_PATH, type SkillAutomationSummary } from '../../core/skill-automation.ts'
 import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
 import { SkillDraftForm, type SkillDraftInitial } from './SkillDraftForm.tsx'
+import { SkillAutomationSettings, useSkillAutomationSettings } from './SkillAutomationSettings.tsx'
 import { getCandidateData, SkillCandidateHistory, skillCandidateVersionUrl } from './SkillCandidateHistory.tsx'
 import type { TaskRecord } from '../../core/tasks.ts'
 
@@ -17,12 +19,18 @@ interface DraftSelection {
   canExport: boolean
   canSave: boolean
   initial?: SkillDraftInitial
+  pending?: SkillAutomationSummary
 }
 
 interface DraftRequest {
   taskId: string
-  kind: 'revision' | 'generation'
+  kind: 'revision' | 'generation' | 'automation'
   controller: AbortController
+}
+
+function sameSuggestion(left: SkillAutomationSummary, right: SkillAutomationSummary): boolean {
+  return left.taskId === right.taskId && left.sourceProof === right.sourceProof
+    && left.name === right.name && left.baseVersion === right.baseVersion
 }
 
 export function TaskReviewSettings({ tasks, onOpenTask }: {
@@ -41,6 +49,8 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const [historyRevision, setHistoryRevision] = useState(0)
   const [savedVersion, setSavedVersion] = useState<number>()
   const [error, setError] = useState<TaskBoardKey>()
+  const supportsAutomation = open && stats?.supportsSkillAutomation === true
+  const automation = useSkillAutomationSettings(supportsAutomation)
 
   useEffect(() => {
     if (!open) return
@@ -64,6 +74,10 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   function cancelDraftRequest(): void {
     draftRequest.current?.controller.abort()
     clearDraftRequest()
+  }
+
+  function cancelPreview(): void {
+    if (draftRequest.current?.kind === 'automation') cancelDraftRequest()
   }
 
   function startDraftRequest(taskId: string, kind: DraftRequest['kind']): AbortController {
@@ -111,6 +125,9 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
       const next = parseTaskReviewStats(response.ok ? value : value?.current)
       if (next === undefined) throw new Error('Invalid task review settings')
       setStats(next)
+      if (supportsAutomation && next.supportsSkillAutomation === true && next.revision !== stats.revision) {
+        void automation.request()
+      }
       if (response.status === 409) setError('taskReview.conflict')
     } catch {
       setError('taskReview.saveFailed')
@@ -124,22 +141,37 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     return task === undefined ? [] : [{ ...receipt, task }]
   }) ?? []
   const canGenerate = stats?.mode === 'active' && stats.canDistillSkill === true && stats.canSaveSkillCandidate === true
+  const canReviewAutomation = supportsAutomation && stats.mode === 'active' && stats.canSaveSkillCandidate === true
   const generatingTaskId = loadingDraft?.kind === 'generation' ? loadingDraft.taskId : undefined
+  const previewingTaskId = loadingDraft?.kind === 'automation' ? loadingDraft.taskId : undefined
   const draftRepeat = repeats.find(item => item.task.id === draftTask?.id)
   const generation = draftTask?.initial?.generation
-  const canUseDraft = generation === undefined || (!saving && canGenerate && stats.revision === generation.reviewRevision
-    && draftRepeat?.skillOpportunity !== undefined)
-  const draftRevision = canUseDraft && draftRepeat && (stats?.canExportSkillDraft || stats?.canSaveSkillCandidate)
+  const pending = draftTask?.pending
+  const pendingTask = pending && tasks.find(task => task.id === pending.taskId)
+  const canUseGeneratedDraft = pending === undefined ? canGenerate && draftRepeat?.skillOpportunity !== undefined
+    : canReviewAutomation && pendingTask !== undefined && automation.status?.drafts.some(row => sameSuggestion(row, pending))
+  const canUseDraft = generation === undefined || (!saving && stats?.revision === generation.reviewRevision && canUseGeneratedDraft)
+  const draftRevision = canUseDraft && (draftRepeat || pendingTask) && (stats?.canExportSkillDraft || stats?.canSaveSkillCandidate)
     ? stats.revision
     : undefined
 
-  function openDraft(task: Pick<TaskRecord, 'id' | 'title'>, initial?: SkillDraftInitial): void {
+  useEffect(() => {
+    if (previewingTaskId !== undefined && !tasks.some(task => task.id === previewingTaskId)
+      && draftRequest.current?.kind === 'automation' && draftRequest.current.taskId === previewingTaskId) {
+      draftRequest.current.controller.abort()
+      draftRequest.current = undefined
+      setLoadingDraft(undefined)
+    }
+  }, [previewingTaskId, tasks])
+
+  function openDraft(task: Pick<TaskRecord, 'id' | 'title'>, initial?: SkillDraftInitial, pending?: SkillAutomationSummary): void {
     cancelDraftRequest()
     const source = initial?.generation
-    const key = JSON.stringify([task.id, initial?.name, initial?.version, source?.sourceProof, source?.reviewRevision])
+    const key = JSON.stringify([task.id, initial?.name, initial?.version, source?.sourceProof, source?.reviewRevision, pending !== undefined])
     if (draftTask?.key === key || !confirmDiscardDraft()) return
     setSavedVersion(undefined)
-    setDraftTask({ key, id: task.id, title: task.title, canExport: stats?.canExportSkillDraft === true, canSave: stats?.canSaveSkillCandidate === true, initial })
+    const canExport = stats?.canExportSkillDraft === true && (pending === undefined || repeats.some(row => row.task.id === task.id))
+    setDraftTask({ key, id: task.id, title: task.title, canExport, canSave: stats?.canSaveSkillCandidate === true, initial, pending })
   }
 
   async function reviseSuggestion(task: TaskRecord, version: NonNullable<SkillOpportunity['candidate']>): Promise<void> {
@@ -194,6 +226,55 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
       if (!signal.aborted) setError('taskReview.distillationUnavailable')
     } finally {
       if (draftRequest.current?.controller === request) clearDraftRequest()
+    }
+  }
+
+  function changeAutomation(enabled: boolean): void {
+    const status = automation.status
+    if (saving || automation.busy || status === undefined || (enabled && (!status.available || stats?.mode !== 'active'))) return
+    cancelPreview()
+    void automation.request({ kind: 'settings', enabled, revision: status.revision, locale: taskBoardLanguage() })
+  }
+
+  function dismissSuggestion(summary: SkillAutomationSummary): void {
+    if (saving || automation.busy) return
+    if (pending && sameSuggestion(pending, summary)) {
+      if (!confirmDiscardDraft()) return
+      setDraftTask(undefined)
+    }
+    cancelPreview()
+    void automation.request({ kind: 'dismiss', taskId: summary.taskId, sourceProof: summary.sourceProof })
+  }
+
+  async function previewSuggestion(task: TaskRecord, summary: SkillAutomationSummary): Promise<void> {
+    const request = draftRequest.current
+    if (!canReviewAutomation || saving || automation.busy
+      || (request?.kind === 'automation' && request.taskId === task.id)) return
+    const { signal } = startDraftRequest(task.id, 'automation')
+    const { revision } = stats
+    const query = new URLSearchParams({ taskId: task.id, sourceProof: summary.sourceProof })
+    try {
+      const response = await fetch(`${TASK_SKILL_AUTOMATION_PATH}?${query}`, { signal, cache: 'no-store' })
+      if (signal.aborted) return
+      if (response.status === 409 || response.status === 404) {
+        setError('taskReview.automationPreviewChanged')
+        return
+      }
+      if (!response.ok) throw new Error('Skill draft preview unavailable')
+      const result = parseSkillDistillationReply(await response.json())
+      if (signal.aborted) return
+      if (result === undefined) throw new Error('Invalid skill draft preview')
+      const { baseVersion, sourceProof, ...draft } = result.draft
+      if (draft.name !== summary.name || baseVersion !== summary.baseVersion || sourceProof !== summary.sourceProof) {
+        setError('taskReview.automationPreviewChanged')
+        return
+      }
+      clearDraftRequest()
+      openDraft(task, { ...draft, version: baseVersion, generation: { sourceProof, sources: result.sources, reviewRevision: revision } }, summary)
+    } catch {
+      if (!signal.aborted) setError('taskReview.automationPreviewFailed')
+    } finally {
+      if (draftRequest.current?.controller.signal === signal) clearDraftRequest()
     }
   }
 
@@ -283,8 +364,12 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                     </ul>
                   </section>
                 )}
-                {draftTask && <SkillDraftForm key={draftTask.key}
-                  taskId={draftTask.id} title={draftTask.title} initial={draftTask.initial}
+                {supportsAutomation && <SkillAutomationSettings automation={automation} tasks={tasks} disabled={saving}
+                  canReview={canReviewAutomation} previewingTaskId={previewingTaskId}
+                  onRefresh={() => { cancelPreview(); setError(undefined); void automation.request() }}
+                  onChange={changeAutomation} onPreview={previewSuggestion} onDismiss={dismissSuggestion} />}
+                {draftTask && (pending === undefined || pendingTask !== undefined) && <SkillDraftForm key={draftTask.key}
+                  taskId={draftTask.id} title={pendingTask?.title ?? draftTask.title} initial={draftTask.initial}
                   revision={draftRevision} canExport={draftTask.canExport} canSave={draftTask.canSave} formRef={draftForm}
                   onClose={() => { if (confirmDiscardDraft()) { cancelDraftRequest(); setDraftTask(undefined) } }}
                   onExported={() => { cancelDraftRequest(); setDraftTask(undefined) }}
@@ -297,6 +382,9 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                     setSavedVersion(version)
                     setHistoryOpen(true)
                     setHistoryRevision(value => value + 1)
+                    if (pending !== undefined || automation.status?.drafts.some(row => row.taskId === draftTask.id)) {
+                      void automation.request()
+                    }
                   }} />}
                 {stats.hasSkillCandidates && <>
                   <button className={css.ghostButton} type="button" aria-expanded={historyOpen}

@@ -102,6 +102,7 @@ export function makeTaskBoardTaskReviewRoute(
   canExportSkillDraft: () => boolean = () => false,
   candidateSupport?: () => boolean,
   distillationSupport?: () => boolean,
+  automationSupport?: () => boolean,
 ): WebRoute {
   const withCapabilities = (stats: TaskReviewStats, includeSkillOpportunities: boolean): TaskReviewStats => ({
     ...stats,
@@ -109,6 +110,7 @@ export function makeTaskBoardTaskReviewRoute(
     ...(candidateSupport === undefined ? {} : { hasSkillCandidates: true, ...(candidateSupport() ? { canSaveSkillCandidate: true } : {}) }),
     ...(includeSkillOpportunities && stats.repeatedTasks?.some(task => task.skillOpportunity !== undefined) && distillationSupport?.()
       ? { canDistillSkill: true } : {}),
+    ...(includeSkillOpportunities && automationSupport?.() ? { supportsSkillAutomation: true } : {}),
   })
   return {
     kind: 'exact' as const,

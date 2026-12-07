@@ -373,6 +373,11 @@ const CORE_SUITES = [
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-skill-distillation'],
     durationHint: 80,
+  }, {
+    name: 'Task Board Authorized Automatic Skill Drafts',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-automatic-distillation'],
+    durationHint: 100,
   }] : []), {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',

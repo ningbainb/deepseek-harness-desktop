@@ -2,11 +2,13 @@ import { ledgerDocumentV3Hash, parseLedgerDocumentV3, type TaskLedgerDocumentV3 
 import type { RunFeedbackChange } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest } from '../core/skill-candidates.ts'
+import type { SkillAutomationCommand } from '../core/skill-automation.ts'
 import type { SkillEvaluationCommand } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand } from '../core/skill-releases.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
+import { openSkillAutomationSqlite } from './skill-automation-sqlite.ts'
 import { openSkillCandidatesSqlite } from './skill-candidates-sqlite.ts'
 import { openSkillEvaluationsSqlite } from './skill-evaluation-sqlite.ts'
 import { openSkillOpportunitiesSqlite, type ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
@@ -15,7 +17,7 @@ import { openSkillReleasesSqlite } from './skill-releases-sqlite.ts'
 export function openSqliteEndpoint({ path }: { path: string }) {
   const db = openPrivateSqlite(path)
   try {
-    const { feedback, skillCandidates, skillEvaluations, skillReleases, findSkillOpportunity } = transaction(db, () => {
+    const features = transaction(db, () => {
       const current = Number(db.prepare('PRAGMA user_version').get()?.user_version)
       if (current !== 0 && current !== 1) throw new Error('Unsupported task ledger database')
       if (current === 0) db.exec(`
@@ -29,20 +31,28 @@ export function openSqliteEndpoint({ path }: { path: string }) {
       `)
       const feedback = openRunFeedbackSqlite(db)
       const skillCandidates = openSkillCandidatesSqlite(db, feedback.review)
-      return { feedback, skillCandidates, skillEvaluations: openSkillEvaluationsSqlite(db), skillReleases: openSkillReleasesSqlite(db),
-        findSkillOpportunity: openSkillOpportunitiesSqlite(db) }
+      const findSkillOpportunity = openSkillOpportunitiesSqlite(db)
+      const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
+        feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
+      return { feedback, skillCandidates, skillEvaluations: openSkillEvaluationsSqlite(db),
+        skillReleases: openSkillReleasesSqlite(db), findSkillOpportunity, readDistillation,
+        skillAutomation: openSkillAutomationSqlite(db, readDistillation) }
     })
-    return makeLedgerEndpoint(db, feedback, skillCandidates, skillEvaluations, skillReleases, findSkillOpportunity)
+    return makeLedgerEndpoint(db, features)
   } catch (error) { db.close(); throw error }
 }
 
 function makeLedgerEndpoint(
   db: ReturnType<typeof openPrivateSqlite>,
-  feedback: ReturnType<typeof openRunFeedbackSqlite>,
-  skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>,
-  skillEvaluations: ReturnType<typeof openSkillEvaluationsSqlite>,
-  skillReleases: ReturnType<typeof openSkillReleasesSqlite>,
-  findSkillOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>,
+  { feedback, skillCandidates, skillEvaluations, skillReleases, findSkillOpportunity, readDistillation, skillAutomation }: {
+    feedback: ReturnType<typeof openRunFeedbackSqlite>
+    skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>
+    skillEvaluations: ReturnType<typeof openSkillEvaluationsSqlite>
+    skillReleases: ReturnType<typeof openSkillReleasesSqlite>
+    findSkillOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>
+    readDistillation: ReadSkillDistillation
+    skillAutomation: ReturnType<typeof openSkillAutomationSqlite>
+  },
 ) {
   const readMetadata = db.prepare('SELECT revision, fields FROM ledger WHERE id = 1')
   const ordered = db.prepare('SELECT payload FROM ledger_rows WHERE kind = ? ORDER BY position')
@@ -53,8 +63,6 @@ function makeLedgerEndpoint(
     ON CONFLICT(kind, row_key) DO UPDATE SET position = excluded.position, payload = excluded.payload
     WHERE position <> excluded.position OR payload <> excluded.payload
   `)
-  const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
-    feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
 
   function read(): TaskLedgerDocumentV3 | undefined {
     const meta = readMetadata.get()
@@ -92,6 +100,10 @@ function makeLedgerEndpoint(
       if (operation === 'skill-candidates') {
         const [principal, now, request] = args as [string, number, SkillCandidateRequest]
         return skillCandidates(principal, now, request, readDistillation)
+      }
+      if (operation === 'skill-automation') {
+        const [principal, now, command] = args as [string, number, SkillAutomationCommand]
+        return skillAutomation(principal, now, command)
       }
       if (operation === 'skill-distillation-evidence') {
         const [principal, taskId, revision, now] = args as Parameters<ReadSkillDistillation>

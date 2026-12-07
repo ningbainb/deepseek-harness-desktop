@@ -38,6 +38,7 @@ const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
 const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
 const releasePath = '/api/dsh-task-board/v3/skill-releases'
 const distillationPath = '/api/dsh-task-board/v3/skill-distillation'
+const skillAutomationPath = '/api/dsh-task-board/v3/skill-automation'
 const trialName = 'fixture-owned-candidate'
 const initialEvaluationPrompt = 'Return the evaluation marker for the original synthetic report.'
 const evaluationPrompt = 'Return the paired evaluation marker for the synthetic report.'
@@ -48,10 +49,11 @@ const originalSkillLine = 'Verify its total.'
 const updatedSkillLine = 'Verify the subtotal independently.'
 const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
-const withRecap = withDeviceGate || process.argv.includes('--local-recap')
+const withAutomaticDistillation = process.argv.includes('--verify-automatic-distillation')
+const withRecap = withDeviceGate || withAutomaticDistillation || process.argv.includes('--local-recap')
 const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
 const withAutomaticSkill = process.argv.includes('--verify-automatic-skill')
-const withSkillDistillation = process.argv.includes('--verify-skill-distillation')
+const withSkillDistillation = withAutomaticDistillation || process.argv.includes('--verify-skill-distillation')
 if (withEvaluationBudget && withAutomaticSkill) throw new Error('Run the allowance and automatic lifecycle cases separately')
 const withRepeatedReviews = withEvaluationBudget || withAutomaticSkill || process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
@@ -321,11 +323,12 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork,
     control.mode.selectOption(mode),
   ])
   assert.equal(response.status(), 200)
-  const { lastRecap, hasSkillCandidates, canSaveSkillCandidate, ...settings } = await response.json()
+  const { lastRecap, hasSkillCandidates, canSaveSkillCandidate, supportsSkillAutomation, ...settings } = await response.json()
   assert.deepEqual(settings, { mode, revision, accepted, needsWork })
   assert.deepEqual(lastRecap, expectedRecap)
   assert.equal(hasSkillCandidates, true)
   assert.equal(canSaveSkillCandidate, true)
+  assert.ok(supportsSkillAutomation === true || supportsSkillAutomation === undefined)
   if (mode !== 'off') {
     await control.dialog.getByText(`验收通过 ${accepted} · 待修改 ${needsWork}`, { exact: true }).waitFor()
   }
@@ -902,32 +905,90 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId }
 }
 
-async function captureJsonReply(page, path, action) {
-  await page.evaluate(path => {
+async function captureJsonReply(page, path, action, method = 'POST') {
+  await page.evaluate(({ path, method }) => {
     const original = window.fetch
     const capture = { reply: undefined }
     window.taskReviewFixtureCapture = capture
     window.fetch = function (input, init) {
       const result = original(input, init)
       const url = new URL(input?.url ?? String(input), location.href)
-      if (url.pathname === path && (init?.method ?? input?.method) === 'POST') {
+      if (url.pathname === path && (init?.method ?? input?.method ?? 'GET') === method
+        && (method !== 'GET' || url.searchParams.has('sourceProof'))) {
         window.fetch = original
         void result.then(async response => {
-          capture.reply = { status: response.status, body: await response.clone().json(), request: JSON.parse(init.body) }
+          capture.reply = { status: response.status, body: await response.clone().json(),
+            request: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
         }).catch(error => { capture.reply = { error: String(error) } })
       }
       return result
     }
-  }, path)
+  }, { path, method })
   await action()
   const reply = await waitForAsyncPageFunction(page, async () => window.taskReviewFixtureCapture?.reply)
   if (reply.error) throw new Error(reply.error)
   return reply
 }
 
+async function readAutomaticDrafts(page) {
+  return page.evaluate(async path => {
+    const response = await fetch(path, { cache: 'no-store' })
+    if (!response.ok) throw new Error('Automatic draft settings unavailable: ' + response.status)
+    return response.json()
+  }, skillAutomationPath)
+}
+
+async function verifyIdleDraftGeneration(page, board, taskId) {
+  stage = 'enable automatic skill drafts while the desktop is active'
+  const status = await waitForAsyncPageFunction(page, async path => {
+    const response = await fetch(path, { cache: 'no-store' })
+    const state = response.ok ? await response.json() : undefined
+    return state?.available === true ? state : undefined
+  }, skillAutomationPath)
+  assert.deepEqual([status.enabled, status.revision, status.drafts], [false, 0, []])
+  const { dialog } = await openReviewSettings(board, 'active')
+  const checkbox = dialog.getByRole('checkbox', { name: '空闲时自动生成技能草案', exact: true })
+  const enabled = await captureJsonReply(page, skillAutomationPath, () => checkbox.click())
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body))
+  assert.deepEqual(enabled.request, { kind: 'settings', enabled: true, revision: 0, locale: 'zh' })
+  assert.deepEqual([enabled.body.enabled, enabled.body.revision, enabled.body.drafts], [true, 1, []])
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  async function restartRuntime() {
+    const dock = await openDockTools(app, page)
+    const result = await dock.evaluate(() => window.dshDesktop.restartRuntime())
+    assert.equal(result.restarted, true)
+    await waitForAsyncPageFunction(page, async path => {
+      try { return (await fetch(path, { cache: 'no-store' })).ok } catch { return false }
+    }, skillAutomationPath, { timeout: 60_000 })
+    await page.bringToFront()
+  }
+
+  stage = 'the active desktop defers automatic skill drafting'
+  await setReviewDeviceState('active', false)
+  await restartRuntime()
+  await expectDeferredReview(page, 'active:15')
+  assert.deepEqual((await readAutomaticDrafts(page)).drafts, [])
+
+  stage = 'idle device generates a durable candidate draft without an editor or model call'
+  await setReviewDeviceState('idle', false)
+  await restartRuntime()
+  const pending = await waitForAsyncPageFunction(page, async path => {
+    const response = await fetch(path, { cache: 'no-store' })
+    const state = response.ok ? await response.json() : undefined
+    return state?.drafts.length === 1 ? state : undefined
+  }, skillAutomationPath, { timeout: 95_000, polling: 800 })
+  assert.equal(pending.enabled, true)
+  assert.equal(pending.drafts[0].taskId, taskId)
+  assert.equal(pending.drafts[0].baseVersion, 0)
+  assert.ok(Number.isSafeInteger(pending.drafts[0].createdAt))
+  return pending
+}
+
 async function verifySkillDistillation() {
   stage = 'execute and accept two actual calendar exports from the board'
   let page = await launch()
+  if (withAutomaticDistillation) await setReviewDeviceState('active', false)
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'work-office' })
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
@@ -979,19 +1040,39 @@ async function verifySkillDistillation() {
   }
   assert.equal(calendarResults, 2)
   assert.equal(new Set(executions).size, 2)
+  const beforeDistillation = providerRequests
+  const pending = withAutomaticDistillation ? await verifyIdleDraftGeneration(page, board, taskId) : undefined
 
   stage = 'distill the two authorized cold execution records after restart'
   await closeIsolatedElectron(app)
   app = undefined
   page = await launch()
+  if (withAutomaticDistillation) await setReviewDeviceState('active', false)
   board = await showBoard(page)
   const { dialog } = await openReviewSettings(board, 'active')
   const readiness = await page.evaluate(async path => (await fetch(path, { cache: 'no-store' })).json(), `${statsPath}?opportunities=1`)
   assert.deepEqual(readiness.repeatedTasks, [{ taskId, accepted: 2, skillOpportunity: { accepted: 2 } }])
   assert.equal(readiness.canDistillSkill, true)
-  const beforeDistillation = providerRequests
-  const { status, body: generated } = await captureJsonReply(page, distillationPath,
-    () => dialog.getByRole('button', { name: '从已验收记录生成草案', exact: true }).click())
+  let preview
+  if (pending) {
+    stage = 'automatic drafts survive restart and can be reviewed after background opt-out'
+    assert.equal(readiness.supportsSkillAutomation, true)
+    const restored = await readAutomaticDrafts(page)
+    assert.deepEqual(restored.drafts, pending.drafts)
+    assert.equal(restored.enabled, true)
+    const checkbox = dialog.getByRole('checkbox', { name: '空闲时自动生成技能草案', exact: true })
+    const disabled = await captureJsonReply(page, skillAutomationPath, () => checkbox.click())
+    assert.equal(disabled.status, 200, JSON.stringify(disabled.body))
+    assert.equal(disabled.body.enabled, false)
+    assert.deepEqual(disabled.body.drafts, pending.drafts)
+    preview = await captureJsonReply(page, skillAutomationPath,
+      () => dialog.getByRole('button', { name: '查看自动草案', exact: true }).click(), 'GET')
+    assert.equal(preview.body.draft?.sourceProof, pending.drafts[0].sourceProof)
+  } else {
+    preview = await captureJsonReply(page, distillationPath,
+      () => dialog.getByRole('button', { name: '从已验收记录生成草案', exact: true }).click())
+  }
+  const { status, body: generated } = preview
   assert.equal(status, 200, JSON.stringify(generated))
   assert.equal(generated.sources, 2)
   assert.equal(generated.draft.baseVersion, 0)
@@ -1025,7 +1106,8 @@ async function verifySkillDistillation() {
   assert.equal(providerRequests, beforeDistillation)
   assert.deepEqual(rendererErrors, [])
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', completedCalendars: calendarResults,
-    acceptedSources: candidate.sources.length, previewAfterRestart: true, generatedModelRequests: 0, paidRequests: 0, inactive: true, pageErrors: 0 }))
+    acceptedSources: candidate.sources.length, previewAfterRestart: true, generatedModelRequests: 0, paidRequests: 0, inactive: true, pageErrors: 0,
+    ...(pending ? { automaticDraft: { explicitConsent: true, deferredWhileActive: true, oneDraft: true, previewAfterOptOut: true } } : {}) }))
 }
 
 async function verifyTaskReview() {

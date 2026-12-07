@@ -30,6 +30,9 @@ import {
 } from './host/run-feedback-route.ts'
 import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
 import { makeTaskBoardSkillDistillationRoute, type SkillDistillationSource } from './host/skill-distillation-route.ts'
+import { makeTaskBoardSkillAutomationRoute } from './host/skill-automation-route.ts'
+import { runSkillAutomationWhenIdle } from './host/skill-automation-runtime.ts'
+import type { SkillDistillationRun } from './host/skill-opportunities-sqlite.ts'
 import { makeTaskBoardSkillReleaseRoute } from './host/skill-release-route.ts'
 import { createSkillReleaseSource, privateSkillTrialOwner } from './host/skill-release-source.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
@@ -133,6 +136,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
   })
   let hostScheduler: HostDurableScheduler | undefined
   let taskReviewOwner: (() => string | undefined) | undefined
+  let autoDistillWhenIdle: ((allowsIdleWork: () => boolean | Promise<boolean>) => Promise<boolean>) | undefined
   ctx.effect(() => async () => {
     await hostScheduler?.dispose()
     await v3Store.close()
@@ -192,16 +196,24 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const source = feedbackCtx.get('desktopSkillDistillationSource' as never, false) as SkillDistillationSource | undefined
       return typeof source?.read === 'function' ? source : undefined
     }
+    const canDistill = () => distillationSource() !== undefined && skillDraftArtifacts() !== undefined
     const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner, () => skillDraftArchive() !== undefined, () => skillDraftArtifacts() !== undefined,
-      () => distillationSource() !== undefined && skillDraftArtifacts() !== undefined)
+      canDistill, canDistill)
     const skillDraft = makeTaskBoardSkillDraftRoute(v3Store, owner, skillDraftArchive)
     const skillCandidates = makeTaskBoardSkillCandidateRoute(v3Store, owner, skillDraftArtifacts)
     const privateDistillationOwner = privateSkillTrialOwner(userScope, () => true)
-    const skillDistillation = makeTaskBoardSkillDistillationRoute(v3Store, owner, distillationSource, (principal, run) => {
+    const canReadRun = (principal: string, run: SkillDistillationRun) => {
       const scope = localScope()
       return scope?.principalId === principal && privateDistillationOwner(run.sessionId) === principal
         && userScope.canAccess(scope, { kind: 'workspace', workspaceId: run.workspaceId as WorkspaceId }).allowed
-    }, skillDraftArtifacts)
+    }
+    const skillDistillation = makeTaskBoardSkillDistillationRoute(v3Store, owner, distillationSource, canReadRun, skillDraftArtifacts)
+    const skillAutomation = makeTaskBoardSkillAutomationRoute(v3Store, owner, () => hostScheduler?.status().available === true && canDistill(), canReadRun)
+    const automationLifetime = new AbortController()
+    const prepareWhenIdle: NonNullable<typeof autoDistillWhenIdle> = allowsIdleWork => runSkillAutomationWhenIdle(v3Store, {
+      reviewOwner: owner, resolveSource: distillationSource, resolveArtifacts: skillDraftArtifacts, canReadRun,
+    }, allowsIdleWork, automationLifetime.signal)
+    autoDistillWhenIdle = prepareWhenIdle
     const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, () => {
       const model = feedbackCtx.get('desktopSkillEvaluationModel' as never, false) as SkillEvaluationModel | undefined
       return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
@@ -224,10 +236,12 @@ export function apply(ctx: Context, config?: LiveConfig): void {
         disposeSource()
       }
     })
-    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillDistillation, skillEvaluations]
+    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations]
       .map(route => feedbackCtx.webServer.register(route))
     return () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
+      if (autoDistillWhenIdle === prepareWhenIdle) autoDistillWhenIdle = undefined
+      automationLifetime.abort()
       for (const dispose of disposers) dispose()
     }
   })
@@ -242,7 +256,10 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       store: v3Store,
       runner,
       ownerId: `task-board-${randomUUID()}`,
-      reviewWhenIdle: allowsIdleWork => v3Store.recapTaskReviewsIfDue(() => taskReviewOwner?.(), allowsIdleWork),
+      reviewWhenIdle: async allowsIdleWork => {
+        await v3Store.recapTaskReviewsIfDue(() => taskReviewOwner?.(), allowsIdleWork)
+        await autoDistillWhenIdle?.(allowsIdleWork)
+      },
     })
     hostScheduler = scheduler
     scheduler.start()

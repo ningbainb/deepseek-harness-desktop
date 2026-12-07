@@ -964,6 +964,10 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 .reviewTasks li { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; }
 .reviewTasks button { max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .reviewOpportunity { flex-basis: 100%; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.skillAutomation { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--dsh-border-secondary); }
+.skillAutomationPermission { display: flex; align-items: start; gap: 8px; font-size: 13px; }
+.skillAutomationPermission input { flex: none; }
+.skillAutomationSummary { display: grid; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .skillDraftForm { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsh-border-secondary); }
 .skillEvaluationCase {
   min-width: 0;
