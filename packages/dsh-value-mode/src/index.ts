@@ -220,8 +220,12 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   syncBundledPreset(ctx)
   declareBundledPreset(ctx, 'value-mode', join(bundledPresetsRoot(), 'value-mode'))
 
-  // Register the consult_expert tool
-  ctx.tools.register(createConsultExpertTool(ctx, () => currentSource()))
+  const liveExpertTurns = new WeakMap<Agent['session'], number>()
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/start') liveExpertTurns.set(session, event.data.turn)
+    else if (event.type === 'turn/end' && liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session)
+  })
+  ctx.tools.register(createConsultExpertTool(ctx, () => currentSource(), session => liveExpertTurns.get(session)))
 
   ctx.inject(['userScope', 'sessions', 'approval'], ownerCtx => {
     const usage = createSessionUsage()

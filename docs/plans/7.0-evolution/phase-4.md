@@ -9,6 +9,7 @@
 - [x] Windows 源码 Electron 用现有性价比路由夹具验证普通 `max`、性价比回落 `high` 和支持恢复后的 `max`。三次环回回报合计 126，其中缓存读 21、缓存写 9。第四次无用量回报的请求产生 23,094 个本地估算 Token。该夹具的已安装 pi-ai SDK 适配器没有转交推理分项，统计保留未知。回执为 `value-mode-routing-usage-coverage-source.log`。
 - [x] 兼容专家咨询识别 SDK 的错误和取消结束帧，丢弃失败后的部分建议，保留已收到的用量，并释放会话深度限制。性价比包 103 项测试、类型检查和构建通过。Windows 源码 Electron 经过真实路由、`consult_expert`、环回 HTTP 400 和后续成功咨询。主控拿到失败回退结果后完成回合，下一次咨询正常执行。环回回执为 `expert-sdk-terminal-native-source.log`。
 - [x] 兼容专家咨询采用 SDK Agent 当前会话标识，分别读取会话路由、限制并行深度和记录用量。104 项性价比测试、类型检查和构建通过。Windows 源码 Electron 挂起第一个会话的咨询，另一个会话完成咨询和回合后放行第一个，两个会话都收到各自结果。回执为 `expert-sdk-session-native-source.log`。
+- [x] 按 SDK 的当前回合执行已有的专家调用次数上限。咨询在发送供应商请求前占用名额，覆盖已失败的尝试和仍在进行的请求。106 项性价比测试、类型检查和构建通过。Windows 源码 Electron 在同一回合请求两次咨询，环回服务只收到第一次。回执为 `value-mode-expert-turn-limit-native-source.log`。
 
 供应商费用与终端内部指标还需各自有真实的可用入口。当前 DeepSeek 本地价格表只提供估算。后续用量归因仍须覆盖后台任务、跨供应商和 ACP，再进入预算结算。
 
@@ -73,3 +74,5 @@
 冷打开采样中，侧栏返回控件用于判断原生按钮是否参与布局的 `getClientRects` 调用链累计约 484 毫秒。改用 `ResizeObserver` 追踪原生按钮的布局尺寸，更新后采样中该调用链消失。另一路布局读取仍占约 452 毫秒。Windows 源码目录选择与工作区验收保留原生侧栏折叠、仅一个原生展开入口及无头部会话的回退入口。AionUi 测试 252 项通过、1 项跳过，类型检查和构建通过。
 
 固定新管道，只替换 AionUi 客户端，两组各跑五次。全部样本保留原始输入、迁移备份及重启后的可见消息。冷打开的配对差中位数为 0 毫秒，范围 −437 至 +187 毫秒，最长主线程任务由 1,477 毫秒变为 1,451 毫秒，配对差中位数为 −23 毫秒。回执为 `renderer-sidebar-pair-v1/{manifest,summary,candidate-cold-open-cpu-profile}.json` 和 `native-sidebar-layout-directory-picker-source.log`。冷打开采样可使用 `verify-large-legacy-history.mjs --profile-cold-open`。
+
+额外的布局隔离诊断在加载更早消息的前置检查处结束。十轮合成输入冷打开时已从第 1 轮展示。回执为 `renderer-history-containment-discovery.json`，后续分页验收需要覆盖更早轮次的独立语料。

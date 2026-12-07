@@ -51,6 +51,8 @@ const expertChecks = [
     question: 'Fixture expert held consultation', outcome: 'held', advice: 'Held expert advice.' },
   { model: 'controller', effort: 'max', prompt: 'Consult the expert from a different session.', reply: 'Independent consultation verified.',
     question: 'Fixture expert parallel consultation', outcome: 'parallel', advice: 'Independent expert advice.' },
+  { model: 'controller', effort: 'max', prompt: 'Check a second consultation in the same turn.', reply: 'Turn allowance verified.',
+    question: 'Fixture expert allowance', outcome: 'capped', advice: 'Allowed expert advice.' },
 ]
 const pendingChecks = [...checks, ...(verifyUsageMetering ? [withoutUsage] : []), ...(verifyExpertTerminal ? expertChecks : [])]
 const expertTrips = []
@@ -95,12 +97,15 @@ const server = createServer(async (request, response) => {
       const name = 'consult_expert'
       const callId = 'expert-' + check.outcome
       assert.ok(body.tools.some(tool => tool.function?.name === name), name + ' must be available in the live session')
+      const sendExpertCall = (id, question) => {
+        const args = { purpose: 'debug', question, context: 'Synthetic expert tool regression.' }
+        writeFixtureCompletion(response, completion, { role: 'assistant',
+          tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        }, 'tool_calls')
+      }
       const result = body.messages.find(message => message.role === 'tool' && message.tool_call_id === callId)
       if (!result) {
-        const args = { purpose: 'debug', question: check.question, context: 'Synthetic expert tool regression.' }
-        writeFixtureCompletion(response, completion, { role: 'assistant',
-          tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
-        }, 'tool_calls')
+        sendExpertCall(callId, check.question)
         return
       }
       const content = typeof result.content === 'string' ? result.content : JSON.stringify(result.content)
@@ -109,6 +114,15 @@ const server = createServer(async (request, response) => {
         assert.doesNotMatch(content, /synthetic expert provider response detail/u)
       } else {
         assert.ok(content.includes(check.advice), content)
+      }
+      if (check.outcome === 'capped') {
+        const secondCall = callId + '-second'
+        const secondResult = body.messages.find(message => message.role === 'tool' && message.tool_call_id === secondCall)
+        if (!secondResult) {
+          sendExpertCall(secondCall, check.question + ' repeated')
+          return
+        }
+        assert.match(JSON.stringify(secondResult.content), /Expert call limit \(1\) for this turn reached/u)
       }
       expertResults.push(check.outcome)
     }
@@ -199,7 +213,8 @@ try {
   }))
   await writeFile(join(home, 'cordis.patch.yml'), stringify([{
     id: 'ui-value-mode',
-    config: { enabled: true, expert: { provider, model: 'controller', reasoningEffort: 'max' }, executor: { provider, model: 'worker' } },
+    config: { enabled: true, maxExpertCallsPerTurn: 1,
+      expert: { provider, model: 'controller', reasoningEffort: 'max' }, executor: { provider, model: 'worker' } },
   }]))
   const page = await launch()
   const workspaceId = await createFixtureWorkspace(page, workspace)
@@ -250,16 +265,17 @@ try {
     assert.deepEqual(reported, { providerTokens: 126, cacheReadTokens: 21, cacheWriteTokens: 9, reasoningReported: false })
   }
   if (verifyExpertTerminal) {
-    const [rejected, recovered, held, parallel] = expertChecks
+    const [rejected, recovered, held, parallel, capped] = expertChecks
     await prompt(resumed, valueSessionId, rejected)
     await prompt(resumed, valueSessionId, recovered)
     await verifyIndependentConsultation(resumed, workspaceId, valueSessionId, held, parallel)
-    assert.deepEqual(expertTrips, ['rejected', 'recovered', 'held', 'parallel'])
-    assert.deepEqual(expertResults, ['rejected', 'recovered', 'parallel', 'held'])
+    await prompt(resumed, valueSessionId, capped)
+    assert.deepEqual(expertTrips, ['rejected', 'recovered', 'held', 'parallel', 'capped'])
+    assert.deepEqual(expertResults, ['rejected', 'recovered', 'parallel', 'held', 'capped'])
   }
   if (fixtureFailure) throw fixtureFailure
   console.log(JSON.stringify({ passed: true, checks: [...observed.values()], ...(usage === undefined ? {} : { usage }),
-    ...(verifyExpertTerminal ? { expertTrips, expertResults } : {}) }))
+    ...(verifyExpertTerminal ? { expertTrips, expertResults, expertTurnAllowance: 1 } : {}) }))
 } catch (error) {
   failed = true
   const log = await readFile(resolve(userData, 'logs/runtime.log'), 'utf8').catch(() => '')

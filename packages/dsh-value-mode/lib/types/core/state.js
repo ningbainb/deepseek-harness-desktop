@@ -54,16 +54,8 @@ class ValueModeStateManager {
                 state.expertTokens.inputTokens += usage.inputTokens ?? 0;
                 state.expertTokens.outputTokens += usage.outputTokens ?? 0;
             }
-            if (turn !== undefined) {
-                const count = state.turnExpertCount.get(turn) ?? 0;
-                state.turnExpertCount.delete(turn);
-                state.turnExpertCount.set(turn, count + 1);
-                if (state.turnExpertCount.size > MAX_TRACKED_TURNS) {
-                    const oldest = state.turnExpertCount.keys().next();
-                    if (!oldest.done)
-                        state.turnExpertCount.delete(oldest.value);
-                }
-            }
+            if (turn !== undefined)
+                this.incrementTurnExpertCalls(state, turn);
             // Consume the armed manual flag once an expert call is recorded
             state.manualExpertArmed = false;
         }
@@ -124,6 +116,23 @@ class ValueModeStateManager {
     getTurnExpertCalls(sessionId, turn) {
         const state = this.getSessionState(sessionId);
         return state.turnExpertCount.get(turn) ?? 0;
+    }
+    reserveTurnExpertCall(sessionId, turn, limit) {
+        const state = this.getSessionState(sessionId);
+        if ((state.turnExpertCount.get(turn) ?? 0) >= limit)
+            return false;
+        this.incrementTurnExpertCalls(state, turn);
+        return true;
+    }
+    incrementTurnExpertCalls(state, turn) {
+        const count = state.turnExpertCount.get(turn) ?? 0;
+        state.turnExpertCount.delete(turn);
+        state.turnExpertCount.set(turn, count + 1);
+        if (state.turnExpertCount.size > MAX_TRACKED_TURNS) {
+            const oldest = state.turnExpertCount.keys().next();
+            if (!oldest.done)
+                state.turnExpertCount.delete(oldest.value);
+        }
     }
     getDepth(sessionId) {
         return this.getSessionState(sessionId).currentDepth;

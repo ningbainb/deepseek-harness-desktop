@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, type GenericCallView, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { createUserMessage, type FinishReason, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection, ValueModeConfig } from './config.ts'
@@ -85,6 +86,7 @@ export function parseExpertResponse(rawText: string, purpose: string): Omit<Cons
 export function createConsultExpertTool(
   ctx: Context,
   getConfig: () => ValueModeConfig,
+  getTurn: (session: Agent['session']) => number | undefined = () => undefined,
 ): ToolDefinition {
   return defineTool({
     name: 'consult_expert',
@@ -184,6 +186,18 @@ export function createConsultExpertTool(
           recommendation: '由当前模型直接执行，避免循环递归调用。',
           model: resolved.expert.model || 'expert',
           fallbackNote: `Maximum consultation depth (${resolved.maxDepth}) reached.`,
+        }
+      }
+
+      const turn = exec?.agent === undefined ? undefined : getTurn(exec.agent.session)
+      if (turn !== undefined && !valueModeState.reserveTurnExpertCall(sessionId, turn, resolved.maxExpertCallsPerTurn)) {
+        return {
+          success: false,
+          purpose: args.purpose,
+          summary: '已达到本轮的专家咨询次数上限。',
+          recommendation: '请由当前模型根据现有上下文继续。',
+          model: `${resolved.expert.provider}/${resolved.expert.model}`,
+          fallbackNote: `Expert call limit (${resolved.maxExpertCallsPerTurn}) for this turn reached.`,
         }
       }
 

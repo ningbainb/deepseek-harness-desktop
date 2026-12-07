@@ -74,6 +74,7 @@ function resolveResolvedConfig(config, defaultExpert) {
 	const strategy = config?.strategy ?? "balanced";
 	const defaultReviewForStrategy = strategy === "saver" ? false : config?.allowReview ?? true;
 	const expert = resolveExpertRoute(config, defaultExpert);
+	const expertCallLimit = config?.maxExpertCallsPerTurn ?? 3;
 	return {
 		enabled: config?.enabled ?? false,
 		strategy,
@@ -92,7 +93,7 @@ function resolveResolvedConfig(config, defaultExpert) {
 		maxDepth: Math.max(1, config?.maxDepth ?? 1),
 		allowReview: defaultReviewForStrategy,
 		showExpertActivity: config?.showExpertActivity ?? true,
-		maxExpertCallsPerTurn: Math.max(1, config?.maxExpertCallsPerTurn ?? 3),
+		maxExpertCallsPerTurn: Number.isFinite(expertCallLimit) ? Math.max(1, Math.floor(expertCallLimit)) : 3,
 		consecutiveFailuresThreshold: Math.max(1, config?.consecutiveFailuresThreshold ?? 2),
 		autoReviewKeywords: Array.isArray(config?.autoReviewKeywords) && config.autoReviewKeywords.length > 0 ? config.autoReviewKeywords : [...DEFAULT_AUTO_REVIEW_KEYWORDS]
 	};
@@ -182,15 +183,7 @@ var ValueModeStateManager = class {
 				state.expertTokens.inputTokens += usage.inputTokens ?? 0;
 				state.expertTokens.outputTokens += usage.outputTokens ?? 0;
 			}
-			if (turn !== void 0) {
-				const count = state.turnExpertCount.get(turn) ?? 0;
-				state.turnExpertCount.delete(turn);
-				state.turnExpertCount.set(turn, count + 1);
-				if (state.turnExpertCount.size > MAX_TRACKED_TURNS) {
-					const oldest = state.turnExpertCount.keys().next();
-					if (!oldest.done) state.turnExpertCount.delete(oldest.value);
-				}
-			}
+			if (turn !== void 0) this.incrementTurnExpertCalls(state, turn);
 			state.manualExpertArmed = false;
 		}
 	}
@@ -246,6 +239,21 @@ var ValueModeStateManager = class {
 	}
 	getTurnExpertCalls(sessionId, turn) {
 		return this.getSessionState(sessionId).turnExpertCount.get(turn) ?? 0;
+	}
+	reserveTurnExpertCall(sessionId, turn, limit) {
+		const state = this.getSessionState(sessionId);
+		if ((state.turnExpertCount.get(turn) ?? 0) >= limit) return false;
+		this.incrementTurnExpertCalls(state, turn);
+		return true;
+	}
+	incrementTurnExpertCalls(state, turn) {
+		const count = state.turnExpertCount.get(turn) ?? 0;
+		state.turnExpertCount.delete(turn);
+		state.turnExpertCount.set(turn, count + 1);
+		if (state.turnExpertCount.size > MAX_TRACKED_TURNS) {
+			const oldest = state.turnExpertCount.keys().next();
+			if (!oldest.done) state.turnExpertCount.delete(oldest.value);
+		}
 	}
 	getDepth(sessionId) {
 		return this.getSessionState(sessionId).currentDepth;
@@ -346,7 +354,7 @@ function parseExpertResponse(rawText, purpose) {
 		...reviewMatch || purpose === "review" ? { reviewFindings: reviewMatch ? reviewMatch[0].trim() : clean } : {}
 	};
 }
-function createConsultExpertTool(ctx, getConfig) {
+function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 	return defineTool({
 		name: "consult_expert",
 		description: "Legacy compatibility tool for integrations that still request a bounded expert consultation. Normal Value Mode routing already uses the expert model as the top-level controller and the executor model for delegated child agents; do not call this tool for ordinary routing. The consultant does not execute tools. Provide a concise, bounded brief of facts, critical code snippets, and specific questions in `context`.",
@@ -443,6 +451,15 @@ function createConsultExpertTool(ctx, getConfig) {
 				recommendation: "由当前模型直接执行，避免循环递归调用。",
 				model: resolved.expert.model || "expert",
 				fallbackNote: `Maximum consultation depth (${resolved.maxDepth}) reached.`
+			};
+			const turn = exec?.agent === void 0 ? void 0 : getTurn(exec.agent.session);
+			if (turn !== void 0 && !valueModeState.reserveTurnExpertCall(sessionId, turn, resolved.maxExpertCallsPerTurn)) return {
+				success: false,
+				purpose: args.purpose,
+				summary: "已达到本轮的专家咨询次数上限。",
+				recommendation: "请由当前模型根据现有上下文继续。",
+				model: `${resolved.expert.provider}/${resolved.expert.model}`,
+				fallbackNote: `Expert call limit (${resolved.maxExpertCallsPerTurn}) for this turn reached.`
 			};
 			let boundedContext = args.context ?? "";
 			if (boundedContext.length > resolved.maxContextChars) boundedContext = boundedContext.slice(0, resolved.maxContextChars) + `\n\n[Context truncated: exceeded maxContextChars limit of ${resolved.maxContextChars}]`;
@@ -1373,7 +1390,12 @@ function apply(ctx, initialConfig = {}) {
 	};
 	syncBundledPreset(ctx);
 	declareBundledPreset(ctx, "value-mode", join(bundledPresetsRoot(), "value-mode"));
-	ctx.tools.register(createConsultExpertTool(ctx, () => currentSource()));
+	const liveExpertTurns = /* @__PURE__ */ new WeakMap();
+	ctx.on("session/event", (session, event) => {
+		if (event.type === "turn/start") liveExpertTurns.set(session, event.data.turn);
+		else if (event.type === "turn/end" && liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session);
+	});
+	ctx.tools.register(createConsultExpertTool(ctx, () => currentSource(), (session) => liveExpertTurns.get(session)));
 	ctx.inject([
 		"userScope",
 		"sessions",

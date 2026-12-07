@@ -14,7 +14,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 497 |
+| public-stable | 498 |
 | public-experimental | 230 |
 | compatibility-patch | 94 |
 | private-high-risk | 1 |
@@ -717,6 +717,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-value-mode/src/client/model-catalog.ts | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/model-catalog.ts | 1 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/settings-write.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-value-mode/src/core/model-selection.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |

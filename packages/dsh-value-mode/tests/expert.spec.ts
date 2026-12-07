@@ -170,6 +170,52 @@ describe('consult_expert Tool', () => {
     expect(valueModeState.getSessionMetrics('default').expertCalls).toBe(0)
   })
 
+  it('counts a failed provider attempt against the live turn and admits consultation in a new turn', async () => {
+    let turn = 1
+    config.maxExpertCallsPerTurn = 1
+    const stream = vi.fn()
+      .mockImplementationOnce(() => { throw new Error('Fixture provider rejected the first call') })
+      .mockImplementation(async function* () { yield { type: 'text-delta', text: 'A later turn can consult.' } })
+    ctx.llm = { stream } as never
+    const tool = createConsultExpertTool(ctx, () => config, () => turn)
+    const args = { purpose: 'debug', question: 'Check expert call budget', context: '' }
+    const runtime = { signal: new AbortController().signal, agent: { session: { id: 'turn-budget' } } } as never
+
+    expect((await tool.execute(args, runtime)).fallbackNote).toContain('Fixture provider rejected')
+    expect((await tool.execute(args, runtime)).fallbackNote).toContain('Expert call limit (1) for this turn')
+    expect(stream).toHaveBeenCalledOnce()
+    expect(valueModeState.getTurnExpertCalls('turn-budget', turn)).toBe(1)
+    turn = 2
+    expect((await tool.execute(args, runtime)).success).toBe(true)
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect(valueModeState.getTurnExpertCalls('turn-budget', turn)).toBe(1)
+  })
+
+  it('reserves the remaining turn allowance while an expert stream is still pending', async () => {
+    config.maxDepth = 2
+    config.maxExpertCallsPerTurn = 1
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const stream = vi.fn(async function* () {
+      started.resolve()
+      await release.promise
+      yield { type: 'text-delta', text: 'Only one expert stream started.' }
+    })
+    ctx.llm = { stream } as never
+    const tool = createConsultExpertTool(ctx, () => config, () => 1)
+    const args = { purpose: 'debug', question: 'Check a concurrent attempt', context: '' }
+    const runtime = { signal: new AbortController().signal, agent: { session: { id: 'concurrent-budget' } } } as never
+    const first = tool.execute(args, runtime)
+    await started.promise
+    // Capture admission while the first provider is pending, then drain both calls even on failure.
+    const second = tool.execute(args, runtime)
+    const startedCount = stream.mock.calls.length
+    release.resolve()
+    expect((await first).success).toBe(true)
+    expect((await second).fallbackNote).toContain('Expert call limit (1) for this turn')
+    expect(startedCount).toBe(1)
+  })
+
   it('gracefully handles LLM stream error without throwing', async () => {
     ctx.llm = {
       stream: vi.fn().mockImplementation(() => {

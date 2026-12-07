@@ -66,6 +66,8 @@ declare class ValueModeStateManager {
     getSessionOverride(sessionId: string): SessionOverrideConfig | undefined;
     clearSessionOverride(sessionId: string): void;
     getTurnExpertCalls(sessionId: string, turn: number): number;
+    reserveTurnExpertCall(sessionId: string, turn: number, limit: number): boolean;
+    private incrementTurnExpertCalls;
     getDepth(sessionId: string): number;
     enterExpertCall(sessionId: string): void;
     exitExpertCall(sessionId: string): void;

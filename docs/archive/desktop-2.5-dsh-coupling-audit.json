@@ -6294,6 +6294,15 @@
     {
       "path": "packages/dsh-value-mode/src/core/expert.ts",
       "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-value-mode/src/core/expert.ts",
+      "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
       "typeOnly": false,
       "count": 1,

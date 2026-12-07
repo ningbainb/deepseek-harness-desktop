@@ -51,7 +51,7 @@ export function parseExpertResponse(rawText, purpose) {
         ...(reviewMatch || purpose === 'review' ? { reviewFindings: reviewMatch ? reviewMatch[0].trim() : clean } : {}),
     };
 }
-export function createConsultExpertTool(ctx, getConfig) {
+export function createConsultExpertTool(ctx, getConfig, getTurn = () => undefined) {
     return defineTool({
         name: 'consult_expert',
         description: 'Legacy compatibility tool for integrations that still request a bounded expert consultation. ' +
@@ -144,6 +144,17 @@ export function createConsultExpertTool(ctx, getConfig) {
                     recommendation: '由当前模型直接执行，避免循环递归调用。',
                     model: resolved.expert.model || 'expert',
                     fallbackNote: `Maximum consultation depth (${resolved.maxDepth}) reached.`,
+                };
+            }
+            const turn = exec?.agent === undefined ? undefined : getTurn(exec.agent.session);
+            if (turn !== undefined && !valueModeState.reserveTurnExpertCall(sessionId, turn, resolved.maxExpertCallsPerTurn)) {
+                return {
+                    success: false,
+                    purpose: args.purpose,
+                    summary: '已达到本轮的专家咨询次数上限。',
+                    recommendation: '请由当前模型根据现有上下文继续。',
+                    model: `${resolved.expert.provider}/${resolved.expert.model}`,
+                    fallbackNote: `Expert call limit (${resolved.maxExpertCallsPerTurn}) for this turn reached.`,
                 };
             }
             // Guardrail 3: Hard context bound

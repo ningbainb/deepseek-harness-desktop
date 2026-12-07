@@ -72,6 +72,7 @@ export function resolveResolvedConfig(config, defaultExpert) {
     const strategy = config?.strategy ?? DEFAULT_STRATEGY;
     const defaultReviewForStrategy = strategy === 'saver' ? false : (config?.allowReview ?? DEFAULT_ALLOW_REVIEW);
     const expert = resolveExpertRoute(config, defaultExpert);
+    const expertCallLimit = config?.maxExpertCallsPerTurn ?? DEFAULT_MAX_EXPERT_CALLS_PER_TURN;
     return {
         enabled: config?.enabled ?? false,
         strategy,
@@ -90,7 +91,7 @@ export function resolveResolvedConfig(config, defaultExpert) {
         maxDepth: Math.max(1, config?.maxDepth ?? DEFAULT_MAX_DEPTH),
         allowReview: defaultReviewForStrategy,
         showExpertActivity: config?.showExpertActivity ?? DEFAULT_SHOW_EXPERT_ACTIVITY,
-        maxExpertCallsPerTurn: Math.max(1, config?.maxExpertCallsPerTurn ?? DEFAULT_MAX_EXPERT_CALLS_PER_TURN),
+        maxExpertCallsPerTurn: Number.isFinite(expertCallLimit) ? Math.max(1, Math.floor(expertCallLimit)) : DEFAULT_MAX_EXPERT_CALLS_PER_TURN,
         consecutiveFailuresThreshold: Math.max(1, config?.consecutiveFailuresThreshold ?? DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD),
         autoReviewKeywords: Array.isArray(config?.autoReviewKeywords) && config.autoReviewKeywords.length > 0
             ? config.autoReviewKeywords
