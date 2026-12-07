@@ -50,3 +50,5 @@
 源码 `db9938a21b7435c87cfbdf371a4b8574595d0110` 的 Windows 定向回归通过四个套件。覆盖性价比模式推理兼容、成果验收重启、设备门控复盘，以及重复验收后的两种候选基线。回执为 `windows-value-mode-db9938a2.json`、`windows-task-result-review-db9938a2.json`、`windows-task-review-device-db9938a2.json` 和 `windows-candidate-evaluation-db9938a2.json`。
 
 同版本刷新导致排队编辑误报冲突的用例已从失败转为通过，较新账本拒绝旧草稿的检查仍通过。对重跑验收的独立诊断也曾记录到界面冲突与 Host 中已保存的回执，原生偶发冲突和同版本刷新错误是否同源仍待证实。诊断及回归见 `skill-product-eval-native-trace.log` 和 `task-ledger-unchanged-refresh-{red,green}.log`。
+
+源码 `ba8b725c` 的任务看板重复验收和性价比模式 Windows 源码回归通过，回执为 `windows-skill-trial-ba8b725c.json` 和 `windows-value-mode-ba8b725c.json`。`2025bc30` 修复本地草稿冲突遮住 Host 已核实的验收结果。加入多项试用技能的发送前权限复核后，`6e9a9fd4` 再次通过任务看板回归，核对四次试用状态变更、七次对话请求和重启续聊，回执为 `windows-skill-trial-6e9a9fd4.json`。 [技能试用和版本回滚](phase-3.md#评测与优化)
