@@ -45,6 +45,8 @@ Windows Node 24.19.0 使用本机 6.2.3 解包产物中的 Memory 与冻结源�
 
 两版词法回退在全部重复中漏掉单个汉字查询。主体隔离、隐私和快照校验全部通过。同期运行了 Windows 打包，计时范围及异常样本保留在原始回执。冻结输入、程序摘要与独立重算结果见 `memory-recall-4000-pre-fix-c9332ec6/`。运行和复验入口为 [记忆检索基准脚本](../../../scripts/benchmark-evolution-memory-recall.mjs)。
 
+源码 `af330539` 修复单字回退，两份 SQLite 输入与上面的冻结字节相同。重建的 Worker 在正确性复验中通过全部 12 个场景，核对单字命中、完整正文与外部主体读拒绝。回执为 `memory-recall-4000-repaired-lexical/quality-verified.json`。165 项 Memory 测试通过。Windows 源码会话搜索和工作区作用域回归通过，回执为 `windows-memory-single-han-local-search-af330539.json`。
+
 ## 工作负载证据
 
 | 工作负载 | 现有证据 | 待补验证 |
