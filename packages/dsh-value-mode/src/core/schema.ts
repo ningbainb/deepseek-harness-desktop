@@ -19,6 +19,16 @@ const ModelRouteSchema = z.object({
   reasoningEffort: z.string(),
 })
 
+const RequestTariffSchema = z.object({
+  provider: z.string(),
+  model: z.string(),
+  currency: z.string(),
+  uncachedInputPerMillion: z.string(),
+  cacheReadPerMillion: z.string(),
+  cacheWritePerMillion: z.string(),
+  outputPerMillion: z.string(),
+})
+
 export const Config: z<ValueModeConfig> = z.object({
   enabled: z.boolean().default(false).volatile(),
   strategy: z.union(['saver', 'balanced', 'powerful']).default(DEFAULT_STRATEGY).volatile(),
@@ -31,6 +41,7 @@ export const Config: z<ValueModeConfig> = z.object({
   showExpertActivity: z.boolean().default(DEFAULT_SHOW_EXPERT_ACTIVITY).volatile(),
   maxExpertCallsPerTurn: z.number().default(DEFAULT_MAX_EXPERT_CALLS_PER_TURN).volatile(),
   maxSubagentRequestsPerTurn: z.number().default(DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN).volatile(),
+  requestTariffs: z.array(RequestTariffSchema).default([]).volatile(),
   consecutiveFailuresThreshold: z.number().default(DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD).volatile(),
   autoReviewKeywords: z.array(z.string()).default(DEFAULT_AUTO_REVIEW_KEYWORDS).volatile(),
 }) as unknown as z<ValueModeConfig>

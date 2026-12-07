@@ -39,6 +39,34 @@ const freshReply = 'Fresh turn verified follow-up-ledger: 7 (north-proof-417).'
 const requestLimit = 4
 const restartedRequestLimit = 2
 const fixtureUsage = { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 }
+const workerTariff = {
+  provider, model: 'worker', currency: 'USD',
+  uncachedInputPerMillion: '0.25', cacheReadPerMillion: '0.04', cacheWritePerMillion: '0.35', outputPerMillion: '0.75',
+}
+const restartedWorkerTariff = { ...workerTariff, uncachedInputPerMillion: '2.5', outputPerMillion: '5.125' }
+const otherTariffs = [
+  { ...workerTariff, provider: `${provider}-other`, currency: 'EUR' },
+  { ...workerTariff, model: 'controller', currency: 'JPY' },
+]
+const statusTool = 'value_mode_status'
+const budgetStatus = {
+  name: 'limited-status',
+  prompt: 'Report the configured Value Mode cost estimate for the limited audit.',
+  reply: 'Read Value Mode status for the limited audit.',
+  cost: { requestCount: 4, pricedRequests: 4, unknownRequests: 0, estimates: [{ currency: 'USD', amount: '0.000029' }] },
+}
+const interruptedStatus = {
+  name: 'interrupted-status',
+  prompt: 'Report the configured Value Mode cost estimate for the interrupted audit.',
+  reply: 'Read Value Mode status for the interrupted audit.',
+  cost: { requestCount: 1, pricedRequests: 0, unknownRequests: 1, estimates: [] },
+}
+const freshStatus = {
+  name: 'fresh-status',
+  prompt: 'Report the configured Value Mode cost estimate for the new audit.',
+  reply: 'Read Value Mode status for the new audit.',
+  cost: { requestCount: 2, pricedRequests: 2, unknownRequests: 0, estimates: [{ currency: 'USD', amount: '0.0001165' }] },
+}
 const limitCode = 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT'
 const tasks = [
   { name: 'north-ledger', file: 'north.txt', quantity: 7, evidence: 'north-proof-417' },
@@ -77,8 +105,11 @@ const freshTask = {
 const controllerTurns = [
   { name: 'parallel', prompt: parallelPrompt, tasks },
   { name: 'limited', prompt: budgetPrompt, tasks: budgetTasks },
+  budgetStatus,
   { name: 'interrupted', prompt: interruptedPrompt, tasks: [interruptedTask] },
+  interruptedStatus,
   { name: 'fresh', prompt: freshPrompt, tasks: [freshTask] },
+  freshStatus,
 ]
 const workerTasks = [...tasks, ...budgetTasks, afterLimitTask, interruptedTask, freshTask]
 const heldStarted = Promise.withResolvers()
@@ -191,6 +222,12 @@ const server = createServer(async (request, response) => {
       simpleRequests++
       return reply(simpleReply)
     }
+    if (turn.cost) {
+      const id = `status-${turn.name}`
+      assert.ok(tools.includes(statusTool), 'Value Mode status must be available to the live local controller')
+      if (toolResult(id)) return reply(turn.reply)
+      return call([toolCall(id, statusTool, {})])
+    }
     const interruptedTurn = turn.prompt === interruptedPrompt
     const interruptedNotice = interruptedTurn && users.some(text => text.includes(failedNotice(interruptedTask))
       || text.includes(`Background subagent ${interruptedTask.name} was stopped before it finished.`))
@@ -263,6 +300,35 @@ async function submit(page, sessionId, text) {
   assert.equal(accepted.accepted, true)
 }
 
+async function assertCostStatus(page, sessionId, conversation, turn) {
+  const before = readBudget(sessionId)
+  const { cursor } = await rpc(page, 'session/state', { sessionId })
+  await submit(page, sessionId, turn.prompt)
+  await watch(conversation.getByText(turn.reply, { exact: true }).waitFor(), `missing controller reply: ${turn.reply}`)
+  const settled = await rpc(page, 'session/wait', { sessionId, afterSeq: cursor, timeoutMs: 15_000 })
+  assert.equal(settled.reason, 'idle')
+  const events = (await sessionEvents(page, { kind: 'session', sessionId }, settled.state.cursor)).filter(event => event.seq > cursor)
+  const calls = events.filter(event => event.type === 'tool/call')
+  assert.deepEqual(calls.map(event => event.data.name), [statusTool])
+  const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === calls[0].data.callId)
+  const statusText = contentText(result?.data.message.content)
+  assert.ok(result && !result.data.message.isError, `Value Mode status failed: ${statusText}`)
+  const status = JSON.parse(statusText)
+  assert.equal(status.selected, true)
+  assert.equal(status.enabled, true)
+  assert.equal(status.configured, true)
+  assert.equal(status.usage.coverage, 'committed-since-open')
+  assert.deepEqual(status.latestDelegatedCost, {
+    coverage: 'latest-delegated-task', source: 'configured-route-estimate', ...turn.cost,
+  }, `${turn.name} must report the latest delegated task estimate`)
+  const after = readBudget(sessionId)
+  assert.deepEqual(after.tasks.filter(row => row.taskId !== after.current), before.tasks,
+    'reading status must preserve prior budget groups')
+  assert.deepEqual(after.relays, before.relays, 'reading status must preserve worker relays')
+  assert.deepEqual(after.requests, before.requests, 'reading status must preserve worker admissions and receipts')
+  return { cost: status.latestDelegatedCost, budget: after }
+}
+
 function readBudget(sessionId) {
   const db = new DatabaseSync(budgetFile, { readOnly: true, timeout: 2_000 })
   try {
@@ -276,7 +342,7 @@ function readBudget(sessionId) {
     const requests = rows(`SELECT task_id AS taskId, request_id AS requestId, child_id AS childId,
         worker_turn AS workerTurn, step, provider, model, outcome, input_tokens AS inputTokens,
         output_tokens AS outputTokens, total_tokens AS totalTokens, cache_read_tokens AS cacheReadTokens,
-        cache_write_tokens AS cacheWriteTokens, reasoning_tokens AS reasoningTokens
+        cache_write_tokens AS cacheWriteTokens, reasoning_tokens AS reasoningTokens, tariff_json AS tariffJson
       FROM subagent_budget_requests WHERE controller_id = ? ORDER BY task_id, child_id, worker_turn, step, request_id`)
     return { current, tasks, relays, requests }
   } finally {
@@ -308,19 +374,20 @@ function budgetGroup(snapshot, sessionId, { turn, limit, workers }) {
   return { taskId, requests }
 }
 
-function assertCompletedReceipts(requests) {
-  for (const { outcome, inputTokens, outputTokens, totalTokens } of requests) {
+function assertCompletedReceipts(requests, expectedTariff) {
+  for (const { outcome, inputTokens, outputTokens, totalTokens, tariffJson } of requests) {
     assert.equal(outcome, 'completed')
     assert.deepEqual([inputTokens, outputTokens, totalTokens],
       [fixtureUsage.prompt_tokens, fixtureUsage.completion_tokens, fixtureUsage.total_tokens])
+    assert.deepEqual(JSON.parse(tariffJson), expectedTariff, 'each receipt must retain the exact route tariff at admission')
   }
 }
 
-function writeRequestLimit(limit) {
+function writeValueModeConfig(limit, tariff) {
   return writeFile(join(home, 'cordis.patch.yml'), stringify([{
     id: 'ui-value-mode', config: {
       enabled: true, expert: { provider, model: 'controller' }, executor: { provider, model: 'worker' },
-      maxSubagentRequestsPerTurn: limit,
+      maxSubagentRequestsPerTurn: limit, requestTariffs: [...otherTariffs, tariff],
     },
   }]))
 }
@@ -373,6 +440,7 @@ async function restartWithInterruptedWorker(page, sessionId) {
   assert.deepEqual([pending.outcome, pending.inputTokens, pending.outputTokens, pending.totalTokens,
     pending.cacheReadTokens, pending.cacheWriteTokens, pending.reasoningTokens], Array(7).fill(null),
     'an in-flight admission must have no finalized receipt or token usage')
+  assert.deepEqual(JSON.parse(pending.tariffJson), workerTariff, 'the in-flight admission must already pin its exact route tariff')
   assert.ok(!stream.destroyed && !stream.writableEnded, 'the provider stream must still be held open before Host shutdown')
 
   await stopForRestart()
@@ -385,7 +453,7 @@ async function restartWithInterruptedWorker(page, sessionId) {
   }, 'shutdown must preserve the admitted request and its unknown usage, including all earlier receipts')
 
   const controllerRequestsAtExit = interruptedControllerRequests
-  await writeRequestLimit(restartedRequestLimit)
+  await writeValueModeConfig(restartedRequestLimit, restartedWorkerTariff)
   const restartedPage = await launch()
   await navigateNativeBrowserSession(await app.browserWindow(restartedPage), sessionId)
   const snapshot = readBudget(sessionId)
@@ -411,7 +479,7 @@ try {
     'llm-pi-ai': { providers: { [provider]: { ...route, api: 'openai-completions', displayName: 'Value Delegation Fixture',
       models: [{ id: 'controller', name: 'Fixture Controller' }, { id: 'worker', name: 'Fixture Worker' }] } } },
   }))
-  await writeRequestLimit(requestLimit)
+  await writeValueModeConfig(requestLimit, workerTariff)
   let page = await launch()
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId, agentPreset } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'value-mode' })
@@ -465,22 +533,27 @@ try {
     workers: childSessionIds.map(childSessionId => ({ childSessionId, providerRequests: 2 })) })
   assert.equal(parallelBudget.current, parallelGroup.taskId)
   assert.deepEqual(parallelBudget.requests, parallelGroup.requests, 'the parallel turn must only charge its worker provider requests')
-  assertCompletedReceipts(parallelGroup.requests)
+  assertCompletedReceipts(parallelGroup.requests, workerTariff)
   const additionalTurns = [
     { prompt: budgetPrompt, reply: budgetReply, code: limitCode,
       workers: budgetTasks.map(task => ({ task, requests: 2, reads: 2 })) },
     { prompt: freshPrompt, reply: freshReply, workers: [{ task: freshTask, requests: 2, reads: 1 }] },
   ]
   const observedTurns = []
+  const costEstimates = {}
   const allChildIds = new Set(childSessionIds)
   let restart
   for (const { prompt, reply, code, workers } of additionalTurns) {
     if (prompt === freshPrompt) {
+      costEstimates.beforeRestart = (await assertCostStatus(page, sessionId, conversation, budgetStatus)).cost
       restart = await restartWithInterruptedWorker(page, sessionId)
       page = restart.page
       conversation = page.locator(conversationSelector)
       allChildIds.add(restart.report.childSessionId)
       await watch(conversation.getByText(budgetReply, { exact: true }).waitFor(), 'missing previous turn in the original session after restart')
+      const checked = await assertCostStatus(page, sessionId, conversation, interruptedStatus)
+      costEstimates.interrupted = checked.cost
+      restart.budgetAfterStatus = checked.budget
     }
     const { cursor } = await rpc(page, 'session/state', { sessionId })
     await submit(page, sessionId, prompt)
@@ -549,10 +622,11 @@ try {
     const group = budgetGroup(budget, sessionId, { turn: starts[0].data.turn,
       limit: restart ? restartedRequestLimit : requestLimit, workers: observedWorkers })
     assert.equal(budget.current, group.taskId)
-    assertCompletedReceipts(group.requests)
+    assertCompletedReceipts(group.requests, restart ? restartedWorkerTariff : workerTariff)
     if (restart) {
-      const { current, ...previous } = restart.snapshot
+      const { current, ...previous } = restart.budgetAfterStatus
       assert.notEqual(group.taskId, current, 'the post-restart human turn must start a distinct budget group')
+      assert.notEqual(group.taskId, restart.snapshot.current, 'the new group must differ from the interrupted task group')
       assert.deepEqual({
         tasks: budget.tasks.filter(row => row.taskId !== group.taskId),
         relays: budget.relays.filter(row => row.taskId !== group.taskId),
@@ -560,12 +634,13 @@ try {
       }, previous, 'the fresh delegation must leave all earlier budget data intact')
       assert.equal(restart.controllerRequestsAtExit, interruptedControllerRequests, 'the interrupted controller turn must not restart')
       assert.equal(workerRequests.get(interruptedTask.name), 1, 'the interrupted worker request must not replay')
+      costEstimates.afterRestart = (await assertCostStatus(page, sessionId, conversation, freshStatus)).cost
     }
     observedTurns.push({ reply, workers: observedWorkers, lateDenial })
   }
   console.log(JSON.stringify({ passed: true, simpleRequests, directChildren: 0, trace, childSessionIds,
     routedModels: { controller: 'controller', worker: 'worker' }, reports: tasks.map(task => reports.get(task.name)),
-    finalReply: expectedReply, requestLimit, observedTurns, restart: restart.report }))
+    finalReply: expectedReply, requestLimit, observedTurns, restart: restart.report, costEstimates }))
 } catch (error) {
   const log = await readFile(join(userData, 'logs', 'runtime.log'), 'utf8').catch(() => '')
   const relevant = log.split(/\r?\n/u).filter(line => /subagent|agent\/request|wait_agent/iu.test(line)).slice(-12)

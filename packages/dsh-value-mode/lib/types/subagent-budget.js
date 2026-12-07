@@ -33,7 +33,7 @@ function relayParent(agent, message) {
         return parentSession;
 }
 /** Share a user's task allowance across local delegated work and Host restarts. */
-export function installSubagentRequestBudget(ctx, limitForController, resolveLedger, onBlocked, flushController) {
+export function installSubagentRequestBudget(ctx, limitForController, resolveLedger, onBlocked, flushController, tariffForRequest) {
     const turns = new WeakMap();
     const latestControllerBudgets = new WeakMap();
     const queued = new WeakMap();
@@ -235,8 +235,10 @@ export function installSubagentRequestBudget(ctx, limitForController, resolveLed
         if (budget !== unavailableBudget) {
             try {
                 ledger = resolveLedger(false);
+                const tariff = tariffForRequest?.(request.provider, request.model);
                 const admission = ledger?.admit(budget, {
                     id, childId: sessionId, workerTurn: turn.number, step: turn.step, provider: request.provider, model: request.model,
+                    ...(tariff === undefined ? {} : { tariff }),
                 });
                 if (admission === 'admitted')
                     failure = undefined;

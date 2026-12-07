@@ -103,6 +103,7 @@ function resolveResolvedConfig(config, defaultExpert) {
 		showExpertActivity: config?.showExpertActivity ?? true,
 		maxExpertCallsPerTurn: Number.isFinite(expertCallLimit) ? Math.max(1, Math.floor(expertCallLimit)) : 3,
 		maxSubagentRequestsPerTurn: isSubagentRequestLimit(subagentRequestLimit) ? subagentRequestLimit : 16,
+		requestTariffs: config?.requestTariffs ?? [],
 		consecutiveFailuresThreshold: Math.max(1, config?.consecutiveFailuresThreshold ?? 2),
 		autoReviewKeywords: Array.isArray(config?.autoReviewKeywords) && config.autoReviewKeywords.length > 0 ? config.autoReviewKeywords : [...DEFAULT_AUTO_REVIEW_KEYWORDS]
 	};
@@ -628,7 +629,7 @@ function relayParent(agent, message) {
 	if (origin === "subagent" && parentSession !== void 0 && parentSession !== agent.id && source.kind === "agent-message" && source.form === "relay" && source.senderSessionId === parentSession) return parentSession;
 }
 /** Share a user's task allowance across local delegated work and Host restarts. */
-function installSubagentRequestBudget(ctx, limitForController, resolveLedger, onBlocked, flushController) {
+function installSubagentRequestBudget(ctx, limitForController, resolveLedger, onBlocked, flushController, tariffForRequest) {
 	const turns = /* @__PURE__ */ new WeakMap();
 	const latestControllerBudgets = /* @__PURE__ */ new WeakMap();
 	const queued = /* @__PURE__ */ new WeakMap();
@@ -800,13 +801,15 @@ function installSubagentRequestBudget(ctx, limitForController, resolveLedger, on
 		let failure = unavailableFailure;
 		if (budget !== unavailableBudget) try {
 			ledger = resolveLedger(false);
+			const tariff = tariffForRequest?.(request.provider, request.model);
 			const admission = ledger?.admit(budget, {
 				id,
 				childId: sessionId,
 				workerTurn: turn.number,
 				step: turn.step,
 				provider: request.provider,
-				model: request.model
+				model: request.model,
+				...tariff === void 0 ? {} : { tariff }
 			});
 			if (admission === "admitted") failure = void 0;
 			else if (admission === "exhausted") failure = exhaustedFailure(budget.limit);
@@ -853,6 +856,67 @@ function installSubagentRequestBudget(ctx, limitForController, resolveLedger, on
 		if (attempt.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" && attempt.failure.code !== "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return next();
 		onBlocked?.(attempt);
 	}, { prepend: true });
+}
+//#endregion
+//#region src/core/request-tariff.ts
+const RATE_FRACTION_DIGITS = 6;
+function isRouteId(value) {
+	return typeof value === "string" && value.trim().length > 0;
+}
+function isRate(value) {
+	return typeof value === "string" && /^[0-9]+(?:\.[0-9]{1,6})?$/u.test(value);
+}
+function parseRequestTariff(value) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+	const { provider, model, currency, uncachedInputPerMillion, cacheReadPerMillion, cacheWritePerMillion, outputPerMillion } = value;
+	if (!isRouteId(provider) || !isRouteId(model) || typeof currency !== "string" || !/^[A-Z]{3}$/u.test(currency) || !isRate(uncachedInputPerMillion) || !isRate(cacheReadPerMillion) || !isRate(cacheWritePerMillion) || !isRate(outputPerMillion)) return void 0;
+	return Object.freeze({
+		provider,
+		model,
+		currency,
+		uncachedInputPerMillion,
+		cacheReadPerMillion,
+		cacheWritePerMillion,
+		outputPerMillion
+	});
+}
+function resolveRequestTariff(tariffs, provider, model) {
+	if (!Array.isArray(tariffs)) return void 0;
+	const matches = tariffs.filter((tariff) => tariff?.provider === provider && tariff?.model === model);
+	return matches.length === 1 ? parseRequestTariff(matches[0]) : void 0;
+}
+function tokenCount$1(value, fallback) {
+	if (value === void 0) return fallback;
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return void 0;
+	return BigInt(value);
+}
+function rateInMicrounits(rate) {
+	const [whole, fraction = ""] = rate.split(".");
+	return BigInt(whole + fraction.padEnd(RATE_FRACTION_DIGITS, "0"));
+}
+/** Return exact 10^-12 currency units when each billable bucket is known. */
+function estimateRequestCost(usage, rate) {
+	const tariff = parseRequestTariff(rate);
+	if (!usage || !tariff) return void 0;
+	const { inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens, reasoningTokens, totalTokens } = usage;
+	if (totalTokens === void 0 && (cacheReadTokens === void 0 || cacheWriteTokens === void 0)) return void 0;
+	const input = tokenCount$1(inputTokens);
+	const read = tokenCount$1(cacheReadTokens, 0n);
+	const write = tokenCount$1(cacheWriteTokens, 0n);
+	const output = tokenCount$1(outputTokens);
+	const reasoning = tokenCount$1(reasoningTokens, 0n);
+	if (input === void 0 || read === void 0 || write === void 0 || output === void 0 || reasoning === void 0 || reasoning > output) return void 0;
+	const counted = input + read + write + output;
+	if (counted === 0n || totalTokens !== void 0 && tokenCount$1(totalTokens) !== counted) return void 0;
+	return input * rateInMicrounits(tariff.uncachedInputPerMillion) + read * rateInMicrounits(tariff.cacheReadPerMillion) + write * rateInMicrounits(tariff.cacheWritePerMillion) + output * rateInMicrounits(tariff.outputPerMillion);
+}
+function formatRequestCost(units) {
+	const negative = units < 0n;
+	const digits = (negative ? -units : units).toString().padStart(13, "0");
+	const whole = digits.slice(0, -12);
+	const fraction = digits.slice(-12).replace(/0+$/u, "");
+	const sign = negative ? "-" : "";
+	return fraction ? `${sign}${whole}.${fraction}` : `${sign}${whole}`;
 }
 //#endregion
 //#region src/private-sqlite.ts
@@ -922,7 +986,12 @@ function openSubagentBudgetLedger(path) {
 	try {
 		transaction(db, () => {
 			const version = db.prepare("PRAGMA user_version").get()?.user_version;
-			if (version === 1) return;
+			if (version === 1) {
+				const columns = db.prepare("PRAGMA table_info(subagent_budget_requests)").all().map((column) => column.name);
+				if (!columns.includes("tariff_json")) db.exec("ALTER TABLE subagent_budget_requests ADD COLUMN tariff_json TEXT");
+				if (!columns.includes("pricing_usage_valid")) db.exec("ALTER TABLE subagent_budget_requests ADD COLUMN pricing_usage_valid INTEGER CHECK (pricing_usage_valid = 1)");
+				return;
+			}
 			if (version !== 0) throw new Error("Unsupported Value Mode budget database");
 			db.exec(`
         CREATE TABLE subagent_budget_tasks (
@@ -962,6 +1031,8 @@ function openSubagentBudgetLedger(path) {
           cache_read_tokens INTEGER,
           cache_write_tokens INTEGER,
           reasoning_tokens INTEGER,
+          tariff_json TEXT,
+          pricing_usage_valid INTEGER CHECK (pricing_usage_valid = 1),
           PRIMARY KEY (controller_id, task_id, request_id),
           UNIQUE (request_id),
           FOREIGN KEY (controller_id, task_id) REFERENCES subagent_budget_tasks(controller_id, task_id)
@@ -986,6 +1057,21 @@ function scopeFrom(row) {
 }
 function tokenCount(value) {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+function tariffForRoute(value, provider, model) {
+	const tariff = parseRequestTariff(value);
+	if (tariff && tariff.provider === provider && tariff.model === model) return tariff;
+}
+function readTariff(row) {
+	if (typeof row.tariff_json !== "string") return void 0;
+	try {
+		return tariffForRoute(JSON.parse(row.tariff_json), row.provider, row.model);
+	} catch {
+		return;
+	}
+}
+function readTokens(value) {
+	return typeof value === "number" ? value : void 0;
 }
 function prepareLedger(db) {
 	const findTask = db.prepare("SELECT * FROM subagent_budget_tasks WHERE controller_id = ? AND task_id = ?");
@@ -1024,16 +1110,30 @@ function prepareLedger(db) {
     SELECT 1 FROM subagent_budget_requests WHERE request_id = ?
   `);
 	const insertRequest = db.prepare(`
-    INSERT INTO subagent_budget_requests (controller_id, task_id, request_id, child_id, worker_turn, step, provider, model)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO subagent_budget_requests (
+      controller_id, task_id, request_id, child_id, worker_turn, step, provider, model, tariff_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 	const settleRequest = db.prepare(`
     UPDATE subagent_budget_requests
     SET outcome = coalesce(outcome, $outcome), input_tokens = $input, output_tokens = $output,
         total_tokens = $total, cache_read_tokens = $cacheRead, cache_write_tokens = $cacheWrite,
-        reasoning_tokens = $reasoning
+        reasoning_tokens = $reasoning, pricing_usage_valid = $pricingUsageValid
     WHERE controller_id = $controllerId AND task_id = $taskId AND request_id = $requestId
       AND (outcome IS NULL OR (input_tokens IS NULL AND $input IS NOT NULL))
+  `);
+	const latestDelegatedRequests = db.prepare(`
+    SELECT task_id, provider, model, tariff_json, input_tokens, output_tokens, total_tokens,
+           cache_read_tokens, cache_write_tokens, reasoning_tokens, pricing_usage_valid
+    FROM subagent_budget_requests
+    WHERE controller_id = $controllerId AND task_id = (
+      SELECT task.task_id FROM subagent_budget_tasks AS task
+      WHERE task.controller_id = $controllerId AND EXISTS (
+        SELECT 1 FROM subagent_budget_requests AS request
+        WHERE request.controller_id = task.controller_id AND request.task_id = task.task_id
+      )
+      ORDER BY task.turn DESC, task.task_id DESC LIMIT 1
+    )
   `);
 	return {
 		openTask(controllerId, turn, taskId, limit) {
@@ -1070,7 +1170,8 @@ function prepareLedger(db) {
 				if (!capacity) return "exhausted";
 				if (hasRequest.get(request.id)) return "replayed";
 				if (Number(capacity.remaining) <= 0) return "exhausted";
-				insertRequest.run(task.controllerId, task.taskId, request.id, request.childId, request.workerTurn, request.step, request.provider, request.model);
+				const tariff = tariffForRoute(request.tariff, request.provider, request.model);
+				insertRequest.run(task.controllerId, task.taskId, request.id, request.childId, request.workerTurn, request.step, request.provider, request.model, tariff ? JSON.stringify(tariff) : null);
 				return "admitted";
 			});
 		},
@@ -1078,6 +1179,13 @@ function prepareLedger(db) {
 			const input = tokenCount(usage?.inputTokens);
 			const output = tokenCount(usage?.outputTokens);
 			const knownUsage = input === null || output === null ? void 0 : usage;
+			const optionalCounts = [
+				knownUsage?.totalTokens,
+				knownUsage?.cacheReadTokens,
+				knownUsage?.cacheWriteTokens,
+				knownUsage?.reasoningTokens
+			];
+			const pricingUsageValid = knownUsage !== void 0 && optionalCounts.every((count) => count === void 0 || tokenCount(count) !== null);
 			settleRequest.run({
 				$controllerId: task.controllerId,
 				$taskId: task.taskId,
@@ -1088,8 +1196,43 @@ function prepareLedger(db) {
 				$total: tokenCount(knownUsage?.totalTokens),
 				$cacheRead: tokenCount(knownUsage?.cacheReadTokens),
 				$cacheWrite: tokenCount(knownUsage?.cacheWriteTokens),
-				$reasoning: tokenCount(knownUsage?.reasoningTokens)
+				$reasoning: tokenCount(knownUsage?.reasoningTokens),
+				$pricingUsageValid: pricingUsageValid ? 1 : null
 			});
+		},
+		latestCostSummary(controllerId) {
+			const rows = latestDelegatedRequests.all({ $controllerId: controllerId });
+			if (!rows.length) return void 0;
+			const totals = /* @__PURE__ */ new Map();
+			let pricedRequests = 0;
+			for (const row of rows) {
+				if (row.pricing_usage_valid !== 1) continue;
+				const tariff = readTariff(row);
+				const inputTokens = readTokens(row.input_tokens);
+				const outputTokens = readTokens(row.output_tokens);
+				if (!tariff || inputTokens === void 0 || outputTokens === void 0) continue;
+				const amount = estimateRequestCost({
+					inputTokens,
+					outputTokens,
+					totalTokens: readTokens(row.total_tokens),
+					cacheReadTokens: readTokens(row.cache_read_tokens),
+					cacheWriteTokens: readTokens(row.cache_write_tokens),
+					reasoningTokens: readTokens(row.reasoning_tokens)
+				}, tariff);
+				if (amount === void 0) continue;
+				pricedRequests++;
+				totals.set(tariff.currency, (totals.get(tariff.currency) ?? 0n) + amount);
+			}
+			return {
+				taskId: String(rows[0].task_id),
+				requestCount: rows.length,
+				pricedRequests,
+				unknownRequests: rows.length - pricedRequests,
+				estimates: [...totals].sort(([left], [right]) => left.localeCompare(right, "en")).map(([currency, amount]) => ({
+					currency,
+					amount: formatRequestCost(amount)
+				}))
+			};
 		},
 		close() {
 			db.close();
@@ -1147,6 +1290,43 @@ const statusSchema = {
 					type: "string",
 					enum: ["committed-since-open"],
 					required: true
+				}
+			}
+		},
+		latestDelegatedCost: {
+			type: "object",
+			additionalProperties: false,
+			properties: {
+				coverage: {
+					type: "string",
+					enum: ["latest-delegated-task"],
+					required: true
+				},
+				source: {
+					type: "string",
+					enum: ["configured-route-estimate"],
+					required: true
+				},
+				requestCount: count,
+				pricedRequests: count,
+				unknownRequests: count,
+				estimates: {
+					type: "array",
+					required: true,
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							currency: {
+								type: "string",
+								required: true
+							},
+							amount: {
+								type: "string",
+								required: true
+							}
+						}
+					}
 				}
 			}
 		}
@@ -1216,7 +1396,7 @@ function createSessionControlTools(ctx, source) {
 	}
 	return [defineTool({
 		name: VALUE_MODE_STATUS_TOOL,
-		description: "When asked, report Value Mode settings and actual provider-reported input and output tokens on committed assistant messages in this local conversation since it was opened in the running host. Input includes reported cache reads and writes. Coverage excludes earlier lifecycles, child sessions and estimates. Do not infer monetary savings.",
+		description: "When asked, report Value Mode settings and provider-reported tokens on committed assistant messages in the local conversation since it opened in this host. Input includes reported cache reads and writes. When available, report the latest delegated task separately, with costs labeled as estimates using configured rates and unknown requests shown as unknown.",
 		parameters: {},
 		output: {
 			schema: statusSchema,
@@ -1231,7 +1411,22 @@ function createSessionControlTools(ctx, source) {
 			kind: "read"
 		}),
 		async execute(_args, exec) {
-			return status(requireOwner(ctx, exec));
+			const agent = requireOwner(ctx, exec);
+			const result = status(agent);
+			const delegated = source.latestDelegatedCost?.(agent.id);
+			if (!delegated) return result;
+			const { requestCount, pricedRequests, unknownRequests, estimates } = delegated;
+			return {
+				...result,
+				latestDelegatedCost: {
+					coverage: "latest-delegated-task",
+					source: "configured-route-estimate",
+					requestCount,
+					pricedRequests,
+					unknownRequests,
+					estimates: [...estimates]
+				}
+			};
 		}
 	}), defineTool({
 		name: VALUE_MODE_SET_SESSION_TOOL,
@@ -1818,6 +2013,15 @@ const ModelRouteSchema = z.object({
 	model: z.string(),
 	reasoningEffort: z.string()
 });
+const RequestTariffSchema = z.object({
+	provider: z.string(),
+	model: z.string(),
+	currency: z.string(),
+	uncachedInputPerMillion: z.string(),
+	cacheReadPerMillion: z.string(),
+	cacheWritePerMillion: z.string(),
+	outputPerMillion: z.string()
+});
 const Config = z.object({
 	enabled: z.boolean().default(false).volatile(),
 	strategy: z.union([
@@ -1834,6 +2038,7 @@ const Config = z.object({
 	showExpertActivity: z.boolean().default(true).volatile(),
 	maxExpertCallsPerTurn: z.number().default(3).volatile(),
 	maxSubagentRequestsPerTurn: z.number().default(16).volatile(),
+	requestTariffs: z.array(RequestTariffSchema).default([]).volatile(),
 	consecutiveFailuresThreshold: z.number().default(2).volatile(),
 	autoReviewKeywords: z.array(z.string()).default(DEFAULT_AUTO_REVIEW_KEYWORDS).volatile()
 });
@@ -1911,6 +2116,7 @@ function apply(ctx, initialConfig = {}) {
 	const routedRequestAttempts = /* @__PURE__ */ new Map();
 	const streams = /* @__PURE__ */ new Map();
 	const presetBySessionId = /* @__PURE__ */ new Map();
+	let readDelegatedCost;
 	ctx.on("session/disposed", (session) => {
 		const sessionId = String(session.id);
 		valueModeState.releaseSession(sessionId);
@@ -1964,7 +2170,8 @@ function apply(ctx, initialConfig = {}) {
 			config: currentSource,
 			defaultExpert: () => readDefaultExpert(ownerCtx),
 			selected: (agent) => resolveSessionAgentPreset(ownerCtx, agent, presetBySessionId) === "value-mode",
-			usage: usage.read
+			usage: usage.read,
+			latestDelegatedCost: (sessionId) => readDelegatedCost?.(sessionId)
 		})) ownerCtx.tools.register(tool);
 	});
 	ctx.systemPrompt.section({
@@ -2005,7 +2212,18 @@ function apply(ctx, initialConfig = {}) {
 			ledger = openSubagentBudgetLedger(path);
 			return ledger;
 		};
-		budgetCtx.effect(() => () => ledger?.close(), "value-mode subagent budget ledger");
+		const readCost = (sessionId) => {
+			try {
+				return resolveLedger(false)?.latestCostSummary(sessionId);
+			} catch {
+				return;
+			}
+		};
+		readDelegatedCost = readCost;
+		budgetCtx.effect(() => () => {
+			if (readDelegatedCost === readCost) readDelegatedCost = void 0;
+			ledger?.close();
+		}, "value-mode subagent budget ledger");
 		installSubagentRequestBudget(budgetCtx, (agent) => {
 			const config = effectiveConfigFor(agent);
 			return routeFor(agent, config) === void 0 ? void 0 : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
@@ -2026,7 +2244,7 @@ function apply(ctx, initialConfig = {}) {
 			});
 		}, async (session) => {
 			await budgetCtx.sessions.flush(session);
-		});
+		}, (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model));
 	});
 	function selectModelForStep(agent) {
 		const applied = appliedModels.get(agent);

@@ -1,3 +1,5 @@
+import type { ModelRequestTariff } from './request-tariff.ts'
+
 export const VALUE_MODE_SETTINGS_NAMESPACE = 'value-mode'
 export const BAI_PROVIDER_ID = 'project-relay'
 
@@ -29,6 +31,7 @@ export interface ValueModeConfig {
   showExpertActivity?: boolean
   maxExpertCallsPerTurn?: number
   maxSubagentRequestsPerTurn?: number
+  requestTariffs?: readonly ModelRequestTariff[]
   consecutiveFailuresThreshold?: number
   autoReviewKeywords?: string[]
 }
@@ -186,6 +189,7 @@ export function resolveResolvedConfig(
     showExpertActivity: config?.showExpertActivity ?? DEFAULT_SHOW_EXPERT_ACTIVITY,
     maxExpertCallsPerTurn: Number.isFinite(expertCallLimit) ? Math.max(1, Math.floor(expertCallLimit)) : DEFAULT_MAX_EXPERT_CALLS_PER_TURN,
     maxSubagentRequestsPerTurn: isSubagentRequestLimit(subagentRequestLimit) ? subagentRequestLimit : DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN,
+    requestTariffs: config?.requestTariffs ?? [],
     consecutiveFailuresThreshold: Math.max(1, config?.consecutiveFailuresThreshold ?? DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD),
     autoReviewKeywords: Array.isArray(config?.autoReviewKeywords) && config.autoReviewKeywords.length > 0
       ? config.autoReviewKeywords

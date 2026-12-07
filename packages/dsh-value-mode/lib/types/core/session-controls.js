@@ -26,6 +26,26 @@ const statusSchema = {
                 coverage: { type: 'string', enum: ['committed-since-open'], required: true },
             },
         },
+        latestDelegatedCost: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+                coverage: { type: 'string', enum: ['latest-delegated-task'], required: true },
+                source: { type: 'string', enum: ['configured-route-estimate'], required: true },
+                requestCount: count,
+                pricedRequests: count,
+                unknownRequests: count,
+                estimates: {
+                    type: 'array',
+                    required: true,
+                    items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: { currency: { type: 'string', required: true }, amount: { type: 'string', required: true } },
+                    },
+                },
+            },
+        },
     },
 };
 function isCount(value) {
@@ -90,12 +110,22 @@ export function createSessionControlTools(ctx, source) {
     return [
         defineTool({
             name: VALUE_MODE_STATUS_TOOL,
-            description: 'When asked, report Value Mode settings and actual provider-reported input and output tokens on committed assistant messages in this local conversation since it was opened in the running host. Input includes reported cache reads and writes. Coverage excludes earlier lifecycles, child sessions and estimates. Do not infer monetary savings.',
+            description: 'When asked, report Value Mode settings and provider-reported tokens on committed assistant messages in the local conversation since it opened in this host. Input includes reported cache reads and writes. When available, report the latest delegated task separately, with costs labeled as estimates using configured rates and unknown requests shown as unknown.',
             parameters: {},
             output: { schema: statusSchema, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
             presentCall: () => ({ card: 'generic', title: 'Read Value Mode session status', kind: 'read' }),
             async execute(_args, exec) {
-                return status(requireOwner(ctx, exec));
+                const agent = requireOwner(ctx, exec);
+                const result = status(agent);
+                const delegated = source.latestDelegatedCost?.(agent.id);
+                if (!delegated)
+                    return result;
+                const { requestCount, pricedRequests, unknownRequests, estimates } = delegated;
+                return { ...result, latestDelegatedCost: {
+                        coverage: 'latest-delegated-task',
+                        source: 'configured-route-estimate',
+                        requestCount, pricedRequests, unknownRequests, estimates: [...estimates],
+                    } };
             },
         }),
         defineTool({

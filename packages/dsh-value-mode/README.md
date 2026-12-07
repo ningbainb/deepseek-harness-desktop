@@ -55,6 +55,23 @@ Select **Value Mode** in the session header. On first entry, a non-blocking setu
 
 Use **Settings -> Web UI Plugins -> Value Mode** for full adjustments.
 
+For an optional delegated-cost estimate, add rates per million tokens to the existing `ui-value-mode` entry in `cordis.patch.yml`. Match the provider and model exactly. These example rates are synthetic.
+
+```yaml
+- id: ui-value-mode
+  config:
+    requestTariffs:
+      - provider: example-provider
+        model: example-worker
+        currency: CNY
+        uncachedInputPerMillion: '3'
+        cacheReadPerMillion: '0.2'
+        cacheWritePerMillion: '0.5'
+        outputPerMillion: '9'
+```
+
+Admissions retain the rates in effect at dispatch. Ask Value Mode for the latest delegated task's estimate to see separate currency totals alongside the number of requests with unknown cost.
+
 ## Development
 
 ```sh

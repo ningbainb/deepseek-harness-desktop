@@ -55,6 +55,23 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-value-mode
 
 也可以进入 **设置 -> Web UI 插件 -> 性价比模式** 进行完整调整。
 
+需要估算子代理费用时，在 `cordis.patch.yml` 的现有 `ui-value-mode` 条目中填写每百万 Token 费率。供应商和模型必须精确匹配。以下为合成示例费率。
+
+```yaml
+- id: ui-value-mode
+  config:
+    requestTariffs:
+      - provider: example-provider
+        model: example-worker
+        currency: CNY
+        uncachedInputPerMillion: '3'
+        cacheReadPerMillion: '0.2'
+        cacheWritePerMillion: '0.5'
+        outputPerMillion: '9'
+```
+
+请求准入时保存当时的费率。向性价比模式查询最近一次委派的费用估算，可查看按币种汇总的金额和费用未知的请求数。
+
 ## 开发与测试
 
 ```sh

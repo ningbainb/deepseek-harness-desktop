@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { ModelRequestTariff } from './core/request-tariff.ts';
 import type { SubagentBudgetLedger } from './subagent-budget-ledger.ts';
 export declare const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = "VALUE_MODE_SUBAGENT_REQUEST_LIMIT";
 export declare const VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE = "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE";
@@ -10,6 +11,6 @@ export declare function installSubagentRequestBudget(ctx: Context, limitForContr
     agent: Agent;
     turn: number;
     step: number;
-}) => void, flushController?: (session: Session) => Promise<void>): void;
+}) => void, flushController?: (session: Session) => Promise<void>, tariffForRequest?: (provider: string, model: string) => ModelRequestTariff | undefined): void;
 export {};
 //# sourceMappingURL=subagent-budget.d.ts.map

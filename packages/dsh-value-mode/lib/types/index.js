@@ -16,6 +16,7 @@ import { valueModeState } from "./core/state.js";
 import { installSubagentRequestBudget } from "./subagent-budget.js";
 import { openSubagentBudgetLedger } from "./subagent-budget-ledger.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
+import { resolveRequestTariff } from "./core/request-tariff.js";
 import { readValueModeHealth } from "./core/model-selection.js";
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters } from "./core/runtime-telemetry.js";
@@ -107,6 +108,7 @@ export function apply(ctx, initialConfig = {}) {
     const routedRequestAttempts = new Map();
     const streams = new Map();
     const presetBySessionId = new Map();
+    let readDelegatedCost;
     ctx.on('session/disposed', session => {
         const sessionId = String(session.id);
         valueModeState.releaseSession(sessionId);
@@ -182,6 +184,7 @@ export function apply(ctx, initialConfig = {}) {
             defaultExpert: () => readDefaultExpert(ownerCtx),
             selected: agent => resolveSessionAgentPreset(ownerCtx, agent, presetBySessionId) === 'value-mode',
             usage: usage.read,
+            latestDelegatedCost: sessionId => readDelegatedCost?.(sessionId),
         }))
             ownerCtx.tools.register(tool);
     });
@@ -241,7 +244,20 @@ export function apply(ctx, initialConfig = {}) {
             ledger = openSubagentBudgetLedger(path);
             return ledger;
         };
-        budgetCtx.effect(() => () => ledger?.close(), 'value-mode subagent budget ledger');
+        const readCost = (sessionId) => {
+            try {
+                return resolveLedger(false)?.latestCostSummary(sessionId);
+            }
+            catch {
+                return undefined;
+            }
+        };
+        readDelegatedCost = readCost;
+        budgetCtx.effect(() => () => {
+            if (readDelegatedCost === readCost)
+                readDelegatedCost = undefined;
+            ledger?.close();
+        }, 'value-mode subagent budget ledger');
         installSubagentRequestBudget(budgetCtx, agent => {
             const config = effectiveConfigFor(agent);
             return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
@@ -254,7 +270,7 @@ export function apply(ctx, initialConfig = {}) {
             valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
             emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
                 params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } });
-        }, async (session) => { await budgetCtx.sessions.flush(session); });
+        }, async (session) => { await budgetCtx.sessions.flush(session); }, (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model));
     });
     function selectModelForStep(agent) {
         const applied = appliedModels.get(agent);

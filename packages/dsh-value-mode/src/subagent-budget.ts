@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { FinishReason, LlmFailure, TokenUsage, UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
+import type { ModelRequestTariff } from './core/request-tariff.ts'
 import type { SubagentBudgetLedger, SubagentBudgetOutcome, SubagentBudgetScope } from './subagent-budget-ledger.ts'
 
 export const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT'
@@ -60,6 +61,7 @@ export function installSubagentRequestBudget(
   resolveLedger: ResolveBudgetLedger,
   onBlocked?: (attempt: { agent: Agent; turn: number; step: number }) => void,
   flushController?: (session: Session) => Promise<void>,
+  tariffForRequest?: (provider: string, model: string) => ModelRequestTariff | undefined,
 ): void {
   const turns = new WeakMap<Session, Turn>()
   const latestControllerBudgets = new WeakMap<Session, Budget | null>()
@@ -245,8 +247,10 @@ export function installSubagentRequestBudget(
     if (budget !== unavailableBudget) {
       try {
         ledger = resolveLedger(false)
+        const tariff = tariffForRequest?.(request.provider, request.model)
         const admission = ledger?.admit(budget, {
           id, childId: sessionId, workerTurn: turn.number, step: turn.step, provider: request.provider, model: request.model,
+          ...(tariff === undefined ? {} : { tariff }),
         })
         if (admission === 'admitted') failure = undefined
         else if (admission === 'exhausted') failure = exhaustedFailure(budget.limit)

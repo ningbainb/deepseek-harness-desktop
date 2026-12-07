@@ -3,6 +3,7 @@ import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { isConfigured, resolveResolvedConfig, resolveSessionConfig, type DefaultModelSelection, type ValueModeConfig } from './config.ts'
 import { valueModeState } from './state.ts'
+import type { DelegatedCostEstimate } from './request-tariff.ts'
 
 export const VALUE_MODE_STATUS_TOOL = 'value_mode_status'
 export const VALUE_MODE_SET_SESSION_TOOL = 'value_mode_set_session'
@@ -41,6 +42,26 @@ const statusSchema = {
         reportedMessages: count,
         messagesWithoutUsage: count,
         coverage: { type: 'string', enum: ['committed-since-open'], required: true },
+      },
+    },
+    latestDelegatedCost: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        coverage: { type: 'string', enum: ['latest-delegated-task'], required: true },
+        source: { type: 'string', enum: ['configured-route-estimate'], required: true },
+        requestCount: count,
+        pricedRequests: count,
+        unknownRequests: count,
+        estimates: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { currency: { type: 'string', required: true }, amount: { type: 'string', required: true } },
+          },
+        },
       },
     },
   },
@@ -98,6 +119,7 @@ interface ControlSource {
   defaultExpert(): DefaultModelSelection | undefined
   selected(agent: Agent): boolean
   usage(session: Session): Usage
+  latestDelegatedCost?(sessionId: string): DelegatedCostEstimate | undefined
 }
 
 export function createSessionControlTools(ctx: Context, source: ControlSource) {
@@ -119,12 +141,21 @@ export function createSessionControlTools(ctx: Context, source: ControlSource) {
   return [
     defineTool({
       name: VALUE_MODE_STATUS_TOOL,
-      description: 'When asked, report Value Mode settings and actual provider-reported input and output tokens on committed assistant messages in this local conversation since it was opened in the running host. Input includes reported cache reads and writes. Coverage excludes earlier lifecycles, child sessions and estimates. Do not infer monetary savings.',
+      description: 'When asked, report Value Mode settings and provider-reported tokens on committed assistant messages in the local conversation since it opened in this host. Input includes reported cache reads and writes. When available, report the latest delegated task separately, with costs labeled as estimates using configured rates and unknown requests shown as unknown.',
       parameters: {},
       output: { schema: statusSchema, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       presentCall: () => ({ card: 'generic', title: 'Read Value Mode session status', kind: 'read' }),
       async execute(_args, exec) {
-        return status(requireOwner(ctx, exec))
+        const agent = requireOwner(ctx, exec)
+        const result = status(agent)
+        const delegated = source.latestDelegatedCost?.(agent.id)
+        if (!delegated) return result
+        const { requestCount, pricedRequests, unknownRequests, estimates } = delegated
+        return { ...result, latestDelegatedCost: {
+          coverage: 'latest-delegated-task' as const,
+          source: 'configured-route-estimate' as const,
+          requestCount, pricedRequests, unknownRequests, estimates: [...estimates],
+        } }
       },
     }),
     defineTool({

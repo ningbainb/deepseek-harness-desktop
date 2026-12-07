@@ -1,3 +1,4 @@
+import { type DelegatedCostEstimate, type ModelRequestTariff } from './core/request-tariff.ts';
 export interface SubagentBudgetScope {
     readonly controllerId: string;
     readonly taskId: string;
@@ -11,6 +12,7 @@ export interface SubagentBudgetRequest {
     readonly step: number;
     readonly provider: string;
     readonly model: string;
+    readonly tariff?: ModelRequestTariff;
 }
 export interface SubagentBudgetUsage {
     readonly inputTokens: number;
@@ -21,6 +23,9 @@ export interface SubagentBudgetUsage {
     readonly reasoningTokens?: number;
 }
 export type SubagentBudgetOutcome = 'completed' | 'truncated' | 'failed' | 'cancelled';
+export interface SubagentBudgetCostSummary extends DelegatedCostEstimate {
+    readonly taskId: string;
+}
 export interface SubagentBudgetLedger {
     openTask(controllerId: string, turn: number, taskId: string, limit: number | undefined): SubagentBudgetScope | undefined;
     currentTask(controllerId: string): SubagentBudgetScope | undefined;
@@ -29,6 +34,7 @@ export interface SubagentBudgetLedger {
     remaining(task: SubagentBudgetScope): number;
     admit(task: SubagentBudgetScope, request: SubagentBudgetRequest): 'admitted' | 'exhausted' | 'replayed';
     settle(task: SubagentBudgetScope, requestId: string, outcome: SubagentBudgetOutcome, usage?: SubagentBudgetUsage): void;
+    latestCostSummary(controllerId: string): SubagentBudgetCostSummary | undefined;
     close(): void;
 }
 export declare function openSubagentBudgetLedger(path: string): SubagentBudgetLedger;

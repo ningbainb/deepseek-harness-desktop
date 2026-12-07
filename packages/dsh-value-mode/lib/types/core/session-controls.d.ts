@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { TokenUsage } from '@deepseek-ai/dsh-llm';
 import { type ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { type DefaultModelSelection, type ValueModeConfig } from './config.ts';
+import type { DelegatedCostEstimate } from './request-tariff.ts';
 export declare const VALUE_MODE_STATUS_TOOL = "value_mode_status";
 export declare const VALUE_MODE_SET_SESSION_TOOL = "value_mode_set_session";
 type Agent = NonNullable<ToolRunContext['agent']>;
@@ -22,6 +23,7 @@ interface ControlSource {
     defaultExpert(): DefaultModelSelection | undefined;
     selected(agent: Agent): boolean;
     usage(session: Session): Usage;
+    latestDelegatedCost?(sessionId: string): DelegatedCostEstimate | undefined;
 }
 export declare function createSessionControlTools(ctx: Context, source: ControlSource): readonly [import("@deepseek-ai/dsh-tools").ToolDefinition, import("@deepseek-ai/dsh-tools").ToolDefinition];
 export {};

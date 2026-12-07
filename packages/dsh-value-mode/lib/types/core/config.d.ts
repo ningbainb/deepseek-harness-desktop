@@ -1,3 +1,4 @@
+import type { ModelRequestTariff } from './request-tariff.ts';
 export declare const VALUE_MODE_SETTINGS_NAMESPACE = "value-mode";
 export declare const BAI_PROVIDER_ID = "project-relay";
 export type ValueModeStrategy = 'saver' | 'balanced' | 'powerful';
@@ -24,6 +25,7 @@ export interface ValueModeConfig {
     showExpertActivity?: boolean;
     maxExpertCallsPerTurn?: number;
     maxSubagentRequestsPerTurn?: number;
+    requestTariffs?: readonly ModelRequestTariff[];
     consecutiveFailuresThreshold?: number;
     autoReviewKeywords?: string[];
 }
