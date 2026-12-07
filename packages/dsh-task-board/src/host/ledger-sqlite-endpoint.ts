@@ -1,5 +1,6 @@
 import { ledgerDocumentV3Hash, parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { RunFeedbackChange } from '../core/run-feedback.ts'
+import { isGrowthReportWindow, type TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest } from '../core/skill-candidates.ts'
 import type { SkillAutomationCommand } from '../core/skill-automation.ts'
@@ -52,7 +53,7 @@ export function openSqliteEndpoint({ path }: { path: string }) {
 function makeLedgerEndpoint(
   db: ReturnType<typeof openPrivateSqlite>,
   { feedback, modelCosts, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation,
-    skillAutomation, skillOptimization, canReserveEvaluation }: {
+    skillAutomation, skillOptimization, canReserveEvaluation, skillEvaluationGrowthReport }: {
     feedback: ReturnType<typeof openRunFeedbackSqlite>
     modelCosts: ReturnType<typeof openTaskRunModelCostSqlite>
     skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>
@@ -106,6 +107,25 @@ function makeLedgerEndpoint(
 
   return {
     dispatch(operation: string, args: readonly unknown[]) {
+      if (operation === 'growth-report') {
+        const [principal, window] = args
+        if (typeof principal !== 'string' || principal === '' || !isGrowthReportWindow(window)) return undefined
+        db.exec('BEGIN')
+        try {
+          const report: TaskBoardGrowthReport = {}
+          if (feedback.review.allowsGrowthReport(principal)) {
+            const tasks = feedback.review.growthReport(principal, window)
+            if (tasks !== undefined) report.tasks = tasks
+            const skills = skillReleases.growthReport(principal, window)
+            const { evaluation, failed } = skillEvaluationGrowthReport(principal, window)
+            skills.failed += failed + skillOptimization.growthReportFailures(principal, window)
+            if (skills.reused + skills.verified + skills.failed + skills.rolledBack > 0) report.skills = skills
+            if (evaluation !== undefined) report.evaluation = evaluation
+          }
+          db.exec('COMMIT')
+          return report
+        } catch (error) { db.exec('ROLLBACK'); throw error }
+      }
       if (operation === 'skill-candidates') {
         const [principal, now, request] = args as [string, number, SkillCandidateRequest]
         return skillCandidates(principal, now, request, readDistillation)

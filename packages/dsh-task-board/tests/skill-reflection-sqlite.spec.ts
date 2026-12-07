@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it } from 'vitest'
+import { growthReportWindow, type TaskBoardGrowthReport } from '../src/core/growth-report.ts'
 import type { SkillCandidateRequest, SkillCandidateResult } from '../src/core/skill-candidates.ts'
 import {
   evaluationCallCount, evaluationTrial, type SkillEvaluationCaseDigest, type SkillEvaluationCommand,
@@ -22,7 +23,7 @@ const otherTaskId = 'other-draft-source'
 const name = 'export-calendar'
 const description = 'Export reviewed events'
 const header = `---\nname: '${name}'\ndescription: '${description}'\n---\n\n`
-const now = 100
+const FIXTURE_NOW = 100
 const kind = 'calendar-utc-offset'
 const id = 'training-calendar'
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -40,7 +41,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-function fixture() {
+function fixture(now = FIXTURE_NOW) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-skill-reflection-'))
   const path = join(root, 'ledger.sqlite')
   let endpoint = openSqliteEndpoint({ path })
@@ -80,8 +81,8 @@ function fixture() {
       bodyOffset: header.length, reason: 'Amend the reviewed calendar procedure', ...extra }, principal)
   }
 
-  function evaluate(command: SkillEvaluationCommand, principal = owner) {
-    return endpoint.dispatch('skill-evaluations', [principal, now, command]) as SkillEvaluationResult
+  function evaluate(command: SkillEvaluationCommand, principal = owner, at = now) {
+    return endpoint.dispatch('skill-evaluations', [principal, at, command]) as SkillEvaluationResult
   }
 
   function candidateDigest(version: number, principal: string) {
@@ -157,6 +158,8 @@ function fixture() {
 
   seed()
   return { db, candidate, save, seed, freeze, complete, page, evaluate, release, optimize, prepareOptimization,
+    growthReport: (asOf: number, principal = owner) =>
+      endpoint.dispatch('growth-report', [principal, growthReportWindow('day', asOf)]) as TaskBoardGrowthReport,
     setReviewMode: (mode: 'active' | 'off' | 'paused', revision: number) =>
       endpoint.dispatch('task-review-stats', [owner, now, { mode, revision }]),
     reopen: () => { endpoint.close(); endpoint = openSqliteEndpoint({ path }) },
@@ -169,6 +172,58 @@ it('rejects a reflection save when that evaluation receipt is unavailable', () =
   freeze()
   expect(save(1, 'Use the reported offset.', { reflectionEvaluationId: 'missing-evaluation' })).toEqual({ status: 'review-changed' })
   expect(candidate({ kind: 'read', name, version: 2 })).toEqual({ status: 'unavailable' })
+})
+
+it('meters only observed background optimization requests inside the report window', () => {
+  const tuesday = Date.UTC(2026, 11, 8)
+  const { optimize, prepareOptimization, evaluate, candidate, save, growthReport, reopen, db } = fixture(tuesday + 10)
+  db.exec(`DROP INDEX task_skill_evaluation_observations_recent;
+    ALTER TABLE task_skill_evaluation_admissions_v1 DROP COLUMN observed_at;
+    DROP INDEX task_skill_optimization_rejections;
+    ALTER TABLE task_skill_optimizations_v1 DROP COLUMN settled_at;`)
+  reopen()
+  const plan = prepareOptimization()
+  const optimizationId = plan.id
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  expect(optimize({ kind: 'claim' })).toMatchObject({ kind: 'claimed' })
+  const rewrite = applySkillReflection('Export the events as entered.', kind, 'en')!
+  expect(save(1, rewrite, { reflectionEvaluationId: id, optimizationId })).toEqual({ status: 'saved', version: 2 })
+  const revision = candidate({ kind: 'read', name, version: 2 })
+  if (revision.status !== 'detail') throw new Error('Missing optimized calendar candidate')
+  const trial: SkillEvaluationPlan = {
+    name, version: 2, candidateDigest: revision.candidate.digest, baselineVersion: 1, baselineDigest: plan.digest,
+    model: plan.model, provider: plan.provider, repetitions: 2, maxOutputTokens: 384, grader: 'calendar-ics',
+    caseDigests: plan.caseDigests.map(({ input, expected, grader }) => ({ input, expected, grader })),
+    automaticTrial: { expectedRevision: 1 },
+  }
+  expect(evaluate({ kind: 'begin', id: optimizationId, plan: trial, holdout: true, optimizationId })).toMatchObject({ kind: 'created' })
+  function dispatch(ordinal: number, at: number) {
+    expect(evaluate({ kind: 'dispatch', id: optimizationId, ordinal, optimizationId }, owner, at)).toEqual({ kind: 'admitted' })
+  }
+  dispatch(0, tuesday + 12)
+  expect(growthReport(tuesday + 12).evaluation).toBeUndefined()
+  evaluate({ kind: 'observe', id: optimizationId, observation: {
+    ...evaluationTrial(trial, 0), outcome: 'stop', matched: false, durationMs: 1,
+    usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+  } }, owner, tuesday + 13)
+  dispatch(1, tuesday + 14)
+  evaluate({ kind: 'observe', id: optimizationId, observation: {
+    ...evaluationTrial(trial, 1), outcome: 'stop', matched: true, durationMs: 1,
+  } }, owner, tuesday + 15)
+  dispatch(2, tuesday + 16)
+  evaluate({ kind: 'observe', id: optimizationId, observation: {
+    ...evaluationTrial(trial, 2), outcome: 'failed', matched: false, durationMs: 1,
+    usage: { inputTokens: 5, outputTokens: 0 },
+  } }, owner, tuesday + 17)
+  expect(growthReport(tuesday + 12).evaluation).toBeUndefined()
+  expect(growthReport(tuesday + 16).evaluation).toEqual({
+    requests: 2, meteredRequests: 1, inputTokens: 3, outputTokens: 2, totalTokens: 5,
+  })
+  expect(growthReport(tuesday + 17).evaluation).toEqual({
+    requests: 3, meteredRequests: 2, inputTokens: 8, outputTokens: 2,
+  })
+  expect(growthReport(tuesday + 17).skills).toMatchObject({ failed: 1 })
+  expect(growthReport(tuesday + 17, 'other-owner')).toEqual({})
 })
 
 it('retains the exact evidence for the new candidate and replays it across a reopen', () => {
@@ -296,13 +351,13 @@ it('interrupts expired queued and claimed work without consenting to another att
   const { optimize, prepareOptimization, reopen, db } = fixture()
   const plan = prepareOptimization()
   expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
-  expect(optimize({ kind: 'due' }, owner, now + 24 * 60 * 60_000)).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'due' }, owner, FIXTURE_NOW + 24 * 60 * 60_000)).toEqual({ kind: 'not-ready' })
   expect(optimize({ kind: 'status', name, version: 1 })).toMatchObject({ kind: 'status', status: { state: 'interrupted' } })
   const next = { ...plan, id: 'idle-calendar-2' }
   expect(optimize({ kind: 'arm', plan: next })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
   expect(optimize({ kind: 'claim' })).toEqual({ kind: 'claimed', plan: next })
   reopen()
-  expect(optimize({ kind: 'claim' }, owner, now + 15 * 60_000)).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'claim' }, owner, FIXTURE_NOW + 15 * 60_000)).toEqual({ kind: 'not-ready' })
   expect(optimize({ kind: 'check', id: next.id })).toEqual({ kind: 'unavailable' })
   expect(db.prepare('SELECT plan FROM task_skill_optimizations_v1 WHERE plan IS NOT NULL').all()).toEqual([])
 })

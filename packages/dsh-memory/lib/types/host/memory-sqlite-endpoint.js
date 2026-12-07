@@ -61,6 +61,25 @@ export function openSqliteEndpoint({ path, principal }) {
     const onDismissed = (now) => review.record(now, 'dismissed');
     const growthReview = openGrowthMemoryReview(db, onDismissed);
     const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined, onDismissed, growthReview);
+    function readGrowthReport({ startAt, asOf }) {
+        // Keep both consent checks and their projections in the same read snapshot.
+        db.exec('BEGIN');
+        try {
+            const decisions = review.readReport(startAt, asOf);
+            const conversation = growth.readReport(startAt, asOf);
+            db.exec('COMMIT');
+            if (decisions === undefined && conversation === undefined)
+                return undefined;
+            return {
+                ...(decisions === undefined ? {} : { decisions }),
+                ...(conversation === undefined ? {} : { conversation }),
+            };
+        }
+        catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+        }
+    }
     return {
         dispatch(operation, args) {
             if (operation === 'turn-retention')
@@ -73,6 +92,8 @@ export function openSqliteEndpoint({ path, principal }) {
                 return review.read(Number(args[0]));
             if (operation === 'set-review-mode')
                 return review.setMode(...args);
+            if (operation === 'read-growth-report')
+                return readGrowthReport(args[0]);
             if (operation === 'read-growth-observation-state')
                 return growth.read(Number(args[0]));
             if (operation === 'set-growth-observation-mode')

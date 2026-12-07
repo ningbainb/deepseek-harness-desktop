@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { LocalGrowthSummary } from '../src/client/LocalGrowthSummary.tsx'
+import { GROWTH_REPORT_PATH, growthReportWindow } from '../src/client/growth-report.ts'
 import { localGrowthCopy } from '../src/client/locales.ts'
 
 const skillGrowthPath = '/api/dsh-task-board/v3/skill-releases?growth=1'
@@ -21,6 +22,58 @@ function skillResponse(payload: unknown) {
     ? Response.json(payload)
     : new Response(null, { status: 404 }))
 }
+
+it('loads the daily report on demand and discards a late daily reply after changing to this week', async () => {
+  const asOf = Date.parse('2026-12-09T12:05:00Z')
+  let finishDaily!: (response: Response) => void
+  const daily = new Promise<Response>(resolve => { finishDaily = resolve })
+  const requests: Array<{ path: string; signal: AbortSignal | null | undefined }> = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (!path.startsWith(GROWTH_REPORT_PATH + '?')) return new Response(null, { status: 404 })
+    requests.push({ path, signal: init.signal })
+    if (path.endsWith('day')) return daily
+    return Response.json({ window: growthReportWindow('week', asOf),
+      tasks: { accepted: 2, needsWork: 1, firstAccepted: 1, firstReviewed: 3 },
+      evaluation: { requests: 4, meteredRequests: 2, inputTokens: 160, outputTokens: 45 },
+    })
+  })
+
+  openSummary()
+  const title = await screen.findByText('Growth report', { selector: 'summary' })
+  expect(requests).toHaveLength(0)
+  fireEvent.click(title)
+  const report = within(title.closest('details')!)
+  const period = await report.findByRole('combobox', { name: 'Report period' })
+  expect((period as HTMLSelectElement).value).toBe('day')
+  fireEvent.change(period, { target: { value: 'week' } })
+  expect((await report.findByText('Accepted')).nextElementSibling?.textContent).toBe('2')
+  expect(report.getByText('2026-12-07 00:00:00 UTC').getAttribute('datetime')).toBe('2026-12-07T00:00:00.000Z')
+  expect(report.getByText('Requests with token usage').nextElementSibling?.textContent).toBe('2 / 4')
+  expect(report.getByText('Provider bill unavailable')).toBeTruthy()
+  expect(requests.map(({ path }) => path)).toEqual([`${GROWTH_REPORT_PATH}?period=day`, `${GROWTH_REPORT_PATH}?period=week`])
+  expect(requests[0]?.signal?.aborted).toBe(true)
+  await act(async () => {
+    finishDaily(Response.json({ window: growthReportWindow('day', asOf), memory: { decisions: { confirmed: 16, dismissed: 0 } } }))
+    await daily
+  })
+  expect(report.queryByText('16')).toBeNull()
+  expect(report.getByText('Accepted')).toBeTruthy()
+})
+
+it('shows an empty period for unaccepted work without claiming growth', async () => {
+  vi.stubGlobal('fetch', async (path: string) => path === `${GROWTH_REPORT_PATH}?period=day`
+    ? Response.json({ window: growthReportWindow('day', Date.parse('2026-12-09T12:05:00Z')),
+      tasks: { accepted: 0, needsWork: 2, firstAccepted: 0, firstReviewed: 2 },
+      skills: { reused: 0, verified: 0, failed: 1, rolledBack: 0 },
+    })
+    : new Response(null, { status: 404 }))
+  openSummary('zh')
+  const title = await screen.findByText('成长报告', { selector: 'summary' })
+  fireEvent.click(title)
+  const report = within(title.closest('details')!)
+  expect(await report.findByText('本周期暂无已验证的成长进展')).toBeTruthy()
+  expect(report.queryByText('验收通过')).toBeNull()
+})
 
 it('shows current skill releases and verified reviews separately from recovery history', async () => {
   skillResponse({

@@ -575,6 +575,22 @@
       "owner": "task-board, Desktop Compat and Value Mode"
     },
     {
+      "pluginId": "dsh-task-board-growth-report",
+      "sourcePath": "packages/dsh-task-board/src/host/growth-report-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/growth-report",
+      "method": "GET",
+      "requestSchema": "one day or week period; the runtime selects the UTC window",
+      "responseSchema": "UTC reporting window and authorized aggregates for memory decisions, conversation observations, task reviews, skill activity and recorded background evaluation usage",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer and live Desktop owner scope on the authenticated private runtime pipe",
+      "workspaceScope": "the local owner's private sources in the active profile",
+      "callerSurfaces": ["desktop-personal-settings"],
+      "cancellationAndLimits": "current UTC day or Monday-start week, read-only SQLite projections, optional sources, no provider requests and private response",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board, Memory and Desktop Personal Settings"
+    },
+    {
       "pluginId": "dsh-task-board-skill-optimization",
       "sourcePath": "packages/dsh-task-board/src/host/skill-optimization-route.ts",
       "endpoint": "/api/dsh-task-board/v3/skill-optimization",

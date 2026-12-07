@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { LocalGrowthLocaleKey } from './locales.ts'
+import {
+  GROWTH_REPORT_PATH, isGrowthReportPeriod, isGrowthReportWindow,
+  type GrowthReport, type GrowthReportPeriod, type GrowthReportSkillChange,
+} from './growth-report.ts'
 import css from './dock-settings.module.css'
 
 type GrowthCopy = { t: (key: LocalGrowthLocaleKey) => string }
@@ -179,9 +183,10 @@ function ReviewCounts({ counts }: { counts: ReadonlyArray<{ label: string; value
   </dl>
 }
 
-function GrowthTime({ timestamp }: { timestamp: number }) {
+function GrowthTime({ timestamp, utc = false }: { timestamp: number; utc?: boolean }) {
   const time = new Date(timestamp)
-  return <time dateTime={time.toISOString()}>{time.toLocaleString(document.documentElement.lang || undefined)}</time>
+  const iso = time.toISOString()
+  return <time dateTime={iso}>{utc ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : time.toLocaleString(document.documentElement.lang || undefined)}</time>
 }
 
 function SkillActivity({ skills, t }: GrowthCopy & { skills: SkillGrowth }) {
@@ -218,6 +223,160 @@ function SkillActivity({ skills, t }: GrowthCopy & { skills: SkillGrowth }) {
       </ul>
     </section>}
   </section>
+}
+
+function parseReport(value: unknown, period: GrowthReportPeriod): GrowthReport | null {
+  const payload = record(value)
+  const window = payload?.window
+  if (!isGrowthReportWindow(window) || window.period !== period) return null
+  const report: GrowthReport = { window }
+  const decisions = record(record(payload?.memory)?.decisions)
+  const confirmed = decisions?.confirmed
+  const dismissed = decisions?.dismissed
+  const conversation = record(record(payload?.memory)?.conversation)
+  const corrections = conversation?.corrections
+  const memoryRequests = conversation?.memoryRequests
+  if (isCount(confirmed) && isCount(dismissed)) report.memory = { decisions: { confirmed, dismissed } }
+  if (isCount(corrections) && isCount(memoryRequests)) report.memory = { ...report.memory, conversation: { corrections, memoryRequests } }
+
+  const task = record(payload?.tasks)
+  const counts = taskCounts(task)
+  const firstAccepted = task?.firstAccepted
+  const firstReviewed = task?.firstReviewed
+  if (counts && isCount(firstAccepted) && isCount(firstReviewed) && firstAccepted <= firstReviewed) {
+    report.tasks = { ...counts, firstAccepted, firstReviewed }
+    const duration = record(task?.acceptedDuration)
+    const medianMs = duration?.medianMs
+    const samples = duration?.samples
+    if (typeof medianMs === 'number' && Number.isFinite(medianMs) && medianMs >= 0
+      && isCount(samples) && samples > 0 && samples <= counts.accepted) report.tasks.acceptedDuration = { medianMs, samples }
+  }
+
+  const skills = record(payload?.skills)
+  if (skills && isCount(skills.reused) && isCount(skills.verified) && isCount(skills.failed) && isCount(skills.rolledBack)) {
+    const changes: GrowthReportSkillChange[] = []
+    if (Array.isArray(skills.changes)) for (const change of skills.changes.slice(0, 6)) {
+      const event = record(change)
+      if (!event) continue
+      const { name, kind, version, restoredVersion, occurredAt } = event
+      if (!isSkillName(name) || !isVersion(version) || !isTimestamp(occurredAt)
+        || occurredAt < window.startAt || occurredAt > window.asOf) continue
+      if (kind === 'stable' || kind === 'paused') changes.push({ name, kind, version, occurredAt })
+      else if (kind === 'rollback' && isVersion(restoredVersion)) changes.push({ name, kind, version, restoredVersion, occurredAt })
+    }
+    report.skills = { reused: skills.reused, verified: skills.verified, failed: skills.failed, rolledBack: skills.rolledBack, changes }
+  }
+
+  const evaluation = record(payload?.evaluation)
+  if (evaluation && isCount(evaluation.requests) && isCount(evaluation.meteredRequests) && evaluation.meteredRequests <= evaluation.requests) {
+    const { requests, meteredRequests, inputTokens, outputTokens, totalTokens } = evaluation
+    report.evaluation = { requests, meteredRequests,
+      inputTokens: meteredRequests > 0 && isCount(inputTokens) ? inputTokens : undefined,
+      outputTokens: meteredRequests > 0 && isCount(outputTokens) ? outputTokens : undefined,
+      totalTokens: meteredRequests > 0 && isCount(totalTokens) ? totalTokens : undefined,
+    }
+  }
+  const unavailable = payload?.unavailable
+  if (Array.isArray(unavailable)) {
+    report.unavailable = (['memory', 'taskBoard'] as const).filter(source => unavailable.includes(source))
+  }
+  return report
+}
+
+function GrowthPeriodReport({ period, t }: GrowthCopy & { period: GrowthReportPeriod }) {
+  const [report, setReport] = useState<GrowthReport | null>()
+  useEffect(() => {
+    const controller = new AbortController()
+    void readGrowthSource(`${GROWTH_REPORT_PATH}?period=${period}`, controller.signal, value => parseReport(value, period), setReport)
+    return () => controller.abort()
+  }, [period])
+  if (report === undefined) return <p role="status">{t('dockGrowthLoading')}</p>
+  if (report === null) return <p role="status">{t('dockGrowthUnavailable')}</p>
+  const { window, memory, tasks, skills, evaluation } = report
+  const partial = (report.unavailable?.length ?? 0) > 0
+  const hasProgress = (memory?.decisions?.confirmed ?? 0) > 0 || (tasks?.accepted ?? 0) > 0
+    || (skills?.reused ?? 0) > 0 || (skills?.verified ?? 0) > 0 || (skills?.rolledBack ?? 0) > 0
+  if (!hasProgress) return <p role="status">{t(partial ? 'dockGrowthReportPartial' : 'dockGrowthReportEmpty')}</p>
+
+  return <div data-dsh-growth-report-content>
+    <p><GrowthTime timestamp={window.startAt} utc /> – <GrowthTime timestamp={window.asOf} utc /></p>
+    {partial && <p role="status">{t('dockGrowthReportPartial')}</p>}
+    <div className={css.growthSources}>
+      {memory?.decisions && <section aria-label={t('dockGrowthMemory')}>
+        <h3>{t('dockGrowthMemory')}</h3>
+        <ReviewCounts counts={[
+          { label: t('dockGrowthConfirmed'), value: memory.decisions.confirmed },
+          { label: t('dockGrowthDismissed'), value: memory.decisions.dismissed },
+        ]} />
+        <p>{t('dockGrowthReportMemoryDays')}</p>
+      </section>}
+      {memory?.conversation && <section aria-label={t('dockGrowthConversation')}>
+        <h3>{t('dockGrowthConversation')}</h3>
+        <ReviewCounts counts={[
+          { label: t('dockGrowthConversationCorrection'), value: memory.conversation.corrections },
+          { label: t('dockGrowthConversationMemoryRequest'), value: memory.conversation.memoryRequests },
+        ]} />
+      </section>}
+      {tasks && <section aria-label={t('dockGrowthTasks')}>
+        <h3>{t('dockGrowthTasks')}</h3>
+        <ReviewCounts counts={[
+          { label: t('dockGrowthAccepted'), value: tasks.accepted },
+          { label: t('dockGrowthNeedsWork'), value: tasks.needsWork },
+          ...(tasks.firstReviewed > 0 ? [{ label: t('dockGrowthFirstPass'), value: `${tasks.firstAccepted} / ${tasks.firstReviewed}` }] : []),
+          ...(tasks.acceptedDuration ? [{ label: t('dockGrowthAcceptedDuration'),
+            value: `${(tasks.acceptedDuration.medianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s (n=${tasks.acceptedDuration.samples})` }] : []),
+        ]} />
+      </section>}
+      {skills && <section aria-label={t('dockGrowthSkills')}>
+        <h3>{t('dockGrowthSkills')}</h3>
+        <ReviewCounts counts={[
+          { label: t('dockGrowthReportReused'), value: skills.reused },
+          { label: t('dockGrowthReportVerified'), value: skills.verified },
+          { label: t('dockGrowthReportFailed'), value: skills.failed },
+          { label: t('dockGrowthReportRolledBack'), value: skills.rolledBack },
+        ]} />
+        {skills.changes && skills.changes.length > 0 && <ul className={css.growthSkillList} role="list">
+          {skills.changes.map(({ name, kind, version, restoredVersion, occurredAt }) => <li key={`${name}:${kind}:${version}:${occurredAt}`} className={css.growthSkillMeta}>
+            <strong>{name}</strong>
+            <span>{kind === 'stable' ? t('dockGrowthSkillStable').replace('{version}', String(version))
+              : kind === 'paused' ? t('dockGrowthSkillPaused').replace('{fromVersion}', String(version))
+                : t('dockGrowthSkillRestored').replace('{fromVersion}', String(version)).replace('{toVersion}', String(restoredVersion))}</span>
+            <GrowthTime timestamp={occurredAt} utc />
+          </li>)}
+        </ul>}
+      </section>}
+      {evaluation && evaluation.requests > 0 && <section aria-label={t('dockGrowthReportEvaluation')}>
+        <h3>{t('dockGrowthReportEvaluation')}</h3>
+        <ReviewCounts counts={[
+          { label: t('dockGrowthReportRequests'), value: evaluation.requests },
+          { label: t('dockGrowthReportMetered'), value: `${evaluation.meteredRequests} / ${evaluation.requests}` },
+          ...(evaluation.inputTokens === undefined ? [] : [{ label: t('dockGrowthReportInput'), value: evaluation.inputTokens }]),
+          ...(evaluation.outputTokens === undefined ? [] : [{ label: t('dockGrowthReportOutput'), value: evaluation.outputTokens }]),
+          ...(evaluation.totalTokens === undefined ? [] : [{ label: t('dockGrowthReportTotal'), value: evaluation.totalTokens }]),
+        ]} />
+        <p>{t('dockGrowthReportBillUnavailable')}</p>
+      </section>}
+    </div>
+  </div>
+}
+
+function GrowthReportDisclosure({ t, snapshot }: GrowthCopy & { snapshot: string }) {
+  const [open, setOpen] = useState(false)
+  const [period, setPeriod] = useState<GrowthReportPeriod>('day')
+  return <details data-dsh-growth-report className={css.disclosure} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{t('dockGrowthReport')}</summary>
+    {open && <>
+      <select className={css.growthMode} aria-label={t('dockGrowthReportPeriod')} value={period} onChange={event => {
+        const value = event.currentTarget.value
+        if (isGrowthReportPeriod(value)) setPeriod(value)
+      }}>
+        <option value="day">{t('dockGrowthReportDay')}</option>
+        <option value="week">{t('dockGrowthReportWeek')}</option>
+      </select>
+      <p>{t('dockGrowthReportCalendar')}</p>
+      <GrowthPeriodReport key={`${period}:${snapshot}`} period={period} t={t} />
+    </>}
+  </details>
 }
 
 function LocalGrowthDetails({ t }: GrowthCopy) {
@@ -369,6 +528,7 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
       </section>
     </div>
     {skills && <SkillActivity skills={skills} t={t} />}
+    <GrowthReportDisclosure t={t} snapshot={`${refresh}:${conversation?.revision ?? ''}`} />
     <button type="button" className={css.growthRefresh} disabled={savingGrowth} onClick={() => {
       setMemory(undefined)
       setTasks(undefined)

@@ -75,6 +75,15 @@ const MANIFEST = [
     targets: ['packages/dsh-memory/src/core/growth-memory-idle.ts', 'packages/dsh-task-board/src/core/growth-memory-idle.ts'],
   },
   {
+    file: 'growth-report.ts',
+    source: 'shared/host/growth-report.ts',
+    targets: [
+      'packages/dsh-memory/src/core/growth-report.ts',
+      'packages/dsh-task-board/src/core/growth-report.ts',
+      'packages/dsh-web-ui-settings/src/client/growth-report.ts',
+    ],
+  },
+  {
     file: 'delegated-cost.ts',
     source: 'shared/host/delegated-cost.ts',
     targets: [

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it } from 'vitest'
+import { growthReportWindow, type GrowthReportPeriod, type TaskBoardGrowthReport } from '../src/core/growth-report.ts'
 import { evaluationCallCount, evaluationTrial, SKILL_EVALUATION_LEASE_MS } from '../src/core/skill-evaluation.ts'
 import type { SkillEvaluationCaseDigest, SkillEvaluationPlan, SkillEvaluationResult } from '../src/core/skill-evaluation.ts'
 import type { RunFeedbackDecision } from '../src/core/run-feedback.ts'
@@ -126,6 +127,10 @@ function fixture(frozenCases: SkillEvaluationCaseDigest[] = cases) {
     return release({ kind: 'resolve', reference: { name, version, digest, revision } })
   }
   return { db, baseline, candidate, state, transition, autoStart, complete, taskRuns, resolve, saveCandidate, freeze, evaluate,
+    growthReport: (period: GrowthReportPeriod, principal = owner) =>
+      endpoint.dispatch('growth-report', [principal, growthReportWindow(period, now)]) as TaskBoardGrowthReport,
+    setReviewMode: (mode: 'active' | 'off', revision: number, principal = owner) =>
+      endpoint.dispatch('task-review-stats', [principal, now, { mode, revision }]),
     advance: (ms: number) => { now += ms },
     reopen: () => { endpoint.close(); endpoint = openSqliteEndpoint({ path }) },
   }
@@ -262,6 +267,39 @@ it('marks the exact generation stable from two distinct accepted runs and rechec
   expect(test.state()).toMatchObject({ state: { automatic: { status: 'trial', accepted: 1, needsWork: 1 } } })
   second!.review(null, 2)
   expect(test.state()).toMatchObject({ state: { automatic: { status: 'trial', accepted: 1, needsWork: 0 } } })
+})
+
+it('reports verified field reuse and rollback from exact accepted runs and recorded degradation', () => {
+  const tuesday = Date.UTC(2026, 11, 8)
+  const test = fixture()
+  test.advance(tuesday - 130)
+  test.setReviewMode('active', 0)
+  test.complete()
+  expect(test.autoStart().kind).toBe('transitioned')
+  expect(test.growthReport('week').skills).toBeUndefined()
+  const [first, second, third, fourth] = test.taskRuns(4)
+  first!.observe()
+  first!.review('accepted')
+  second!.review('accepted')
+  second!.observe()
+  expect(test.growthReport('day').skills).toEqual({
+    reused: 1, verified: 1, failed: 0, rolledBack: 0,
+    changes: [{ name, kind: 'stable', version: 2, occurredAt: tuesday + 65 }],
+  })
+  expect(test.growthReport('week').skills?.reused).toBe(2)
+  test.setReviewMode('active', 0, 'other-owner')
+  expect(test.growthReport('week', 'other-owner')).toEqual({})
+
+  second!.observe(2, { id: 'ambiguous-second-observation' })
+  expect(test.growthReport('day').skills).toBeUndefined()
+  test.advance(1)
+  for (const run of [third!, fourth!]) { run.observe(); run.review('needs-work') }
+  expect(test.growthReport('day').skills).toEqual({
+    reused: 0, verified: 0, failed: 0, rolledBack: 1,
+    changes: [{ name, kind: 'rollback', version: 2, restoredVersion: 1, occurredAt: tuesday + 66 }],
+  })
+  test.setReviewMode('off', 1)
+  expect(test.growthReport('day')).toEqual({})
 })
 
 it('removes an exact vote when a second distinct observation makes its task request ambiguous', () => {

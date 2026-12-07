@@ -41,7 +41,7 @@ export function openGrowthObservations(db) {
     coalesce(sum(o.kind = 'correction'), 0) AS corrections,
     coalesce(sum(o.kind = 'memory-request'), 0) AS memory_requests, max(o.event_time) AS last_observed_at
     FROM memory_growth_mode_v1 p LEFT JOIN memory_growth_observation_v1 o
-      ON p.mode <> 'off' AND o.event_time > max(?, p.expired_through) AND o.event_time <= ?
+      ON p.mode <> 'off' AND o.event_time > p.expired_through AND o.event_time BETWEEN ? AND ?
     WHERE p.id = 1 GROUP BY p.mode, p.revision`);
     function grant() {
         const row = readGrant.get();
@@ -56,10 +56,10 @@ export function openGrowthObservations(db) {
         }
         return { mode: row.mode, revision, activeSince, expiredThrough };
     }
-    function read(now) {
+    function readBetween(startAt, now) {
         if (!isSafeTimestamp(now))
             throw new Error('Invalid growth observation time');
-        const row = summarize.get(now - GROWTH_OBSERVATION_RETENTION_MS, now);
+        const row = summarize.get(Math.max(startAt, now - GROWTH_OBSERVATION_RETENTION_MS + 1), now);
         if (!row)
             return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
         if (!isMemoryReviewMode(row.mode))
@@ -72,8 +72,15 @@ export function openGrowthObservations(db) {
             ...(typeof row.last_observed_at === 'number' ? { lastObservedAt: row.last_observed_at } : {}),
         };
     }
+    function read(now) {
+        return readBetween(0, now);
+    }
     return {
         read,
+        readReport(startAt, asOf) {
+            const { mode, corrections, memoryRequests } = readBetween(startAt, asOf);
+            return mode === 'off' ? undefined : { corrections, memoryRequests };
+        },
         setMode(mode, revision, now) {
             if (!isMemoryReviewMode(mode) || !isSafeTimestamp(revision) || !isSafeTimestamp(now)) {
                 throw new Error('Invalid growth observation grant update');

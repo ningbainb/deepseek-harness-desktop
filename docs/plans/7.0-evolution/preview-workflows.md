@@ -6,6 +6,8 @@
 
 打开拓展坞，进入 **桌面设置 → 个人偏好**，展开 **本机成长概览**。查看自己启用的记忆和任务复盘。调整复盘设置后，可点击 **刷新成长概览** 读取当前结果。任务的首次验收通过率分母只包含有首次验收记录的执行。耗时基于当前可核对的验收通过记录。
 
+在概览内展开 **成长报告**，选择 **今天** 或 **本周**。周期按 UTC 日期计算，每周从周一开始。有确认的记忆、通过验收的任务或经过核验的技能进展时，会显示该周期的记录。后台技能评测显示已记录的模型请求和可用的 Token 用量，实际账单暂不可用。
+
 ### 启用对话成长证据
 
 在 **本机成长概览 → 对话成长证据** 选择 **已启用**。此后会记录已完成对话中明确纠正和记忆请求的本机来源，比如以「纠正一下」或「请记住」开头的直接表达。**已暂停** 保留近期记录，**已关闭** 清除证据。用 **刷新成长概览** 查看近 30 天的计数。
@@ -61,6 +63,8 @@
 ### Read your local growth summary
 
 Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop settings → Personal preferences). Expand **Local growth summary**. Select **Refresh growth summary** after changing a review setting. The first-review acceptance rate counts runs with an actual first decision. The duration statistic uses verifiable accepted runs.
+
+Expand **Growth report** within the summary and select **Today** or **This week**. Reports use UTC dates and start the week on Monday. The details appear when the period includes a confirmed memory, an accepted task, or verified skill progress. Background skill evaluation shows recorded model requests and available token usage. Provider bills are unavailable.
 
 ### Enable conversation growth evidence
 

@@ -15,6 +15,7 @@ import {
 } from '../core/store-v3.ts'
 import { parseLedgerDocumentV2 } from '../core/store.ts'
 import type { Evidence, Project } from '../core/runs.ts'
+import { isGrowthReportWindow, type GrowthReportSnapshot, type GrowthReportWindow, type TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange, TaskReviewStatsResult } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest, SkillCandidateResult } from '../core/skill-candidates.ts'
@@ -120,6 +121,7 @@ export class HostTaskStoreV3 {
   private readonly randomId: () => string
   private readonly database?: SqliteWorkerClient
   private databaseRevision?: number
+  private readonly growthConsentGenerations = new Map<string, number>()
   private readonly runningModelRuns = new WeakMap<TaskLedgerDocumentV3,
     Map<string, { taskId: string; execution: ExecutionRecord } | null>>()
 
@@ -349,13 +351,37 @@ export class HostTaskStoreV3 {
     const database = this.database
     let result: TaskReviewStatsResult = { status: 'unavailable' }
     if (database === undefined) return result
+    const changingOwner = change === undefined ? undefined : reviewOwner()
+    if (change !== undefined) {
+      if (changingOwner === undefined) return result
+      this.growthConsentGenerations.set(changingOwner, (this.growthConsentGenerations.get(changingOwner) ?? 0) + 1)
+    }
     await this.enqueue(async () => {
       const owner = reviewOwner()
-      if (owner === undefined) return
+      if (owner === undefined || (change !== undefined && owner !== changingOwner)) return
       const resolved = await database.call<TaskReviewStatsResult>('task-review-stats', owner, this.now(), change, includeSkillOpportunities)
       if (reviewOwner() === owner) result = resolved
     })
     return result
+  }
+
+  async growthReport(
+    reviewOwner: () => string | undefined,
+    window: GrowthReportWindow,
+  ): Promise<GrowthReportSnapshot<TaskBoardGrowthReport> | undefined> {
+    const database = this.database
+    const owner = reviewOwner()
+    if (database === undefined || !owner || !isGrowthReportWindow(window)) return undefined
+    const { period, startAt, asOf } = window
+    const generation = this.growthConsentGenerations.get(owner)
+    const isCurrent = () => this.growthConsentGenerations.get(owner) === generation && reviewOwner() === owner
+    let snapshot: GrowthReportSnapshot<TaskBoardGrowthReport> | undefined
+    await this.enqueue(async () => {
+      if (!isCurrent()) return
+      const report = await database.call<TaskBoardGrowthReport | undefined>('growth-report', owner, { period, startAt, asOf })
+      if (report !== undefined && isCurrent()) snapshot = { report, isCurrent }
+    })
+    return snapshot
   }
 
   async skillCandidates(reviewOwner: () => string | undefined, request: SkillCandidateRequest): Promise<SkillCandidateResult> {

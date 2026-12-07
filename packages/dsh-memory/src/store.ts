@@ -28,6 +28,7 @@ import {
   DEFAULT_GROWTH_MEMORY_REVIEW_STATE,
   type GrowthMemoryReviewCandidate, type GrowthMemoryReviewDecision, type GrowthMemoryReviewState, type GrowthMemoryReviewWork,
 } from './core/growth-memory-review.ts'
+import type { GrowthReportWindow, MemoryGrowthReport } from './core/growth-report.ts'
 
 export const MEMORY_DIR_MODE = 0o700
 export const MEMORY_FILE_MODE = 0o600
@@ -187,6 +188,10 @@ export class MemoryStore {
 
   async readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats> {
     return await this.turnQueueCall<MemoryReviewStats>(principalId, 'read-review-stats', now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS }
+  }
+
+  async readGrowthReport(principalId: PrincipalId, window: GrowthReportWindow): Promise<MemoryGrowthReport | undefined> {
+    return this.existingTurnQueueCall<MemoryGrowthReport>(principalId, 'read-growth-report', window)
   }
 
   async setReviewMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<MemoryReviewStats> {

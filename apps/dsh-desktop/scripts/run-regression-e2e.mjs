@@ -365,6 +365,11 @@ const CORE_SUITES = [
     script: 'scripts/verify-task-run-feedback.mjs',
     args: SOURCE_ONLY || IS_FULL ? ['--verify-evaluation-budget'] : ['--verify-repeated-reviews'],
   }, ...(SOURCE_ONLY || IS_FULL ? [{
+    name: 'Desktop Daily and Weekly Growth Report',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-growth-report'],
+    durationHint: 80,
+  }, {
     name: 'Task Board Automatic Skill Trial and Rollback',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-automatic-skill'],

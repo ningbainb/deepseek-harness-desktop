@@ -27,7 +27,7 @@ import {
 } from './schema.ts'
 import { memoryScopeMatches, rankMemories, type MemoryQuery, type RankedMemory } from './rank.ts'
 import { matchesRecallScope, rankIndexedMemories, renderMemoryRecall, type MemoryRecallMatch, type MemoryRecallSummary, type MemorySearchMatch } from './recall.ts'
-import { MemoryStore } from '../store.ts'
+import { MemoryStore, MemoryStoreError } from '../store.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord, type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts'
 import { renderMemoryItems } from './rank.ts'
@@ -37,6 +37,7 @@ import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './t
 import { isMemoryReviewMode, type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts'
 import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts'
 import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewState } from './growth-memory-review.ts'
+import { isGrowthReportWindow, type GrowthReportSnapshot, type GrowthReportWindow, type MemoryGrowthReport } from './growth-report.ts'
 import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts'
 
 export interface MemoryDraft {
@@ -207,6 +208,8 @@ export class MemoryService {
   // Process-local UI state contains identifiers/reasons, never query or prompt text.
   private readonly activity = new Map<string, { context: MemoryRequestContext; status: MemoryActivity['status']; preparedAt: number; matches: ActivityMatch[] }>()
   private readonly ignored = new Map<string, Set<string>>()
+  private growthReportConsentGeneration = 0
+  private pendingGrowthReportConsentChanges = 0
   private growthGrant?: GrowthObservationGrant & { owner: PrincipalId }
   private loadingGrowthGrant?: { owner: PrincipalId; promise: Promise<void> }
 
@@ -731,12 +734,18 @@ export class MemoryService {
     return stats
   }
 
+  private async changeGrowthReportConsent<T>(change: () => Promise<T>): Promise<T> {
+    this.growthReportConsentGeneration++
+    this.pendingGrowthReportConsentChanges++
+    try { return await change() } finally { this.pendingGrowthReportConsentChanges-- }
+  }
+
   async setReviewMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<MemoryReviewStats> {
     this.requireLocalSettings(context)
     if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) {
       throw new MemoryValidationError('invalid memory review settings')
     }
-    const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now())
+    const stats = await this.changeGrowthReportConsent(() => this.store.setReviewMode(context.scope.principalId, mode, revision, this.now()))
     this.requireLocalSettings(context)
     return stats
   }
@@ -747,6 +756,26 @@ export class MemoryService {
       return scope?.source === 'desktop' && scope.principalId === this.desktopScope()?.principalId
         ? this.contextFor(scope) : undefined
     } catch {
+      return undefined
+    }
+  }
+
+  async readGrowthReport(principalId: string, window: GrowthReportWindow): Promise<GrowthReportSnapshot<MemoryGrowthReport> | undefined> {
+    const context = this.growthObservationSettingsContext()
+    if (!context || context.scope.principalId !== principalId || !isGrowthReportWindow(window)
+      || this.pendingGrowthReportConsentChanges > 0) return undefined
+    const generation = this.growthReportConsentGeneration
+    const isCurrent = () => {
+      if (this.growthReportConsentGeneration !== generation) return false
+      const live = this.growthObservationSettingsContext()?.scope
+      return live?.principalId === principalId && live.deviceId === context.scope.deviceId
+    }
+    const { period, startAt, asOf } = window
+    try {
+      const report = await this.store.readGrowthReport(context.scope.principalId, { period, startAt, asOf })
+      return report !== undefined && isCurrent() ? { report, isCurrent } : undefined
+    } catch {
+      if (isCurrent()) throw new MemoryStoreError('growth report data is unavailable', 'io')
       return undefined
     }
   }
@@ -788,7 +817,7 @@ export class MemoryService {
       throw new MemoryValidationError('invalid conversation growth settings')
     }
     const owner = context.scope.principalId
-    const state = await this.store.setGrowthObservationMode(owner, mode, revision, this.now())
+    const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()))
     this.rememberGrowthGrant(owner, state)
     this.requireGrowthObservationSettings(context)
     return state

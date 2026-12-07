@@ -3,9 +3,11 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
 import z from '@deepseek-ai/schemastery';
 import { type MemoryConfig } from './core/config.ts';
 import type { MemorySyncService } from './core/memory-sync.ts';
+import { type GrowthReportMemorySource } from './core/growth-report.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
         memorySync: MemorySyncService;
+        dshMemoryGrowthReport?: GrowthReportMemorySource;
     }
 }
 export declare const name = "memory";

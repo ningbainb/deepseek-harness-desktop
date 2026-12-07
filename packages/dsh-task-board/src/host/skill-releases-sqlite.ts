@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import type { GrowthReportSkillChange, GrowthReportWindow } from '../core/growth-report.ts'
 import { qualifiesForAutomaticTrial } from '../core/skill-automatic-gates.ts'
 import { isSkillDraftName } from '../core/skill-candidates.ts'
 import {
@@ -20,6 +21,7 @@ const REVIEW_THRESHOLD = 2
 const GROWTH_CURRENT_LIMIT = 4
 const GROWTH_RECOVERY_LIMIT = 3
 const GROWTH_RECOVERY_WINDOW_MS = 30 * 86_400_000
+const GROWTH_REPORT_CHANGE_LIMIT = 4
 
 function trialStatus({ accepted, needsWork }: { accepted: number; needsWork: number }): 'trial' | 'stable' {
   return accepted >= REVIEW_THRESHOLD && needsWork === 0 ? 'stable' : 'trial'
@@ -252,6 +254,28 @@ export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOp
     } catch (error) { db.exec('ROLLBACK'); throw error }
   }
 
+  function growthReport(principal: string, window: GrowthReportWindow) {
+    const { reused, changes: stable } = observations.growthReport(principal, window)
+    const recoveries: GrowthReportSkillChange[] = []
+    let failed = 0
+    let rolledBack = 0
+    for (const row of growthRecoveries.iterate(principal, window.startAt, window.asOf)) {
+      const recorded = recovery(principal, row)
+      if (recorded === undefined) continue
+      const { name, fromVersion: version, toVersion, occurredAt } = recorded.entry
+      if (toVersion === null) failed++
+      else rolledBack++
+      if (recoveries.length < GROWTH_REPORT_CHANGE_LIMIT) {
+        recoveries.push(toVersion === null ? { name, version, kind: 'paused', occurredAt }
+          : { name, version, kind: 'rollback', restoredVersion: toVersion, occurredAt })
+      }
+    }
+    const changes = [...stable.slice(0, GROWTH_REPORT_CHANGE_LIMIT), ...recoveries]
+      .sort((left, right) => right.occurredAt - left.occurredAt || left.name.localeCompare(right.name) || right.version - left.version)
+      .slice(0, GROWTH_REPORT_CHANGE_LIMIT)
+    return { reused, verified: stable.length, failed, rolledBack, ...(changes.length === 0 ? {} : { changes }) }
+  }
+
   // Called within the transaction that makes the new task evidence visible.
   function reconcile(principal: string, now: number, refs: Reference[]): boolean {
     let changed = false
@@ -277,7 +301,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOp
   }
 
   function linkReview(principal: string, source: RunFeedbackSource, now: number, hasDecision: boolean): boolean {
-    return reconcile(principal, now, observations.linkReview(principal, source, hasDecision))
+    return reconcile(principal, now, observations.linkReview(principal, source, hasDecision, now))
   }
 
   function release(principal: string, now: number, command: SkillReleaseCommand): SkillReleaseResult {
@@ -288,7 +312,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOp
       }
       const result = autoStart(principal, now, evaluationId)
       if (optimizationId !== undefined && result.kind === 'transitioned') {
-        optimization!.completeRelease(principal, optimizationId)
+        optimization!.completeRelease(principal, optimizationId, now)
       }
       return result
     })
@@ -364,5 +388,5 @@ export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOp
       return { kind: 'transitioned', event: event(row) }
     })
   }
-  return Object.assign(release, { linkReview })
+  return Object.assign(release, { linkReview, growthReport })
 }

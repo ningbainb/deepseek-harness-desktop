@@ -130,7 +130,8 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getPr
       && url.searchParams.get('delegatedCost') === '1'
     const ownerRunCost = url.pathname === '/api/dsh-task-board/v3/run-cost' && route?.path === url.pathname
     const ownerGrowth = route?.path === url.pathname && (
-      url.pathname === '/api/dsh-memory/growth-observations' || url.pathname === '/api/dsh-memory/growth-memory-review')
+      url.pathname === '/api/dsh-memory/growth-observations' || url.pathname === '/api/dsh-memory/growth-memory-review'
+      || url.pathname === '/api/dsh-task-board/v3/growth-report')
     const memoryPending = route?.path === '/api/dsh-memory' && (url.pathname === '/api/dsh-memory/pending'
       || url.pathname.startsWith('/api/dsh-memory/pending/'))
     // Only the authenticated Desktop pipe enters the local owner scope.

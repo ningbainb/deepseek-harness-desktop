@@ -18,6 +18,7 @@ import { dismissKnownStartupNotices } from './dismiss-onboarding-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, openDockSetting, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
+import { openNativeSettings } from './native-settings-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 
@@ -47,6 +48,8 @@ const expectedTaskModelCost = {
   estimates: taskModelEstimates,
 }
 const statsPath = '/api/dsh-task-board/v3/review-stats'
+const growthReportPath = '/api/dsh-task-board/v3/growth-report'
+const memoryReviewPath = '/api/dsh-memory/review-stats'
 const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
 const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
 const releasePath = '/api/dsh-task-board/v3/skill-releases'
@@ -98,6 +101,7 @@ const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withAutomaticDistillation = process.argv.includes('--verify-automatic-distillation')
 const withRecap = withDeviceGate || withAutomaticDistillation || process.argv.includes('--local-recap')
+const withGrowthReport = process.argv.includes('--verify-growth-report')
 const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
 const withCalendarEvaluation = withCalendarReflection || process.argv.includes('--verify-calendar-evaluation')
 const withAutomaticSkill = withCalendarEvaluation || process.argv.includes('--verify-automatic-skill')
@@ -437,6 +441,170 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork,
     await control.dialog.getByText(`验收通过 ${accepted} · 待修改 ${needsWork}`, { exact: true }).waitFor()
   }
   await control.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+}
+
+async function assertGrowthReportPeriod(page, report, period, select, receipt, memoryReview) {
+  const requestedAt = Date.now()
+  const [response] = await Promise.all([
+    page.waitForResponse(item => {
+      const url = new URL(item.url())
+      return url.pathname === growthReportPath && url.searchParams.get('period') === period && item.request().method() === 'GET'
+    }),
+    select(),
+  ])
+  assert.equal(response.status(), 200)
+  assert.equal(await response.headerValue('cache-control'), 'no-store')
+  const { window: { period: returnedPeriod, startAt, asOf }, tasks, memory, ...otherSources } = await response.json()
+  assert.equal(returnedPeriod, period)
+  assert.deepEqual(otherSources, {})
+  assert.deepEqual(memory, memoryReview ? { decisions: { confirmed: 0, dismissed: 0 } } : undefined)
+  assert.ok(Number.isSafeInteger(asOf) && asOf >= requestedAt && asOf <= Date.now())
+
+  const startDate = new Date(startAt)
+  assert.equal(startDate.toISOString().slice(10), 'T00:00:00.000Z')
+  const dayMs = 24 * 60 * 60 * 1_000
+  assert.ok(startAt <= asOf && asOf - startAt < (period === 'day' ? dayMs : 7 * dayMs))
+  if (period === 'week') assert.equal(startDate.getUTCDay(), 1)
+
+  let counts
+  // A genuine restart can straddle midnight UTC or the start of a week.
+  if (receipt && receipt.reviewedAt >= startAt) {
+    assert.ok(receipt.reviewedAt <= asOf)
+    counts = { accepted: Number(receipt.decision === 'accepted'), needsWork: Number(receipt.decision === 'needs-work'),
+      firstAccepted: 0, firstReviewed: 0 }
+    if (counts.accepted > 0) counts.acceptedDuration = { medianMs: receipt.finishedAt - receipt.startedAt, samples: 1 }
+  }
+  assert.deepEqual(tasks, counts)
+
+  const content = report.locator('[data-dsh-growth-report-content]')
+  const empty = report.getByRole('status').filter({ hasText: /^本周期暂无已验证的成长进展$/u })
+  if (!counts?.accepted) {
+    await empty.waitFor()
+    assert.equal(await content.count(), 0)
+    return
+  }
+
+  await content.waitFor()
+  const expectedDates = [startAt, asOf].map(value => {
+    const iso = new Date(value).toISOString()
+    return [iso, `${iso.slice(0, 19).replace('T', ' ')} UTC`]
+  })
+  await content.locator(`time[datetime="${expectedDates[1][0]}"]`).waitFor()
+  assert.equal(await empty.count(), 0)
+  const tasksSection = content.getByRole('region', { name: '任务复盘', exact: true })
+  const metrics = await tasksSection.locator('dl > div').evaluateAll(items => Object.fromEntries(
+    items.map(item => [item.querySelector('dt')?.textContent, item.querySelector('dd')?.textContent]),
+  ))
+  assert.equal(metrics['验收通过'], '1')
+  assert.equal(metrics['待修改'], '0')
+  assert.equal(metrics['首次验收通过'], undefined)
+  const dates = await content.locator('time').evaluateAll(items => items.map(item => [item.dateTime, item.textContent]))
+  assert.deepEqual(dates, expectedDates)
+  if (memoryReview) {
+    const memorySection = content.getByRole('region', { name: '记忆复盘', exact: true })
+    assert.deepEqual(await memorySection.locator('dd').allTextContents(), ['0', '0'])
+  }
+}
+
+async function verifyNativeGrowthReport(page, receipt, { switchPeriods = false, screenshot, memoryReview = false, enableMemoryReview = false } = {}) {
+  const settings = await openNativeSettings(page)
+  await settings.locator(':scope > nav').getByRole('button', { name: '个人偏好', exact: true }).click()
+  const personal = settings.locator('[data-dsh-native-settings="personal"]')
+  const growth = personal.locator('[data-dsh-local-growth]')
+  await growth.locator(':scope > summary').press('Enter')
+  const report = growth.locator('details[data-dsh-growth-report]')
+  const summary = report.locator(':scope > summary')
+  assert.equal(await summary.innerText(), '成长报告')
+  assert.equal(await report.getAttribute('open'), null)
+  const period = report.getByRole('combobox', { name: '报告周期', exact: true })
+  await assertGrowthReportPeriod(page, report, 'day', () => summary.press('Enter'), receipt, memoryReview)
+  assert.equal(await period.inputValue(), 'day')
+  assert.deepEqual(await period.locator('option').allTextContents(), ['今天', '本周'])
+  await report.getByText('按 UTC 日期统计，每周从周一开始。', { exact: true }).waitFor()
+  if (switchPeriods) {
+    await assertGrowthReportPeriod(page, report, 'week', () => period.selectOption('week'), receipt, memoryReview)
+    assert.equal(await period.inputValue(), 'week')
+    await assertGrowthReportPeriod(page, report, 'day', () => period.selectOption('day'), receipt, memoryReview)
+    assert.equal(await period.inputValue(), 'day')
+  }
+  if (screenshot && process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') await report.screenshot({ path: join(root, screenshot) })
+  await growth.locator(':scope > summary').press('Enter')
+  if (enableMemoryReview) {
+    await personal.getByRole('tab', { name: '记忆', exact: true }).click()
+    const memoryMode = personal.locator('[data-memory-card]').getByRole('combobox', { name: '本机记忆复盘', exact: true })
+    await memoryMode.waitFor()
+    assert.equal(await memoryMode.inputValue(), 'off')
+    const [response] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === memoryReviewPath && item.request().method() === 'POST'),
+      memoryMode.selectOption('active'),
+    ])
+    assert.equal(response.status(), 200)
+    assert.deepEqual(await response.json(), { ok: true, review: { mode: 'active', revision: 1, confirmed: 0, dismissed: 0 } })
+  }
+  await page.keyboard.press('Escape')
+  await settings.waitFor({ state: 'hidden' })
+}
+
+async function closeBoardForGrowthReport(board) {
+  await board.getByRole('button', { name: '返回对话', exact: true }).click()
+  await board.waitFor({ state: 'hidden' })
+}
+
+async function verifyGrowthReportWorkflow(page, board, completed, feedbackUrl, settled) {
+  const requestsAfterExecution = providerRequests
+  const closeRun = () => board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+
+  stage = 'growth report excludes a real approval made without consent'
+  await closeRun()
+  await closeBoardForGrowthReport(board)
+  await verifyNativeGrowthReport(page)
+
+  stage = 'growth report with an authorized needs-work review only'
+  await showBoard(page)
+  await setReviewMode(page, await openReviewSettings(board, 'off'), 'active', 1, 0, 0)
+  await completed().click()
+  const review = board.getByRole('region', { name: '成果验收' })
+  const needsWork = await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 2)
+  assert.ok(Number.isSafeInteger(needsWork.reviewedAt))
+  await closeRun()
+  await closeBoardForGrowthReport(board)
+  await verifyNativeGrowthReport(page, needsWork, { enableMemoryReview: true })
+
+  stage = 'daily and weekly growth report from the current accepted receipt'
+  await showBoard(page)
+  await completed().click()
+  const accepted = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 3)
+  assert.ok(Number.isSafeInteger(accepted.reviewedAt))
+  await closeRun()
+  await closeBoardForGrowthReport(board)
+  await verifyNativeGrowthReport(page, accepted, { switchPeriods: true, memoryReview: true })
+
+  stage = 'growth report reread after restarting Electron'
+  await closeIsolatedElectron(app)
+  app = undefined
+  const restored = await launch()
+  await verifyNativeGrowthReport(restored, accepted, { switchPeriods: true, memoryReview: true, screenshot: 'native-growth-report.png' })
+
+  stage = 'growth report stops reading evidence when task review consent is withdrawn'
+  const restoredBoard = await showBoard(restored)
+  await setReviewMode(restored, await openReviewSettings(restoredBoard, 'active'), 'off', 2, 0, 0)
+  await closeBoardForGrowthReport(restoredBoard)
+  await verifyNativeGrowthReport(restored, undefined, { memoryReview: true })
+  const restoredReceipt = await restored.evaluate(async url => {
+    const response = await fetch(url, { cache: 'no-store' })
+    if (!response.ok) throw new Error('Task feedback read failed with ' + response.status)
+    return response.json()
+  }, feedbackUrl)
+  assert.deepEqual(restoredReceipt, accepted)
+  assert.deepEqual(await ledger(restored), settled)
+  assert.equal(modelTurns, 1)
+  assert.equal(providerRequests, requestsAfterExecution)
+  assert.equal(fixtureError, undefined)
+  assert.deepEqual(rendererErrors, [])
+  console.log(JSON.stringify({ passed: true, mode: 'source-electron', growthReport: {
+    periods: ['day', 'week', 'day'], utcWindow: true, excludesUnconsentedApproval: true, needsWorkOnlyHidden: true,
+    accepted: 1, needsWork: 0, readAfterRestart: true, consentRevoked: true, authorizedMemoryCounts: true,
+  }, ledgerUnchanged: true, modelTurns, paidRequests: 0, pageErrors: 0 }))
 }
 
 async function prepareSkillDownload(page, filename) {
@@ -1500,6 +1668,7 @@ async function verifyTaskReview() {
   assert.equal(accepted.sessionId, run.sessionId)
   assert.equal(accepted.finishedAt, run.finishedAt)
   assert.deepEqual(await ledger(page), settled)
+  if (withGrowthReport) return verifyGrowthReportWorkflow(page, board, completed, feedbackUrl, settled)
   if (withTaskModelCost) {
     stage = 'show the accepted task model cost'
     await assertRunCost(page, review, settledTask.id, run.id, accepted)

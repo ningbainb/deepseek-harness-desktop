@@ -33,10 +33,12 @@ import type { MemorySyncService } from './core/memory-sync.ts'
 import { createGrowthTurnObserver } from './host/turn-growth-observer.ts'
 import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from './host/growth-memory-review.ts'
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from './core/growth-memory-idle.ts'
+import { GROWTH_REPORT_MEMORY_SERVICE, type GrowthReportMemorySource } from './core/growth-report.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     memorySync: MemorySyncService
+    dshMemoryGrowthReport?: GrowthReportMemorySource
   }
 }
 
@@ -157,11 +159,21 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
   })
   ctx.effect(() => {
     let mounted = true
+    const reportAvailable = () => mounted && currentConfig().enabled
+    const readGrowthReport: GrowthReportMemorySource = async (principalId, window) => {
+      if (!reportAvailable()) return undefined
+      const snapshot = await service.readGrowthReport(principalId, window)
+      if (snapshot === undefined) return undefined
+      const isCurrent = () => reportAvailable() && snapshot.isCurrent()
+      return isCurrent() ? { report: snapshot.report, isCurrent } : undefined
+    }
+    const dispose = ctx.provide(GROWTH_REPORT_MEMORY_SERVICE, readGrowthReport)
     void Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
       if (mounted) return service.preloadGrowthObservationGrant()
     }).catch(() => {})
     return () => {
       mounted = false
+      dispose?.()
       passiveRevision++
       sessionScopes.clear()
       sessionsById.clear()

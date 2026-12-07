@@ -25,6 +25,7 @@ import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
 import { makeTaskBoardRunCostRoute } from './host/run-cost-route.ts'
+import { makeTaskBoardGrowthReportRoute } from './host/growth-report-route.ts'
 import { DELEGATED_TASK_COST_SERVICE, type DelegatedTaskCostSource } from './core/delegated-cost.ts'
 import { TASK_RUN_MODEL_METER_SERVICE, type TaskRunModelSource } from './core/task-run-model-meter.ts'
 import {
@@ -45,6 +46,7 @@ import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durab
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
 import type { RoutineModelBudgetSource } from './core/task-scheduler-contract.ts'
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE, type GrowthMemoryReviewWhenIdle } from './core/growth-memory-idle.ts'
+import { GROWTH_REPORT_MEMORY_SERVICE, type GrowthReportMemorySource } from './core/growth-report.ts'
 
 /** Order of the announcement section within the tool-guidance band. */
 const SECTION_ORDER = 200
@@ -200,6 +202,15 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const disposeModelMeter = feedbackCtx.provide(TASK_RUN_MODEL_METER_SERVICE, modelMeter)
     const owner = () => localScope()?.principalId
     taskReviewOwner = owner
+    const reportOwner = () => {
+      const scope = userScope.currentScope()
+      if (scope?.source !== 'desktop' || scope.principalId !== userScope.desktopScope()?.principalId) return undefined
+      return owner() === scope.principalId ? scope.principalId : undefined
+    }
+    const growthReport = makeTaskBoardGrowthReportRoute((readOwner, window) => v3Store.growthReport(readOwner, window), reportOwner, () => {
+      const source: unknown = feedbackCtx.get(GROWTH_REPORT_MEMORY_SERVICE as never, false)
+      return typeof source === 'function' ? source as GrowthReportMemorySource : undefined
+    })
     const routineBudget: RoutineModelBudgetSource = principal => {
       const currentOwner = () => owner() === principal ? principal : undefined
       if (currentOwner() === undefined) return undefined
@@ -280,7 +291,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
         disposeSource()
       }
     })
-    const disposers = [feedback, runCost, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
+    const disposers = [feedback, runCost, growthReport, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
       .map(route => feedbackCtx.webServer.register(route))
     return async () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined

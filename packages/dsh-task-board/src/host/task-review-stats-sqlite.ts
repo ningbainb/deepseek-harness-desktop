@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import type { GrowthReportWindow, TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import {
@@ -25,6 +26,14 @@ const FIRST_REVIEWED_AT = 'coalesce(s.first_reviewed_at, s.reviewed_at)'
 export interface FirstReview {
   decision: Exclude<RunFeedbackDecision, null>
   reviewedAt: number
+}
+
+function summarizeDuration(durations: number[]): TaskReviewStats['acceptedDuration'] {
+  durations.sort((left, right) => left - right)
+  const lower = durations[Math.floor((durations.length - 1) / 2)]
+  const upper = durations[Math.floor(durations.length / 2)]
+  return lower === undefined || upper === undefined ? undefined
+    : { medianMs: lower + Math.round((upper - lower) / 2), samples: durations.length }
 }
 
 export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string) => readonly TaskRecord[]) {
@@ -158,12 +167,9 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
         const { source } = verified
         const elapsed = source.finishedAt - source.startedAt
         return Number.isSafeInteger(elapsed) ? [elapsed] : []
-      }).sort((left, right) => left - right)
-      const lower = durations[Math.floor((durations.length - 1) / 2)]
-      const upper = durations[Math.floor(durations.length / 2)]
-      if (lower !== undefined && upper !== undefined) {
-        stats.acceptedDuration = { medianMs: lower + Math.round((upper - lower) / 2), samples: durations.length }
-      }
+      })
+      const acceptedDuration = summarizeDuration(durations)
+      if (acceptedDuration !== undefined) stats.acceptedDuration = acceptedDuration
     }
     if (stats.accepted >= 2) {
       const repeatedTasks = listRepeatedTasks.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
@@ -211,6 +217,34 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
   }
 
   return {
+    allowsGrowthReport(principalId: string): boolean {
+      const mode = getMode.get(principalId)?.mode
+      return mode === 'active' || mode === 'paused'
+    },
+    growthReport(principalId: string, { startAt, asOf }: GrowthReportWindow): TaskBoardGrowthReport['tasks'] {
+      const row = readStats.get({ $since: startAt, $now: asOf, $owner: principalId })
+      const accepted = Number(row?.accepted ?? 0)
+      const needsWork = Number(row?.needs_work ?? 0)
+      if (accepted + needsWork === 0) return undefined
+      const tasks = new Map<string, readonly TaskRecord[]>()
+      const durations = accepted === 0 ? [] : listReviewSources.all(principalId, startAt, asOf, MAX_RETAINED_REVIEWS).flatMap(sourceRow => {
+        if (sourceRow.decision !== 'accepted') return []
+        const taskId = String(sourceRow.task_id)
+        let records = tasks.get(taskId)
+        if (records === undefined) {
+          records = readTasks(taskId)
+          tasks.set(taskId, records)
+        }
+        const review = verifiedReview(records, sourceRow)
+        if (!review) return []
+        const duration = review.source.finishedAt - review.source.startedAt
+        return Number.isSafeInteger(duration) ? [duration] : []
+      })
+      const acceptedDuration = summarizeDuration(durations)
+      const firstAccepted = Number(row?.first_accepted ?? 0)
+      return { accepted, needsWork, firstAccepted, firstReviewed: firstAccepted + Number(row?.first_needs_work ?? 0),
+        ...(acceptedDuration === undefined ? {} : { acceptedDuration }) }
+    },
     distillation(principalId: string, taskId: string, revision: number, now: number,
       findOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>): SkillDistillationEvidence | undefined {
       const gate = getMode.get(principalId)

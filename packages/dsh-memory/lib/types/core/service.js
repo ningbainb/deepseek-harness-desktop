@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { createMemoryItem, isMemoryScope, isSafeMemoryId, MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_ITEMS, MAX_MEMORY_QUERY_LENGTH, MAX_PENDING_MEMORY_SUGGESTIONS, MemoryValidationError, normalizeMemorySnapshot, toPublicMemoryItem, } from "./schema.js";
 import { memoryScopeMatches, rankMemories } from "./rank.js";
 import { matchesRecallScope, rankIndexedMemories, renderMemoryRecall } from "./recall.js";
-import { MemoryStore } from "../store.js";
+import { MemoryStore, MemoryStoreError } from "../store.js";
 import { memoryIndexGeneration } from "../memory-index-generation.js";
 import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord } from "./memory-sync.js";
 import { renderMemoryItems } from "./rank.js";
 import { MAX_MEMORY_INJECTION_LENGTH } from "./schema.js";
 import { isMemoryReviewMode } from "./review-stats.js";
+import { isGrowthReportWindow } from "./growth-report.js";
 export class MemoryAccessError extends Error {
     code;
     constructor(code = 'access-denied') {
@@ -83,6 +84,8 @@ export class MemoryService {
     // Process-local UI state contains identifiers/reasons, never query or prompt text.
     activity = new Map();
     ignored = new Map();
+    growthReportConsentGeneration = 0;
+    pendingGrowthReportConsentChanges = 0;
     growthGrant;
     loadingGrowthGrant;
     constructor(options) {
@@ -679,12 +682,22 @@ export class MemoryService {
         this.requireLocalSettings(context);
         return stats;
     }
+    async changeGrowthReportConsent(change) {
+        this.growthReportConsentGeneration++;
+        this.pendingGrowthReportConsentChanges++;
+        try {
+            return await change();
+        }
+        finally {
+            this.pendingGrowthReportConsentChanges--;
+        }
+    }
     async setReviewMode(context, mode, revision) {
         this.requireLocalSettings(context);
         if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) {
             throw new MemoryValidationError('invalid memory review settings');
         }
-        const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now());
+        const stats = await this.changeGrowthReportConsent(() => this.store.setReviewMode(context.scope.principalId, mode, revision, this.now()));
         this.requireLocalSettings(context);
         return stats;
     }
@@ -695,6 +708,29 @@ export class MemoryService {
                 ? this.contextFor(scope) : undefined;
         }
         catch {
+            return undefined;
+        }
+    }
+    async readGrowthReport(principalId, window) {
+        const context = this.growthObservationSettingsContext();
+        if (!context || context.scope.principalId !== principalId || !isGrowthReportWindow(window)
+            || this.pendingGrowthReportConsentChanges > 0)
+            return undefined;
+        const generation = this.growthReportConsentGeneration;
+        const isCurrent = () => {
+            if (this.growthReportConsentGeneration !== generation)
+                return false;
+            const live = this.growthObservationSettingsContext()?.scope;
+            return live?.principalId === principalId && live.deviceId === context.scope.deviceId;
+        };
+        const { period, startAt, asOf } = window;
+        try {
+            const report = await this.store.readGrowthReport(context.scope.principalId, { period, startAt, asOf });
+            return report !== undefined && isCurrent() ? { report, isCurrent } : undefined;
+        }
+        catch {
+            if (isCurrent())
+                throw new MemoryStoreError('growth report data is unavailable', 'io');
             return undefined;
         }
     }
@@ -737,7 +773,7 @@ export class MemoryService {
             throw new MemoryValidationError('invalid conversation growth settings');
         }
         const owner = context.scope.principalId;
-        const state = await this.store.setGrowthObservationMode(owner, mode, revision, this.now());
+        const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()));
         this.rememberGrowthGrant(owner, state);
         this.requireGrowthObservationSettings(context);
         return state;

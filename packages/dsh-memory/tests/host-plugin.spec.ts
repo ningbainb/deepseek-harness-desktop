@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { MemoryConfig } from '../src/index.ts'
+import { GROWTH_REPORT_MEMORY_SERVICE } from '../src/core/growth-report.ts'
 
 const settingsMocks = vi.hoisted(() => ({
   install: vi.fn(),
@@ -160,6 +161,7 @@ describe('memory host plugin', () => {
     expect(variables[0]).toMatchObject({ name: 'dsh_memory' })
     expect(registrations).toHaveLength(1)
     expect(ctx.provide).toHaveBeenCalledWith('memorySync', { exportMemory: expect.any(Function), importMemory: expect.any(Function) })
+    expect(ctx.provide).toHaveBeenCalledWith(GROWTH_REPORT_MEMORY_SERVICE, expect.any(Function))
     expect(ctx.inject).toHaveBeenCalledWith(['webServer'], expect.any(Function))
   })
 })

@@ -6,6 +6,7 @@ import { type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState,
 import { type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts';
 import { type GrowthObservationSource, type GrowthObservationState } from './core/growth-observations.ts';
 import { type GrowthMemoryReviewCandidate, type GrowthMemoryReviewDecision, type GrowthMemoryReviewState, type GrowthMemoryReviewWork } from './core/growth-memory-review.ts';
+import type { GrowthReportWindow, MemoryGrowthReport } from './core/growth-report.ts';
 export declare const MEMORY_DIR_MODE = 448;
 export declare const MEMORY_FILE_MODE = 384;
 export declare class MemoryStoreError extends Error {
@@ -53,6 +54,7 @@ export declare class MemoryStore {
         source: MemoryTurnSource;
     } | undefined>;
     readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats>;
+    readGrowthReport(principalId: PrincipalId, window: GrowthReportWindow): Promise<MemoryGrowthReport | undefined>;
     setReviewMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<MemoryReviewStats>;
     growthObservationState(principalId: PrincipalId, now: number): Promise<GrowthObservationState>;
     setGrowthObservationMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<GrowthObservationState>;

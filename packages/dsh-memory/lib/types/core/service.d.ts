@@ -10,6 +10,7 @@ import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './t
 import { type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts';
 import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts';
 import type { GrowthMemoryReviewState } from './growth-memory-review.ts';
+import { type GrowthReportSnapshot, type GrowthReportWindow, type MemoryGrowthReport } from './growth-report.ts';
 import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts';
 export interface MemoryDraft {
     id?: string;
@@ -117,6 +118,8 @@ export declare class MemoryService {
     private readonly confirming;
     private readonly activity;
     private readonly ignored;
+    private growthReportConsentGeneration;
+    private pendingGrowthReportConsentChanges;
     private growthGrant?;
     private loadingGrowthGrant?;
     constructor(options: MemoryServiceOptions);
@@ -170,8 +173,10 @@ export declare class MemoryService {
     private isLocalManager;
     private requireLocalSettings;
     readReviewStats(context: MemoryRequestContext): Promise<MemoryReviewStats>;
+    private changeGrowthReportConsent;
     setReviewMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<MemoryReviewStats>;
     growthObservationSettingsContext(): MemoryRequestContext | undefined;
+    readGrowthReport(principalId: string, window: GrowthReportWindow): Promise<GrowthReportSnapshot<MemoryGrowthReport> | undefined>;
     private requireGrowthObservationSettings;
     private rememberGrowthGrant;
     preloadGrowthObservationGrant(): Promise<void>;

@@ -262,6 +262,9 @@ var MemoryStore = class {
 	async readReviewStats(principalId, now) {
 		return await this.turnQueueCall(principalId, "read-review-stats", now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS };
 	}
+	async readGrowthReport(principalId, window) {
+		return this.existingTurnQueueCall(principalId, "read-growth-report", window);
+	}
 	async setReviewMode(principalId, mode, revision, now) {
 		const result = await this.turnQueueCall(principalId, "set-review-mode", mode, revision, now);
 		if (!result) throw new MemoryStoreError("memory review is unavailable", "io");
@@ -608,6 +611,27 @@ function parseSyncPayload(payload, selection) {
 	});
 }
 //#endregion
+//#region src/core/growth-report.ts
+const GROWTH_REPORT_MEMORY_SERVICE = "dshMemoryGrowthReport";
+function isGrowthReportPeriod(value) {
+	return value === "day" || value === "week";
+}
+function growthReportWindow(period, asOf) {
+	const start = new Date(asOf);
+	start.setUTCHours(0, 0, 0, 0);
+	if (period === "week") start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+	return {
+		period,
+		startAt: start.getTime(),
+		asOf
+	};
+}
+function isGrowthReportWindow(value) {
+	if (typeof value !== "object" || value === null) return false;
+	const { period, startAt, asOf } = value;
+	return isGrowthReportPeriod(period) && typeof asOf === "number" && Number.isSafeInteger(asOf) && asOf >= 0 && Number.isFinite(new Date(asOf).getTime()) && startAt === growthReportWindow(period, asOf).startAt;
+}
+//#endregion
 //#region src/core/service.ts
 var MemoryAccessError = class extends Error {
 	code;
@@ -683,6 +707,8 @@ var MemoryService = class {
 	confirming = /* @__PURE__ */ new WeakSet();
 	activity = /* @__PURE__ */ new Map();
 	ignored = /* @__PURE__ */ new Map();
+	growthReportConsentGeneration = 0;
+	pendingGrowthReportConsentChanges = 0;
 	growthGrant;
 	loadingGrowthGrant;
 	constructor(options) {
@@ -1275,10 +1301,19 @@ var MemoryService = class {
 		this.requireLocalSettings(context);
 		return stats;
 	}
+	async changeGrowthReportConsent(change) {
+		this.growthReportConsentGeneration++;
+		this.pendingGrowthReportConsentChanges++;
+		try {
+			return await change();
+		} finally {
+			this.pendingGrowthReportConsentChanges--;
+		}
+	}
 	async setReviewMode(context, mode, revision) {
 		this.requireLocalSettings(context);
 		if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) throw new MemoryValidationError("invalid memory review settings");
-		const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now());
+		const stats = await this.changeGrowthReportConsent(() => this.store.setReviewMode(context.scope.principalId, mode, revision, this.now()));
 		this.requireLocalSettings(context);
 		return stats;
 	}
@@ -1287,6 +1322,31 @@ var MemoryService = class {
 			const scope = this.userScope.currentScope();
 			return scope?.source === "desktop" && scope.principalId === this.desktopScope()?.principalId ? this.contextFor(scope) : void 0;
 		} catch {
+			return;
+		}
+	}
+	async readGrowthReport(principalId, window) {
+		const context = this.growthObservationSettingsContext();
+		if (!context || context.scope.principalId !== principalId || !isGrowthReportWindow(window) || this.pendingGrowthReportConsentChanges > 0) return void 0;
+		const generation = this.growthReportConsentGeneration;
+		const isCurrent = () => {
+			if (this.growthReportConsentGeneration !== generation) return false;
+			const live = this.growthObservationSettingsContext()?.scope;
+			return live?.principalId === principalId && live.deviceId === context.scope.deviceId;
+		};
+		const { period, startAt, asOf } = window;
+		try {
+			const report = await this.store.readGrowthReport(context.scope.principalId, {
+				period,
+				startAt,
+				asOf
+			});
+			return report !== void 0 && isCurrent() ? {
+				report,
+				isCurrent
+			} : void 0;
+		} catch {
+			if (isCurrent()) throw new MemoryStoreError("growth report data is unavailable", "io");
 			return;
 		}
 	}
@@ -1327,7 +1387,7 @@ var MemoryService = class {
 		this.requireGrowthObservationSettings(context);
 		if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) throw new MemoryValidationError("invalid conversation growth settings");
 		const owner = context.scope.principalId;
-		const state = await this.store.setGrowthObservationMode(owner, mode, revision, this.now());
+		const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()));
 		this.rememberGrowthGrant(owner, state);
 		this.requireGrowthObservationSettings(context);
 		return state;
@@ -2996,11 +3056,24 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 	});
 	ctx.effect(() => {
 		let mounted = true;
+		const reportAvailable = () => mounted && currentConfig().enabled;
+		const readGrowthReport = async (principalId, window) => {
+			if (!reportAvailable()) return void 0;
+			const snapshot = await service.readGrowthReport(principalId, window);
+			if (snapshot === void 0) return void 0;
+			const isCurrent = () => reportAvailable() && snapshot.isCurrent();
+			return isCurrent() ? {
+				report: snapshot.report,
+				isCurrent
+			} : void 0;
+		};
+		const dispose = ctx.provide(GROWTH_REPORT_MEMORY_SERVICE, readGrowthReport);
 		Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
 			if (mounted) return service.preloadGrowthObservationGrant();
 		}).catch(() => {});
 		return () => {
 			mounted = false;
+			dispose?.();
 			passiveRevision++;
 			sessionScopes.clear();
 			sessionsById.clear();

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import type { GrowthReportWindow } from '../core/growth-report.ts'
 import { expectedCalendarEvaluationOutput, parseCalendarEvaluationEvents } from '../core/skill-calendar-evaluation.ts'
 import { isSkillDraftName, type SkillCandidateRequest } from '../core/skill-candidates.ts'
 import {
@@ -88,7 +89,7 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
       state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'interrupted', 'cancelled')),
       max_requests INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       plan_digest TEXT NOT NULL, plan TEXT,
-      candidate_version INTEGER CHECK (candidate_version = version + 1), release TEXT,
+      candidate_version INTEGER CHECK (candidate_version = version + 1), release TEXT, settled_at INTEGER,
       PRIMARY KEY (principal_id, id),
       FOREIGN KEY(principal_id, name, version) REFERENCES task_skill_candidates_v1,
       CHECK ((state IN ('queued', 'running')) = (plan IS NOT NULL))
@@ -115,6 +116,13 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
           AND (NEW.mode <> 'active' OR review_revision <> NEW.revision);
     END;
   `)
+  const columns = db.prepare('PRAGMA table_info(task_skill_optimizations_v1)').all()
+  if (!columns.some(column => column.name === 'settled_at')) {
+    db.exec('ALTER TABLE task_skill_optimizations_v1 ADD COLUMN settled_at INTEGER')
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS task_skill_optimization_rejections
+    ON task_skill_optimizations_v1(principal_id, settled_at)
+    WHERE state = 'completed' AND release = 'evidence-required'`)
   const get = db.prepare('SELECT * FROM task_skill_optimizations_v1 WHERE principal_id = ? AND id = ?')
   const latest = db.prepare(`SELECT * FROM task_skill_optimizations_v1 WHERE principal_id = ? AND name = ? AND version = ?
     ORDER BY CASE WHEN state IN ('queued', 'running') THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1`)
@@ -128,7 +136,7 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
     WHERE principal_id = ? AND id = ? AND state = 'queued'`)
   const rememberCandidate = db.prepare(`UPDATE task_skill_optimizations_v1 SET candidate_version = ?
     WHERE principal_id = ? AND id = ? AND state = 'running' AND candidate_version IS NULL`)
-  const settle = db.prepare(`UPDATE task_skill_optimizations_v1 SET state = ?, plan = NULL, release = ?
+  const settle = db.prepare(`UPDATE task_skill_optimizations_v1 SET state = ?, plan = NULL, release = ?, settled_at = ?
     WHERE principal_id = ? AND id = ? AND state IN ('queued', 'running') RETURNING *`)
   const expired = db.prepare(`UPDATE task_skill_optimizations_v1 SET state = 'interrupted', plan = NULL
     WHERE principal_id = ? AND state IN ('queued', 'running') AND expires_at <= ?`)
@@ -153,6 +161,11 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
       frozen: db.prepare(`SELECT baseline_digest, frozen_after_version, case_digests FROM task_skill_evaluation_holdouts_v1
         WHERE principal_id = ? AND name = ? AND baseline_version = ?`),
       evaluation: db.prepare('SELECT status FROM task_skill_evaluations_v1 WHERE principal_id = ? AND id = ?'),
+      rejections: db.prepare(`SELECT count(*) AS failed FROM task_skill_optimizations_v1 o
+        JOIN task_skill_evaluations_v1 e ON e.principal_id = o.principal_id AND e.id = o.id
+          AND e.name = o.name AND e.version = o.candidate_version
+        WHERE o.principal_id = ? AND o.settled_at BETWEEN ? AND ?
+          AND o.state = 'completed' AND o.release = 'evidence-required' AND e.status = 'completed'`),
       interrupt: db.prepare(`UPDATE task_skill_evaluations_v1 SET status = 'interrupted'
         WHERE principal_id = ? AND id = ? AND status = 'running'`),
       interruptExpired: db.prepare(`UPDATE task_skill_evaluations_v1 SET status = 'interrupted'
@@ -189,9 +202,9 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
     return plan !== undefined && baseline(principal, plan, Number(row.candidate_version ?? plan.version)) !== undefined ? plan : undefined
   }
 
-  function end(principal: string, id: string, state: 'completed' | 'interrupted' | 'cancelled', release?: string): Row | undefined {
+  function end(principal: string, id: string, now: number, state: 'completed' | 'interrupted' | 'cancelled', release?: string): Row | undefined {
     if (state !== 'completed') ready().interrupt.run(principal, id)
-    return settle.get(state, release ?? null, principal, id)
+    return settle.get(state, release ?? null, now, principal, id)
   }
 
   function expire(principal: string, now: number): void {
@@ -225,7 +238,7 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
             if (Number(row.created_at) > now) continue
             const plan = storedPlan(row)
             if (!plan || !queuedEligibility(principal, plan)) {
-              end(principal, String(row.id), 'interrupted')
+              end(principal, String(row.id), now, 'interrupted')
               continue
             }
             if (!canReserve(principal, now, Number(row.max_requests))) continue
@@ -241,20 +254,20 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
           const plan = storedPlan(row)
           if (plan && Number(row.created_at) <= now && (row.state === 'queued'
             ? !queuedEligibility(principal, plan) : !activePlan(row, principal, now))) {
-            row = end(principal, String(row.id), 'interrupted') ?? row
+            row = end(principal, String(row.id), now, 'interrupted') ?? row
           }
           return { kind: 'status', status: status(row) }
         }
         case 'check': {
           const row = get.get(principal, command.id)
           if (row && activePlan(row, principal, now)) return { kind: 'allowed' }
-          if (row?.state === 'running') end(principal, command.id, 'interrupted')
+          if (row?.state === 'running') end(principal, command.id, now, 'interrupted')
           return { kind: 'unavailable' }
         }
         case 'cancel': {
           const row = get.get(principal, command.id)
           if (!row) return { kind: 'unavailable' }
-          return { kind: 'status', status: status(end(principal, command.id, 'cancelled') ?? row) }
+          return { kind: 'status', status: status(end(principal, command.id, now, 'cancelled') ?? row) }
         }
         case 'finish': {
           const row = get.get(principal, command.id)
@@ -264,7 +277,7 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
             || (command.state === 'completed' && ready().evaluation.get(principal, command.id)?.status !== 'completed')) {
             return { kind: 'conflict' }
           }
-          return { kind: 'status', status: status(end(principal, command.id, command.state, command.release) ?? row) }
+          return { kind: 'status', status: status(end(principal, command.id, now, command.state, command.release) ?? row) }
         }
       }
     })
@@ -324,13 +337,17 @@ export function openSkillOptimizationSqlite(db: DatabaseSync) {
       .get(principal, row.name, 'auto-trial/' + evaluationId, evaluationId, row.candidate_version) !== undefined
   }
 
-  function completeRelease(principal: string, id: string): void {
-    if (end(principal, id, 'completed', 'transitioned') === undefined) {
+  function completeRelease(principal: string, id: string, now: number): void {
+    if (end(principal, id, now, 'completed', 'transitioned') === undefined) {
       throw new Error('Skill optimization release was not recorded')
     }
   }
 
-  return { execute, canSave, saveCandidate, canEvaluate, canRelease, completeRelease }
+  function growthReportFailures(principal: string, { startAt, asOf }: GrowthReportWindow): number {
+    return Number(ready().rejections.get(principal, startAt, asOf)!.failed)
+  }
+
+  return { execute, canSave, saveCandidate, canEvaluate, canRelease, completeRelease, growthReportFailures }
 }
 
 export type SkillOptimizationLedger = ReturnType<typeof openSkillOptimizationSqlite>

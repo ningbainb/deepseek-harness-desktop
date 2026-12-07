@@ -11,6 +11,7 @@ import { MemoryStore } from "./store.js";
 import { createGrowthTurnObserver } from "./host/turn-growth-observer.js";
 import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from "./host/growth-memory-review.js";
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from "./core/growth-memory-idle.js";
+import { GROWTH_REPORT_MEMORY_SERVICE } from "./core/growth-report.js";
 export const name = 'memory';
 export const inject = ['systemPrompt', 'sessions', 'sessionQuery', 'userScope', 'tools'];
 export * from "./core/config.js";
@@ -101,12 +102,24 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     });
     ctx.effect(() => {
         let mounted = true;
+        const reportAvailable = () => mounted && currentConfig().enabled;
+        const readGrowthReport = async (principalId, window) => {
+            if (!reportAvailable())
+                return undefined;
+            const snapshot = await service.readGrowthReport(principalId, window);
+            if (snapshot === undefined)
+                return undefined;
+            const isCurrent = () => reportAvailable() && snapshot.isCurrent();
+            return isCurrent() ? { report: snapshot.report, isCurrent } : undefined;
+        };
+        const dispose = ctx.provide(GROWTH_REPORT_MEMORY_SERVICE, readGrowthReport);
         void Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
             if (mounted)
                 return service.preloadGrowthObservationGrant();
         }).catch(() => { });
         return () => {
             mounted = false;
+            dispose?.();
             passiveRevision++;
             sessionScopes.clear();
             sessionsById.clear();

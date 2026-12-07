@@ -1,11 +1,12 @@
 import type { PrincipalId } from '@ningbainb/dsh-user-scope';
 import { type MemoryItem, type MemorySnapshot } from '../core/schema.ts';
 import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts';
+import type { MemoryGrowthReport } from '../core/growth-report.ts';
 export declare function openSqliteEndpoint({ path, principal }: {
     path: string;
     principal: PrincipalId;
 }): {
-    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/review-stats.ts").MemoryReviewStats | import("../core/growth-observations.ts").GrowthObservationState | GrowthMemoryReviewCandidate[] | import("../core/turn-queue.ts").TurnRetention | GrowthMemoryReviewWork | {
+    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/turn-queue.ts").TurnRetention | import("../core/review-stats.ts").MemoryReviewStats | import("../core/growth-observations.ts").GrowthObservationState | GrowthMemoryReviewWork | MemoryGrowthReport | GrowthMemoryReviewCandidate[] | {
         item: MemoryItem;
         source: {
             sessionId: import("@ningbainb/dsh-user-scope").SessionId;

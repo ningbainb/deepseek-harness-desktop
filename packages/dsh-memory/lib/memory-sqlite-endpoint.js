@@ -214,9 +214,8 @@ function openMemoryReview(db) {
 			revision: Number(row?.revision ?? 0)
 		};
 	}
-	function read(now) {
-		const day = Math.floor(now / DAY_MS);
-		const row = recount.get(day - REVIEW_DAYS + 1, day);
+	function readDays(start, end) {
+		const row = recount.get(start, end);
 		if (!isMemoryReviewMode(row?.mode)) return { ...DEFAULT_MEMORY_REVIEW_STATS };
 		return {
 			mode: row.mode,
@@ -225,8 +224,19 @@ function openMemoryReview(db) {
 			dismissed: Number(row.dismissed)
 		};
 	}
+	function read(now) {
+		const day = Math.floor(now / DAY_MS);
+		return readDays(day - REVIEW_DAYS + 1, day);
+	}
 	return {
 		read,
+		readReport(startAt, asOf) {
+			const { mode, confirmed, dismissed } = readDays(Math.floor(startAt / DAY_MS), Math.floor(asOf / DAY_MS));
+			return mode === "off" ? void 0 : {
+				confirmed,
+				dismissed
+			};
+		},
 		setMode(mode, expectedRevision, now) {
 			return transaction(db, () => {
 				const current = config();
@@ -288,7 +298,7 @@ function openGrowthObservations(db) {
     coalesce(sum(o.kind = 'correction'), 0) AS corrections,
     coalesce(sum(o.kind = 'memory-request'), 0) AS memory_requests, max(o.event_time) AS last_observed_at
     FROM memory_growth_mode_v1 p LEFT JOIN memory_growth_observation_v1 o
-      ON p.mode <> 'off' AND o.event_time > max(?, p.expired_through) AND o.event_time <= ?
+      ON p.mode <> 'off' AND o.event_time > p.expired_through AND o.event_time BETWEEN ? AND ?
     WHERE p.id = 1 GROUP BY p.mode, p.revision`);
 	function grant() {
 		const row = readGrant.get();
@@ -309,9 +319,9 @@ function openGrowthObservations(db) {
 			expiredThrough
 		};
 	}
-	function read(now) {
+	function readBetween(startAt, now) {
 		if (!isSafeTimestamp(now)) throw new Error("Invalid growth observation time");
-		const row = summarize.get(now - GROWTH_OBSERVATION_RETENTION_MS, now);
+		const row = summarize.get(Math.max(startAt, now - GROWTH_OBSERVATION_RETENTION_MS + 1), now);
 		if (!row) return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
 		if (!isMemoryReviewMode(row.mode)) throw new Error("Invalid growth observation grant");
 		return {
@@ -322,8 +332,18 @@ function openGrowthObservations(db) {
 			...typeof row.last_observed_at === "number" ? { lastObservedAt: row.last_observed_at } : {}
 		};
 	}
+	function read(now) {
+		return readBetween(0, now);
+	}
 	return {
 		read,
+		readReport(startAt, asOf) {
+			const { mode, corrections, memoryRequests } = readBetween(startAt, asOf);
+			return mode === "off" ? void 0 : {
+				corrections,
+				memoryRequests
+			};
+		},
 		setMode(mode, revision, now) {
 			if (!isMemoryReviewMode(mode) || !isSafeTimestamp(revision) || !isSafeTimestamp(now)) throw new Error("Invalid growth observation grant update");
 			return transaction(db, () => {
@@ -698,6 +718,22 @@ function openSqliteEndpoint({ path, principal }) {
 	const onDismissed = (now) => review.record(now, "dismissed");
 	const growthReview = openGrowthMemoryReview(db, onDismissed);
 	const turnQueue = openTurnQueue(db, principal, (digest) => confirmation.get(digest) !== void 0, onDismissed, growthReview);
+	function readGrowthReport({ startAt, asOf }) {
+		db.exec("BEGIN");
+		try {
+			const decisions = review.readReport(startAt, asOf);
+			const conversation = growth.readReport(startAt, asOf);
+			db.exec("COMMIT");
+			if (decisions === void 0 && conversation === void 0) return void 0;
+			return {
+				...decisions === void 0 ? {} : { decisions },
+				...conversation === void 0 ? {} : { conversation }
+			};
+		} catch (error) {
+			db.exec("ROLLBACK");
+			throw error;
+		}
+	}
 	return {
 		dispatch(operation, args) {
 			if (operation === "turn-retention") return turnQueue.policy();
@@ -705,6 +741,7 @@ function openSqliteEndpoint({ path, principal }) {
 			if (operation === "read-turn-queue") return turnQueue.snapshot(Number(args[0]));
 			if (operation === "read-review-stats") return review.read(Number(args[0]));
 			if (operation === "set-review-mode") return review.setMode(...args);
+			if (operation === "read-growth-report") return readGrowthReport(args[0]);
 			if (operation === "read-growth-observation-state") return growth.read(Number(args[0]));
 			if (operation === "set-growth-observation-mode") return growth.setMode(...args);
 			if (operation === "record-growth-observation") return growth.record(...args);

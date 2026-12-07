@@ -1510,7 +1510,8 @@
         "preference-editor-rejects-writes-after-a-concurrent-settings-revision",
         "on-demand-local-growth-summary-of-owned-memory-and-task-reviews",
         "local-growth-summary-displays-owned-accepted-execution-duration",
-        "local-growth-summary-displays-owned-skill-trials-stability-and-recovery"
+        "local-growth-summary-displays-owned-skill-trials-stability-and-recovery",
+        "on-demand-daily-and-weekly-growth-report-uses-authorized-local-evidence"
       ]
     },
     {

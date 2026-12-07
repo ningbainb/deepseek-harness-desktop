@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import type { GrowthReportWindow, TaskBoardGrowthReport } from '../core/growth-report.ts'
 import {
   evaluationCallCount, evaluationTrial, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
   type SkillEvaluationBudget, type SkillEvaluationCaseDigest, type SkillEvaluationCommand,
@@ -77,7 +78,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
     CREATE INDEX IF NOT EXISTS task_skill_evaluations_lease_end ON task_skill_evaluations_v1(principal_id, expires_at);
     CREATE TABLE IF NOT EXISTS task_skill_evaluation_admissions_v1 (
       principal_id TEXT NOT NULL, evaluation_id TEXT NOT NULL, ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
-      admitted_at INTEGER NOT NULL, PRIMARY KEY (principal_id, evaluation_id, ordinal)
+      admitted_at INTEGER NOT NULL, observed_at INTEGER, PRIMARY KEY (principal_id, evaluation_id, ordinal)
     ) WITHOUT ROWID, STRICT;
     CREATE INDEX IF NOT EXISTS task_skill_evaluation_admissions_recent
       ON task_skill_evaluation_admissions_v1(principal_id, admitted_at);
@@ -111,6 +112,12 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
         WHERE principal_id = NEW.principal_id AND name = NEW.name AND baseline_version = NEW.baseline_version)
       BEGIN SELECT raise(ABORT, 'Frozen skill evaluation holdouts are immutable'); END;
   `)
+  const admissionColumns = db.prepare('PRAGMA table_info(task_skill_evaluation_admissions_v1)').all()
+  if (!admissionColumns.some(column => column.name === 'observed_at')) {
+    db.exec('ALTER TABLE task_skill_evaluation_admissions_v1 ADD COLUMN observed_at INTEGER')
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS task_skill_evaluation_observations_recent
+    ON task_skill_evaluation_admissions_v1(principal_id, observed_at) WHERE observed_at IS NOT NULL`)
   const suite = db.prepare(`SELECT *, json_array_length(case_digests) AS case_count FROM task_skill_evaluation_holdouts_v1
     WHERE principal_id = ? AND name = ? AND baseline_version = ?`)
   const eligible = db.prepare(`SELECT *, json_array_length(case_digests) AS case_count FROM task_skill_evaluation_holdouts_v1
@@ -132,6 +139,8 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
   const admit = db.prepare('UPDATE task_skill_evaluations_v1 SET in_flight = ? WHERE principal_id = ? AND id = ?')
   const recordAdmission = db.prepare(`INSERT INTO task_skill_evaluation_admissions_v1
     (principal_id, evaluation_id, ordinal, admitted_at) VALUES (?, ?, ?, ?)`)
+  const recordObservation = db.prepare(`UPDATE task_skill_evaluation_admissions_v1
+    SET observed_at = ? WHERE principal_id = ? AND evaluation_id = ? AND ordinal = ? AND observed_at IS NULL`)
   const routineAttempt = db.prepare('SELECT 1 FROM task_routine_model_requests_v1 WHERE principal_id = ? AND id = ?')
   const admitRoutine = db.prepare(`INSERT INTO task_routine_model_requests_v1
     (principal_id, id, execution_key, session_id, provider, model, admitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
@@ -150,6 +159,61 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
   const save = db.prepare(`UPDATE task_skill_evaluations_v1 SET status = ?, observations = ?, in_flight = NULL
     WHERE principal_id = ? AND id = ?`)
   const interrupt = db.prepare(`UPDATE task_skill_evaluations_v1 SET status = 'interrupted' WHERE principal_id = ? AND id = ?`)
+
+  const optimizationSamples = `
+    FROM task_skill_evaluation_admissions_v1 a
+    JOIN task_skill_evaluations_v1 e ON e.principal_id = a.principal_id AND e.id = a.evaluation_id
+    JOIN task_skill_optimizations_v1 o ON o.principal_id = e.principal_id AND o.id = e.id
+      AND o.name = e.name AND o.candidate_version = e.version
+  `
+  const samplePath = "('$[' || a.ordinal || ']')"
+  // Admission dates the request. The corresponding observed ordinal proves an
+  // attempt reached the model or carried usage. A reservation alone proves neither.
+  const recordedUsage = optimization && db.prepare(`
+    WITH samples AS (
+      SELECT json_extract(e.observations, ${samplePath}) AS sample ${optimizationSamples}
+      WHERE a.principal_id = $owner AND a.admitted_at BETWEEN $startAt AND $asOf
+        AND (a.observed_at IS NULL OR a.observed_at <= $asOf)
+    ), counters AS (
+      SELECT json_extract(sample, '$.outcome') AS outcome,
+        CASE WHEN json_type(sample, '$.usage.inputTokens') = 'integer' THEN json_extract(sample, '$.usage.inputTokens') END AS input,
+        CASE WHEN json_type(sample, '$.usage.outputTokens') = 'integer' THEN json_extract(sample, '$.usage.outputTokens') END AS output,
+        CASE WHEN json_type(sample, '$.usage.totalTokens') = 'integer' THEN json_extract(sample, '$.usage.totalTokens') END AS reported_total
+      FROM samples WHERE sample IS NOT NULL
+    ), usage AS (
+      SELECT *, typeof(input) = 'integer' AND input BETWEEN 0 AND 9007199254740991
+        AND typeof(output) = 'integer' AND output BETWEEN 0 AND 9007199254740991 AS metered,
+        typeof(reported_total) = 'integer' AND reported_total BETWEEN 0 AND 9007199254740991 AS has_total
+      FROM counters
+    )
+    SELECT count(*) FILTER (WHERE outcome IN ('stop', 'truncated') OR metered) AS requests,
+      count(*) FILTER (WHERE metered) AS metered,
+      total(input) FILTER (WHERE metered) AS input_tokens, total(output) FILTER (WHERE metered) AS output_tokens,
+      count(*) FILTER (WHERE metered AND has_total) AS totals,
+      total(reported_total) FILTER (WHERE metered AND has_total) AS total_tokens
+    FROM usage
+  `)
+  const failedRequests = optimization && db.prepare(`
+    SELECT count(DISTINCT a.evaluation_id) AS failed ${optimizationSamples}
+    WHERE a.principal_id = $owner AND a.observed_at BETWEEN $startAt AND $asOf
+      AND json_extract(e.observations, ${samplePath} || '.outcome') = 'failed'
+  `)
+
+  function skillEvaluationGrowthReport(owner: string, { startAt, asOf }: GrowthReportWindow) {
+    if (!recordedUsage || !failedRequests) return { evaluation: undefined, failed: 0 }
+    const bounds = { owner, startAt, asOf }
+    const usage = recordedUsage.get(bounds)!
+    const requests = Number(usage.requests)
+    const meteredRequests = Number(usage.metered)
+    const evaluation: TaskBoardGrowthReport['evaluation'] = requests === 0 ? undefined : {
+      requests, meteredRequests,
+      ...(meteredRequests > 0 && validCounter(usage.input_tokens) ? { inputTokens: usage.input_tokens } : {}),
+      ...(meteredRequests > 0 && validCounter(usage.output_tokens) ? { outputTokens: usage.output_tokens } : {}),
+      ...(meteredRequests > 0 && meteredRequests === usage.totals && validCounter(usage.total_tokens)
+        ? { totalTokens: usage.total_tokens } : {}),
+    }
+    return { evaluation, failed: Number(failedRequests.get(bounds)!.failed) }
+  }
 
   function committedCalls(principal: string, now: number): number {
     return Number(committed.get({ principal, since: now - BACKGROUND_MODEL_BUDGET_WINDOW_MS })!.requests)
@@ -281,6 +345,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
       const status = sample.outcome === 'cancelled' || sample.outcome === 'failed' || current.status !== 'running'
         ? 'interrupted' : observations.length === count ? 'completed' : 'running'
       save.run(status, JSON.stringify(observations), principal, id)
+      recordObservation.run(now, principal, id, ordinal)
       return { kind: 'report', report: { ...current, status, observations, unsettled: observations.some(item => !item.usage) } }
     })
   }
@@ -290,5 +355,5 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
     return (active === undefined || Number(active.expires_at) <= now) && budget(principal, now).remaining >= requests
   }
 
-  return { skillEvaluations, routineModelBudget, canReserveEvaluation }
+  return { skillEvaluations, routineModelBudget, canReserveEvaluation, skillEvaluationGrowthReport }
 }

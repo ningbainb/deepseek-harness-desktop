@@ -125,6 +125,9 @@ export class MemoryStore {
     async readReviewStats(principalId, now) {
         return await this.turnQueueCall(principalId, 'read-review-stats', now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS };
     }
+    async readGrowthReport(principalId, window) {
+        return this.existingTurnQueueCall(principalId, 'read-growth-report', window);
+    }
     async setReviewMode(principalId, mode, revision, now) {
         const result = await this.turnQueueCall(principalId, 'set-review-mode', mode, revision, now);
         if (!result)

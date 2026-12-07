@@ -41,15 +41,23 @@ export function openMemoryReview(db: DatabaseSync) {
     }
   }
 
-  function read(now: number): MemoryReviewStats {
-    const day = Math.floor(now / DAY_MS)
-    const row = recount.get(day - REVIEW_DAYS + 1, day)
+  function readDays(start: number, end: number): MemoryReviewStats {
+    const row = recount.get(start, end)
     if (!isMemoryReviewMode(row?.mode)) return { ...DEFAULT_MEMORY_REVIEW_STATS }
     return { mode: row.mode, revision: Number(row.revision), confirmed: Number(row.confirmed), dismissed: Number(row.dismissed) }
   }
 
+  function read(now: number): MemoryReviewStats {
+    const day = Math.floor(now / DAY_MS)
+    return readDays(day - REVIEW_DAYS + 1, day)
+  }
+
   return {
     read,
+    readReport(startAt: number, asOf: number) {
+      const { mode, confirmed, dismissed } = readDays(Math.floor(startAt / DAY_MS), Math.floor(asOf / DAY_MS))
+      return mode === 'off' ? undefined : { confirmed, dismissed }
+    },
     setMode(mode: MemoryReviewMode, expectedRevision: number, now: number): MemoryReviewStats {
       return transaction(db, () => {
         const current = config()

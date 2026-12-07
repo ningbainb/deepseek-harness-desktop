@@ -6,6 +6,7 @@ import type { MemoryTurnSource } from '../core/turn-queue.ts'
 import type { MemoryReviewMode } from '../core/review-stats.ts'
 import type { GrowthObservationSource } from '../core/growth-observations.ts'
 import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewDecision, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts'
+import type { GrowthReportWindow, MemoryGrowthReport } from '../core/growth-report.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import { initializeTurnQueue, openTurnQueue } from './turn-queue-sqlite.ts'
@@ -63,6 +64,25 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
   const onDismissed = (now: number) => review.record(now, 'dismissed')
   const growthReview = openGrowthMemoryReview(db, onDismissed)
   const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined, onDismissed, growthReview)
+
+  function readGrowthReport({ startAt, asOf }: GrowthReportWindow): MemoryGrowthReport | undefined {
+    // Keep both consent checks and their projections in the same read snapshot.
+    db.exec('BEGIN')
+    try {
+      const decisions = review.readReport(startAt, asOf)
+      const conversation = growth.readReport(startAt, asOf)
+      db.exec('COMMIT')
+      if (decisions === undefined && conversation === undefined) return undefined
+      return {
+        ...(decisions === undefined ? {} : { decisions }),
+        ...(conversation === undefined ? {} : { conversation }),
+      }
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   return {
     dispatch(operation: string, args: readonly unknown[]) {
       if (operation === 'turn-retention') return turnQueue.policy()
@@ -70,6 +90,7 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       if (operation === 'read-turn-queue') return turnQueue.snapshot(Number(args[0]))
       if (operation === 'read-review-stats') return review.read(Number(args[0]))
       if (operation === 'set-review-mode') return review.setMode(...args as [MemoryReviewMode, number, number])
+      if (operation === 'read-growth-report') return readGrowthReport(args[0] as GrowthReportWindow)
       if (operation === 'read-growth-observation-state') return growth.read(Number(args[0]))
       if (operation === 'set-growth-observation-mode') return growth.setMode(...args as [MemoryReviewMode, number, number])
       if (operation === 'record-growth-observation') return growth.record(...args as [GrowthObservationSource, number, number])

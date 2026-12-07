@@ -7897,6 +7897,12 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/evolution-roundtrip-fixture.mjs",
+      "operation": "DSH_HOME",
+      "count": 3
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/history-host-probe.mjs",
       "operation": "DSH_HOME",
       "count": 1
@@ -8137,6 +8143,12 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-evolution-home-migration-interruption.mjs",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-gemini-remote-settings.mjs",
       "operation": "DSH_HOME",
       "count": 1
@@ -8187,7 +8199,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-local-search.mjs",
       "operation": "DSH_HOME",
-      "count": 1
+      "count": 2
     },
     {
       "category": "profile-home",

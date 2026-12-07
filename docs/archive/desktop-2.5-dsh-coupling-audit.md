@@ -924,6 +924,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/diagnose-qqbot-surface-3.3.0.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/diagnose-star-burst-3.3.0.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/direct-start-matrix-runner.mjs | 11 | profileDir |
+| profile-home | apps/dsh-desktop/scripts/evolution-roundtrip-fixture.mjs | 3 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/history-host-probe.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/installed-update-download-fixture.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/installed-upgrade-state-fixture.mjs | 1 | DSH_HOME |
@@ -964,6 +965,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-dock-settings.mjs | 1 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-dsh-host-catalog.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-encrypted-sync.mjs | 1 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-evolution-home-migration-interruption.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-gemini-remote-settings.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-history-host-performance.mjs | 2 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-history-host-performance.mjs | 2 | resolveDshCliPath |
@@ -972,7 +974,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 2 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-legacy-trust-revocation.mjs | 1 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-local-search.mjs | 1 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-local-search.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-mcp-apps.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-mouse-history.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-native-plugin-pages.mjs | 1 | DSH_HOME |
