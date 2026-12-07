@@ -6,9 +6,12 @@ import type { SkillAutomationCommand } from '../core/skill-automation.ts'
 import type { SkillOptimizationCommand } from '../core/skill-optimization.ts'
 import type { SkillEvaluationCommand } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand } from '../core/skill-releases.ts'
+import type { TaskRunModelRequest, TaskRunModelResult } from '../core/task-run-model-meter.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
+import type { AcceptedTaskRunModelCostProof, TaskRunModelAnchor } from './task-run-model-cost-source.ts'
+import { openTaskRunModelCostSqlite } from './task-run-model-cost-sqlite.ts'
 import { openSkillAutomationSqlite } from './skill-automation-sqlite.ts'
 import { openSkillOptimizationSqlite, type SkillOptimizationLedger } from './skill-optimization-sqlite.ts'
 import { openSkillCandidatesSqlite } from './skill-candidates-sqlite.ts'
@@ -37,7 +40,8 @@ export function openSqliteEndpoint({ path }: { path: string }) {
       const findSkillOpportunity = openSkillOpportunitiesSqlite(db)
       const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
         feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
-      return { feedback, skillCandidates, ...openSkillEvaluationsSqlite(db, skillOptimization), skillOptimization,
+      return { feedback, modelCosts: openTaskRunModelCostSqlite(db), skillCandidates,
+        ...openSkillEvaluationsSqlite(db, skillOptimization), skillOptimization,
         skillReleases: openSkillReleasesSqlite(db, skillOptimization), findSkillOpportunity, readDistillation,
         skillAutomation: openSkillAutomationSqlite(db, readDistillation) }
     })
@@ -47,9 +51,10 @@ export function openSqliteEndpoint({ path }: { path: string }) {
 
 function makeLedgerEndpoint(
   db: ReturnType<typeof openPrivateSqlite>,
-  { feedback, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation,
+  { feedback, modelCosts, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation,
     skillAutomation, skillOptimization, canReserveEvaluation }: {
     feedback: ReturnType<typeof openRunFeedbackSqlite>
+    modelCosts: ReturnType<typeof openTaskRunModelCostSqlite>
     skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>
     skillReleases: ReturnType<typeof openSkillReleasesSqlite>
     findSkillOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>
@@ -150,6 +155,26 @@ function makeLedgerEndpoint(
         const [source, principalId, change, now] = args as [RunFeedbackSource, string, RunFeedbackChange | undefined, number]
         return feedback.resolve(source, principalId, change, now, skillReleases.linkReview)
       }
+      if (operation === 'task-run-model-admit') {
+        const [anchor, request] = args as [TaskRunModelAnchor, TaskRunModelRequest]
+        return modelCosts.admit(anchor, request)
+      }
+      if (operation === 'task-run-model-settle') {
+        const [anchor, result] = args as [TaskRunModelAnchor, TaskRunModelResult]
+        return modelCosts.settle(anchor, result)
+      }
+      if (operation === 'accepted-task-run-model-cost') {
+        const [source, owner, proof, now] = args as [RunFeedbackSource, string, AcceptedTaskRunModelCostProof, number]
+        db.exec('BEGIN')
+        try {
+          const review = feedback.resolve(source, owner, undefined, now)
+          const receipt = review.status === 'ok' ? review.receipt : undefined
+          const cost = receipt?.decision === 'accepted' && receipt.revision === proof.revision &&
+            receipt.sourceVersion === proof.sourceVersion ? modelCosts.read(source, owner) : undefined
+          db.exec('COMMIT')
+          return cost
+        } catch (error) { db.exec('ROLLBACK'); throw error }
+      }
       if (operation === 'revision') {
         const current = readMetadata.get()
         return current && Number(current.revision)
@@ -178,7 +203,10 @@ function makeLedgerEndpoint(
         if (!verified || ledgerDocumentV3Hash(verified) !== ledgerDocumentV3Hash(input)) {
           throw new Error('Task ledger database verification failed')
         }
-        for (const taskId of changedTasks) feedback.prune(taskId)
+        for (const taskId of changedTasks) {
+          feedback.prune(taskId)
+          modelCosts.prune(taskId)
+        }
       })
     },
     close() { db.close() },

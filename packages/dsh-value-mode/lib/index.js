@@ -1157,6 +1157,9 @@ function prepareLedger(db) {
   `);
 	const requestCostColumns = `provider, model, tariff_json, input_tokens, output_tokens, total_tokens,
     cache_read_tokens, cache_write_tokens, reasoning_tokens, pricing_usage_valid`;
+	const taskDelegatedRequests = db.prepare(`
+    SELECT ${requestCostColumns} FROM subagent_budget_requests WHERE controller_id = ? AND task_id = ?
+  `);
 	const latestDelegatedRequests = db.prepare(`
     SELECT task_id, ${requestCostColumns}
     FROM subagent_budget_requests
@@ -1246,6 +1249,10 @@ function prepareLedger(db) {
 				taskId: String(rows[0].task_id),
 				...summarizeCost(rows)
 			};
+		},
+		taskCostSummary(controllerId, taskId) {
+			const summary = summarizeCost(taskDelegatedRequests.iterate(controllerId, taskId));
+			if (summary.requestCount > 0) return summary;
 		},
 		costSummary(controllerIds) {
 			if (controllerIds.size === 0) return void 0;
@@ -1521,10 +1528,10 @@ function createSessionControlTools(ctx, source) {
 //#endregion
 //#region src/core/delegated-cost.ts
 const DELEGATED_COST_SERVICE = "valueModeDelegatedCost";
+const DELEGATED_TASK_COST_SERVICE = "valueModeDelegatedTaskCost";
 //#endregion
 //#region src/owner-delegated-cost.ts
-/** Aggregate only sessions registered to the authenticated desktop reader. */
-function readOwnerDelegatedCost(ctx, summarize) {
+function currentDesktopReader(ctx) {
 	const authority = ctx.get("userScope", false);
 	if (authority === void 0) return void 0;
 	const scope = authority.currentScope();
@@ -1532,10 +1539,27 @@ function readOwnerDelegatedCost(ctx, summarize) {
 		kind: "principal",
 		principalId: scope.principalId
 	}).allowed) return;
+	return {
+		authority,
+		principalId: scope.principalId
+	};
+}
+/** Aggregate only sessions registered to the authenticated desktop reader. */
+function readOwnerDelegatedCost(ctx, summarize) {
+	const reader = currentDesktopReader(ctx);
+	if (!reader) return void 0;
+	const { authority, principalId } = reader;
 	const controllerIds = /* @__PURE__ */ new Set();
-	for (const session of authority.snapshot().sessions) if (session.createdByPrincipalId === scope.principalId) controllerIds.add(session.sessionId);
+	for (const session of authority.snapshot().sessions) if (session.createdByPrincipalId === principalId) controllerIds.add(session.sessionId);
 	if (controllerIds.size === 0) return void 0;
 	return summarize(controllerIds);
+}
+function readOwnerDelegatedTaskCost(ctx, sessionId, messageId, summarize) {
+	const reader = currentDesktopReader(ctx);
+	if (!reader) return void 0;
+	const { authority, principalId } = reader;
+	if (!authority.snapshot().sessions.some((session) => session.sessionId === sessionId && session.createdByPrincipalId === principalId)) return;
+	return summarize(sessionId, messageId);
 }
 //#endregion
 //#region src/core/model-selection.ts
@@ -2150,6 +2174,8 @@ function syncBundledPreset(ctx) {
 */
 function apply(ctx, initialConfig = {}) {
 	const currentSource = () => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key, typeof field === "object" && field !== null && "get" in field && typeof field.get === "function" ? field.get() : field]));
+	const configuredTariff = (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model);
+	ctx.provide("configuredModelRequestTariff", configuredTariff);
 	const routedRequestAttempts = /* @__PURE__ */ new Map();
 	const streams = /* @__PURE__ */ new Map();
 	const presetBySessionId = /* @__PURE__ */ new Map();
@@ -2258,7 +2284,9 @@ function apply(ctx, initialConfig = {}) {
 		};
 		readDelegatedCost = readCost;
 		const readOwnerCost = () => readOwnerDelegatedCost(budgetCtx, (controllerIds) => resolveLedger(false)?.costSummary(controllerIds));
+		const readOwnerTaskCost = (sessionId, messageId) => readOwnerDelegatedTaskCost(budgetCtx, sessionId, messageId, (controllerId, taskId) => resolveLedger(false)?.taskCostSummary(controllerId, taskId));
 		budgetCtx.effect(() => budgetCtx.provide(DELEGATED_COST_SERVICE, readOwnerCost), "value-mode owner cost estimates");
+		budgetCtx.effect(() => budgetCtx.provide(DELEGATED_TASK_COST_SERVICE, readOwnerTaskCost), "value-mode owner task cost estimates");
 		budgetCtx.effect(() => () => {
 			if (readDelegatedCost === readCost) readDelegatedCost = void 0;
 			ledger?.close();
@@ -2283,7 +2311,7 @@ function apply(ctx, initialConfig = {}) {
 			});
 		}, async (session) => {
 			await budgetCtx.sessions.flush(session);
-		}, (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model));
+		}, configuredTariff);
 	});
 	function selectModelForStep(agent) {
 		const applied = appliedModels.get(agent);

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.ts'
+import type { ModelRequestTariff } from '../src/core/request-tariff.ts'
 import { valueModeState } from '../src/core/state.ts'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 
@@ -70,6 +71,21 @@ describe('ValueMode Request Routing', () => {
     const result = await request(payload, async () => initialConfig)
     expect(result.provider).toBe('default-prov')
     expect(result.model).toBe('default-model')
+  })
+
+  it('provides immutable tariffs for the exact route with Value Mode disabled', () => {
+    const tariff = { provider: 'openai', model: 'gpt-4o', currency: 'USD',
+      uncachedInputPerMillion: '1', cacheReadPerMillion: '2', cacheWritePerMillion: '3', outputPerMillion: '4' }
+    apply(ctx, { enabled: false, requestTariffs: [tariff] })
+    const read = ctx.get('configuredModelRequestTariff', false) as (provider: string, model: string) => ModelRequestTariff | undefined
+    const snapshot = read('openai', 'gpt-4o')
+    expect(snapshot).toEqual(tariff)
+    expect(Object.isFrozen(snapshot)).toBe(true)
+    expect(read('openai', 'gpt-4o-mini')).toBeUndefined()
+    expect(read('another-provider', 'gpt-4o')).toBeUndefined()
+    tariff.outputPerMillion = '5'
+    expect(snapshot?.outputPerMillion).toBe('4')
+    expect(read('openai', 'gpt-4o')).toEqual(tariff)
   })
 
   it('routes the top-level request to the expert controller model', async () => {
@@ -237,7 +253,7 @@ describe('ValueMode Request Routing', () => {
     expect(valueModeState.getSessionMetrics('standard-session').executorCalls).toBe(0)
   })
 
-  it('never inherits or routes to restricted providers like antigravity-cli', async () => {
+  it('never inherits a restricted expert provider like antigravity-cli', async () => {
     ctx.agentDefaultModel = {
       currentSelection: () => ({ provider: 'antigravity-cli', model: 'gemini-pro' }),
     } as never
@@ -265,7 +281,15 @@ describe('ValueMode Request Routing', () => {
     }, async () => initialConfig)
     expect(result.provider).toBe('default-prov')
     expect(result.model).toBe('default-model')
+  })
 
+  it('never routes a subagent to a restricted provider like antigravity-cli', async () => {
+    ctx.llm = {
+      listProviders: vi.fn().mockReturnValue([
+        { id: 'deepseek', displayName: 'DeepSeek' },
+        { id: 'antigravity-cli', displayName: 'Antigravity CLI (Gemini)' },
+      ]),
+    } as never
     apply(ctx, {
       enabled: true,
       executor: { provider: 'antigravity-cli', model: 'gemini-flash' },
@@ -276,7 +300,7 @@ describe('ValueMode Request Routing', () => {
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    }, async () => initialConfig)
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
     expect(subResult.provider).toBe('default-prov')
     expect(subResult.model).toBe('default-model')
   })

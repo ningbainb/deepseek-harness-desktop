@@ -559,6 +559,22 @@
       "owner": "task-board and Desktop Compat"
     },
     {
+      "pluginId": "dsh-task-board-run-cost",
+      "sourcePath": "packages/dsh-task-board/src/host/run-cost-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/run-cost",
+      "method": "GET",
+      "requestSchema": "task and execution identity, source digest and current accepted review revision",
+      "responseSchema": "recorded controller and exact-turn delegated request counts and per-currency estimates, or null when receipts are unavailable",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer and current authenticated Desktop principal on the private runtime pipe; exact session ownership",
+      "workspaceScope": "one accepted execution in a session created by the desktop principal",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "one exact accepted ledger read, no provider requests, private response",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board, Desktop Compat and Value Mode"
+    },
+    {
       "pluginId": "dsh-task-board-skill-optimization",
       "sourcePath": "packages/dsh-task-board/src/host/skill-optimization-route.ts",
       "endpoint": "/api/dsh-task-board/v3/skill-optimization",

@@ -80,6 +80,29 @@ function finishOutcome(reason, signal) {
 	if (reason.kind === "error") return "failed";
 	return reason.kind === "max-tokens" ? "truncated" : "completed";
 }
+async function* observeModelStream(next, signal, settle, snapshotUsage = (usage) => ({ ...usage })) {
+	let usage;
+	let settled = false;
+	const settleOnce = async (outcome) => {
+		if (settled) return;
+		settled = true;
+		await settle(outcome, usage);
+	};
+	let unfinished = "cancelled";
+	try {
+		for await (const chunk of next()) {
+			if (chunk.type === "usage") usage = snapshotUsage(chunk.usage) ?? usage;
+			if (chunk.type === "finish") await settleOnce(finishOutcome(chunk.reason, signal));
+			yield chunk;
+		}
+		unfinished = "failed";
+	} catch (error) {
+		unfinished = "failed";
+		throw error;
+	} finally {
+		await settleOnce(signal?.aborted ? "cancelled" : unfinished);
+	}
+}
 /** Reserve one durable allowance slot before the official SDK dispatches a tracked routine request. */
 function installRoutineModelBudgetGate(ctx, resolve) {
 	const sessions = /* @__PURE__ */ new Map();
@@ -122,11 +145,7 @@ function installRoutineModelBudgetGate(ctx, resolve) {
 			yield finishDenied(admission === "exhausted" ? exhausted : unavailable, signal);
 			return;
 		}
-		let usage;
-		let settled = false;
-		const settle = async (outcome) => {
-			if (settled) return;
-			settled = true;
+		const settle = async (outcome, usage) => {
 			try {
 				await budget.settle({
 					id,
@@ -137,25 +156,12 @@ function installRoutineModelBudgetGate(ctx, resolve) {
 				ctx.logger?.warn?.("dsh-desktop-compat: personal routine model request settlement unavailable");
 			}
 		};
-		let unfinished = "cancelled";
-		try {
-			if (signal?.aborted || sessions.get(sessionId) !== tracked) {
-				await settle("cancelled");
-				yield finishDenied(unavailable, signal);
-				return;
-			}
-			for await (const chunk of next()) {
-				if (chunk.type === "usage") usage = { ...chunk.usage };
-				if (chunk.type === "finish") await settle(finishOutcome(chunk.reason, signal));
-				yield chunk;
-			}
-			unfinished = "failed";
-		} catch (error) {
-			unfinished = "failed";
-			throw error;
-		} finally {
-			await settle(signal?.aborted ? "cancelled" : unfinished);
+		if (signal?.aborted || sessions.get(sessionId) !== tracked) {
+			await settle("cancelled");
+			yield finishDenied(unavailable, signal);
+			return;
 		}
+		yield* observeModelStream(next, signal, settle);
 	}, { global: true });
 	return (owner, sessionId, executionKey) => {
 		if (sessions.has(sessionId) || readBudget(owner) === void 0) return void 0;
@@ -169,6 +175,127 @@ function installRoutineModelBudgetGate(ctx, resolve) {
 			if (sessions.get(sessionId) === tracked) sessions.delete(sessionId);
 		};
 	};
+}
+function localUserRpcId(source) {
+	if (source?.kind !== "user" || "principal" in source && source.principal !== void 0) return void 0;
+	return "rpcId" in source && typeof source.rpcId === "string" && source.rpcId.length > 0 ? source.rpcId : void 0;
+}
+function isTokenCount$1(counter) {
+	return typeof counter === "number" && Number.isSafeInteger(counter) && counter >= 0;
+}
+function taskUsageSnapshot(usage) {
+	if (typeof usage !== "object" || usage === null) return void 0;
+	const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = usage;
+	const counters = [
+		inputTokens,
+		outputTokens,
+		totalTokens,
+		cacheReadTokens,
+		cacheWriteTokens,
+		reasoningTokens
+	];
+	if (!isTokenCount$1(inputTokens) || !isTokenCount$1(outputTokens) || counters.some((counter) => counter !== void 0 && !isTokenCount$1(counter))) return void 0;
+	if (!counters.some((counter) => counter !== void 0 && counter > 0)) return void 0;
+	return {
+		inputTokens,
+		outputTokens,
+		...totalTokens === void 0 ? {} : { totalTokens },
+		...cacheReadTokens === void 0 ? {} : { cacheReadTokens },
+		...cacheWriteTokens === void 0 ? {} : { cacheWriteTokens },
+		...reasoningTokens === void 0 ? {} : { reasoningTokens }
+	};
+}
+/** Observe the provider attempts belonging to a persisted Task Board execution's first direct turn. */
+function installTaskRunModelMetering(ctx, resolve, tariffForRequest) {
+	const turns = /* @__PURE__ */ new WeakMap();
+	ctx.on("agent/pre-step", async ({ agent, messages, turn, step, signal }, next) => {
+		const decision = await next();
+		const { session } = agent;
+		if (decision.kind !== "enter" || signal.aborted) {
+			turns.delete(session);
+			return decision;
+		}
+		const admittedUsers = decision.messages.filter((message) => message.source.kind === "user");
+		const bound = turns.get(session);
+		if (bound?.agent === agent && bound.turn === turn && bound.signal === signal) {
+			if (admittedUsers.length > 0) turns.delete(session);
+			return decision;
+		}
+		turns.delete(session);
+		const { origin, parentSession, isSeeded, delegationDepth } = session.header;
+		if (step !== 1 || origin !== void 0 || parentSession !== void 0 || isSeeded || (delegationDepth ?? 0) !== 0 || ctx.agents.get(agent.id) !== agent || admittedUsers.length !== 1) return decision;
+		const input = admittedUsers[0];
+		const rpcId = localUserRpcId(input.source);
+		const [content] = input.content;
+		if (rpcId === void 0 || !input.id || input.content.length !== 1 || content?.type !== "text") return decision;
+		const claimed = messages.filter((message) => message.id === input.id && message.source.kind === "user");
+		const [original] = claimed;
+		const [originalContent] = original?.content ?? [];
+		if (claimed.length !== 1 || localUserRpcId(original?.source) !== rpcId || original?.content.length !== 1 || originalContent?.type !== "text" || originalContent.text !== content.text) return decision;
+		try {
+			const meter = resolve({
+				sessionId: session.id,
+				rpcId,
+				messageId: input.id,
+				prompt: content.text
+			});
+			if (meter !== void 0) turns.set(session, {
+				agent,
+				turn,
+				signal,
+				rpcId,
+				messageId: input.id,
+				meter
+			});
+		} catch {}
+		return decision;
+	}, { prepend: true });
+	ctx.on("session/event", (session, event) => {
+		if (event.type === "turn/end" && turns.get(session)?.turn === event.data.turn) turns.delete(session);
+	});
+	ctx.on("llm/stream", async function* (request, next) {
+		const { sessionId, signal, purpose, provider, model } = request;
+		const agent = sessionId === void 0 ? void 0 : ctx.agents.get(sessionId);
+		const bound = agent && turns.get(agent.session);
+		if (purpose !== void 0 || signal === void 0 || signal.aborted || bound?.agent !== agent || bound?.signal !== signal) {
+			yield* next();
+			return;
+		}
+		if (!isAgentLoopRequest(request) && !request.messages.some((message) => message.role === "user" && message.id === bound.messageId && localUserRpcId(message.source) === bound.rpcId)) {
+			yield* next();
+			return;
+		}
+		const { meter } = bound;
+		const id = randomUUID();
+		let tariff;
+		try {
+			tariff = tariffForRequest?.(provider, model);
+		} catch {}
+		let admitted = false;
+		try {
+			admitted = await meter.admit({
+				id,
+				provider,
+				model,
+				...tariff === void 0 ? {} : { tariff }
+			});
+		} catch {}
+		if (!admitted) {
+			yield* next();
+			return;
+		}
+		yield* observeModelStream(next, signal, async (outcome, usage) => {
+			try {
+				await meter.settle({
+					id,
+					outcome,
+					...usage === void 0 ? {} : { usage }
+				});
+			} catch {
+				ctx.logger?.warn?.("dsh-desktop-compat: Task Board model request settlement unavailable");
+			}
+		}, taskUsageSnapshot);
+	}, { global: true });
 }
 //#endregion
 //#region src/background-scheduler-runner.ts
@@ -612,6 +739,10 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		}
 	});
 }
+//#endregion
+//#region src/task-run-model-meter.ts
+const TASK_RUN_MODEL_METER_SERVICE = "taskBoardRunModelMeter";
+const REQUEST_TARIFF_SOURCE_SERVICE = "configuredModelRequestTariff";
 const DESKTOP_PROFILE_NAME = Object.freeze({
 	full: "desktop",
 	builtins: "desktop-builtins",
@@ -14292,6 +14423,13 @@ function apply(ctx) {
 		ownerCtx.effect(() => registerEncryptedSyncScopeRoute(ownerCtx), "dsh-desktop-compat: encrypted sync scope");
 	});
 	ctx.effect(() => registerDesktopConversationImportRoute(ctx), "dsh-desktop-compat: conversation import authority");
+	ctx.inject(["agents", TASK_RUN_MODEL_METER_SERVICE], (meterCtx) => {
+		const resolveMeter = meterCtx.get(TASK_RUN_MODEL_METER_SERVICE, false);
+		if (resolveMeter === void 0) return;
+		installTaskRunModelMetering(meterCtx, resolveMeter, (provider, model) => {
+			return meterCtx.get(REQUEST_TARIFF_SOURCE_SERVICE, false)?.(provider, model);
+		});
+	});
 	if (process.env.DSH_DESKTOP_BACKGROUND_AUTOMATION === "1") {
 		ctx.inject([
 			"agents",

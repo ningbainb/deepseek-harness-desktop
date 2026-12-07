@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+import { stringify } from 'yaml'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { parseSkillFrontmatter } from '../src/extensions/skills.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
@@ -33,6 +34,18 @@ const prompt = 'Return the synthetic result for the result-review fixture.'
 const provider = 'task-review-fixture'
 const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
+const runCostPath = '/api/dsh-task-board/v3/run-cost'
+const withTaskModelCost = process.argv.includes('--verify-task-model-cost')
+const taskModelUsage = { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 }
+const taskModelTariff = {
+  provider, model: provider, currency: 'USD',
+  uncachedInputPerMillion: '2', cacheReadPerMillion: '1', cacheWritePerMillion: '4', outputPerMillion: '3',
+}
+const taskModelEstimates = [{ currency: 'USD', amount: '0.00004' }]
+const expectedTaskModelCost = {
+  controller: { requestCount: 1, pricedRequests: 1, unknownRequests: 0, estimates: taskModelEstimates },
+  estimates: taskModelEstimates,
+}
 const statsPath = '/api/dsh-task-board/v3/review-stats'
 const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
 const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
@@ -184,9 +197,11 @@ const server = createServer(async (request, response) => {
       const wire = JSON.stringify(body.messages)
       trialCalls.push([originalSkillLine, updatedSkillLine, collisionLine].filter(line => wire.includes(line)))
     }
-    if (body.tools?.length && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))) modelTurns++
+    const isReviewTask = body.tools?.length && userMessages.some(message => JSON.stringify(message.content).includes(prompt))
+    if (isReviewTask) modelTurns++
     writeFixtureCompletion(response, { id: randomUUID(), model: provider },
-      { role: 'assistant', content: 'Synthetic result ready for review.' }, 'stop')
+      { role: 'assistant', content: 'Synthetic result ready for review.' }, 'stop',
+      withTaskModelCost && isReviewTask ? taskModelUsage : undefined)
   } catch (error) {
     fixtureError = error
     response.writeHead(400).end()
@@ -376,6 +391,25 @@ async function postDecision(page, review, button, state, decision, revision) {
   assert.equal(receipt.revision, revision)
   await review.getByRole('status').getByText(state, { exact: true }).waitFor()
   return receipt
+}
+
+function writeTaskModelTariff(tariff) {
+  return writeFile(join(home, 'cordis.patch.yml'), stringify([{
+    id: 'ui-value-mode', config: { enabled: false, requestTariffs: [tariff] },
+  }]))
+}
+
+async function readRunCost(page, taskId, executionId, { sourceVersion, revision }) {
+  const search = new URLSearchParams({ taskId, executionId, sourceVersion, revision: String(revision) })
+  return page.evaluate(async url => {
+    const response = await fetch(url, { cache: 'no-store' })
+    return { status: response.status, body: await response.json() }
+  }, `${runCostPath}?${search}`)
+}
+
+async function assertRunCost(page, review, taskId, executionId, receipt) {
+  assert.deepEqual(await readRunCost(page, taskId, executionId, receipt), { status: 200, body: expectedTaskModelCost })
+  await review.getByTestId('task-run-cost').getByText('USD 0.00004', { exact: true }).waitFor()
 }
 
 async function openReviewSettings(board, expectedMode) {
@@ -1450,14 +1484,33 @@ async function verifyTaskReview() {
     page.off('response', observeFeedback)
     page.off('requestfailed', observeFailedFeedback)
   }
+  if (withTaskModelCost) {
+    stage = 'task model cost is private before acceptance'
+    const awaiting = await page.evaluate(async url => (await fetch(url, { cache: 'no-store' })).json(), feedbackUrl)
+    assert.equal(awaiting.decision, null)
+    assert.equal(awaiting.revision, 0)
+    // Request the future accepted revision using the real source key before a decision exists.
+    const unavailable = await readRunCost(page, settledTask.id, run.id, { ...awaiting, revision: 1 })
+    assert.equal(unavailable.status, 404)
+    assert.equal(unavailable.body.estimates, undefined)
+    await review.getByTestId('task-run-cost').waitFor({ state: 'detached' })
+  }
+  stage = 'explicit acceptance'
   const accepted = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
   assert.equal(accepted.sessionId, run.sessionId)
   assert.equal(accepted.finishedAt, run.finishedAt)
   assert.deepEqual(await ledger(page), settled)
+  if (withTaskModelCost) {
+    stage = 'show the accepted task model cost'
+    await assertRunCost(page, review, settledTask.id, run.id, accepted)
+    const wrongExecution = await readRunCost(page, settledTask.id, randomUUID(), accepted)
+    assert.equal(wrongExecution.status, 404)
+  }
   await closeIsolatedElectron(app)
   app = undefined
 
   stage = 'restart and task review opt-in'
+  if (withTaskModelCost) await writeTaskModelTariff({ ...taskModelTariff, uncachedInputPerMillion: '100', outputPerMillion: '100' })
   page = await launch()
   const nativeDevice = withDeviceGate ? await setReviewDeviceState('active', false) : undefined
   if (withRecap || withIdleSkillOptimization) await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
@@ -1467,7 +1520,18 @@ async function verifyTaskReview() {
   await completed().click()
   review = board.getByRole('region', { name: '成果验收' })
   await review.getByText('已验收通过', { exact: true }).waitFor()
-  await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 2)
+  if (withTaskModelCost) {
+    stage = 'restore the original accepted estimate after a tariff change'
+    await assertRunCost(page, review, settledTask.id, run.id, accepted)
+    assert.equal(modelTurns, 1, 'Reviewing the estimate after restart must not execute the task again')
+  }
+  const needsWork = await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 2)
+  if (withTaskModelCost) {
+    stage = 'hide and invalidate the estimate when feedback changes'
+    await review.getByTestId('task-run-cost').waitFor({ state: 'detached' })
+    assert.equal((await readRunCost(page, settledTask.id, run.id, accepted)).status, 404)
+    assert.equal((await readRunCost(page, settledTask.id, run.id, needsWork)).status, 404)
+  }
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
 
   let recap
@@ -1679,6 +1743,8 @@ async function verifyTaskReview() {
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
     nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews,
     privateSkillVersions: skillVersions.length, skillSourcesAfterRevocation: skillSources, pageErrors: 0,
+    ...(withTaskModelCost ? { taskModelCost: { ...expectedTaskModelCost, acceptedOnly: true,
+      pinnedEstimateAfterRestart: true, staleReceiptRejected: true } } : {}),
     ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
       configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length + reflectionEvaluationCalls.length, localAnswerGrading: true,
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
@@ -1710,6 +1776,7 @@ try {
       apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY', displayName: 'Task Review Fixture', models: [{ id: provider, name: 'Task Review Fixture' }],
     } } },
   }))
+  if (withTaskModelCost) await writeTaskModelTariff(taskModelTariff)
   if (withSkillDistillation) await verifySkillDistillation()
   else await verifyTaskReview()
 } catch (error) {

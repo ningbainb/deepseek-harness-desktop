@@ -9,3 +9,6 @@ export interface DelegatedCostEstimate {
 }
 
 export type DelegatedCostSource = () => DelegatedCostEstimate | undefined
+
+export const DELEGATED_TASK_COST_SERVICE = 'valueModeDelegatedTaskCost'
+export type DelegatedTaskCostSource = (sessionId: string, messageId: string) => DelegatedCostEstimate | undefined

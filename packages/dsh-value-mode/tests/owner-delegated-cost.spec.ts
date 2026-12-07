@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { readOwnerDelegatedCost } from '../src/owner-delegated-cost.ts'
+import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from '../src/owner-delegated-cost.ts'
 
 const desktop = { principalId: 'owner', source: 'desktop' }
 
@@ -18,7 +18,9 @@ function fixture() {
   const summary = { requestCount: 1, pricedRequests: 1, unknownRequests: 0, estimates: [{ currency: 'USD', amount: '0.001' }] }
   const summarize = vi.fn(() => summary)
   const read = () => readOwnerDelegatedCost(context as unknown as Context, summarize)
-  return { authority, context, read, summarize, summary }
+  const readTask = (sessionId: string, messageId: string) =>
+    readOwnerDelegatedTaskCost(context as unknown as Context, sessionId, messageId, summarize)
+  return { authority, context, read, readTask, summarize, summary }
 }
 
 describe('authenticated Desktop delegated estimates', () => {
@@ -49,6 +51,26 @@ describe('authenticated Desktop delegated estimates', () => {
     expect(read()).toBeUndefined()
     authority.snapshot.mockReturnValueOnce({ sessions: [{ sessionId: 'remote', createdByPrincipalId: 'remote' }] })
     expect(read()).toBeUndefined()
+    expect(summarize).not.toHaveBeenCalled()
+  })
+
+  it('passes only the registered owner session and the requested input to the ledger', () => {
+    const { readTask, summarize, summary } = fixture()
+    expect(readTask('unregistered-session', 'accepted-input')).toBeUndefined()
+    expect(readTask('another-owner-session', 'accepted-input')).toBeUndefined()
+    expect(readTask('owned-session', 'accepted-input')).toBe(summary)
+    expect(summarize).toHaveBeenCalledExactlyOnceWith('owned-session', 'accepted-input')
+  })
+
+  it('checks Desktop scope and principal access before reading the exact task', () => {
+    const { authority, readTask, summarize } = fixture()
+    authority.currentScope.mockReturnValueOnce({ principalId: 'owner', source: 'remote' })
+    expect(readTask('owned-session', 'accepted-input')).toBeUndefined()
+    authority.currentScope.mockReturnValueOnce({ principalId: 'remote', source: 'desktop' })
+    expect(readTask('owned-session', 'accepted-input')).toBeUndefined()
+    authority.canAccess.mockReturnValueOnce({ allowed: false })
+    expect(readTask('owned-session', 'accepted-input')).toBeUndefined()
+    expect(authority.snapshot).not.toHaveBeenCalled()
     expect(summarize).not.toHaveBeenCalled()
   })
 })

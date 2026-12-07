@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { parseRunFeedbackChange, TASK_RUN_FEEDBACK_PATH, type RunFeedbackChange, type RunFeedbackDecision, type RunFeedbackExecution, type RunFeedbackKey } from '../../core/run-feedback.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
+import { TaskRunCost } from './TaskRunCost.tsx'
 
 export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishedAt }: RunFeedbackKey & RunFeedbackExecution) {
   const [receipt, setReceipt] = useState<RunFeedbackChange>()
@@ -67,6 +68,8 @@ export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishe
         )}
       </div>
       {error && <p className={css.executionError} role="alert">{t(error)}</p>}
+      {receipt.decision === 'accepted' && <TaskRunCost key={receipt.sourceVersion + ':' + receipt.revision}
+        taskId={taskId} executionId={executionId} sourceVersion={receipt.sourceVersion} revision={receipt.revision} />}
     </section>
   )
 }

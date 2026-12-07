@@ -1,6 +1,6 @@
 /** Profile-local v3 Host ledger with legacy JSON migration and SQLite persistence. */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -22,11 +22,17 @@ import type { SkillAutomationCommand, SkillAutomationResult } from '../core/skil
 import type { SkillOptimizationCommand, SkillOptimizationResult } from '../core/skill-optimization.ts'
 import type { SkillEvaluationCommand, SkillEvaluationResult } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand, SkillReleaseResult } from '../core/skill-releases.ts'
-import type { TaskRecord } from '../core/tasks.ts'
+import { parseRequestTariff } from '../core/request-tariff.ts'
+import type { TaskRunModelInput, TaskRunModelMeter } from '../core/task-run-model-meter.ts'
+import type { ExecutionRecord, TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
 import type { RoutineModelAdmission, RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
+import {
+  isRunningModelReceiptExecution, modelReceiptScope,
+  type AcceptedTaskRunModelCost, type AcceptedTaskRunModelCostProof, type TaskRunModelAnchor,
+} from './task-run-model-cost-source.ts'
 
 export type { RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 
@@ -114,6 +120,8 @@ export class HostTaskStoreV3 {
   private readonly randomId: () => string
   private readonly database?: SqliteWorkerClient
   private databaseRevision?: number
+  private readonly runningModelRuns = new WeakMap<TaskLedgerDocumentV3,
+    Map<string, { taskId: string; execution: ExecutionRecord } | null>>()
 
   constructor(private readonly options: HostTaskStoreV3Options) {
     this.now = options.now ?? Date.now
@@ -272,6 +280,67 @@ export class HostTaskStoreV3 {
     return result
   }
 
+  createTaskRunModelMeter(
+    input: TaskRunModelInput,
+    sessionOwner: (sessionId: string) => string | undefined,
+  ): TaskRunModelMeter | undefined {
+    const { database, document } = this
+    const { rpcId, sessionId, messageId, prompt } = input
+    if (!database || !document || this.databaseRevision !== document.revision || !rpcId || !sessionId || !messageId) {
+      return undefined
+    }
+    // Normal chat misses in-memory. Only a matching durably started execution
+    // reaches the Worker or hashes the transient input.
+    const run = this.runningModelRunIndex(document).get(JSON.stringify([sessionId, rpcId]))
+    if (!run) return undefined
+    const scope = modelReceiptScope(run.execution)
+    if (!scope || run.execution.promptDigest !== createHash('sha256').update(prompt).digest('hex')) return undefined
+    const owner = sessionOwner(sessionId)
+    if (!owner) return undefined
+    const anchor: TaskRunModelAnchor = { taskId: run.taskId, executionId: rpcId, sessionId, messageId, scope, owner }
+    return {
+      admit: async ({ id, provider, model, tariff }) => {
+        // Snapshot settings before queueing the admission.
+        const rate = parseRequestTariff(tariff)
+        let admitted = false
+        await this.enqueue(async () => {
+          if (sessionOwner(sessionId) !== owner) return
+          admitted = await database.call<boolean>('task-run-model-admit', anchor, { id, provider, model, tariff: rate })
+          if (sessionOwner(sessionId) !== owner) admitted = false
+        }).catch(() => { admitted = false })
+        return admitted
+      },
+      settle: async result => {
+        await this.enqueue(async () => {
+          if (sessionOwner(sessionId) === owner) await database.call('task-run-model-settle', anchor, result)
+        }).catch(() => {})
+      },
+    }
+  }
+
+  async readAcceptedTaskRunModelCost(
+    key: RunFeedbackKey,
+    sessionOwner: (sessionId: string) => string | undefined,
+    proof: AcceptedTaskRunModelCostProof,
+  ): Promise<AcceptedTaskRunModelCost | null | undefined> {
+    const database = this.database
+    if (!database) return undefined
+    const { sourceVersion, revision } = proof
+    let result: AcceptedTaskRunModelCost | null | undefined
+    await this.enqueue(async () => {
+      const current = await this.currentDocument()
+      const source = resolveRunFeedbackSource(current.tasks, key)
+      if (!source || this.databaseRevision === undefined || source.sourceVersion !== sourceVersion) return
+      const owner = sessionOwner(source.sessionId)
+      if (!owner) return
+      const resolved = await database.call<AcceptedTaskRunModelCost | null | undefined>(
+        'accepted-task-run-model-cost', source, owner, { sourceVersion, revision }, this.now(),
+      )
+      if (sessionOwner(source.sessionId) === owner) result = resolved
+    })
+    return result
+  }
+
   async taskReviewStats(
     reviewOwner: () => string | undefined,
     change?: TaskReviewModeChange,
@@ -415,6 +484,21 @@ export class HostTaskStoreV3 {
   subscribe(listener: (document: TaskLedgerDocumentV3) => void): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  private runningModelRunIndex(document: TaskLedgerDocumentV3) {
+    const previous = this.runningModelRuns.get(document)
+    if (previous) return previous
+    const index = new Map<string, { taskId: string; execution: ExecutionRecord } | null>()
+    for (const task of document.tasks) {
+      for (const execution of task.executions) {
+        if (!execution.sessionId || !isRunningModelReceiptExecution(execution)) continue
+        const key = JSON.stringify([execution.sessionId, execution.id])
+        index.set(key, index.has(key) ? null : { taskId: task.id, execution })
+      }
+    }
+    this.runningModelRuns.set(document, index)
+    return index
   }
 
   private async enqueue(operation: () => Promise<void>): Promise<void> {

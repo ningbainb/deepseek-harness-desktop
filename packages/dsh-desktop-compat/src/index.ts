@@ -6,7 +6,13 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { createDesktopTaskBoardHostScheduleRunner } from './background-scheduler-runner.ts'
-import { installRoutineModelBudgetGate } from './routine-model-budget.ts'
+import { installRoutineModelBudgetGate, installTaskRunModelMetering } from './routine-model-budget.ts'
+import {
+  REQUEST_TARIFF_SOURCE_SERVICE,
+  TASK_RUN_MODEL_METER_SERVICE,
+  type RequestTariffSource,
+  type TaskRunModelSource,
+} from './task-run-model-meter.ts'
 import type { RoutineModelBudgetSource } from './task-scheduler-contract.ts'
 import { registerFolderWatcher } from './folder-watch-tool.ts'
 import { registerWebChangeWatcher } from './web-change-watch-tool.ts'
@@ -112,6 +118,14 @@ export function apply(ctx: Context): void {
     () => registerDesktopConversationImportRoute(ctx),
     'dsh-desktop-compat: conversation import authority',
   )
+  ctx.inject(['agents', TASK_RUN_MODEL_METER_SERVICE] as never, meterCtx => {
+    const resolveMeter = meterCtx.get(TASK_RUN_MODEL_METER_SERVICE as never, false) as TaskRunModelSource | undefined
+    if (resolveMeter === undefined) return
+    installTaskRunModelMetering(meterCtx, resolveMeter, (provider, model) => {
+      const tariff = meterCtx.get(REQUEST_TARIFF_SOURCE_SERVICE as never, false) as RequestTariffSource | undefined
+      return tariff?.(provider, model)
+    })
+  })
 
   // Background execution is off by default. Electron passes this exact
   // process environment only after the user chose the persistent

@@ -128,9 +128,10 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getPr
     const route = ctx.webServer.match(url.pathname)
     const ownerStats = url.pathname === '/api/live-stats/stats' && route?.path === url.pathname
       && url.searchParams.get('delegatedCost') === '1'
+    const ownerRunCost = url.pathname === '/api/dsh-task-board/v3/run-cost' && route?.path === url.pathname
     // Only the authenticated Desktop pipe enters the local owner scope.
     // The LAN gateway forwards only its paired mobile endpoints.
-    if (!redirected && (ownerStats || url.pathname.startsWith('/api/dsh-agent-inbox/')
+    if (!redirected && (ownerStats || ownerRunCost || url.pathname.startsWith('/api/dsh-agent-inbox/')
       || url.pathname.startsWith('/api/dsh-privacy-shield/') || url.pathname === '/api/dsh-ssh/hosts/import-legacy')) {
       const userScope = ctx.get('userScope', false)
       const access = userScope?.desktopScope()

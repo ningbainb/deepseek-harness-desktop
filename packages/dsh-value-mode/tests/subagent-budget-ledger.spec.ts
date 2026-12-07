@@ -113,6 +113,9 @@ it('upgrades an existing v1 ledger without assigning a tariff to its receipts', 
   expect(ledger.latestCostSummary('controller')).toEqual({
     taskId: 'legacy-task', requestCount: 1, pricedRequests: 0, unknownRequests: 1, estimates: [],
   })
+  expect(ledger.taskCostSummary('controller', 'legacy-task')).toEqual({
+    requestCount: 1, pricedRequests: 0, unknownRequests: 1, estimates: [],
+  })
   using database = new DatabaseSync(f.path, { readOnly: true })
   expect(database.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 })
   expect(database.prepare(`
@@ -284,6 +287,35 @@ it('summarizes the latest delegated task per controller with separate exact curr
     taskId: 'delegated', requestCount: 1, pricedRequests: 1, unknownRequests: 0,
     estimates: [{ currency: 'USD', amount: '0.000042' }],
   })
+})
+
+it('sums only the requested controller and user input after newer turns and restart', () => {
+  const f = fixture()
+  const ledger = f.open()
+  const first = ledger.openTask('controller', 1, 'accepted-input', 2)!
+  const later = ledger.openTask('controller', 2, 'later-input', 1)!
+  const other = ledger.openTask('other-controller', 1, 'accepted-input', 1)!
+  ledger.openTask('controller', 3, 'empty', 2)
+  ledger.openTask('controller', 4, 'standard', undefined)
+  for (const [scope, id] of [[first, 'first'], [later, 'later'], [other, 'other']] as const) {
+    expect(ledger.admit(scope, { ...request(id), tariff })).toBe('admitted')
+    ledger.settle(scope, id, 'completed', receipt)
+  }
+  expect(ledger.admit(first, request('unpriced'))).toBe('admitted')
+  ledger.settle(first, 'unpriced', 'completed', receipt)
+  f.close(ledger)
+
+  const reopened = f.open()
+  const estimates = [{ currency: 'USD', amount: '0.000042' }]
+  expect(reopened.taskCostSummary('controller', 'accepted-input')).toEqual({
+    requestCount: 2, pricedRequests: 1, unknownRequests: 1, estimates,
+  })
+  expect(reopened.taskCostSummary('controller', 'later-input')).toEqual({
+    requestCount: 1, pricedRequests: 1, unknownRequests: 0, estimates,
+  })
+  expect(reopened.taskCostSummary('other-controller', 'later-input')).toBeUndefined()
+  expect(reopened.taskCostSummary('controller', 'empty')).toBeUndefined()
+  expect(reopened.taskCostSummary('controller', 'standard')).toBeUndefined()
 })
 
 it('preserves the original task limit when a user input is replayed', () => {

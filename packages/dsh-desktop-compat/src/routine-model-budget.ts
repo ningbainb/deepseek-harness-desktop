@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { FinishReason, LlmFailure, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { isAgentLoopRequest, type FinishReason, type LlmFailure, type StreamChunk, type TokenUsage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import {
   PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED,
   PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE,
@@ -8,6 +9,7 @@ import {
   type RoutineModelBudgetSource,
   type RoutineModelRequestSettlement,
 } from './task-scheduler-contract.ts'
+import type { RequestTariffSource, TaskRunModelMeter, TaskRunModelSource } from './task-run-model-meter.ts'
 
 export type TrackRoutineModelBudget = (owner: string, sessionId: string, executionKey: string) => (() => void) | undefined
 
@@ -43,6 +45,36 @@ function finishOutcome(reason: FinishReason, signal?: AbortSignal): RequestOutco
   if (signal?.aborted || reason.kind === 'aborted') return 'cancelled'
   if (reason.kind === 'error') return 'failed'
   return reason.kind === 'max-tokens' ? 'truncated' : 'completed'
+}
+
+async function* observeModelStream(
+  next: () => AsyncIterable<StreamChunk>,
+  signal: AbortSignal | undefined,
+  settle: (outcome: RequestOutcome, usage: TokenUsage | undefined) => Promise<void>,
+  snapshotUsage: (usage: TokenUsage) => TokenUsage | undefined = usage => ({ ...usage }),
+): AsyncIterable<StreamChunk> {
+  let usage: TokenUsage | undefined
+  let settled = false
+  const settleOnce = async (outcome: RequestOutcome) => {
+    if (settled) return
+    settled = true
+    await settle(outcome, usage)
+  }
+  let unfinished: RequestOutcome = 'cancelled'
+  try {
+    for await (const chunk of next()) {
+      // SDK usage chunks are snapshots of the counters for this request.
+      if (chunk.type === 'usage') usage = snapshotUsage(chunk.usage) ?? usage
+      if (chunk.type === 'finish') await settleOnce(finishOutcome(chunk.reason, signal))
+      yield chunk
+    }
+    unfinished = 'failed'
+  } catch (error) {
+    unfinished = 'failed'
+    throw error
+  } finally {
+    await settleOnce(signal?.aborted ? 'cancelled' : unfinished)
+  }
 }
 
 /** Reserve one durable allowance slot before the official SDK dispatches a tracked routine request. */
@@ -82,11 +114,7 @@ export function installRoutineModelBudgetGate(ctx: Context, resolve: RoutineMode
       return
     }
 
-    let usage: TokenUsage | undefined
-    let settled = false
-    const settle = async (outcome: RequestOutcome) => {
-      if (settled) return
-      settled = true
+    const settle = async (outcome: RequestOutcome, usage?: TokenUsage) => {
       try {
         await budget.settle({ id, outcome, ...(usage === undefined ? {} : { usage }) })
       } catch {
@@ -94,26 +122,12 @@ export function installRoutineModelBudgetGate(ctx: Context, resolve: RoutineMode
         ctx.logger?.warn?.('dsh-desktop-compat: personal routine model request settlement unavailable')
       }
     }
-    let unfinished: RequestOutcome = 'cancelled'
-    try {
-      if (signal?.aborted || sessions.get(sessionId) !== tracked) {
-        await settle('cancelled')
-        yield finishDenied(unavailable, signal)
-        return
-      }
-      for await (const chunk of next()) {
-        // Usage chunks are snapshots of the SDK counters for this request.
-        if (chunk.type === 'usage') usage = { ...chunk.usage }
-        if (chunk.type === 'finish') await settle(finishOutcome(chunk.reason, signal))
-        yield chunk
-      }
-      unfinished = 'failed'
-    } catch (error) {
-      unfinished = 'failed'
-      throw error
-    } finally {
-      await settle(signal?.aborted ? 'cancelled' : unfinished)
+    if (signal?.aborted || sessions.get(sessionId) !== tracked) {
+      await settle('cancelled')
+      yield finishDenied(unavailable, signal)
+      return
     }
+    yield* observeModelStream(next, signal, settle)
   }, { global: true })
 
   return (owner, sessionId, executionKey) => {
@@ -124,4 +138,129 @@ export function installRoutineModelBudgetGate(ctx: Context, resolve: RoutineMode
       if (sessions.get(sessionId) === tracked) sessions.delete(sessionId)
     }
   }
+}
+
+interface TaskRunTurn {
+  agent: Agent
+  turn: number
+  signal: AbortSignal
+  rpcId: string
+  messageId: UserMessage['id']
+  meter: TaskRunModelMeter
+}
+
+function localUserRpcId(source: UserMessage['source'] | undefined): string | undefined {
+  if (source?.kind !== 'user' || ('principal' in source && source.principal !== undefined)) return undefined
+  return 'rpcId' in source && typeof source.rpcId === 'string' && source.rpcId.length > 0 ? source.rpcId : undefined
+}
+
+function isTokenCount(counter: unknown): counter is number {
+  return typeof counter === 'number' && Number.isSafeInteger(counter) && counter >= 0
+}
+
+function taskUsageSnapshot(usage: TokenUsage): TokenUsage | undefined {
+  if (typeof usage !== 'object' || usage === null) return undefined
+  const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = usage
+  const counters = [inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens]
+  if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens)
+    || counters.some(counter => counter !== undefined && !isTokenCount(counter))) return undefined
+  // An adapter can emit initialized zeroes without receiving a provider meter.
+  if (!counters.some(counter => counter !== undefined && counter > 0)) return undefined
+  return {
+    inputTokens, outputTokens,
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+  }
+}
+
+/** Observe the provider attempts belonging to a persisted Task Board execution's first direct turn. */
+export function installTaskRunModelMetering(ctx: Context, resolve: TaskRunModelSource, tariffForRequest?: RequestTariffSource): void {
+  const turns = new WeakMap<Agent['session'], TaskRunTurn>()
+
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next) => {
+    const decision = await next()
+    const { session } = agent
+    if (decision.kind !== 'enter' || signal.aborted) {
+      turns.delete(session)
+      return decision
+    }
+    const admittedUsers = decision.messages.filter(message => message.source.kind === 'user')
+    const bound = turns.get(session)
+    if (bound?.agent === agent && bound.turn === turn && bound.signal === signal) {
+      // A steer introduces a separate user input even within the same SDK turn.
+      if (admittedUsers.length > 0) turns.delete(session)
+      return decision
+    }
+    turns.delete(session)
+    const { origin, parentSession, isSeeded, delegationDepth } = session.header
+    if (step !== 1 || origin !== undefined || parentSession !== undefined || isSeeded || (delegationDepth ?? 0) !== 0
+      || ctx.agents.get(agent.id) !== agent || admittedUsers.length !== 1) return decision
+
+    const input = admittedUsers[0]!
+    const rpcId = localUserRpcId(input.source)
+    const [content] = input.content
+    if (rpcId === undefined || !input.id || input.content.length !== 1 || content?.type !== 'text') return decision
+    const claimed = messages.filter(message => message.id === input.id && message.source.kind === 'user')
+    const [original] = claimed
+    const [originalContent] = original?.content ?? []
+    if (claimed.length !== 1 || localUserRpcId(original?.source) !== rpcId || original?.content.length !== 1
+      || originalContent?.type !== 'text' || originalContent.text !== content.text) return decision
+
+    try {
+      const meter = resolve({ sessionId: session.id, rpcId, messageId: input.id, prompt: content.text })
+      if (meter !== undefined) turns.set(session, { agent, turn, signal, rpcId, messageId: input.id, meter })
+    } catch {
+      // Foreground runs can proceed when metering storage is unavailable.
+    }
+    return decision
+  }, { prepend: true })
+
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/end' && turns.get(session)?.turn === event.data.turn) turns.delete(session)
+  })
+
+  // Appended middleware observes the final provider route after outbound policy.
+  ctx.on('llm/stream', async function* (request, next) {
+    const { sessionId, signal, purpose, provider, model } = request
+    const agent = sessionId === undefined ? undefined : ctx.agents.get(sessionId)
+    const bound = agent && turns.get(agent.session)
+    if (purpose !== undefined || signal === undefined || signal.aborted || bound?.agent !== agent || bound?.signal !== signal) {
+      yield* next()
+      return
+    }
+    // Outbound policy can redispatch a detached copy and preserve the original
+    // admitted message identity. Avoid treating an unrelated one-shot as a turn.
+    if (!isAgentLoopRequest(request) && !request.messages.some(message => message.role === 'user'
+      && message.id === bound.messageId && localUserRpcId(message.source) === bound.rpcId)) {
+      yield* next()
+      return
+    }
+    const { meter } = bound
+    const id = randomUUID()
+    let tariff: unknown
+    try {
+      tariff = tariffForRequest?.(provider, model)
+    } catch {
+      // Unavailable pricing still permits counting requests and usage.
+    }
+    let admitted = false
+    try {
+      admitted = await meter.admit({ id, provider, model, ...(tariff === undefined ? {} : { tariff }) })
+    } catch {
+      // The foreground SDK owns dispatch even when accounting cannot record it.
+    }
+    if (!admitted) {
+      yield* next()
+      return
+    }
+    yield* observeModelStream(next, signal, async (outcome, usage) => {
+      try {
+        await meter.settle({ id, outcome, ...(usage === undefined ? {} : { usage }) })
+      } catch {
+        ctx.logger?.warn?.('dsh-desktop-compat: Task Board model request settlement unavailable')
+      }
+    }, taskUsageSnapshot)
+  }, { global: true })
 }

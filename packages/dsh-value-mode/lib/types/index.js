@@ -17,8 +17,8 @@ import { installSubagentRequestBudget } from "./subagent-budget.js";
 import { openSubagentBudgetLedger } from "./subagent-budget-ledger.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { resolveRequestTariff } from "./core/request-tariff.js";
-import { DELEGATED_COST_SERVICE } from "./core/delegated-cost.js";
-import { readOwnerDelegatedCost } from "./owner-delegated-cost.js";
+import { DELEGATED_COST_SERVICE, DELEGATED_TASK_COST_SERVICE } from "./core/delegated-cost.js";
+import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from "./owner-delegated-cost.js";
 import { readValueModeHealth } from "./core/model-selection.js";
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters } from "./core/runtime-telemetry.js";
@@ -107,6 +107,8 @@ export function apply(ctx, initialConfig = {}) {
     const currentSource = () => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key,
         typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
             ? field.get() : field]));
+    const configuredTariff = (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model);
+    ctx.provide('configuredModelRequestTariff', configuredTariff);
     const routedRequestAttempts = new Map();
     const streams = new Map();
     const presetBySessionId = new Map();
@@ -256,7 +258,9 @@ export function apply(ctx, initialConfig = {}) {
         };
         readDelegatedCost = readCost;
         const readOwnerCost = () => readOwnerDelegatedCost(budgetCtx, controllerIds => resolveLedger(false)?.costSummary(controllerIds));
+        const readOwnerTaskCost = (sessionId, messageId) => readOwnerDelegatedTaskCost(budgetCtx, sessionId, messageId, (controllerId, taskId) => resolveLedger(false)?.taskCostSummary(controllerId, taskId));
         budgetCtx.effect(() => budgetCtx.provide(DELEGATED_COST_SERVICE, readOwnerCost), 'value-mode owner cost estimates');
+        budgetCtx.effect(() => budgetCtx.provide(DELEGATED_TASK_COST_SERVICE, readOwnerTaskCost), 'value-mode owner task cost estimates');
         budgetCtx.effect(() => () => {
             if (readDelegatedCost === readCost)
                 readDelegatedCost = undefined;
@@ -274,7 +278,7 @@ export function apply(ctx, initialConfig = {}) {
             valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
             emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
                 params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } });
-        }, async (session) => { await budgetCtx.sessions.flush(session); }, (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model));
+        }, async (session) => { await budgetCtx.sessions.flush(session); }, configuredTariff);
     });
     function selectModelForStep(agent) {
         const applied = appliedModels.get(agent);

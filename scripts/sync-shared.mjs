@@ -75,6 +75,23 @@ const MANIFEST = [
     targets: [
       'packages/dsh-value-mode/src/core/delegated-cost.ts',
       'packages/dsh-live-stats/src/delegated-cost.ts',
+      'packages/dsh-task-board/src/core/delegated-cost.ts',
+    ],
+  },
+  {
+    file: 'request-tariff.ts',
+    source: 'shared/host/request-tariff.ts',
+    targets: [
+      'packages/dsh-value-mode/src/core/request-tariff.ts',
+      'packages/dsh-task-board/src/core/request-tariff.ts',
+    ],
+  },
+  {
+    file: 'task-run-model-meter.ts',
+    source: 'shared/host/task-run-model-meter.ts',
+    targets: [
+      'packages/dsh-task-board/src/core/task-run-model-meter.ts',
+      'packages/dsh-desktop-compat/src/task-run-model-meter.ts',
     ],
   },
   {

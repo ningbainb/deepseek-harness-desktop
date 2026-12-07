@@ -380,6 +380,11 @@ const CORE_SUITES = [
     args: ['--verify-calendar-reflection'],
     durationHint: 115,
   }, {
+    name: 'Task Board Accepted Execution Model Cost',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-task-model-cost'],
+    durationHint: 95,
+  }, {
     name: 'Task Board Authorized Idle Skill Optimization',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-idle-skill-optimization'],

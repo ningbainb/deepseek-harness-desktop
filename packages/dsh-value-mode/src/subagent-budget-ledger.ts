@@ -46,6 +46,7 @@ export interface SubagentBudgetLedger {
   admit(task: SubagentBudgetScope, request: SubagentBudgetRequest): 'admitted' | 'exhausted' | 'replayed'
   settle(task: SubagentBudgetScope, requestId: string, outcome: SubagentBudgetOutcome, usage?: SubagentBudgetUsage): void
   latestCostSummary(controllerId: string): SubagentBudgetCostSummary | undefined
+  taskCostSummary(controllerId: string, taskId: string): DelegatedCostEstimate | undefined
   costSummary(controllerIds: ReadonlySet<string>): DelegatedCostEstimate | undefined
   close(): void
 }
@@ -226,6 +227,9 @@ function prepareLedger(db: DatabaseSync): SubagentBudgetLedger {
   `)
   const requestCostColumns = `provider, model, tariff_json, input_tokens, output_tokens, total_tokens,
     cache_read_tokens, cache_write_tokens, reasoning_tokens, pricing_usage_valid`
+  const taskDelegatedRequests = db.prepare(`
+    SELECT ${requestCostColumns} FROM subagent_budget_requests WHERE controller_id = ? AND task_id = ?
+  `)
   const latestDelegatedRequests = db.prepare(`
     SELECT task_id, ${requestCostColumns}
     FROM subagent_budget_requests
@@ -306,6 +310,10 @@ function prepareLedger(db: DatabaseSync): SubagentBudgetLedger {
       const rows = latestDelegatedRequests.all({ $controllerId: controllerId })
       if (!rows.length) return undefined
       return { taskId: String(rows[0].task_id), ...summarizeCost(rows) }
+    },
+    taskCostSummary(controllerId, taskId) {
+      const summary = summarizeCost(taskDelegatedRequests.iterate(controllerId, taskId))
+      if (summary.requestCount > 0) return summary
     },
     costSummary(controllerIds) {
       if (controllerIds.size === 0) return undefined

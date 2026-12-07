@@ -22,4 +22,6 @@ export declare function resolveRequestTariff(tariffs: readonly ModelRequestTarif
 /** Return exact 10^-12 currency units when each billable bucket is known. */
 export declare function estimateRequestCost(usage: RequestCostUsage | undefined, rate: ModelRequestTariff): bigint | undefined;
 export declare function formatRequestCost(units: bigint): string;
+/** Read a non-negative amount already expressed in billing currency. */
+export declare function requestCostUnits(value: unknown): bigint | undefined;
 //# sourceMappingURL=request-tariff.d.ts.map

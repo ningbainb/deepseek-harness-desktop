@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 504 |
 | public-experimental | 230 |
-| compatibility-patch | 107 |
+| compatibility-patch | 110 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -267,7 +267,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/routine-model-budget.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/routine-model-budget.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/routine-model-budget.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-projection-cache | yes | compatibility-patch | yes |
@@ -303,7 +304,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/tests/mcp-sync.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-session-query | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-skill | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |

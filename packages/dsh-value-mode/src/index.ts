@@ -40,8 +40,8 @@ import { installSubagentRequestBudget } from './subagent-budget.ts'
 import { openSubagentBudgetLedger, type SubagentBudgetCostSummary, type SubagentBudgetLedger } from './subagent-budget-ledger.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { resolveRequestTariff } from './core/request-tariff.ts'
-import { DELEGATED_COST_SERVICE, type DelegatedCostSource } from './core/delegated-cost.ts'
-import { readOwnerDelegatedCost } from './owner-delegated-cost.ts'
+import { DELEGATED_COST_SERVICE, DELEGATED_TASK_COST_SERVICE, type DelegatedCostSource, type DelegatedTaskCostSource } from './core/delegated-cost.ts'
+import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from './owner-delegated-cost.ts'
 import { readValueModeHealth } from './core/model-selection.ts'
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters, type RouteParameters } from './core/runtime-telemetry.ts'
@@ -158,6 +158,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   const currentSource = (): ValueModeConfig => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key,
     typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
       ? field.get() : field]))
+  const configuredTariff = (provider: string, model: string) => resolveRequestTariff(currentSource().requestTariffs, provider, model)
+  ctx.provide('configuredModelRequestTariff', configuredTariff)
+
   type RoutedAttempt = { timestamp: number; params: RouteParameters; sessionId: string }
   const routedRequestAttempts = new Map<string, RoutedAttempt>()
   const streams = new Map<string, { key: string; attempt: RoutedAttempt; usage?: TokenUsage }>()
@@ -308,7 +311,11 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     readDelegatedCost = readCost
     const readOwnerCost: DelegatedCostSource = () => readOwnerDelegatedCost(budgetCtx, controllerIds =>
       resolveLedger(false)?.costSummary(controllerIds))
+    const readOwnerTaskCost: DelegatedTaskCostSource = (sessionId, messageId) =>
+      readOwnerDelegatedTaskCost(budgetCtx, sessionId, messageId, (controllerId, taskId) =>
+        resolveLedger(false)?.taskCostSummary(controllerId, taskId))
     budgetCtx.effect(() => budgetCtx.provide(DELEGATED_COST_SERVICE, readOwnerCost), 'value-mode owner cost estimates')
+    budgetCtx.effect(() => budgetCtx.provide(DELEGATED_TASK_COST_SERVICE, readOwnerTaskCost), 'value-mode owner task cost estimates')
     budgetCtx.effect(() => () => {
       if (readDelegatedCost === readCost) readDelegatedCost = undefined
       ledger?.close()
@@ -324,8 +331,7 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       valueModeState.discardUndispatchedSubagentCall(attempt.sessionId)
       emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
         params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } })
-    }, async session => { await budgetCtx.sessions.flush(session) },
-    (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model))
+    }, async session => { await budgetCtx.sessions.flush(session) }, configuredTariff)
   })
 
   function selectModelForStep(agent: Agent): void {

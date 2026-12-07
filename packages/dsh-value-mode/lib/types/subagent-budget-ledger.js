@@ -179,6 +179,9 @@ function prepareLedger(db) {
   `);
     const requestCostColumns = `provider, model, tariff_json, input_tokens, output_tokens, total_tokens,
     cache_read_tokens, cache_write_tokens, reasoning_tokens, pricing_usage_valid`;
+    const taskDelegatedRequests = db.prepare(`
+    SELECT ${requestCostColumns} FROM subagent_budget_requests WHERE controller_id = ? AND task_id = ?
+  `);
     const latestDelegatedRequests = db.prepare(`
     SELECT task_id, ${requestCostColumns}
     FROM subagent_budget_requests
@@ -263,6 +266,11 @@ function prepareLedger(db) {
             if (!rows.length)
                 return undefined;
             return { taskId: String(rows[0].task_id), ...summarizeCost(rows) };
+        },
+        taskCostSummary(controllerId, taskId) {
+            const summary = summarizeCost(taskDelegatedRequests.iterate(controllerId, taskId));
+            if (summary.requestCount > 0)
+                return summary;
         },
         costSummary(controllerIds) {
             if (controllerIds.size === 0)

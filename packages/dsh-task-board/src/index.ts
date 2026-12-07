@@ -24,6 +24,9 @@ import { HostTaskFileStore, resolveTaskBoardStatePath } from './host/file-store.
 import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
+import { makeTaskBoardRunCostRoute } from './host/run-cost-route.ts'
+import { DELEGATED_TASK_COST_SERVICE, type DelegatedTaskCostSource } from './core/delegated-cost.ts'
+import { TASK_RUN_MODEL_METER_SERVICE, type TaskRunModelSource } from './core/task-run-model-meter.ts'
 import {
   makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillCandidateRoute, makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute,
   type SkillDraftArchive, type SkillDraftArtifacts,
@@ -186,6 +189,14 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const releaseRuntimeReady = () => releaseSource !== undefined
       && feedbackCtx.get('desktopSkillReleaseRuntime' as never, false) === true
     const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionOwner, releaseChanged)
+    const runCostOwner = (sessionId: string) => {
+      const scope = userScope.currentScope()
+      return scope?.source === 'desktop' && scope.principalId === userScope.desktopScope()?.principalId ? sessionOwner(sessionId) : undefined
+    }
+    const runCost = makeTaskBoardRunCostRoute(v3Store, runCostOwner, () =>
+      feedbackCtx.get(DELEGATED_TASK_COST_SERVICE, false) as DelegatedTaskCostSource | undefined)
+    const modelMeter: TaskRunModelSource = input => v3Store.createTaskRunModelMeter(input, sessionOwner)
+    const disposeModelMeter = feedbackCtx.provide(TASK_RUN_MODEL_METER_SERVICE, modelMeter)
     const owner = () => localScope()?.principalId
     taskReviewOwner = owner
     const routineBudget: RoutineModelBudgetSource = principal => {
@@ -268,7 +279,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
         disposeSource()
       }
     })
-    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
+    const disposers = [feedback, runCost, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
       .map(route => feedbackCtx.webServer.register(route))
     return async () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
@@ -276,6 +287,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       if (optimizeWhenIdle === startOptimization) optimizeWhenIdle = undefined
       automationLifetime.abort()
       disposeRoutineBudget()
+      disposeModelMeter()
       for (const dispose of disposers) dispose()
       await optimizing
     }
