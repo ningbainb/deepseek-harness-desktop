@@ -1,0 +1,147 @@
+import { isSkillDraftName } from './skill-candidates.ts'
+
+export const TASK_SKILL_EVALUATIONS_PATH = '/api/dsh-task-board/v3/skill-evaluations'
+export const SKILL_EVALUATION_MAX_CASES = 4
+export const SKILL_EVALUATION_MAX_REPETITIONS = 3
+export const SKILL_EVALUATION_MAX_TEXT = 4096
+export const SKILL_EVALUATION_MAX_OUTPUT_TOKENS = 384
+export const SKILL_EVALUATION_PAGE_SIZE = 6
+export const SKILL_EVALUATION_LEASE_MS = 15 * 60_000
+export const SKILL_EVALUATION_TRIAL_MS = 35_000
+
+export interface SkillEvaluationCase {
+  input: string
+  expected: string
+}
+
+export interface SkillEvaluationInput {
+  id: string
+  name: string
+  version: number
+  digest: string
+  baselineVersion: number
+  provider: string
+  model: string
+  repetitions: number
+  cases: SkillEvaluationCase[]
+  approved: true
+}
+
+export interface SkillEvaluationPlan {
+  name: string
+  version: number
+  candidateDigest: string
+  baselineVersion: number
+  baselineDigest: string | null
+  provider: string
+  model: string
+  repetitions: number
+  maxOutputTokens: number
+  caseDigests: { input: string; expected: string }[]
+}
+
+export type SkillEvaluationVariant = 'baseline' | 'candidate'
+export type SkillEvaluationOutcome = 'stop' | 'truncated' | 'failed' | 'cancelled'
+
+export interface SkillEvaluationUsage {
+  inputTokens: number
+  outputTokens: number
+  totalTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+}
+
+export interface SkillEvaluationObservation {
+  caseIndex: number
+  repetition: number
+  variant: SkillEvaluationVariant
+  outcome: SkillEvaluationOutcome
+  matched: boolean
+  outputDigest?: string
+  controlsDigest?: string
+  durationMs: number
+  usage?: SkillEvaluationUsage
+}
+
+export interface SkillEvaluationReport {
+  id: string
+  plan: SkillEvaluationPlan
+  status: 'running' | 'completed' | 'interrupted'
+  createdAt: number
+  observations: SkillEvaluationObservation[]
+  unsettled: boolean
+}
+
+export interface SkillEvaluationPage {
+  reports: SkillEvaluationReport[]
+  hasMore: boolean
+}
+
+export type SkillEvaluationCommand =
+  | { kind: 'list'; name: string; version: number; offset: number }
+  | { kind: 'begin'; id: string; plan: SkillEvaluationPlan }
+  | { kind: 'dispatch'; id: string; ordinal: number }
+  | { kind: 'observe'; id: string; observation: SkillEvaluationObservation }
+  | { kind: 'interrupt'; id: string }
+
+export type SkillEvaluationResult =
+  | ({ kind: 'list' } & SkillEvaluationPage)
+  | { kind: 'created' | 'report'; report: SkillEvaluationReport }
+  | { kind: 'admitted' | 'busy' | 'conflict' | 'unavailable' }
+
+const keyPattern = /^[A-Za-z0-9._:-]{1,128}$/u
+const digestPattern = /^[0-9a-f]{64}$/u
+
+export function isEvaluationKey(value: unknown): value is string {
+  return typeof value === 'string' && keyPattern.test(value)
+}
+
+export function isEvaluationModel(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 180 && !/[\s\p{C}]/u.test(value)
+}
+
+export function isEvaluationVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+export function evaluationText(value: string): string {
+  return value.replace(/\r\n?/gu, '\n').trim()
+}
+
+function isCaseText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= SKILL_EVALUATION_MAX_TEXT && value.trim() !== ''
+    && !/[\u0000\p{Cs}]/u.test(value)
+}
+
+export function parseSkillEvaluationInput(value: Record<string, unknown> | undefined): SkillEvaluationInput | undefined {
+  if (!value || Object.keys(value).length !== 10) return undefined
+  const { id, name, version, digest, baselineVersion, provider, model, repetitions, cases, approved } = value
+  if (!isEvaluationKey(id) || !isSkillDraftName(name) || !isEvaluationVersion(version)
+    || typeof digest !== 'string' || !digestPattern.test(digest)
+    || (baselineVersion !== 0 && (!isEvaluationVersion(baselineVersion) || baselineVersion >= version))
+    || !isEvaluationKey(provider) || !isEvaluationModel(model) || approved !== true
+    || !isEvaluationVersion(repetitions) || repetitions > SKILL_EVALUATION_MAX_REPETITIONS
+    || !Array.isArray(cases) || cases.length < 1 || cases.length > SKILL_EVALUATION_MAX_CASES) return undefined
+  const fixtures: SkillEvaluationCase[] = []
+  for (const entry of cases as unknown[]) {
+    if (typeof entry !== 'object' || entry === null || Object.keys(entry).length !== 2) return undefined
+    const { input, expected } = entry as Partial<SkillEvaluationCase>
+    if (!isCaseText(input) || !isCaseText(expected)) return undefined
+    fixtures.push({ input, expected: evaluationText(expected) })
+  }
+  return { id, name, version, digest, baselineVersion: baselineVersion as number, provider, model, repetitions, cases: fixtures, approved }
+}
+
+export function evaluationTrial(plan: SkillEvaluationPlan, ordinal: number): Pick<SkillEvaluationObservation, 'caseIndex' | 'repetition' | 'variant'> {
+  const pair = Math.floor(ordinal / 2)
+  return {
+    caseIndex: pair % plan.caseDigests.length,
+    repetition: Math.floor(pair / plan.caseDigests.length),
+    variant: (pair + ordinal) % 2 === 0 ? 'baseline' : 'candidate',
+  }
+}
+
+export function evaluationCallCount(caseCount: number, repetitions: number): number {
+  return caseCount * repetitions * 2
+}

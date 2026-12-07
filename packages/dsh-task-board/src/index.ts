@@ -28,6 +28,7 @@ import {
   makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillCandidateRoute, makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute,
   type SkillDraftArchive, type SkillDraftArtifacts,
 } from './host/run-feedback-route.ts'
+import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
@@ -182,7 +183,12 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner, () => skillDraftArchive() !== undefined, () => skillDraftArtifacts() !== undefined)
     const skillDraft = makeTaskBoardSkillDraftRoute(v3Store, owner, skillDraftArchive)
     const skillCandidates = makeTaskBoardSkillCandidateRoute(v3Store, owner, skillDraftArtifacts)
-    const disposers = [feedback, statistics, skillDraft, skillCandidates].map(route => feedbackCtx.webServer.register(route))
+    const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, () => {
+      const model = feedbackCtx.get('desktopSkillEvaluationModel' as never, false) as SkillEvaluationModel | undefined
+      return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
+        ? model : undefined
+    })
+    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillEvaluations].map(route => feedbackCtx.webServer.register(route))
     return () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
       for (const dispose of disposers) dispose()

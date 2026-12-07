@@ -28,7 +28,7 @@
 ## 私有候选版本
 
 - [x] 从通过多次验收的任务保存标准 `SKILL.md`、修改说明和内容摘要。在同一 SQLite 事务中核对复盘授权、当前来源及基准版本。并发编辑只提交一个新版，重复发送同一保存可返回已保存的版本。候选内容仅从当前所有者的版本详情按需读取。
-- [x] 任务看板可修订最新版本、对照上一版，并按原始字节将指定版本导出为 ZIP。任务验收被更改、过期或撤销时收回对应来源，保留用户明确保存的候选正文。候选状态为待评测。选择 ZIP 进行导入沿用技能中心的现有操作。
+- [x] 任务看板可修订最新版本、对照上一版，并按原始字节将指定版本导出为 ZIP。任务验收被更改、过期或撤销时收回对应来源，保留用户明确保存的候选正文。选择 ZIP 进行导入沿用技能中心的现有操作。
 - [x] 332 项任务看板测试和 16 项 Utility Kit 测试通过，两包类型检查和构建通过。Windows 源码 Electron 在两次实际任务验收后保存两版，核对正文、来源、摘要和 ZIP，在官方会话目录检查候选的隔离。撤销复盘后 SQLite 仍有两版正文，来源链接为零。回执为 `skill-candidate-package-final.log` 和 `skill-candidate-native-final.log`。
 - [x] 正文保持相同时，新验收记录仍可生成带新来源的候选版本。独立 SQLite 复现确认原版仍有两条来源，新版有三条，同一请求重试返回新版。旧 `b0d74b3` 编译 Host 在同一 SQLite 账本上可以继续写任务。再次打开新 Host 时，两版正文及摘要保持一致。旧 Host 关闭复盘时，候选的来源链接也随之清除。回执为 `skill-source-refresh-green.log` 和 `skill-candidate-old-host-compatibility.json`。
 - [x] 私有版本接口同时验证官方 WebServer 的所有者身份、环回请求和当前本地主体。定向回归覆盖缺少已准入身份的请求，以及独立主体读不到其他人的版本。回执为 `skill-owner-peer-green.log`。
@@ -38,7 +38,8 @@
 - [x] 使用独立的技能目录语料先冻结用例摘要，再进行七组交替运行。混合工作区根的耗时中位数为 39.76 与 18.19 毫秒。大正文与重名遮蔽用例为 93.39 与 29.37 毫秒。两组均逐项核验清单、归属、正文缺席和文件内容。证据为 `skill-catalog-holdout-v1/manifest.json`、`evidence.json` 和 `comparison.json`。
 - [x] `scripts/compare-evolution-workloads.mjs` 校验冻结清单、输入摘要及重复次数。目录基准在执行前冻结预期输出的摘要。比较时从保存的原始输出重算，重新计算摘要后的错误输出仍会触发质量门禁。此前的报告仍可读取。两组相同冻结输入的 28 次输出全部通过独立重算，比较器 5 项测试通过。回执为 `skill-catalog-holdout-v2-6043d8a0/{manifest,evidence,comparison,proof-verified}.json`。
 - [x] 官方 Runtime 的 16 条冻结用例各重复三次。覆盖显式触发去重、目录摘要、工作区隔离、仅用户或模型可调用的权限，以及恢复旧版正文。日历工作负载从真实 Utility Kit 下载 12 份 ICS 并独立验收开始时间和结束时间。相同输入下，无技能、原版、修订版和恢复原版分别通过 0/3、0/3、3/3、0/3。每个日历试验均发出两次工作流请求，修订版每次试验比原版多 146 字节。推理由固定环回夹具驱动，共 66 次工作流请求、48 次标题请求和零付费请求。回执为 `skill-invocation-holdout-calendar-metrics/{manifest,evidence,quality-verified}.json`，原始文件在同目录 `calendar/`。
-- [ ] 将真实任务评测接到私有候选版本。在已授权的相同模型、工具和预算下验证自动触发、真实质量和费用，保存反思证据。未通过或缺少证据的版本保留待处理。
+- [x] 私有候选详情可经显式确认发起文本配对评测，基线可选无技能或上一候选版本。Host 对两边使用相同配置和输入，通过公开 SDK 单次派发。在本机进行精确匹配，分别记录版本、用例和控制参数摘要、调用状态、耗时及已报告 Token。SQLite 为每个所有者并发准入一项；断线、配置失效和租约过期后留存已记录的证据。Windows 环回夹具验证了两种基线和四次 SDK 调用。真实供应商费用待实测。
+- [ ] 扩展到真实工具任务和约束环境。在已授权的相同模型、工具和预算下验证自动触发、真实质量与费用并保存反思证据。为评测设置可核对的累计预算与准入规则。
 - [ ] 接入受控提升、保留用户手写内容和版本回滚，验证旧版技能仍可用。
 
 Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，再调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。触发权限与日历文件验收使用 `node scripts/benchmark-evolution-skill-invocation.mjs <新证据目录>`。

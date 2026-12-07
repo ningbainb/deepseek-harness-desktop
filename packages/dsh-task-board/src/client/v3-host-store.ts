@@ -176,8 +176,10 @@ export class RemoteTaskStoreV3 implements TaskStore, EvidenceStore {
     if (!response.ok) throw new Error(`task-board v3 GET failed (${response.status})`)
     const parsed = parseLedgerDocumentV3(await response.text())
     if (parsed === undefined) throw new Error('task-board v3 returned an invalid document')
+    // A notification after a local acknowledgement can reload the same
+    // revision. Only a different saved ancestor invalidates queued edits.
+    if (parsed.revision !== this.document?.revision) this.readGeneration++
     this.document = parsed
-    this.readGeneration++
     this.reloadRequired = false
     return parsed
   }

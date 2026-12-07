@@ -12860,6 +12860,145 @@ function registerEncryptedSyncScopeRoute(ctx) {
 		})
 	});
 }
+//#endregion
+//#region src/skill-evaluation-model.ts
+function supportsText(inputModalities) {
+	return inputModalities === void 0 || inputModalities.includes("text");
+}
+function controlDigest({ provider, model, maxTokens, temperature, reasoningEffort, stop }) {
+	return createHash("sha256").update(JSON.stringify([
+		provider,
+		model,
+		maxTokens,
+		temperature,
+		reasoningEffort,
+		stop
+	])).digest("hex");
+}
+async function waitForCatalog(listing, signal) {
+	let onAbort;
+	try {
+		return await Promise.race([listing, new Promise((_, reject) => {
+			onAbort = () => reject(signal.reason);
+			if (signal.aborted) onAbort();
+			else signal.addEventListener("abort", onAbort, { once: true });
+		})]);
+	} finally {
+		if (onAbort) signal.removeEventListener("abort", onAbort);
+	}
+}
+async function collectEvaluation(prepared, sample, signal, controlsDigest) {
+	let text = "";
+	let usage;
+	let invalidOutput = false;
+	let outcome = "failed";
+	try {
+		signal.throwIfAborted();
+		for await (const chunk of prepared.stream({
+			...prepared.config,
+			...sample.skill === void 0 ? {} : { system: sample.skill },
+			messages: [{
+				role: "user",
+				content: [{
+					type: "text",
+					text: sample.prompt
+				}]
+			}],
+			tools: [],
+			signal,
+			purpose: "community-skill-evaluation"
+		})) {
+			if (chunk.type === "usage") usage = chunk.usage;
+			signal.throwIfAborted();
+			if (chunk.type === "text-delta" && !invalidOutput) if (text.length + chunk.text.length > 12e3) invalidOutput = true;
+			else text += chunk.text;
+			if (chunk.type === "tool-call-delta" || chunk.type === "block-start" && chunk.blockType === "tool-call") invalidOutput = true;
+			if (chunk.type === "finish") {
+				if (chunk.reason.kind === "aborted") outcome = "cancelled";
+				else if (!invalidOutput && chunk.reason.kind === "stop") outcome = "stop";
+				else if (!invalidOutput && chunk.reason.kind === "max-tokens") outcome = "truncated";
+			}
+		}
+	} catch {
+		outcome = signal.aborted ? "cancelled" : "failed";
+	}
+	return {
+		outcome,
+		text: invalidOutput ? void 0 : text,
+		usage,
+		controlsDigest
+	};
+}
+function createSkillEvaluationModel(ctx) {
+	const { llm } = ctx;
+	const lifetime = new AbortController();
+	let registration = new AbortController();
+	const modelGenerations = /* @__PURE__ */ new Map();
+	ctx.effect(() => () => lifetime.abort(), "dsh-desktop-compat: cancel skill evaluations on unload");
+	ctx.on("llm/adapters-updated", () => {
+		const previous = registration;
+		registration = new AbortController();
+		modelGenerations.clear();
+		previous.abort();
+	});
+	ctx.on("llm/models-updated", (provider) => {
+		const previous = modelGenerations.get(provider);
+		modelGenerations.delete(provider);
+		previous?.abort();
+	});
+	const providers = () => llm.listProviders().map((provider) => provider.id);
+	async function models(provider, signal = AbortSignal.timeout(12e3)) {
+		signal.throwIfAborted();
+		if (!providers().includes(provider)) return [];
+		return (await waitForCatalog(llm.listModels(provider), signal)).filter((model) => supportsText(model.inputModalities)).map((model) => model.id);
+	}
+	async function prepare(provider, model, maxTokens, signal) {
+		const generation = modelGenerations.get(provider) ?? new AbortController();
+		if (providers().includes(provider)) modelGenerations.set(provider, generation);
+		const changed = new AbortController();
+		const invalidated = AbortSignal.any([
+			lifetime.signal,
+			registration.signal,
+			generation.signal,
+			changed.signal
+		]);
+		const preparing = AbortSignal.any([signal, invalidated]);
+		if (!(await models(provider, preparing)).includes(model)) throw new Error("skill-evaluation-model-unavailable");
+		const config = {
+			provider,
+			model,
+			maxTokens
+		};
+		let first = await llm.prepareCall(config, preparing);
+		preparing.throwIfAborted();
+		if (!supportsText(first.inputModalities) || first.config.maxTokens === void 0 || first.config.maxTokens > maxTokens) throw new Error("skill-evaluation-model-unavailable");
+		const frozenControls = controlDigest(first.config);
+		return {
+			invalidated,
+			async complete(sample) {
+				const active = AbortSignal.any([sample.signal, invalidated]);
+				try {
+					active.throwIfAborted();
+					const prepared = first ?? await llm.prepareCall(config, active);
+					first = void 0;
+					active.throwIfAborted();
+					if (!supportsText(prepared.inputModalities) || controlDigest(prepared.config) !== frozenControls) {
+						changed.abort();
+						return { outcome: "failed" };
+					}
+					return await collectEvaluation(prepared, sample, active, frozenControls);
+				} catch {
+					return { outcome: active.aborted ? "cancelled" : "failed" };
+				}
+			}
+		};
+	}
+	return {
+		providers,
+		models,
+		prepare
+	};
+}
 const PATCH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -13091,6 +13230,7 @@ const inject = [
 /** Install Desktop-only compatibility behavior through public DSH hooks. */
 function apply(ctx) {
 	new DesktopSkinStateService(ctx);
+	ctx.provide("desktopSkillEvaluationModel", createSkillEvaluationModel(ctx));
 	const connectorRegistry = new ConnectorRegistryService(ctx);
 	connectorRegistry.init().catch((error) => {
 		ctx.logger?.warn?.(`dsh-desktop-compat: connector registry init failed: ${error instanceof Error ? error.message : String(error)}`);

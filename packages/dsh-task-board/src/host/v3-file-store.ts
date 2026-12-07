@@ -18,6 +18,7 @@ import type { Evidence, Project } from '../core/runs.ts'
 import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange, TaskReviewStatsResult } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest, SkillCandidateResult } from '../core/skill-candidates.ts'
+import type { SkillEvaluationCommand, SkillEvaluationResult } from '../core/skill-evaluation.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
@@ -288,6 +289,19 @@ export class HostTaskStoreV3 {
     await this.enqueue(async () => {
       if (reviewOwner() !== owner) return
       const resolved = await database.call<SkillCandidateResult>('skill-candidates', owner, this.now(), request)
+      if (reviewOwner() === owner) result = resolved
+    })
+    return result
+  }
+
+  async skillEvaluations(reviewOwner: () => string | undefined, command: SkillEvaluationCommand): Promise<SkillEvaluationResult> {
+    const database = this.database
+    const owner = reviewOwner()
+    if (database === undefined || owner === undefined) return { kind: 'unavailable' }
+    let result: SkillEvaluationResult = { kind: 'unavailable' }
+    await this.enqueue(async () => {
+      if (reviewOwner() !== owner) return
+      const resolved = await database.call<SkillEvaluationResult>('skill-evaluations', owner, this.now(), command)
       if (reviewOwner() === owner) result = resolved
     })
     return result

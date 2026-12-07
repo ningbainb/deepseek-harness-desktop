@@ -17,11 +17,11 @@ export interface SkillDraftArtifacts {
   pack: (draft: { path: string; text: string }) => Uint8Array
 }
 
-function isTrustedReviewRequest(request: IncomingMessage): boolean {
+export function isTrustedReviewRequest(request: IncomingMessage): boolean {
   return isLoopbackRequest(request) && (request.method !== 'POST' || request.headers.origin !== undefined)
 }
 
-async function readReviewObject(request: IncomingMessage, maxBytes = BODY_CAP_BYTES): Promise<Record<string, unknown> | undefined> {
+export async function readReviewObject(request: IncomingMessage, maxBytes = BODY_CAP_BYTES): Promise<Record<string, unknown> | undefined> {
   if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return undefined
   const chunks: Buffer[] = []
   let bytes = 0

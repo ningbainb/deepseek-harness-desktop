@@ -1,9 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis';
+import { createSkillEvaluationModel } from './skill-evaluation-model.ts';
 export declare const name = "desktop-compat";
 export declare const inject: string[];
 declare module '@deepseek-ai/cordis' {
     interface Context {
         desktopReviewDeviceGate?: () => Promise<boolean>;
+        desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>;
     }
 }
 /** Install Desktop-only compatibility behavior through public DSH hooks. */

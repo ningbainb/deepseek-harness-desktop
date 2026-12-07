@@ -18,6 +18,10 @@
 
 若要保留多个版本，在草案中填写保存说明并选 **保存候选版本**。到 **技能候选版本** 打开某一版，查看原文和有效验收来源，或下载该版本的 ZIP。选 **修订此版本** 可在当前任务仍满足验收条件时从最新版继续编辑。关闭复盘会清除验收来源，已保存的草案仍可查看。
 
+### 配对评测候选版本
+
+在已保存版本中打开 **候选评测**。选择已配置的服务商、文本模型及无技能基线或上一候选版本。为每个用例填写输入和预期答案，核对调用次数后勾选确认。两边使用相同输入和相同模型设置。技能正文和评测输入按当前隐私规则发送，预期答案在本机判分。可以停止后续请求并刷新查看已记录的结果。记录展示每边的匹配数、调用状态及模型报告的 Token 用量。候选的启用仍通过技能中心操作。
+
 ## English
 
 ### Read your local growth summary
@@ -35,3 +39,7 @@ In **Task Board → Local task review**, select **Enabled**. Review an execution
 Go to **技能中心 → 本地技能** (Skill Center → Local skills). Select **导入草案 ZIP** (Import draft ZIP) and choose the archive you exported. Find the skill in the conversation’s skill menu after import. If you try to leave a draft you have edited, the confirmation lets you keep editing or discard it.
 
 To keep several versions, enter a reason and choose **Save candidate version**. Open an entry under **Skill candidate versions** to view its original text, inspect current acceptance sources, or download that version as a ZIP. Choose **Revise this version** to edit the latest version while its task still qualifies. Turning off task review clears acceptance references and preserves drafts you explicitly saved.
+
+### Run a paired evaluation
+
+Open **Candidate evaluation** in a saved version. Choose a configured text model and either an earlier candidate or the baseline without a skill. Enter inputs and expected answers, check the request limit, and approve the calls. Both sides use the same input and model settings. Your current privacy rules apply to instructions and inputs sent to the provider. Expected answers are graded locally. Stop an evaluation to cancel further calls, then refresh the receipt history to see recorded results and reported token usage. Use Skill Center to enable a skill.

@@ -543,6 +543,22 @@
       "owner": "task-board and utility kit"
     },
     {
+      "pluginId": "dsh-task-board-skill-evaluations",
+      "sourcePath": "packages/dsh-task-board/src/host/skill-evaluation-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/skill-evaluations",
+      "method": "GET and POST",
+      "requestSchema": "provider or model catalog, receipt page, or an explicitly approved request ID with candidate digest, baseline, configured model, cases and repeat count",
+      "responseSchema": "configured catalog or owner-scoped evidence with plan and control digests, outcomes, duration and reported token counts",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer, same-origin private runtime and current Desktop task-review owner",
+      "workspaceScope": "the owner's immutable versions and evaluation records in the current profile",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "one leased evaluation per owner, up to 24 one-shot SDK calls, requested output cap of 384 tokens, 35 seconds per call and 15 minutes per evaluation",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe with a durable dispatch record",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board and Desktop Compat"
+    },
+    {
       "pluginId": "dsh-ssh",
       "sourcePath": "packages/dsh-ssh/src/index.ts",
       "endpoint": "/api/dsh-ssh/*",

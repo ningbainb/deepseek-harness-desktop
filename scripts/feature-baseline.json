@@ -560,6 +560,8 @@
         "arbitrates-concurrent-skill-candidate-edits-and-unlinks-revoked-review-sources",
         "keeps-new-acceptance-sources-when-the-skill-body-is-unchanged",
         "requires-the-admitted-host-owner-for-private-skill-candidate-requests",
+        "pairs-owner-approved-candidate-evaluations-through-configured-sdk-models-with-local-grading-and-durable-usage",
+        "keeps-queued-edits-when-a-host-refresh-returns-the-already-saved-revision",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
         "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day",
         "local-task-recap-defers-when-desktop-is-active-on-battery-or-device-state-is-unavailable",

@@ -35,11 +35,16 @@ const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
 const statsPath = '/api/dsh-task-board/v3/review-stats'
 const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
+const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
+const evaluationPrompt = 'Return the paired evaluation marker for the synthetic report.'
+const heldOutAnswer = 'Independently verified subtotal.'
+const updatedSkillLine = 'Verify the subtotal independently.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withRecap = withDeviceGate || process.argv.includes('--local-recap')
 const withRepeatedReviews = process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
+const evaluationCalls = []
 let stage = 'setup'
 let app
 let fixtureError
@@ -50,6 +55,19 @@ const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
+    if (body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(evaluationPrompt))) {
+      assert.ok(!body.tools?.length)
+      assert.equal(body.max_completion_tokens ?? body.max_tokens, 384)
+      assert.ok(!JSON.stringify(body).includes(heldOutAnswer))
+      assert.ok(!JSON.stringify(body).includes(prompt))
+      const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
+      const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
+      assert.deepEqual(body.messages.filter(message => message.role === 'user').map(message => contentText(message.content)), [evaluationPrompt])
+      evaluationCalls.push(system)
+      const answer = system.some(text => text.includes(updatedSkillLine)) ? heldOutAnswer : 'Review complete.'
+      return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, { role: 'assistant', content: answer }, 'stop',
+        { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 })
+    }
     if (body.tools?.length && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))) modelTurns++
     writeFixtureCompletion(response, { id: randomUUID(), model: provider },
       { role: 'assistant', content: 'Synthetic result ready for review.' }, 'stop')
@@ -312,11 +330,65 @@ async function verifySkillDraftArchive(page, candidates) {
   await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
 }
 
+async function verifyPairedEvaluations(page, history, candidate, earlier, earlierDigest) {
+  stage = 'candidate paired evaluation'
+  await history.getByRole('button', { name: '候选评测', exact: true }).click()
+  const panel = history.getByRole('region', { name: '候选评测' })
+  await panel.getByRole('combobox', { name: '评测服务商' }).selectOption(provider)
+  await panel.getByRole('combobox', { name: '评测模型' }).selectOption(provider)
+  await panel.getByRole('textbox', { name: '评测输入' }).fill(evaluationPrompt)
+  await panel.getByRole('textbox', { name: '预期答案' }).fill(heldOutAnswer)
+  const start = panel.getByRole('button', { name: '开始配对评测', exact: true })
+  const consent = panel.getByRole('checkbox', { name: '同意向所选模型发起以上请求' })
+  for (const baselineVersion of [0, 1]) {
+    stage = `candidate paired evaluation, baseline v${baselineVersion}: user confirmation`
+    await panel.getByRole('combobox', { name: '基线', exact: true }).selectOption(String(baselineVersion))
+    assert.equal(await start.isDisabled(), true)
+    assert.equal(evaluationCalls.length, baselineVersion * 2)
+    await consent.check()
+    stage = `candidate paired evaluation, baseline v${baselineVersion}: response headers`
+    const [reply] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === evaluationPath && item.request().method() === 'POST'),
+      start.click(),
+    ])
+    if (fixtureError) throw fixtureError
+    assert.equal(reply.status(), 200)
+    stage = `candidate paired evaluation, baseline v${baselineVersion}: response body`
+    let timer
+    const { report } = await Promise.race([
+      reply.json(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Evaluation response body did not finish')), 10_000) }),
+    ]).finally(() => clearTimeout(timer))
+    assert.equal(report.status, 'completed')
+    assert.equal(report.plan.candidateDigest, candidate.digest)
+    assert.equal(report.plan.baselineVersion, baselineVersion)
+    assert.equal(report.plan.baselineDigest, baselineVersion === 0 ? null : earlierDigest)
+    assert.equal(report.unsettled, false)
+    assert.deepEqual(report.observations.map(({ variant, outcome, matched, usage }) => [variant, outcome, matched, usage.totalTokens]),
+      [['baseline', 'stop', false, 17], ['candidate', 'stop', true, 17]])
+    assert.ok(/^[a-f0-9]{64}$/u.test(report.observations[0].controlsDigest))
+    assert.equal(report.observations[0].controlsDigest, report.observations[1].controlsDigest)
+    assert.ok(!JSON.stringify(report).includes(heldOutAnswer) && !JSON.stringify(report).includes(evaluationPrompt))
+  }
+  assert.deepEqual(evaluationCalls, [[], [candidate.body], [earlier], [candidate.body]])
+  stage = 'candidate paired evaluation: rendered receipts'
+  const summaries = panel.locator('summary').filter({ hasText: '评测已完成' })
+  await summaries.nth(1).waitFor()
+  assert.equal(await summaries.count(), 2)
+  for (const summary of await summaries.all()) {
+    await summary.click()
+    const receipt = summary.locator('..')
+    await receipt.getByText('基线匹配 0 / 1，候选匹配 1 / 1', { exact: true }).waitFor()
+    await receipt.getByText('已报告输入 22 / 输出 12 Token', { exact: true }).waitFor()
+  }
+  stage = 'repeated task acceptance and revocation'
+}
+
 async function verifySkillCandidateVersions(page, dialog, repeats, executions, sessionId) {
   const name = 'fixture-owned-candidate'
   const description = 'Reconcile one report after an approved review'
   const body = '## Steps\nRead the report.\n\n## Acceptance\nVerify its total.'
-  const updatedBody = `${body}\nVerify the subtotal independently.`
+  const updatedBody = `${body}\n${updatedSkillLine}`
   const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
   const history = dialog.getByRole('region', { name: '技能候选版本', exact: true })
   async function save(reason, version) {
@@ -356,6 +428,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   }, `${candidatePath}?name=${name}&version=2`)
   assert.equal(detail.digest, createHash('sha256').update(manifest).digest('hex'))
   assert.deepEqual(detail.sources.map(source => source.executionId), executions)
+  await verifyPairedEvaluations(page, history, detail, body, createHash('sha256').update(await earlier.textContent()).digest('hex'))
   const destination = await prepareSkillDownload(page, `${name}-v2.zip`)
   await history.getByRole('link', { name: '导出草案 ZIP', exact: true }).click()
   assert.equal(await readDownloadedSkill(destination, name), manifest)
@@ -595,6 +668,7 @@ try {
   let reviewSources = 0
   let reviewRecaps = 0
   let skillSources = 0
+  const evaluationRows = []
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
     try {
@@ -604,6 +678,7 @@ try {
       reviewRecaps += db.prepare('SELECT count(*) AS count FROM task_review_recap_v1').get().count
       skillVersions.push(...db.prepare('SELECT version FROM task_skill_candidates_v1 ORDER BY version').all().map(row => row.version))
       skillSources += db.prepare('SELECT count(*) AS count FROM task_skill_candidate_sources_v1').get().count
+      evaluationRows.push(...db.prepare('SELECT status, plan, observations FROM task_skill_evaluations_v1').all())
     }
     finally { db.close() }
   }
@@ -617,6 +692,9 @@ try {
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
+  assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort(), withRepeatedReviews ? [0, 1] : [])
+  assert.ok(evaluationRows.every(row => row.status === 'completed' && JSON.parse(row.observations).length === 2))
+  assert.ok(!JSON.stringify(evaluationRows).includes(heldOutAnswer) && !JSON.stringify(evaluationRows).includes(evaluationPrompt))
   assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
@@ -624,7 +702,8 @@ try {
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
     nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews,
     privateSkillVersions: skillVersions.length, skillSourcesAfterRevocation: skillSources, pageErrors: 0,
-    ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true } : {}),
+    ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
+      configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)

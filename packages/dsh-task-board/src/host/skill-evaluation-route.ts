@@ -1,0 +1,167 @@
+import { createHash } from 'node:crypto'
+import { isSkillDraftName, type SkillCandidate } from '../core/skill-candidates.ts'
+import {
+  evaluationCallCount, evaluationText, evaluationTrial, isEvaluationKey, isEvaluationModel, isEvaluationVersion, parseSkillEvaluationInput,
+  SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_TEXT,
+  SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_TRIAL_MS, TASK_SKILL_EVALUATIONS_PATH,
+  type SkillEvaluationInput, type SkillEvaluationOutcome, type SkillEvaluationPlan, type SkillEvaluationUsage,
+} from '../core/skill-evaluation.ts'
+import { writeJson } from './private-json-response.ts'
+import { isTrustedReviewRequest, readReviewObject } from './run-feedback-route.ts'
+import type { HostTaskStoreV3 } from './v3-file-store.ts'
+import type { WebRoute } from './v3-routes.ts'
+
+export interface SkillEvaluationCompletion {
+  outcome: SkillEvaluationOutcome
+  text?: string
+  usage?: SkillEvaluationUsage
+  controlsDigest?: string
+}
+
+export type SkillEvaluationCall = (sample: { prompt: string; skill?: string; signal: AbortSignal }) => Promise<SkillEvaluationCompletion>
+
+export interface SkillEvaluationModel {
+  providers(): string[]
+  models(provider: string): Promise<string[]>
+  prepare(provider: string, model: string, maxOutputTokens: number, signal: AbortSignal): Promise<{
+    invalidated: AbortSignal
+    complete: SkillEvaluationCall
+  }>
+}
+
+// An escaped JSON character can take six bytes, and each fixture has two texts.
+const bodyCap = SKILL_EVALUATION_MAX_CASES * SKILL_EVALUATION_MAX_TEXT * 2 * 6 + 2048
+const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+const validCounter = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+function providerUsage(usage: SkillEvaluationUsage | undefined): SkillEvaluationUsage | undefined {
+  if (usage === undefined || !validCounter(usage.inputTokens) || !validCounter(usage.outputTokens)) return undefined
+  const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = usage
+  return { inputTokens, outputTokens, ...(validCounter(totalTokens) ? { totalTokens } : {}),
+    ...(validCounter(cacheReadTokens) ? { cacheReadTokens } : {}), ...(validCounter(cacheWriteTokens) ? { cacheWriteTokens } : {}),
+    ...(validCounter(reasoningTokens) ? { reasoningTokens } : {}) }
+}
+
+async function runEvaluation(
+  store: HostTaskStoreV3, model: SkillEvaluationModel, input: SkillEvaluationInput,
+  principal: string, owner: () => string | undefined, candidate: SkillCandidate, baseline: SkillCandidate | undefined,
+  signal: AbortSignal,
+) {
+  const plan: SkillEvaluationPlan = {
+    name: candidate.name, version: candidate.version, candidateDigest: candidate.digest,
+    baselineVersion: input.baselineVersion, baselineDigest: baseline?.digest ?? null,
+    provider: input.provider, model: input.model, repetitions: input.repetitions,
+    maxOutputTokens: SKILL_EVALUATION_MAX_OUTPUT_TOKENS,
+    caseDigests: input.cases.map(fixture => ({ input: digest(fixture.input), expected: digest(fixture.expected) })),
+  }
+  const reservation = await store.skillEvaluations(owner, { kind: 'begin', id: input.id, plan })
+  if (reservation.kind !== 'created') return reservation
+
+  // Recording an already admitted call survives cancellation. New calls still
+  // check live access, connection state and the worker's persistent reservation.
+  const ledgerOwner = () => principal
+  try {
+    if (signal.aborted || owner() === undefined) return await store.skillEvaluations(ledgerOwner, { kind: 'interrupt', id: input.id })
+    const prepareSignal = AbortSignal.any([signal, AbortSignal.timeout(SKILL_EVALUATION_TRIAL_MS)])
+    const prepared = await model.prepare(input.provider, input.model, plan.maxOutputTokens, prepareSignal)
+    const run = AbortSignal.any([signal, prepared.invalidated])
+    const callCount = evaluationCallCount(input.cases.length, input.repetitions)
+    for (let ordinal = 0; ordinal < callCount; ++ordinal) {
+      if (run.aborted) break
+      const trial = evaluationTrial(plan, ordinal)
+      const fixture = input.cases[trial.caseIndex]!
+      const admitted = await store.skillEvaluations(owner, { kind: 'dispatch', id: input.id, ordinal })
+      if (admitted.kind !== 'admitted' || run.aborted || owner() === undefined) break
+
+      const timer = performance.now()
+      const attempt = AbortSignal.any([run, AbortSignal.timeout(SKILL_EVALUATION_TRIAL_MS)])
+      let result: SkillEvaluationCompletion
+      try {
+        result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body, signal: attempt })
+      } catch { result = { outcome: attempt.aborted ? 'cancelled' : 'failed' } }
+      const output = typeof result.text === 'string' ? evaluationText(result.text) : undefined
+      const usage = providerUsage(result.usage)
+      const observed = await store.skillEvaluations(ledgerOwner, { kind: 'observe', id: input.id, observation: {
+        ...trial, outcome: result.outcome, matched: result.outcome === 'stop' && output === fixture.expected,
+        ...(output === undefined ? {} : { outputDigest: digest(output) }),
+        ...(result.controlsDigest === undefined ? {} : { controlsDigest: result.controlsDigest }),
+        durationMs: Math.round(performance.now() - timer), ...(usage === undefined ? {} : { usage }),
+      } })
+      if (observed.kind !== 'report') break
+      if (observed.report.status !== 'running') return observed
+    }
+  } catch { /* A committed run remains visible even when its provider cannot start. */ }
+  return store.skillEvaluations(ledgerOwner, { kind: 'interrupt', id: input.id })
+}
+
+export function makeTaskBoardSkillEvaluationRoute(
+  store: HostTaskStoreV3,
+  reviewOwner: () => string | undefined,
+  resolveModel: () => SkillEvaluationModel | undefined,
+): WebRoute {
+  return {
+    kind: 'exact', path: TASK_SKILL_EVALUATIONS_PATH,
+    async handler(request, response, peer): Promise<void> {
+      if (peer?.principal.kind !== 'owner' || !isTrustedReviewRequest(request)) return writeJson(response, 403, { code: 'forbidden' })
+      if (request.method !== 'GET' && request.method !== 'POST') return writeJson(response, 405, { code: 'method-not-allowed' })
+      const principal = reviewOwner()
+      if (principal === undefined) return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+      const owner = () => reviewOwner() === principal ? principal : undefined
+      const query = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams
+      if (request.method === 'GET') {
+        const provider = query.get('provider')
+        if (query.get('catalog') === 'providers' || provider !== null) {
+          const model = resolveModel()
+          if (model === undefined) return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
+          if (provider === null) return writeJson(response, 200, { providers: model.providers().filter(isEvaluationKey) })
+          if (!isEvaluationKey(provider) || !model.providers().includes(provider)) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+          try {
+            const models = (await model.models(provider)).filter(isEvaluationModel)
+            return owner() === undefined ? writeJson(response, 404, { code: 'skill-evaluation-unavailable' }) : writeJson(response, 200, { models })
+          } catch { return writeJson(response, 503, { code: 'skill-evaluation-unavailable' }) }
+        }
+        const name = query.get('name')
+        const version = Number(query.get('version'))
+        const offset = Number(query.get('offset') ?? 0)
+        if (!isSkillDraftName(name) || !isEvaluationVersion(version) || !Number.isSafeInteger(offset) || offset < 0) {
+          return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+        }
+        const result = await store.skillEvaluations(owner, { kind: 'list', name, version, offset })
+        return result.kind === 'list' ? writeJson(response, 200, { reports: result.reports, hasMore: result.hasMore })
+          : writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+      }
+      const input = parseSkillEvaluationInput(await readReviewObject(request, bodyCap))
+      if (input === undefined) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+      const model = resolveModel()
+      if (model === undefined) return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
+      if (!model.providers().includes(input.provider)) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+      const selected = await store.skillCandidates(owner, { kind: 'read', name: input.name, version: input.version })
+      if (selected.status !== 'detail') return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+      if (selected.candidate.digest !== input.digest) return writeJson(response, 409, { code: 'skill-evaluation-version-changed' })
+      let baseline: SkillCandidate | undefined
+      if (input.baselineVersion !== 0) {
+        const previous = await store.skillCandidates(owner, { kind: 'read', name: input.name, version: input.baselineVersion })
+        if (previous.status !== 'detail') return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+        baseline = previous.candidate
+      }
+      if (request.aborted || response.destroyed) return
+      const connection = new AbortController()
+      const disconnect = () => connection.abort()
+      request.once('aborted', disconnect)
+      response.once('close', disconnect)
+      try {
+        const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(SKILL_EVALUATION_LEASE_MS)])
+        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal)
+        if (response.destroyed || connection.signal.aborted) return
+        if (owner() === undefined) return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+        if (result.kind === 'report') return writeJson(response, 200, { report: result.report })
+        if (result.kind === 'busy') return writeJson(response, 409, { code: 'skill-evaluation-busy' })
+        if (result.kind === 'conflict') return writeJson(response, 409, { code: 'skill-evaluation-conflict' })
+        return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+      } finally {
+        request.off('aborted', disconnect)
+        response.off('close', disconnect)
+      }
+    },
+  }
+}

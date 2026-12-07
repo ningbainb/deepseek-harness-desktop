@@ -39,6 +39,29 @@ describe('RemoteTaskStoreV3 Host coordination', () => {
     await rejected
     expect(writes).toHaveLength(0)
   })
+  it('publishes a queued edit when an external refresh returns the already saved revision', async () => {
+    let finishRefresh!: (response: Response) => void
+    const refresh = new Promise<Response>(resolve => { finishRefresh = resolve })
+    let reads = 0
+    const writes: TaskLedgerDocumentV3[] = []
+    const store = new RemoteTaskStoreV3(async (_input, init) => {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as TaskLedgerDocumentV3
+        writes.push(body)
+        return Response.json({ ...body, revision: 2 })
+      }
+      return ++reads === 1 ? Response.json(document(1)) : refresh
+    })
+    await store.load()
+    const reload = store.load()
+    const save = store.save([{ ...task, title: 'queued local edit' }])
+    const saved = expect(save).resolves.toBeUndefined()
+    finishRefresh(Response.json(document(1)))
+    await reload
+    await saved
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatchObject({ revision: 1, tasks: [{ title: 'queued local edit' }] })
+  })
   it('uses the fixed v3 SSE path without polling', () => {
     const source = { close: vi.fn(), onmessage: null as ((event: MessageEvent) => void) | null, onerror: null as (() => void) | null }
     const store = new RemoteTaskStoreV3(vi.fn() as unknown as typeof fetch, () => source)

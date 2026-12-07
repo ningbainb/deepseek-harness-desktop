@@ -6,6 +6,7 @@ import {
 import { t } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
+import { SkillCandidateEvaluation } from './SkillCandidateEvaluation.tsx'
 
 function versionUrl(name: string, version: number): string {
   return `${TASK_SKILL_CANDIDATES_PATH}?${new URLSearchParams({ name, version: String(version) })}`
@@ -34,6 +35,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   const [selected, setSelected] = useState<SkillCandidateSummary>()
   const [candidate, setCandidate] = useState<SkillCandidate | null>()
   const [compare, setCompare] = useState(false)
+  const [evaluate, setEvaluate] = useState(false)
   const [previous, setPrevious] = useState<SkillCandidate | null>()
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
     setSelected(version)
     setCandidate(undefined)
     setCompare(false)
+    setEvaluate(false)
     setPrevious(undefined)
   }
 
@@ -93,7 +96,6 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
       ? <p role="status">{t(candidate === null ? 'taskReview.candidateReadFailed' : 'taskReview.loading')}</p>
       : <article aria-label={`${candidate.name} v${candidate.version}`} className={css.skillDraftForm}>
         <p className={css.detailText}>{candidate.reason}</p>
-        <p className={css.fieldHint}>{t('taskReview.candidatePending')}</p>
         <details>
           <summary>{t('taskReview.candidateSources')} {candidate.sourceCount}</summary>
           <ul className={css.reviewTasks}>
@@ -108,9 +110,11 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
         <div className={css.modalFooter}>
           {canArchive && <a className={css.ghostButton} href={`${versionUrl(candidate.name, candidate.version)}&download=zip`} download>{t('taskReview.exportDraft')}</a>}
           {candidate.version > 1 && <button className={css.ghostButton} type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{t('taskReview.compareCandidate')}</button>}
+          <button className={css.ghostButton} type="button" aria-expanded={evaluate} onClick={() => setEvaluate(!evaluate)}>{t('skillEvaluation.title')}</button>
           {candidate.latestVersion === candidate.version && canRevise(candidate.taskId)
             && <button className={css.ghostButton} type="button" onClick={() => onRevise(candidate)}>{t('taskReview.reviseCandidate')}</button>}
         </div>
+        {evaluate && <SkillCandidateEvaluation key={candidate.digest} candidate={candidate} />}
       </article>)}
   </section>
 }

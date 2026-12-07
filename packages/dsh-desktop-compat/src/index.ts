@@ -34,6 +34,7 @@ import { registerWorkOfficePreset } from './connectors/work-office-preset.ts'
 import { AcpAgentManager } from './acp/acp-agent-manager.ts'
 import { registerAcpRoutes } from './acp/acp-routes.ts'
 import { registerEncryptedSyncScopeRoute } from './encrypted-sync-scope.ts'
+import { createSkillEvaluationModel } from './skill-evaluation-model.ts'
 
 export const name = 'desktop-compat'
 // The import route resolves the optional log-backed title service through
@@ -43,12 +44,16 @@ export const name = 'desktop-compat'
 export const inject = ['llm', 'tools', 'webServer', 'workspaceRegistry', 'sessions']
 
 declare module '@deepseek-ai/cordis' {
-  interface Context { desktopReviewDeviceGate?: () => Promise<boolean> }
+  interface Context {
+    desktopReviewDeviceGate?: () => Promise<boolean>
+    desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>
+  }
 }
 
 /** Install Desktop-only compatibility behavior through public DSH hooks. */
 export function apply(ctx: Context): void {
   new DesktopSkinStateService(ctx)
+  ctx.provide('desktopSkillEvaluationModel', createSkillEvaluationModel(ctx))
   const connectorRegistry = new ConnectorRegistryService(ctx)
   void connectorRegistry.init().catch((error) => {
     ctx.logger?.warn?.(`dsh-desktop-compat: connector registry init failed: ${error instanceof Error ? error.message : String(error)}`)
