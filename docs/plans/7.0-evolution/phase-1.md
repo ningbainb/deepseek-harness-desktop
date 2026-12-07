@@ -33,7 +33,7 @@
 - [x] 在权威记忆库增加私有的已确认回合回执。键由 Session 标识、已校验的事件位置和事件时间计算，SQLite 查询只看索引。回执随用户确认与快照原子提交，随有效旧 JSON 迁入 v1 数据库。模型调用产生的建议维持已有确认路径。
 - [x] 通过内置被动建议路径调用来源准入，并在查询之后复核最新授权。删除资产仍保留来源回执，阻止后台再次生成。手工建立的新条目保持独立身份。
 - [x] Windows 源码 Electron 使用实际会话、隔离环回回复、待确认查询和记忆确认入口。观察到一条会话记忆与一条仅包含摘要的回执。证据为 `source-confirmed-turn-memory.log` 和 `source-confirmed-turn-memory-check.json`。
-- [ ] 覆盖独立的本地成长授权与完整旧版应用回退。记忆候选采用下节的独立授权。
+- [x] 覆盖独立的本地成长授权与完整旧版应用回退。记忆候选采用下节的独立授权。 [Windows 桌面档案往返](#windows-桌面档案与中断恢复)
 
 ### 对话成长证据
 
@@ -59,7 +59,7 @@ SQLite 事务检查授权代次、开始时间与来源唯一性。暂停保留�
 - [x] 新增长成授权、暂停和撤销的 Host 契约。范围采用 `dsh-user-scope`。从现有 UI 接入最少手势。现有自动建议选项只授权对应记忆建议。 [对话成长证据](#对话成长证据)
 - [x] 在资产所有者中实现待处理、接受、拒绝和撤销生命周期，以及按来源重新校验的跨重启恢复。候选内容如可通过授权来源校验时复取，则仅保存引用。并发确认和撤销执行一次。 [引用候选的生命周期](phase-2.md#空闲对话记忆复盘)
 - [ ] 使用现有 SQLite Worker 与任务持久化入口。确定容量、并发、闲时、前台抢占、重试、退避和磁盘失败的验证。控制资源参数依据实测，业务操作中的容量错误以状态反馈。
-- [ ] 新安装和 6.2.3 旧档迁移在实际桌面源码入口核验。用分阶段事务和受控中断验证失败恢复。迁移或回退依据已提交权威资料核对。
+- [x] 新安装和 6.2.3 旧档迁移在实际桌面源码入口核验。用分阶段事务和受控中断验证失败恢复。迁移或回退依据已提交权威资料核对。 [Windows 复验与迁移恢复](#windows-桌面档案与中断恢复)
 
 ## 任务审核回执
 
@@ -76,3 +76,23 @@ SQLite 事务检查授权代次、开始时间与来源唯一性。暂停保留�
 ## 接续输入
 
 Phase 0 的 [Windows 基线](../../archive/7.0-evolution-phase-0/windows-baseline.md) 保留可比较的运行条件。优先测量 real-runtime 历史读取和后台资源，再实施这两条路径的长期性能预算。上游研究和权限契约用于后续每个领域的精准读取。开发工作树不承载桌面测试版的持久数据。
+
+## Windows 桌面档案与中断恢复
+
+隔离启动使用专用 Home、userData、临时系统档案和文档目录。往返试验使用同一档案分别启动 6.2.3 解包程序和当前源码入口。包内桌面入口与记忆模块已与基线 `acd8f413` 比对。以加载入口、包体和源码摘要区分两端，包体回执为 `windows-623-roundtrip-package.json`。
+
+源码 `2edd4ea6` 完成旧版、当前源码、旧版、当前源码四次启动。旧版实写一条会话记忆，当前源码读回并生成待确认候选。回退时旧版读取同一对输入与结束事件，正常更新原记忆。再升级后原记忆 ID 及更新仍可读取，成长授权、候选 ID、内容摘要和源事件位置保持一致，候选通过记忆界面确认并核对保存后的来源。回执为 `windows-desktop-profile-roundtrip-2edd4ea6.json`。同源码的新档案本机搜索、工作区隔离和记忆确认回执为 `windows-local-search-for-roundtrip-2edd4ea6.json`。
+
+独立的 Community Home 恢复试验使用隐式 Home 选择。测试在真实迁移持久化 `TARGET_PREPARED` 后终止隔离 Electron 进程树，随后直接启动当前源码。在同一事务中完成数据验证、Runtime 健康验证和提交，最终进入 `CLEANUP_PENDING`。通过真实 Renderer 的记忆接口及目标 SQLite 读回测试记录，同时核对旧目录四个文件的 SHA-256。回执为 `windows-community-home-interruption.json`，并附有 `windows-community-home-interruption-{prepared,resumed}.json` 两份事务日志。
+
+Community Home 与档案迁移的 28 项 Node 测试通过。Windows 安装程序的升级及卸载、macOS 与 Linux 原生迁移继续按发布工作流验收。
+
+在 Windows 开发工作树加载构建环境，然后可用以下命令运行两项试验。旧版参数指向已核对来源的解包程序。
+
+```powershell
+. .\scripts\use-build-env.ps1 -Mode test
+$env:PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = 'false'
+node apps/dsh-desktop/scripts/verify-evolution-home-migration-interruption.mjs
+$previousDesktop = 'D:/dshshequ/dsh-release-623/apps/dsh-desktop/dist/win-unpacked/DeepSeek Harness Desktop.exe'
+pnpm --filter @ningbainb/dsh-desktop exec node scripts/verify-local-search.mjs --verify-conversation-memory-review "--previous-desktop=$previousDesktop"
+```
