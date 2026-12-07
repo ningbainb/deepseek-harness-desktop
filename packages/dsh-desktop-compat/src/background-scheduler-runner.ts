@@ -82,9 +82,8 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
   sessions: SessionStore
   workspaceRegistry: WorkspaceRegistry
   /**
-   * Present in the Desktop runtime. Listing before creation lets a narrow
-   * crash-recovery retry resume the durable session for the same scheduler
-   * slot rather than creating a second agent transcript.
+   * Present in the Desktop runtime. Look up the deterministic session id
+   * before creation so crash recovery can resume the same transcript.
    */
   sessionPersistence?: SessionPersistence
   sessionQuery: SessionQueryEngine
@@ -454,10 +453,9 @@ export function createDesktopTaskBoardHostScheduleRunner(
       try {
         const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId)
         const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey))
-        // Compare wire IDs across SDK peer graphs. Completed or cancelled work settles from the log
-        // without reclaiming an Agent handle and changing any unrelated pending messages on disposal.
-        const persisted = options.sessionPersistence !== undefined
-          && (await options.sessionPersistence.list()).some(snapshot => String(snapshot.header.id) === String(sessionId))
+        // Completed or cancelled work settles from the log without reclaiming
+        // an Agent handle or changing unrelated pending messages on disposal.
+        const persisted = (await options.sessionPersistence?.stat(sessionId)) !== undefined
         const existing = options.agents.get(sessionId)
         // The query prefers live history. Let an existing owner finish its round before reading the outcome.
         await existing?.whenIdle()

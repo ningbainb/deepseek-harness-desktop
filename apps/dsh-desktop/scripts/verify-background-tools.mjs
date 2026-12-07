@@ -35,9 +35,12 @@ const routine = { title: 'Fixture daily summary', prompt: 'Write a short synthet
 const folders = { action: 'create', source: 'incoming', archive: 'archive' }
 const web = { action: 'create', url: 'https://example.invalid/status', intervalMinutes: 60 }
 const blocked = /rejected|denied|not approved/u
+const verifyRoutineExecution = process.argv.includes('--verify-routine-execution')
 const checks = new Set()
 const fixtureFailure = Promise.withResolvers()
 let app, page, attempt, routineId, folderId, webpageId
+let routineRequests = 0
+let routineTitleRequests = 0
 
 const attempts = [
   { id: 'routine-deny', tool: routineTool, args: routine, choice: '拒绝', approval: /每日后台例行任务|daily background routine/u },
@@ -99,6 +102,17 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
     const tools = body.tools?.map(entry => entry.function?.name) ?? []
+    if (verifyRoutineExecution && body.messages.some(message => message.role === 'user'
+      && JSON.stringify(message.content).includes(routine.prompt))) {
+      assert.deepEqual(tools, [], 'the approved personal routine must run without tools')
+      if (body.messages.some(message => message.role === 'user'
+        && JSON.stringify(message.content).includes('Generate the session title from this JSON array of human messages:'))) {
+        routineTitleRequests += 1
+        return send(res, { role: 'assistant', content: 'Routine fixture title' }, 'stop')
+      }
+      routineRequests += 1
+      return send(res, { role: 'assistant', content: 'Verified scheduled routine output.' }, 'stop')
+    }
     const triggered = attempt && tools.length && body.messages.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes('Run the fixture check ' + attempt.id))
     if (!triggered) return send(res, { role: 'assistant', content: 'Test provider ready.' }, 'stop')
@@ -130,6 +144,23 @@ async function ledgerTask() {
   }, routine.title)
   assert.equal(result.status, 200)
   return result.tasks
+}
+
+async function verifyScheduledRoutine() {
+  const task = await watch(waitForAsyncPageFunction(page, async taskId => {
+    const response = await fetch('/api/dsh-task-board/v3')
+    if (!response.ok) throw new Error('Scheduled routine ledger read failed: ' + response.status)
+    const row = (await response.json()).tasks.find(item => item.id === taskId)
+    return row?.runs?.some(run => run.finishedAt !== undefined) ? row : undefined
+  }, routineId, { timeout: 180_000, polling: 1_000 }))
+  assert.equal(task.runs.length, 1, 'the approved slot must produce one run')
+  const [run] = task.runs
+  assert.equal(run.resultStatus, 'awaiting-review', JSON.stringify(task.schedule.lastFailure ?? run))
+  assert.equal(run.runId, task.schedule.lastRunId)
+  assert.match(run.sessionId, /^task-board-[a-f0-9]{64}$/u)
+  assert.equal(routineRequests, 1)
+  checks.add('routine-executed')
+  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests }
 }
 
 async function waitForArchive(source, name, contents) {
@@ -214,9 +245,12 @@ try {
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
   const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
   const composer = conversation.locator('[data-composer-card]')
-  routine.time = new Date(Date.now() + 15 * 60_000).toISOString().slice(11, 16)
   for (const check of attempts) {
     attempt = check
+    if (check.tool === routineTool) {
+      const minutes = verifyRoutineExecution && check.id === 'routine-create' ? 2 : 15
+      routine.time = new Date(Date.now() + minutes * 60_000).toISOString().slice(11, 16)
+    }
     if (check.id === 'folder-collision') await archiveOutcome()
     await composer.getByRole('textbox').fill('Run the fixture check ' + check.id)
     await composer.locator('button[aria-busy]').click({ timeout: 60_000 })
@@ -248,8 +282,10 @@ try {
     }
   }
   await restoreFolderRule()
-  assert.deepEqual([...checks], [...attempts.map(check => check.id), 'folder-state-restore'])
-  console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks] }))
+  const scheduledRoutine = verifyRoutineExecution ? await verifyScheduledRoutine() : undefined
+  assert.deepEqual([...checks], [...attempts.map(check => check.id), 'folder-state-restore',
+    ...(verifyRoutineExecution ? ['routine-executed'] : [])])
+  console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks], scheduledRoutine }))
 } catch (error) {
   console.error('Background tools fixture stage ' + (attempt?.id ?? 'startup'))
   throw error

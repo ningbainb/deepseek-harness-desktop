@@ -24,6 +24,7 @@ function fixture({
   workspaceStatus = 'ok',
   model = true,
   persisted = false,
+  persistenceError = undefined as Error | undefined,
   persistedPrompt = false,
   persistedCwd = 'C:\\workspace',
   replayedEvents = undefined as readonly SessionEvent[] | undefined,
@@ -42,7 +43,7 @@ function fixture({
   personalWorkspace = undefined as ((owner: string) => Promise<{ id: string; path: string } | undefined>) | undefined,
   preparePersonalPrompt = undefined as ((selection: { provider: string; model: string }, prompt: string) => string | undefined) | undefined,
 } = {}) {
-  const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [] }
+  const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [], stat: [], list: [] }
   const events = replayedEvents ? [...replayedEvents] : persisted && !blankHistory ? [
       { seq: 4, type: 'turn/start', data: { turn: 1 } },
       ...(persistedPrompt
@@ -113,7 +114,15 @@ function fixture({
     }) : ({ provider: '', model: '' }) } as never,
     sessions: { flush: async (value: unknown) => { calls.flush.push(value); return true } } as never,
     sessionPersistence: {
-      list: async () => persisted ? [{ header: { id: 'task-board-session-1' } }] : [],
+      stat: async (id: string) => {
+        calls.stat.push(id)
+        if (persistenceError !== undefined) throw persistenceError
+        return persisted && id === session.header.id ? { header: session.header } : undefined
+      },
+      list: async () => {
+        calls.list.push(true)
+        return persisted ? [{ header: session.header }] : []
+      },
     } as never,
     sessionQuery: {
       readSession: async () => ({
@@ -320,6 +329,17 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(calls.create).toHaveLength(0)
     expect(calls.resume).toEqual([])
     expect(calls.followup).toHaveLength(0)
+    expect(calls.stat).toEqual(['task-board-session-1'])
+    expect(calls.list).toEqual([])
+  })
+
+  it('does not open or create a scheduled session when its storage lookup fails', async () => {
+    const { calls, runner } = fixture({ persistenceError: new Error('session metadata unavailable') })
+
+    expect(await runner.run(input)).toMatchObject({ outcome: 'failed', error: 'session metadata unavailable' })
+    expect(calls.create).toEqual([])
+    expect(calls.resume).toEqual([])
+    expect(calls.followup).toEqual([])
   })
 
   it('recovers the original scheduled turn after a prompt edit and a later manual turn', async () => {

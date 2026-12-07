@@ -65,9 +65,8 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
     sessions: SessionStore;
     workspaceRegistry: WorkspaceRegistry;
     /**
-     * Present in the Desktop runtime. Listing before creation lets a narrow
-     * crash-recovery retry resume the durable session for the same scheduler
-     * slot rather than creating a second agent transcript.
+     * Present in the Desktop runtime. Look up the deterministic session id
+     * before creation so crash recovery can resume the same transcript.
      */
     sessionPersistence?: SessionPersistence;
     sessionQuery: SessionQueryEngine;

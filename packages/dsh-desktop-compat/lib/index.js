@@ -332,7 +332,7 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 			try {
 				const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId);
 				const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey));
-				const persisted = options.sessionPersistence !== void 0 && (await options.sessionPersistence.list()).some((snapshot) => String(snapshot.header.id) === String(sessionId));
+				const persisted = await options.sessionPersistence?.stat(sessionId) !== void 0;
 				const existing = options.agents.get(sessionId);
 				await existing?.whenIdle();
 				const previous = persisted || existing !== void 0 ? await options.sessionQuery.readSession(sessionId) : void 0;

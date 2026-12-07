@@ -520,6 +520,7 @@
         "host-scheduler-rejects-superseded-dispatch-results-for-the-same-slot",
         "host-scheduler-retries-receipt-writes-without-changing-provider-outcomes",
         "host-scheduler-reuses-durable-prompt-identity-after-takeover",
+        "host-scheduler-checks-its-durable-session-without-listing-others",
         "task-board-and-desktop-share-scheduled-task-admission-and-isolation",
         "browser-scheduler-honors-skip-and-run-once-after-sleep",
         "task-settlement-and-notifications-follow-the-latest-durable-turn-outcome",
