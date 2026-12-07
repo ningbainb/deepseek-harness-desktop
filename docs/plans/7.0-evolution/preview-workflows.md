@@ -10,6 +10,10 @@
 
 打开 **用量与余额**，在 **Agent 委派费用估算** 中查看本人创建会话的本机历史回执。每种币种单独列出估算金额。缺少配置费率或可核对用量的请求计入费用未知，包括中断后未收到用量的请求。金额采用每次请求开始时的配置费率。
 
+### 查看已验收任务的模型费用
+
+在 **任务看板** 打开已完成的执行。在 **成果验收** 中选择 **验收通过** 后，**已记录的模型费用估算** 显示对应执行的主控和可用的委派请求。金额使用请求开始时的配置费率并按币种展示。缺少可核对用量或费率的请求计为未知。
+
 ### 确认和管理本机记忆
 
 在 **记忆 → 待确认建议** 查看候选，选择 **确认保存** 或 **忽略**。开启 **重启后保留自动建议** 后，本机最多保留 32 条待确认的自动建议，每条保留七天。已确认的内容可以在 **已保存的记忆** 中查看。启用 **使用已保存的记忆** 后，相关内容可随当前请求发送给选定模型。
@@ -53,6 +57,10 @@ Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop set
 ### View delegated Agent cost estimates
 
 Open **Usage and balance** and find **Estimated Agent delegation cost** for the available local receipts from sessions you created. The summary shows a separate amount for each currency. Requests without a configured rate or verifiable usage, and interrupted requests without usage, count toward unknown costs. Each estimate uses the rates configured when the request began.
+
+### View model costs for an accepted run
+
+Open a completed run in **Task Board**. After accepting the result in **Result review**, **Estimated cost of recorded model requests** shows its controller requests and any available delegation receipts. Amounts use the configured rate at request start and are shown by currency. Requests without verifiable usage data or a configured rate count toward unknown costs.
 
 ### Review suggested memories
 
