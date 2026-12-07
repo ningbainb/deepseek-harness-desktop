@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "6.2.3",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "34ac62c14808f89e3280c76e06e731de684a7d16c5aabc405c60187ccbfffddb",
+  "lockfileSha256": "ea13ef2ddf63bda4f49be5f352cd2ca255cbd3bf72f7fb7bc21566a648d0a7f0",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -11,6 +11,7 @@
       "apps/dsh-desktop/src/runtime-client-hmr.mjs",
       "apps/dsh-desktop/src/runtime-market-team-compat.mjs",
       "apps/dsh-desktop/src/runtime-provider.mjs",
+      "apps/dsh-desktop/src/runtime-wire-stream.mjs",
       "apps/dsh-desktop/src/runtime-remote-web-patches.mjs",
       "packages/dsh-agent-inbox/src/host/sdk-adapter.ts",
       "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
@@ -256,6 +257,15 @@
       "path": "apps/dsh-desktop/src/runtime-subagent-list-compat.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-scope",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "apps/dsh-desktop/src/runtime-wire-stream.mjs",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-connection",
       "typeOnly": false,
       "count": 1,
       "classification": "public-stable",
@@ -2296,6 +2306,51 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/skill-evaluation-model.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/skill-release-provider.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/skill-release-provider.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/skill-release-provider.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-scope",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/skill-release-provider.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-skill",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/tool-call-normalization.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
@@ -2474,6 +2529,24 @@
       "count": 1,
       "classification": "compatibility-patch",
       "controlled": false
+    },
+    {
+      "path": "packages/dsh-desktop-compat/tests/session-sdk-fixture.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/tests/session-sdk-fixture.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-skill",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
     },
     {
       "path": "packages/dsh-desktop-compat/tests/session-sdk-fixture.ts",
@@ -8326,6 +8399,12 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-value-mode-delegation.mjs",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-value-mode-routing.mjs",
       "operation": "DSH_HOME",
       "count": 1
@@ -9628,6 +9707,24 @@
     },
     {
       "category": "profile-home",
+      "path": "scripts/benchmark-evolution-skill-invocation.mjs",
+      "operation": "ensureDesktopProfile",
+      "count": 2
+    },
+    {
+      "category": "profile-home",
+      "path": "scripts/benchmark-evolution-skill-invocation.mjs",
+      "operation": "resolveDshCliPath",
+      "count": 2
+    },
+    {
+      "category": "profile-home",
+      "path": "scripts/benchmark-evolution-skill-invocation.mjs",
+      "operation": "resolveRuntimePackages",
+      "count": 2
+    },
+    {
+      "category": "profile-home",
       "path": "scripts/dsh-skin.test.mjs",
       "operation": "DSH_HOME",
       "count": 7
@@ -9943,6 +10040,12 @@
       "path": "packages/dsh-web-ui-settings/tests/relay-connect.spec.ts",
       "operation": "start",
       "count": 6
+    },
+    {
+      "category": "runtime-lifecycle",
+      "path": "scripts/benchmark-evolution-skill-invocation.mjs",
+      "operation": "start",
+      "count": 1
     },
     {
       "category": "runtime-lifecycle",

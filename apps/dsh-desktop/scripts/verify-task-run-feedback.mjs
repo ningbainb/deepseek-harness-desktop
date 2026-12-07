@@ -726,17 +726,51 @@ try {
     // The card moves to Done before the existing Evidence attachment commits.
     return evidenceId && document.evidences.some(entry => entry.evidenceId === evidenceId) ? document : null
   }, title)
-  const run = settled.tasks.find(task => task.title === title)?.executions.at(-1)
+  const settledTask = settled.tasks.find(task => task.title === title)
+  const run = settledTask?.executions.at(-1)
   assert.equal(run?.result, 'succeeded')
   assert.equal(typeof run.sessionId, 'string')
-  const evidenceId = settled.tasks.find(task => task.title === title)?.runs?.at(-1)?.evidenceId
+  const evidenceId = settledTask.runs?.at(-1)?.evidenceId
   assert.equal(typeof evidenceId, 'string')
   assert.deepEqual(settlementWrites, [{ linked: evidenceId, saved: evidenceId }])
 
   stage = 'explicit acceptance'
-  await completed().click()
+  const feedbackUrl = `${feedbackPath}?${new URLSearchParams({ taskId: settledTask.id, executionId: run.id })}`
+  const feedbackReads = []
+  const observeFeedback = response => {
+    if (new URL(response.url()).pathname !== feedbackPath || response.request().method() !== 'GET') return
+    const entry = { search: new URL(response.url()).search, status: response.status() }
+    feedbackReads.push(entry)
+    void response.json().then(body => { entry.body = body }, error => { entry.failure = error.message })
+  }
+  const observeFailedFeedback = request => {
+    if (new URL(request.url()).pathname !== feedbackPath || request.method() !== 'GET') return
+    feedbackReads.push({ search: new URL(request.url()).search, failure: request.failure()?.errorText })
+  }
+  page.on('response', observeFeedback)
+  page.on('requestfailed', observeFailedFeedback)
   let review = board.getByRole('region', { name: '成果验收' })
-  await review.getByText('待验收', { exact: true }).waitFor()
+  try {
+    await completed().click()
+    await review.getByText('待验收', { exact: true }).waitFor()
+  } catch (error) {
+    const state = await page.evaluate(async url => {
+      const board = document.querySelector('[data-dsh-taskboard-board]')
+      const dialogs = Array.from(board?.querySelectorAll('[role="dialog"]') ?? [], dialog => ({
+        title: dialog.querySelector('h2')?.textContent, status: dialog.querySelector('[data-status]')?.getAttribute('data-status'),
+        persistence: dialog.querySelector('[data-persistence]')?.getAttribute('data-persistence'),
+        review: dialog.querySelector('[aria-label="成果验收"]')?.textContent,
+      }))
+      const current = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(2_500) })
+        .then(async response => ({ status: response.status, body: await response.json() }), failure => ({ failure: failure.message }))
+      return { dialogs, current }
+    }, feedbackUrl).catch(failure => ({ failure: failure.message }))
+    console.error('Explicit acceptance state', JSON.stringify({ run, feedbackReads, state }))
+    throw error
+  } finally {
+    page.off('response', observeFeedback)
+    page.off('requestfailed', observeFailedFeedback)
+  }
   const accepted = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
   assert.equal(accepted.sessionId, run.sessionId)
   assert.equal(accepted.finishedAt, run.finishedAt)

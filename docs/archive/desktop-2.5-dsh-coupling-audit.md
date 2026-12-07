@@ -4,7 +4,7 @@ Authoritative Desktop version: 6.2.3.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `34ac62c14808f89e3280c76e06e731de684a7d16c5aabc405c60187ccbfffddb`.
+Lockfile SHA-256: `ea13ef2ddf63bda4f49be5f352cd2ca255cbd3bf72f7fb7bc21566a648d0a7f0`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -14,9 +14,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 497 |
+| public-stable | 498 |
 | public-experimental | 230 |
-| compatibility-patch | 95 |
+| compatibility-patch | 102 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -47,6 +47,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | apps/dsh-desktop/src/runtime-market-team-compat.mjs | 1 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-remote-web-patches.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-subagent-list-compat.mjs | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | yes |
+| apps/dsh-desktop/src/runtime-wire-stream.mjs | 1 | static-import | @deepseek-ai/dsh-client-connection | no | public-stable | yes |
 | apps/dsh-desktop/src/skill-market-sdk-adapter.mjs | 1 | static-export | @deepseek-ai/dsh-app-boot | no | public-stable | yes |
 | apps/dsh-desktop/src/skill-market-sdk-adapter.mjs | 1 | static-export | @deepseek-ai/dsh-home-paths | no | public-stable | yes |
 | apps/dsh-desktop/test/conversation-history-fixture.test.mjs | 1 | dynamic-import | @deepseek-ai/dsh-session | no | public-stable | no |
@@ -273,6 +274,11 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/session-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 1 | static-import | @deepseek-ai/dsh-session-projection-cache | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-evaluation-model.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-skill | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
@@ -293,6 +299,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/tests/mcp-sync.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-skill | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
@@ -1007,6 +1015,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-terminal.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-update-shutdown.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-utility-kit.mjs | 1 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-value-mode-delegation.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-value-mode-routing.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-window-chrome.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workshop-lifecycle.mjs | 1 | DSH_HOME |
@@ -1224,6 +1233,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | resolveDshCliPath |
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | resolveRuntimePackages |
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | runtimeHome |
+| profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | ensureDesktopProfile |
+| profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | resolveDshCliPath |
+| profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | resolveRuntimePackages |
 | profile-home | scripts/dsh-skin.test.mjs | 7 | DSH_HOME |
 | profile-home | scripts/ningbainbdsh.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | scripts/verify-builtin-plugin-adaptation.mjs | 3 | resolveRuntimePackages |
@@ -1277,6 +1289,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-use-cases.spec.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 10 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 6 | start |
+| runtime-lifecycle | scripts/benchmark-evolution-skill-invocation.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-task-settlement.mjs | 1 | start |
 | session | apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs | 1 | create |
 | session | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 1 | create |
