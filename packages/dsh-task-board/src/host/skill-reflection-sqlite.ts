@@ -6,6 +6,28 @@ import {
 } from '../core/skill-evaluation.ts'
 import { identifySkillReflection, type SkillReflectionSuggestion } from '../core/skill-reflection.ts'
 
+function hasNormalizedCalendarHoldout(fixtures: readonly SkillEvaluationCaseDigest[]): boolean {
+  return fixtures.every(fixture => fixture?.grader === 'calendar-ics' && isEvaluationDigest(fixture.input)
+    && isEvaluationDigest(fixture.expected) && isEvaluationDigest(fixture.normalizedInput))
+    && new Set(fixtures.map(fixture => fixture.normalizedInput)).size >= 2
+}
+
+// A reflected save checks every suite already frozen for this skill. The actual trial suite
+// needs normalized fingerprints to prove it was covered by that check, including on older baselines.
+export function hasReflectionHoldoutEvidence(
+  db: DatabaseSync, principal: string, name: string, version: number, baselineVersion: number,
+): boolean {
+  const reflection = db.prepare(`SELECT 1 FROM task_skill_candidate_reflections_v1
+    WHERE principal_id = ? AND name = ? AND version = ?`).get(principal, name, version)
+  if (!reflection) return true
+
+  const suite = db.prepare(`SELECT h.case_digests FROM task_skill_evaluation_holdouts_v1 h
+    JOIN task_skill_candidates_v1 c ON c.principal_id = h.principal_id AND c.name = h.name AND c.version = h.baseline_version
+    WHERE h.principal_id = ? AND h.name = ? AND h.baseline_version = ?
+      AND h.frozen_after_version < ? AND h.baseline_digest = c.digest`).get(principal, name, baselineVersion, version)
+  return suite !== undefined && hasNormalizedCalendarHoldout(JSON.parse(String(suite.case_digests)) as SkillEvaluationCaseDigest[])
+}
+
 function holdoutInputs(db: DatabaseSync, principal: string, name: string, version: number, digest: string): Set<string> | undefined {
   const suites = db.prepare(`SELECT baseline_version, baseline_digest, frozen_after_version, case_digests
     FROM task_skill_evaluation_holdouts_v1 WHERE principal_id = ? AND name = ? ORDER BY baseline_version DESC`)
@@ -16,9 +38,7 @@ function holdoutInputs(db: DatabaseSync, principal: string, name: string, versio
       || suite.baseline_digest !== digest)) return undefined
     const fixtures = JSON.parse(String(suite.case_digests)) as SkillEvaluationCaseDigest[]
     if (!currentFrozen) {
-      if (!fixtures.every(fixture => fixture?.grader === 'calendar-ics' && isEvaluationDigest(fixture.input)
-        && isEvaluationDigest(fixture.expected) && isEvaluationDigest(fixture.normalizedInput))
-        || new Set(fixtures.map(fixture => fixture.normalizedInput)).size < 2) return undefined
+      if (!hasNormalizedCalendarHoldout(fixtures)) return undefined
       currentFrozen = true
     }
     // Older freezes still exclude their exact inputs when they lack normalized fingerprints.

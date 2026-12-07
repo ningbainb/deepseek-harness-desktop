@@ -5,13 +5,14 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it } from 'vitest'
 import { evaluationCallCount, evaluationTrial, SKILL_EVALUATION_LEASE_MS } from '../src/core/skill-evaluation.ts'
-import type { SkillEvaluationPlan, SkillEvaluationResult } from '../src/core/skill-evaluation.ts'
+import type { SkillEvaluationCaseDigest, SkillEvaluationPlan, SkillEvaluationResult } from '../src/core/skill-evaluation.ts'
 import type { RunFeedbackDecision } from '../src/core/run-feedback.ts'
 import type { SkillReleaseReference, SkillReleaseResult, SkillTrialUseEvidence } from '../src/core/skill-releases.ts'
 import { createLedgerDocumentV3 } from '../src/core/store-v3.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 import { openSqliteEndpoint } from '../src/host/ledger-sqlite-endpoint.ts'
 import { resolveRunFeedbackSource } from '../src/host/run-feedback-source.ts'
+import { readSkillReflection } from '../src/host/skill-reflection-sqlite.ts'
 
 const owner = 'local-owner'
 const name = 'verify-report'
@@ -28,7 +29,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-function fixture() {
+function fixture(frozenCases: SkillEvaluationCaseDigest[] = cases) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-auto-trial-'))
   const path = join(root, 'ledger.sqlite')
   let endpoint = openSqliteEndpoint({ path })
@@ -57,17 +58,23 @@ function fixture() {
   const transition = (id: string, action: string, { version, digest } = baseline, expectedRevision = 0, trackUsage?: true) =>
     release({ kind: 'transition', input: { id, action, name, version, digest, expectedRevision, approved: true, trackUsage } })
   expect(transition('original-activation', 'enable')).toMatchObject({ kind: 'transitioned' })
-  expect(evaluate({ kind: 'freeze-holdout', name, baselineVersion: 1, baselineDigest: baseline.digest, caseDigests: cases }))
+  function freeze(target: Pick<typeof baseline, 'version' | 'digest'>, caseDigests: SkillEvaluationCaseDigest[]) {
+    return evaluate({ kind: 'freeze-holdout', name, baselineVersion: target.version, baselineDigest: target.digest, caseDigests })
+  }
+  expect(freeze(baseline, frozenCases))
     .toMatchObject({ kind: 'holdout', holdout: { frozenAfterVersion: 1 } })
   const candidate = saveCandidate(2)
   const { version, digest } = candidate
   const state = (target = version) => release({ kind: 'state', name, version: target })
   const autoStart = (id = evaluationId, principal?: string) => release({ kind: 'auto-start', evaluationId: id }, principal)
   function complete(options: { id?: string; approved?: boolean; holdout?: boolean; expectedRevision?: number;
-    baselineMatches?: boolean } = {}) {
-    const { id = evaluationId, approved = true, holdout = true, expectedRevision = 1, baselineMatches = false } = options
-    const plan: SkillEvaluationPlan = { name, version, candidateDigest: digest, baselineVersion: 1, baselineDigest: baseline.digest,
-      provider, model, repetitions: 2, caseDigests: cases, maxOutputTokens: 384 }
+    baselineMatches?: boolean; target?: typeof candidate } = {}) {
+    const { id = evaluationId, approved = true, holdout = true, expectedRevision = 1, baselineMatches = false, target = candidate } = options
+    const grader = frozenCases[0]?.grader
+    const cases = frozenCases.map(({ input, expected, grader }) => ({ input, expected, ...(grader ? { grader } : {}) }))
+    const plan: SkillEvaluationPlan = { name, version: target.version, candidateDigest: target.digest,
+      baselineVersion: 1, baselineDigest: baseline.digest, provider, model, repetitions: 2,
+      caseDigests: cases, maxOutputTokens: 384, ...(grader ? { grader } : {}) }
     const begin = evaluate({ kind: 'begin', id, holdout: holdout || undefined, plan: {
       ...plan, ...(approved ? { automaticTrial: { expectedRevision } } : {}),
     } })
@@ -80,6 +87,7 @@ function fixture() {
       result = evaluate({ kind: 'observe', id, observation: {
         ...trial, outcome: 'stop', matched, controlsDigest: 'a'.repeat(64), durationMs: 10,
         outputDigest: matched ? cases[trial.caseIndex]!.expected : digestOf('Different result'),
+        ...(grader === 'calendar-ics' ? { artifactDigest: digestOf('Calendar artifact') } : {}),
         usage: { inputTokens: 8, outputTokens: 4, totalTokens: 12 },
       } })
     }
@@ -117,7 +125,7 @@ function fixture() {
     const { name, version, digest } = ref
     return release({ kind: 'resolve', reference: { name, version, digest, revision } })
   }
-  return { db, baseline, candidate, state, transition, autoStart, complete, taskRuns, resolve, saveCandidate,
+  return { db, baseline, candidate, state, transition, autoStart, complete, taskRuns, resolve, saveCandidate, freeze, evaluate,
     advance: (ms: number) => { now += ms },
     reopen: () => { endpoint.close(); endpoint = openSqliteEndpoint({ path }) },
   }
@@ -150,6 +158,51 @@ it('cannot use an ordinary approval or a failed exact receipt to activate with a
   expect(test.autoStart('ordinary-approval')).toEqual({ kind: 'evidence-required' })
   expect(test.autoStart('quality-failed')).toEqual({ kind: 'evidence-required' })
   expect(test.state()).toMatchObject({ state: { current: { version: 1, revision: 1 }, usage: { recording: false } } })
+})
+
+it.each([
+  ['a legacy holdout that cannot exclude a normalized training alias', false, 'evidence-required'],
+  ['an older normalized holdout disjoint from training', true, 'transitioned'],
+] as const)('checks %s before trialing a reflected v3 against active v1', (_label, normalized, expected) => {
+  function calendarCases(inputs: string[], fingerprint = true): SkillEvaluationCaseDigest[] {
+    return inputs.map((input, index) => ({ input: digestOf(input), expected: digestOf('Expected calendar ' + index),
+      grader: 'calendar-ics', ...(fingerprint ? { normalizedInput: digestOf(input.trim()) } : {}) }))
+  }
+  const trainingCases = ['Review the first calendar', 'Review the second calendar']
+  const originalCases = calendarCases([normalized ? 'Original independent calendar' : `  ${trainingCases[0]}\r\n`, 'Original second calendar'], normalized)
+  const test = fixture(originalCases)
+  expect(test.freeze(test.candidate, calendarCases(['Independent agenda', 'Independent reminders']))).toMatchObject({ kind: 'holdout' })
+
+  const trainingId = 'calendar-training-receipt'
+  const training: SkillEvaluationPlan = { name, version: 2, candidateDigest: test.candidate.digest,
+    baselineVersion: 0, baselineDigest: null, provider, model, repetitions: 1,
+    maxOutputTokens: 384, grader: 'calendar-ics', caseDigests: calendarCases(trainingCases, false) }
+  expect(test.evaluate({ kind: 'begin', id: trainingId, plan: training })).toMatchObject({ kind: 'created' })
+  for (let ordinal = 0; ordinal < evaluationCallCount(trainingCases.length, training.repetitions); ++ordinal) {
+    expect(test.evaluate({ kind: 'dispatch', id: trainingId, ordinal })).toEqual({ kind: 'admitted' })
+    const sample = evaluationTrial(training, ordinal)
+    expect(test.evaluate({ kind: 'observe', id: trainingId, observation: {
+      ...sample, outcome: 'stop', matched: false, controlsDigest: digestOf('Controls'), durationMs: 10,
+      outputDigest: digestOf('Shifted event'), artifactDigest: digestOf('Training calendar'),
+      ...(sample.variant === 'candidate' ? {
+        reflection: { inputDigest: digestOf(trainingCases[sample.caseIndex]!), failure: 'calendar-utc-offset' },
+      } : {}),
+    } })).toMatchObject({ kind: 'report' })
+  }
+  expect(readSkillReflection(test.db, owner, name, 2, trainingId)).toEqual({
+    evaluationId: trainingId, kind: 'calendar-utc-offset', supportingCases: 2,
+  })
+
+  const reflected = test.saveCandidate(3)
+  // Seed a completed receipt from before the admission check to exercise the release guard itself.
+  expect(test.complete({ target: reflected })).toMatchObject({ kind: 'report', report: { status: 'completed' } })
+  test.db.prepare('INSERT INTO task_skill_candidate_reflections_v1 VALUES (?, ?, ?, ?, ?, ?)')
+    .run(owner, name, reflected.version, trainingId, test.candidate.version, 'calendar-utc-offset')
+  expect(test.autoStart().kind).toBe(expected)
+  expect(test.state(reflected.version)).toMatchObject({ state: {
+    current: { version: normalized ? reflected.version : 1, revision: normalized ? 2 : 1 },
+    usage: { recording: normalized },
+  } })
 })
 
 it('retries an activation whose observation grant failed without exposing a partial release', () => {

@@ -201,6 +201,8 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
           setError({ key: 'skillEvaluation.holdoutFreezeFailed' })
         } else if (failure?.code === 'skill-evaluation-holdout-conflict') {
           setError({ key: 'skillEvaluation.holdoutMismatch' })
+        } else if (failure?.code === 'skill-reflection-holdout-unverified') {
+          setError({ key: 'skillEvaluation.reflectionHoldoutUnverified' })
         } else if (failure?.code === 'skill-evaluation-budget-exhausted' && failure.budget) {
           const { remaining, requested } = failure.budget
           setError({ key: 'skillEvaluation.budgetExhausted', params: { remaining: String(remaining), requested: String(requested) } })
@@ -261,7 +263,9 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('skillEvaluation.provider')}</span>
           <select className={css.input} value={provider} required disabled={active} onChange={event => {
-            setProvider(event.target.value)
+            const selectedProvider = event.target.value
+            if (selectedProvider === provider) return
+            setProvider(selectedProvider)
             setModels(undefined)
             setModel('')
             reviseForm()

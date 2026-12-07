@@ -9,6 +9,7 @@ import {
 import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseGrowth, SkillReleaseReference, SkillReleaseResult } from '../core/skill-releases.ts'
 import { transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
+import { hasReflectionHoldoutEvidence } from './skill-reflection-sqlite.ts'
 import { openSkillTrialObservations } from './skill-trial-observations-sqlite.ts'
 
 type Row = Record<string, SQLOutputValue>
@@ -194,6 +195,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       || (current.automatic_kind === 'trial' && current.candidate_digest !== baselineDigest)
       || !verifiedPrivateManifest(candidateManifest.get(principal, name, baselineVersion), baselineDigest)
       || !verifiedPrivateManifest(candidateManifest.get(principal, name, version), candidateDigest)) return { kind: 'conflict' }
+    if (!hasReflectionHoldoutEvidence(db, principal, name, version, baselineVersion)) return { kind: 'evidence-required' }
 
     const next = expectedRevision + 1
     const row = insert.get(principal, name, next, id, 'enable', version, baselineVersion, version, evaluationId, now)

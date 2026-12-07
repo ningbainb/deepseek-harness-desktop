@@ -149,7 +149,7 @@ export type SkillEvaluationResult =
   | { kind: 'holdout'; holdout: SkillEvaluationHoldout | null }
   | { kind: 'created' | 'report'; report: SkillEvaluationReport }
   | { kind: 'budget-exhausted'; budget: SkillEvaluationBudget & { requested: number } }
-  | { kind: 'admitted' | 'busy' | 'conflict' | 'holdout-conflict' | 'version-changed' | 'unavailable' }
+  | { kind: 'admitted' | 'busy' | 'conflict' | 'holdout-conflict' | 'reflection-holdout-unverified' | 'version-changed' | 'unavailable' }
 
 const keyPattern = /^[A-Za-z0-9._:-]{1,128}$/u
 const digestPattern = /^[0-9a-f]{64}$/u

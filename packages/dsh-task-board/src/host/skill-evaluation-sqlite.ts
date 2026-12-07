@@ -5,7 +5,7 @@ import {
   type SkillEvaluationHoldout, type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
 } from '../core/skill-evaluation.ts'
 import { transaction } from './private-sqlite.ts'
-import { readSkillReflection } from './skill-reflection-sqlite.ts'
+import { hasReflectionHoldoutEvidence, readSkillReflection } from './skill-reflection-sqlite.ts'
 
 type EvaluationRow = Record<string, SQLOutputValue>
 
@@ -183,6 +183,9 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
         }
         const plan = JSON.stringify(verified)
         if (row !== undefined) return row.plan === plan ? { kind: 'report', report: report(row, now) } : { kind: 'conflict' }
+        if (verified.automaticTrial && !hasReflectionHoldoutEvidence(db, principal, name, version, baselineVersion)) {
+          return { kind: 'reflection-holdout-unverified' }
+        }
         expire.run(principal, now)
         if (running.get(principal) !== undefined) return { kind: 'busy' }
         const balance = budget(principal, now)

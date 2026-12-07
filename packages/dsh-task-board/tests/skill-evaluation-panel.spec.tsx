@@ -47,6 +47,8 @@ it.each([
   }
   await select(0, 'provider')
   await select(1, 'model')
+  await select(0, 'provider')
+  expect(document.querySelectorAll('select')[1]).toMatchObject({ value: 'model', disabled: false })
   await act(async () => {
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
     for (const control of document.querySelectorAll('textarea')) {

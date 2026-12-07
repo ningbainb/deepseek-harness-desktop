@@ -318,6 +318,44 @@ it('derives reflection only from separate calendar inputs and leaves the paid re
   } finally { await store.close() }
 })
 
+it('rejects automatic use of a reflected skill against an older freeze without normalized evidence before dispatch', async () => {
+  const { store, owner, input, previous } = await fixture()
+  const expected = { summary: 'Review', start: '2027-01-06T02:00:00Z', end: '2027-01-06T03:00:00Z' }
+  const wrong = { ...expected, start: '2027-01-06T10:00:00Z', end: '2027-01-06T11:00:00Z' }
+  const fixtures = (...prompts: string[]) => prompts.map(prompt => ({ input: prompt, expected: JSON.stringify({ events: [expected] }) }))
+  const legacy = fixtures('  Review for evaluation\r\n', 'Legacy independent case')
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+  const complete = vi.fn<SkillEvaluationCall>().mockResolvedValue({ outcome: 'stop', controlsDigest: 'a'.repeat(64),
+    calendarArguments: JSON.stringify({ operation: 'ics', events: [wrong] }), usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 } })
+  const model = configuredModel(complete)
+  const preview = () => 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Fixture//Calendar//EN\r\nBEGIN:VEVENT\r\nUID:fixture\r\n' +
+    'DTSTAMP:20270101T000000Z\r\nSUMMARY:Review\r\nDTSTART:20270106T100000Z\r\nDTEND:20270106T110000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model,
+    { ready: () => true, changed: () => {} }, () => preview)
+  try {
+    expect(await store.skillEvaluations(owner, { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+      caseDigests: legacy.map(fixture => ({ input: digest(fixture.input), expected: digest(JSON.stringify([expected])), grader: 'calendar-ics' })),
+    })).toMatchObject({ kind: 'holdout' })
+    const base = await saveEvaluationRevision(store, owner, input.name, 1, previous, 'Export the calendar.')
+    expect(await request(route, { kind: 'freeze-holdout', name: input.name, baselineVersion: 2, baselineDigest: base.digest,
+      approved: true, grader: 'calendar-ics', cases: fixtures('A fresh reference', 'A second fresh reference') })).toMatchObject({ status: 200 })
+    const trainingId = 'calendar-reflection-training'
+    expect(await request(route, { ...input, ...pickEvaluationVersion(base), id: trainingId, grader: 'calendar-ics',
+      cases: fixtures('Review for evaluation', 'Review a different calendar') })).toMatchObject({ status: 200 })
+    expect(await store.skillCandidates(owner, { kind: 'save', taskId: 'task', revision: 1, baseVersion: 2, name: input.name,
+      description: 'Review totals', manifest: previous + 'Export the calendar and compare UTC times.\n', bodyOffset: previous.length,
+      reason: 'Repair the timing requirement', reflectionEvaluationId: trainingId })).toEqual({ status: 'saved', version: 3 })
+    const latest = await store.skillCandidates(owner, { kind: 'read', name: input.name, version: 3 })
+    if (latest.status !== 'detail') throw new Error('missing reflected candidate')
+    expect(await request(route, { ...input, ...pickEvaluationVersion(latest.candidate), id: 'unverified-reflection-trial',
+      baselineVersion: 1, grader: 'calendar-ics', holdout: true, automaticTrial: { expectedRevision: 1 }, repetitions: 2, cases: legacy,
+    })).toEqual({ status: 409, body: { code: 'skill-reflection-holdout-unverified' } })
+    expect(complete).toHaveBeenCalledTimes(4)
+    expect(await request(route, undefined, { query: '?name=check-totals&version=3' }))
+      .toMatchObject({ body: { reports: [], budget: { remaining: 44 } } })
+  } finally { await store.close() }
+})
+
 it('freezes one owner-approved set of digests per baseline across concurrent hosts and restart', async () => {
   const { store, storeOptions, input, owner, seedCandidate, changeOwner } = await fixture()
   const second = new HostTaskStoreV3(storeOptions)

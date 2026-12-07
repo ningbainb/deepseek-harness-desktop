@@ -280,6 +280,7 @@ export function makeTaskBoardSkillEvaluationRoute(
         }
         if (result.kind === 'holdout-conflict') return writeJson(response, 409, { code: 'skill-evaluation-holdout-conflict' })
         if (result.kind === 'conflict') return writeJson(response, 409, { code: 'skill-evaluation-conflict' })
+        if (result.kind === 'reflection-holdout-unverified') return writeJson(response, 409, { code: 'skill-reflection-holdout-unverified' })
         return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
       } finally {
         request.off('aborted', disconnect)
