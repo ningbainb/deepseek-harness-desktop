@@ -265,10 +265,10 @@ function observeInboxMessage(events: readonly SessionEvent[], id: MessageId): In
   return attempt
 }
 
-function submittedTurnReason(events: readonly SessionEvent[], submission: ScheduledSubmission): TurnEndReason | undefined {
+function submittedTurnEnd(events: readonly SessionEvent[], submission: ScheduledSubmission): SessionEvent<'turn/end'> | undefined {
   for (const event of events) {
     if (event.seq <= submission.seq || event.type !== 'turn/end') continue
-    if (submission.turn === undefined || event.data.turn === submission.turn) return event.data.reason
+    if (submission.turn === undefined || event.data.turn === submission.turn) return event
   }
   return undefined
 }
@@ -287,7 +287,7 @@ function completeRun(
   sessionId: string,
   workspaceId: string,
   outcome: DesktopScheduledRunResult['outcome'],
-  now: () => number,
+  finishedAt: number,
   error?: string,
   sessionCwdVerified = true,
 ): DesktopScheduledRunReference {
@@ -298,7 +298,7 @@ function completeRun(
     runId: input.executionKey,
     sessionId,
     workspaceId,
-    finishedAt: now(),
+    finishedAt,
     resultStatus: outcome === 'succeeded' ? 'awaiting-review' : outcome,
     runtimeProviderEvidence: sessionCwdVerified ? PROVIDER_EVIDENCE : { ...PROVIDER_EVIDENCE, sessionCwdVerified },
     ...(error === undefined ? {} : { fallbackReason: error }),
@@ -310,10 +310,15 @@ function settleTurn(
   sessionId: string,
   workspaceId: string,
   now: () => number,
-  reason: TurnEndReason | undefined,
+  terminal: SessionEvent<'turn/end'> | undefined,
   state: 'submitted' | 'unrecorded' | 'cancelled',
   sessionCwdVerified = true,
 ): DesktopScheduledRunResult {
+  const reason = terminal?.data.reason
+  const observedAt = Math.max(input.run.startedAt, now())
+  const finishedAt = terminal && Number.isSafeInteger(terminal.time) && terminal.time >= input.run.startedAt && terminal.time <= observedAt
+    ? terminal.time
+    : observedAt
   const outcome = state === 'cancelled' ? 'cancelled'
     : state === 'unrecorded' && reason?.kind === 'completed' ? 'failed' : terminalOutcome(reason)
   const error = outcome !== 'failed' ? undefined
@@ -323,7 +328,7 @@ function settleTurn(
   return {
     kind: 'settled', outcome, sessionId, workspaceId,
     ...(error === undefined ? {} : { error }),
-    run: completeRun(input, sessionId, workspaceId, outcome, now, error, sessionCwdVerified),
+    run: completeRun(input, sessionId, workspaceId, outcome, finishedAt, error, sessionCwdVerified),
   }
 }
 
@@ -431,11 +436,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
         const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey))
         const submission = findScheduledSubmission(events, messageId)
         if (typeof submission !== 'object' || submission.turn === undefined) return undefined
-        const reason = submittedTurnReason(events, submission)
-        if (reason === undefined || reason.kind === 'interrupted' || reason.kind === 'forked') return undefined
+        const terminal = submittedTurnEnd(events, submission)
+        if (terminal === undefined || terminal.data.reason.kind === 'interrupted' || terminal.data.reason.kind === 'forked') return undefined
         const current = await resolveScheduledWorkspace(input, options)
         if (current?.id !== workspace.id || relative(current.path, workspace.path) !== '') return undefined
-        return settleTurn(input, sessionId, workspace.id, now, reason, 'submitted')
+        return settleTurn(input, sessionId, workspace.id, now, terminal, 'submitted')
       } finally {
         await handle.close()
       }
@@ -489,11 +494,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
           const originalWorkspaceId = personal && sameCwd ? workspace.id : input.run.workspaceId
           const sameWorkspace = sameCwd && originalWorkspaceId === workspace.id
           if (typeof submission === 'object') {
-            return settleTurn(input, sessionId, originalWorkspaceId, now, submittedTurnReason(previous.events, submission), 'submitted', sameWorkspace)
+            return settleTurn(input, sessionId, originalWorkspaceId, now, submittedTurnEnd(previous.events, submission), 'submitted', sameWorkspace)
           }
           if (inbox?.kind === 'cancelled' || inbox?.kind === 'claimed') {
-            const reason = inbox.kind === 'claimed' ? submittedTurnReason(previous.events, inbox.submission) : undefined
-            return settleTurn(input, sessionId, originalWorkspaceId, now, reason, inbox.kind === 'cancelled' ? 'cancelled' : 'unrecorded', sameWorkspace)
+            const terminal = inbox.kind === 'claimed' ? submittedTurnEnd(previous.events, inbox.submission) : undefined
+            return settleTurn(input, sessionId, originalWorkspaceId, now, terminal, inbox.kind === 'cancelled' ? 'cancelled' : 'unrecorded', sameWorkspace)
           }
           if (inbox?.kind === 'unidentified' || (inbox === undefined && submission === 'unidentified')) {
             throw new Error('existing scheduled session contains a submission that cannot be associated with this execution')
@@ -600,8 +605,8 @@ export function createDesktopTaskBoardHostScheduleRunner(
         const submission = typeof observed === 'object' ? observed : undefined
         const inbox = submission === undefined ? observeInboxMessage(events, submittedId) : undefined
         const boundary = submission ?? (inbox?.kind === 'claimed' ? inbox.submission : { seq: firstSequence - 1 })
-        const reason = submittedTurnReason(events, boundary)
-        return settleTurn(input, agent.id, workspace.id, now, reason,
+        const terminal = submittedTurnEnd(events, boundary)
+        return settleTurn(input, agent.id, workspace.id, now, terminal,
           inbox?.kind === 'cancelled' ? 'cancelled' : submission === undefined ? 'unrecorded' : 'submitted')
       } catch (error) {
         const message = boundedError(error)
@@ -613,7 +618,7 @@ export function createDesktopTaskBoardHostScheduleRunner(
             ? {}
             : {
                 sessionId, workspaceId,
-                run: completeRun(input, sessionId, workspaceId, 'failed', now, message, handle !== undefined),
+                run: completeRun(input, sessionId, workspaceId, 'failed', Math.max(input.run.startedAt, now()), message, handle !== undefined),
               }),
         }
       } finally {

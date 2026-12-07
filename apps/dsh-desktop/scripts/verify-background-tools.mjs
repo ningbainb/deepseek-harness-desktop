@@ -168,8 +168,15 @@ async function verifyScheduledRoutine(initialLease) {
   const { items } = await rpc(page, 'session/list', {})
   const sessionTitle = items.find(session => session.sessionId === run.sessionId)?.projections?.values?.title
   assert.equal(sessionTitle, routine.title, 'the approved title must be readable from the official session projection')
+  const { records } = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: run.sessionId }, maxMessages: 4 })
+  const terminal = records.findLast(entry => entry.event?.type === 'turn/end' && entry.event.data.reason.kind === 'completed')?.event
+  assert.ok(terminal, 'the official session history must contain the completed scheduled turn')
+  const execution = task.executions.find(item => item.sessionId === run.sessionId)
+  assert.equal(run.finishedAt, terminal.time, 'the run must retain the original session completion time')
+  assert.equal(execution?.finishedAt, terminal.time)
   checks.add('routine-executed')
-  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests, sessionTitle, initialLease }
+  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests,
+    sessionTitle, initialLease, originalCompletionTime: terminal.time, durationMs: terminal.time - run.startedAt }
 }
 
 async function waitForArchive(source, name, contents) {

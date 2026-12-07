@@ -627,8 +627,10 @@ describe('HostDurableScheduler', () => {
     await first.dispose()
     const before = await store.load()
     const [admitted, waiting] = before.tasks
-    const observeSettled = vi.fn(async (_input: HostScheduledRunInput) => ({
+    const finishedAt = now + 200
+    const observeSettled = vi.fn(async ({ run }: HostScheduledRunInput) => ({
       kind: 'settled' as const, outcome: 'succeeded' as const, sessionId: 'recorded-session',
+      run: { ...run, finishedAt, resultStatus: 'awaiting-review' as const },
     }))
     const dispatched: HostScheduledRunInput[] = []
     const fallback = { ...runner(dispatched, () => false), observeSettled }
@@ -649,9 +651,11 @@ describe('HostDurableScheduler', () => {
     expect(replacement.status()).toMatchObject({ ownedTaskIds: [] })
     const after = await store.load()
     expect(after.tasks[0].executions).toEqual([
-      expect.objectContaining({ result: 'succeeded', sessionId: 'recorded-session', hostDispatchId: admitted.executions[0].hostDispatchId }),
+      expect.objectContaining({ result: 'succeeded', sessionId: 'recorded-session', finishedAt, endedAt: finishedAt,
+        hostDispatchId: admitted.executions[0].hostDispatchId }),
     ])
-    expect(after.tasks[0].runs).toEqual([expect.objectContaining({ resultStatus: 'awaiting-review' })])
+    expect(after.tasks[0].runs).toEqual([expect.objectContaining({ resultStatus: 'awaiting-review', finishedAt })])
+    expect(after.tasks[0].updatedAt).toBe(now)
     expect(after.tasks[0].schedule?.lease).toEqual(admitted.schedule?.lease)
     expect(after.tasks[1]).toEqual(waiting)
     await replacement.tick()

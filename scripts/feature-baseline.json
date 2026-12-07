@@ -529,6 +529,7 @@
         "host-scheduler-checks-its-durable-session-without-listing-others",
         "host-scheduler-reconciles-recorded-outcomes-before-validating-a-new-model-request",
         "expired-host-admissions-reconcile-exact-stored-results-without-new-model-dispatch",
+        "scheduled-task-settlement-keeps-the-original-terminal-time-across-restart-and-delayed-publication",
         "host-scheduler-uses-the-approved-personal-routine-title-before-model-dispatch",
         "task-board-and-desktop-share-scheduled-task-admission-and-isolation",
         "browser-scheduler-honors-skip-and-run-once-after-sleep",

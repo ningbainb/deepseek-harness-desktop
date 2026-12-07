@@ -637,7 +637,7 @@ export class HostDurableScheduler {
     const error = result.kind === 'settled' ? boundedError(result.error) : undefined
     let next = attachScheduledStart(task, execution.id, executionKey, workspaceId, sessionId, now, result.run)
     if (result.kind === 'settled') {
-      next = settleScheduledRun(next, execution.id, executionKey, result.outcome, error, receivedAt, result.run)
+      next = settleScheduledRun(next, execution, executionKey, result.outcome, error, receivedAt, result.run)
       if (task.schedule?.lastRunId === executionKey && task.schedule.lastScheduledAt === scheduledAt) {
         const failure: ScheduleFailure | undefined = result.outcome === 'failed'
           ? { at: receivedAt, executionKey, message: error ?? 'scheduled runner failed' }
@@ -737,18 +737,23 @@ function attachScheduledStart(
 
 function settleScheduledRun(
   task: TaskRecord,
-  executionId: string,
+  execution: ExecutionRecord,
   executionKey: string,
   outcome: TaskExecutionOutcome,
   error: string | undefined,
-  now: number,
+  receivedAt: number,
   providerRun: TaskRunReference | undefined,
 ): TaskRecord {
-  const settled = settleExecution(task, executionId, outcome, now, error)
+  const reported = providerRun?.finishedAt
+  const observedAt = Math.max(execution.startedAt, receivedAt)
+  const finishedAt = reported !== undefined && Number.isSafeInteger(reported) && reported >= execution.startedAt && reported <= observedAt
+    ? reported
+    : observedAt
+  const settled = settleExecution(task, execution.id, outcome, finishedAt, error)
   const resultStatus: TaskRunReference['resultStatus'] = outcome === 'succeeded' ? 'awaiting-review' : outcome
   return {
     ...settled,
-    status: task.executions.at(-1)?.id === executionId ? settled.status : task.status,
+    status: task.executions.at(-1)?.id === execution.id ? settled.status : task.status,
     runs: (settled.runs ?? []).map(run => run.runId === executionKey
       ? {
         ...run,
@@ -758,7 +763,7 @@ function settleScheduledRun(
         resultStatus: providerRun?.resultStatus === undefined || providerRun.resultStatus === 'running'
           ? resultStatus
           : providerRun.resultStatus,
-        finishedAt: providerRun?.finishedAt ?? now,
+        finishedAt,
         ...(error === undefined ? {} : { fallbackReason: error.slice(0, 500) }),
       }
       : run),

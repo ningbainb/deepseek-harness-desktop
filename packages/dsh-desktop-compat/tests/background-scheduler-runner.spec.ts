@@ -375,17 +375,21 @@ describe('Desktop Task Board Host scheduler runner', () => {
     session.append('user/message', original.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
     const unresolved = session.snapshotEvents().slice()
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    const completed = session.snapshotEvents().slice()
+    const completedAt = 300
+    const completed = session.snapshotEvents().map(event => ({ ...event, time: 100 + event.seq * 100 }))
     const fromStored = (options: Parameters<typeof fixture>[0] = {}) => fixture({
       persisted: true, replayedEvents: completed,
       isModelConfigured: () => { throw new Error('stored result should not consult the model') },
       ...options,
     })
     const { runner, calls } = fromStored()
-    expect(await runner.observeSettled!(input)).toMatchObject({ outcome: 'succeeded', sessionId: 'task-board-session-1' })
+    expect(await runner.observeSettled!(input)).toMatchObject({
+      outcome: 'succeeded', sessionId: 'task-board-session-1', run: { finishedAt: completedAt },
+    })
     expect(calls.open).toEqual([{ id: 'task-board-session-1', access: 'read' }])
     expect(calls.close).toEqual(['task-board-session-1'])
     expect([...calls.create, ...calls.resume, ...calls.followup, ...calls.flush]).toEqual([])
+    expect(await fromStored().runner.run(input)).toMatchObject({ outcome: 'succeeded', run: { finishedAt: completedAt } })
 
     for (const options of [
       { replayedEvents: unresolved }, { persisted: false }, { migrationRequired: true }, { persistedCwd: 'C:\\other-workspace' },
