@@ -23,7 +23,7 @@ function createFixture() {
   const registry = { registerProvider, snapshot }
   const agentCtx = { inject: (_names: string[], fn: (scoped: { skills: typeof registry }) => () => void) => {
     const remove = fn({ skills: registry })
-    return { dispose: async () => { remove() } }
+    return { await: async () => {}, dispose: async () => { remove() } }
   } }
   const agent = { ctx: agentCtx, session: { id: 'owned-session' } }
   const peer = { ctx: agentCtx, session: { id: 'different-session' } }
@@ -36,7 +36,10 @@ function createFixture() {
     ? { skill: current, body: `Write the version ${current.version} answer.` } : undefined)
   let changed!: () => void
   const unsubscribe = vi.fn()
-  const dispose = installSkillReleaseProviders(ctx, { catalog, load, subscribe: observer => { changed = observer; return unsubscribe } })
+  const { dispose } = installSkillReleaseProviders(ctx, {
+    hasActiveTrial: async id => id === agent.session.id && current !== undefined,
+    catalog, load, subscribe: observer => { changed = observer; return unsubscribe },
+  })
   const local = providers[0]!
 
   async function select() {

@@ -2,13 +2,14 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Readable } from 'node:stream'
 import { asDeviceId, asPrincipalId, asSessionId, asWorkspaceId, UserScopeRegistry, type AccessScope } from '@ningbainb/dsh-user-scope'
 import { afterEach, expect, it, vi } from 'vitest'
-import { SKILL_EVALUATION_LEASE_MS } from '../src/core/skill-evaluation.ts'
+import { SKILL_EVALUATION_LEASE_MS, type SkillEvaluationPlan } from '../src/core/skill-evaluation.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
-import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationModel } from '../src/host/skill-evaluation-route.ts'
+import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationCall, type SkillEvaluationModel } from '../src/host/skill-evaluation-route.ts'
 import { makeTaskBoardSkillReleaseRoute } from '../src/host/skill-release-route.ts'
 import { createSkillReleaseSource, privateSkillTrialOwner } from '../src/host/skill-release-source.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
@@ -35,24 +36,29 @@ async function fixture() {
       task = settleExecution(running.task, running.execution.id, 'succeeded', index * 3 + 1, undefined)
     }
     await store.save([task])
-    await store.taskReviewStats(owner, { mode: 'active', revision: 0 })
-    for (const execution of task.executions) {
-      const key = { taskId: task.id, executionId: execution.id }
-      const result = await store.runFeedback(key, owner)
-      if (result.status !== 'ok') throw new Error('missing test run')
-      await store.runFeedback(key, owner, { ...result.receipt, decision: 'accepted' })
-    }
     const previous = "---\nname: 'check-totals'\ndescription: 'Review totals'\n---\n\n"
     const body = 'Use the exact approved total.'
-    await store.skillCandidates(owner, { kind: 'save', taskId: task.id, revision: 1, baseVersion: 0,
-      name: 'check-totals', description: 'Review totals', manifest: previous + body + '\n', bodyOffset: previous.length,
-      reason: 'Record the verified approach' })
-    const result = await store.skillCandidates(owner, { kind: 'read', name: 'check-totals', version: 1 })
-    if (result.status !== 'detail') throw new Error('missing test candidate')
-    const input = { id: 'user-evaluation-1', name: result.candidate.name, version: 1, digest: result.candidate.digest,
+    const seedCandidate = async (candidateOwner: () => string) => {
+      await store.taskReviewStats(candidateOwner, { mode: 'active', revision: 0 })
+      for (const execution of task.executions) {
+        const key = { taskId: task.id, executionId: execution.id }
+        const result = await store.runFeedback(key, candidateOwner)
+        if (result.status !== 'ok') throw new Error('missing test run')
+        await store.runFeedback(key, candidateOwner, { ...result.receipt, decision: 'accepted' })
+      }
+      await store.skillCandidates(candidateOwner, { kind: 'save', taskId: task.id, revision: 1, baseVersion: 0,
+        name: 'check-totals', description: 'Review totals', manifest: previous + body + '\n', bodyOffset: previous.length,
+        reason: 'Record the verified approach' })
+      const result = await store.skillCandidates(candidateOwner, { kind: 'read', name: 'check-totals', version: 1 })
+      if (result.status !== 'detail') throw new Error('missing test candidate')
+      return result.candidate
+    }
+    const candidate = await seedCandidate(owner)
+    const input = { id: 'user-evaluation-1', name: candidate.name, version: 1, digest: candidate.digest,
       baselineVersion: 0, provider: 'provider', model: 'configured-model', repetitions: 1, approved: true,
       cases: [{ input: 'Use row A', expected: 'Private reference A' }, { input: 'Use row B', expected: 'Private reference B' }] }
-    return { store, storeOptions, input, body, previous, owner, changeOwner: (value: string) => { principal = value }, advance: (ms: number) => { now += ms } }
+    return { store, storeOptions, input, body, previous, owner, seedCandidate,
+      changeOwner: (value: string) => { principal = value }, advance: (ms: number) => { now += ms } }
   } catch (error) { await store.close(); throw error }
 }
 
@@ -230,27 +236,44 @@ it('admits one evaluation across Host instances and keeps a cancelled attempt wi
   const other = new HostTaskStoreV3(storeOptions)
   let markEntered!: () => void
   const entered = new Promise<void>(resolve => { markEntered = resolve })
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
   let response: EventEmitter | undefined
   const complete = vi.fn<Awaited<ReturnType<SkillEvaluationModel['prepare']>>['complete']>().mockImplementation(async ({ signal }) => {
     markEntered()
     await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    await waiting
     return { outcome: 'cancelled' }
   })
   const model: SkillEvaluationModel = { providers: () => ['provider'], models: async () => ['configured-model'],
     prepare: async () => ({ invalidated: new AbortController().signal, complete }) }
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
+  const otherRoute = makeTaskBoardSkillEvaluationRoute(other, owner, () => model)
+  const running = request(route, input, { onResponse: value => { response = value } })
   try {
-    const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
-    const otherRoute = makeTaskBoardSkillEvaluationRoute(other, owner, () => model)
-    const running = request(route, input, { onResponse: value => { response = value } })
     await entered
+    const query = '?name=check-totals&version=1'
+    const during = await request(otherRoute, undefined, { query })
     expect(await request(otherRoute, { ...input, id: 'a-different-run' })).toMatchObject({ status: 409, body: { code: 'skill-evaluation-busy' } })
     response?.emit('close')
+    expect(await request(route, undefined, { query })).toMatchObject({ status: 200, body: {
+      reports: [{ status: 'interrupted', unsettled: true, observations: [] }],
+      budget: { limit: 48, remaining: 47, windowMs: 86_400_000 },
+    } })
+    expect(during).toMatchObject({ status: 200, body: { budget: { remaining: 44 } } })
+    release()
     await running
-    expect(await request(otherRoute, undefined, { query: '?name=check-totals&version=1' })).toMatchObject({ status: 200, body: {
+    expect(await request(otherRoute, undefined, { query })).toMatchObject({ status: 200, body: {
       reports: [{ status: 'interrupted', observations: [{ variant: 'baseline', outcome: 'cancelled' }] }],
+      budget: { remaining: 47 },
     } })
     expect(complete).toHaveBeenCalledTimes(1)
-  } finally { await Promise.all([store.close(), other.close()]) }
+  } finally {
+    response?.emit('close')
+    release()
+    await running.catch(() => {})
+    await Promise.all([store.close(), other.close()])
+  }
 })
 
 it('retains late usage for an expired attempt and keeps its replacement independent', async () => {
@@ -275,9 +298,10 @@ it('retains late usage for an expired attempt and keeps its replacement independ
     advance(SKILL_EVALUATION_LEASE_MS + 1)
     const route = makeTaskBoardSkillEvaluationRoute(replacement, owner, () => model)
     const query = '?name=check-totals&version=1'
-    expect(await request(route, undefined, { query })).toMatchObject({ status: 200, body: { reports: [
-      { id: input.id, status: 'interrupted', unsettled: true, observations: [] },
-    ] } })
+    expect(await request(route, undefined, { query })).toMatchObject({ status: 200, body: {
+      reports: [{ id: input.id, status: 'interrupted', unsettled: true, observations: [] }],
+      budget: { remaining: 47 },
+    } })
     expect(await request(route, { ...input, id: 'replacement' })).toMatchObject({ status: 200, body: {
       report: { status: 'completed', id: 'replacement', unsettled: false },
     } })
@@ -286,10 +310,185 @@ it('retains late usage for an expired attempt and keeps its replacement independ
       observations: [{ variant: 'baseline', usage: { inputTokens: 9, outputTokens: 2 } }],
     } } })
     expect(await request(route, input)).toEqual(await running)
+    expect(await request(route, undefined, { query })).toMatchObject({ status: 200, body: { budget: { remaining: 43 } } })
     expect(complete).toHaveBeenCalledTimes(5)
   } finally {
     release()
     await running.catch(() => {})
     await Promise.all([store.close(), replacement.close()])
   }
+})
+
+const day = 86_400_000
+const caseHistoryQuery = '?name=check-totals&version=1'
+
+function maximumEvaluation(input: Awaited<ReturnType<typeof fixture>>['input']) {
+  return { ...input, repetitions: 3, cases: [...input.cases,
+    { input: 'Use row C', expected: 'Private reference C' }, { input: 'Use row D', expected: 'Private reference D' },
+  ] }
+}
+
+function configuredModel(complete: SkillEvaluationCall): SkillEvaluationModel {
+  return { providers: () => ['provider'], models: async () => ['configured-model'],
+    prepare: vi.fn(async () => ({ invalidated: new AbortController().signal, complete })) }
+}
+
+it('reserves the full remaining allowance across hosts and versions and preserves retries at exhaustion', async () => {
+  const { store, storeOptions, input, previous, owner, advance } = await fixture()
+  const other = new HostTaskStoreV3(storeOptions)
+  let markEntered!: () => void
+  const entered = new Promise<void>(resolve => { markEntered = resolve })
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const complete = vi.fn<SkillEvaluationCall>().mockImplementation(async () => {
+    if (complete.mock.calls.length === 25) {
+      markEntered()
+      await waiting
+    }
+    return { outcome: 'stop', text: 'Evaluated', usage: { inputTokens: 5, outputTokens: 2 } }
+  })
+  const model = configuredModel(complete)
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
+  const otherRoute = makeTaskBoardSkillEvaluationRoute(other, owner, () => model)
+  let running: ReturnType<typeof request> | undefined
+  try {
+    const first = maximumEvaluation(input)
+    const completed = await request(route, first)
+    expect(completed).toMatchObject({ status: 200, body: { report: { status: 'completed' } } })
+    expect(complete).toHaveBeenCalledTimes(24)
+    await store.skillCandidates(owner, { kind: 'save', taskId: 'task', revision: 1, baseVersion: 1, name: input.name,
+      description: 'Review totals', manifest: previous + 'Compute totals independently.\n', bodyOffset: previous.length,
+      reason: 'Use an independent total' })
+    const version = await store.skillCandidates(owner, { kind: 'read', name: input.name, version: 2 })
+    if (version.status !== 'detail') throw new Error('missing second candidate version')
+    advance(1_000)
+    const second = { ...first, id: 'version-2-budget', version: 2, digest: version.candidate.digest }
+    running = request(route, second)
+    await entered
+    const during = await request(otherRoute, undefined, { query: caseHistoryQuery })
+    expect(await request(otherRoute, { ...first, id: 'parallel' })).toMatchObject({ status: 409, body: { code: 'skill-evaluation-busy' } })
+    expect(await request(otherRoute, second)).toMatchObject({ status: 200, body: { report: { status: 'running' } } })
+    advance(30)
+    release()
+    expect(await running).toMatchObject({ status: 200, body: { report: { status: 'completed' } } })
+    expect(complete).toHaveBeenCalledTimes(48)
+    expect(await request(otherRoute, input)).toMatchObject({ status: 409, body: { code: 'skill-evaluation-conflict' } })
+    expect(await request(otherRoute, first)).toEqual(completed)
+    const blocked = { ...input, id: 'blocked-by-budget' }
+    expect(await request(otherRoute, blocked)).toEqual({ status: 429, body: {
+      code: 'skill-evaluation-budget-exhausted', budget: { limit: 48, remaining: 0, requested: 4, windowMs: day },
+    } })
+    expect(during).toMatchObject({ status: 200, body: { budget: { remaining: 0 } } })
+    expect(model.prepare).toHaveBeenCalledTimes(2)
+    expect(complete).toHaveBeenCalledTimes(48)
+
+    await store.close()
+    await other.close()
+    const restarted = new HostTaskStoreV3(storeOptions)
+    try {
+      const restartedRoute = makeTaskBoardSkillEvaluationRoute(restarted, owner, () => model)
+      advance(day - 1_031)
+      expect(await request(restartedRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 0 } } })
+      advance(1)
+      expect(await request(restartedRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 24 } } })
+      advance(1_000)
+      expect(await request(restartedRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 25 } } })
+      const corrected = { kind: 'begin', id: 'clock-correction', plan: completed.body.report.plan } as const
+      expect(await restarted.skillEvaluations(owner, corrected)).toMatchObject({ kind: 'created' })
+      advance(-1_001)
+      expect(await restarted.skillEvaluations(owner, { kind: 'dispatch', id: corrected.id, ordinal: 0 }))
+        .toMatchObject({ kind: 'report', report: { status: 'interrupted', observations: [] } })
+      advance(1_001)
+      expect(await request(restartedRoute, blocked)).toMatchObject({ status: 200, body: { report: { id: blocked.id, status: 'completed' } } })
+      expect(complete).toHaveBeenCalledTimes(52)
+    } finally { await restarted.close() }
+  } finally {
+    release()
+    await running?.catch(() => {})
+    await Promise.all([store.close(), other.close()])
+  }
+})
+
+it('keeps the budget, active lease, and repeated request ID separate for another owner of the same ledger', async () => {
+  const { store, storeOptions, input, owner, seedCandidate } = await fixture()
+  const other = new HostTaskStoreV3(storeOptions)
+  const otherOwner = () => 'other-owner'
+  let markEntered!: () => void
+  const entered = new Promise<void>(resolve => { markEntered = resolve })
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const complete = vi.fn<SkillEvaluationCall>().mockImplementationOnce(async () => {
+    markEntered()
+    await waiting
+    return { outcome: 'failed' }
+  }).mockResolvedValue({ outcome: 'stop', text: 'Evaluated', usage: { inputTokens: 5, outputTokens: 2 } })
+  const model = configuredModel(complete)
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
+  const otherRoute = makeTaskBoardSkillEvaluationRoute(other, otherOwner, () => model)
+  let running: ReturnType<typeof request> | undefined
+  try {
+    const otherCandidate = await seedCandidate(otherOwner)
+    running = request(route, maximumEvaluation(input))
+    await entered
+    expect(await request(otherRoute, undefined, { query: caseHistoryQuery, ownerPeer: false })).toMatchObject({ status: 403 })
+    const receipt = await request(otherRoute, { ...input, digest: otherCandidate.digest })
+    expect(receipt).toMatchObject({ status: 200, body: { report: { id: input.id, status: 'completed' } } })
+    expect(await request(route, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 24 } } })
+    expect(await request(otherRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: {
+      budget: { remaining: 44 }, reports: [receipt.body.report],
+    } })
+    release()
+    expect(await running).toMatchObject({ status: 200, body: { report: { status: 'interrupted' } } })
+    expect(await request(route, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 47 } } })
+    expect(complete).toHaveBeenCalledTimes(5)
+  } finally {
+    release()
+    await running?.catch(() => {})
+    await Promise.all([store.close(), other.close()])
+  }
+})
+
+it('charges an unresolved admitted call after restart and ages legacy attempts from their lease-end upper bound', async () => {
+  const { store, storeOptions, input, owner, advance } = await fixture()
+  const complete = vi.fn<SkillEvaluationCall>().mockResolvedValue({ outcome: 'stop', text: 'Evaluated', usage: { inputTokens: 5, outputTokens: 2 } })
+  const model = configuredModel(complete)
+  try {
+    const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
+    const completed = await request(route, input)
+    expect(completed).toMatchObject({ status: 200, body: { report: { status: 'completed' } } })
+    const { plan, observations } = completed.body.report as { plan: SkillEvaluationPlan; observations: unknown[] }
+    const interrupted = { ...input, id: 'unresolved-after-restart' }
+    expect(await store.skillEvaluations(owner, { kind: 'begin', id: interrupted.id, plan })).toMatchObject({ kind: 'created' })
+    expect(await store.skillEvaluations(owner, { kind: 'dispatch', id: interrupted.id, ordinal: 0 })).toEqual({ kind: 'admitted' })
+    await store.close()
+
+    const legacy = new DatabaseSync(join(dirname(storeOptions.path), 'tasks-v3.sqlite'))
+    try {
+      // A v1 host writes only the receipt and in-flight ordinal, with no individual timestamps.
+      legacy.prepare(`INSERT INTO task_skill_evaluations_v1
+        (principal_id, id, name, version, created_at, expires_at, status, plan, observations, in_flight)
+        VALUES (?, ?, ?, ?, ?, ?, 'interrupted', ?, ?, 1)`)
+        .run(owner(), 'legacy-v1-evaluation', input.name, 1, 100, 100 + SKILL_EVALUATION_LEASE_MS,
+          JSON.stringify(plan), JSON.stringify(observations.slice(0, 1)))
+    } finally { legacy.close() }
+
+    advance(SKILL_EVALUATION_LEASE_MS)
+    const restarted = new HostTaskStoreV3(storeOptions)
+    try {
+      const restartedRoute = makeTaskBoardSkillEvaluationRoute(restarted, owner, () => model)
+      const receipt = await request(restartedRoute, interrupted)
+      expect(receipt).toMatchObject({ status: 200, body: { report: { status: 'interrupted', unsettled: true, observations: [] } } })
+      expect(await request(restartedRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: {
+        budget: { remaining: 41 },
+        reports: expect.arrayContaining([{ ...receipt.body.report }, expect.objectContaining({
+          id: 'legacy-v1-evaluation', status: 'interrupted', unsettled: true, observations: observations.slice(0, 1),
+        })]),
+      } })
+      expect(complete).toHaveBeenCalledTimes(4)
+      advance(day - SKILL_EVALUATION_LEASE_MS)
+      expect(await request(restartedRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 46 } } })
+      advance(SKILL_EVALUATION_LEASE_MS)
+      expect(await request(restartedRoute, undefined, { query: caseHistoryQuery })).toMatchObject({ body: { budget: { remaining: 48 } } })
+    } finally { await restarted.close() }
+  } finally { await store.close() }
 })

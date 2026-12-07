@@ -222,6 +222,10 @@ const CORE_SUITES = [
     name: 'Value Mode Model Routing and Reasoning Compatibility',
     script: 'scripts/verify-value-mode-routing.mjs',
     args: ['--verify-expert-terminal'],
+  }, {
+    name: 'Value Mode Parallel Subagent Delegation',
+    script: 'scripts/verify-value-mode-delegation.mjs',
+    args: [],
   }] : []),
   {
     name: 'Network Proxy Routing & Recovery',
@@ -358,7 +362,7 @@ const CORE_SUITES = [
   }, {
     name: 'Task Board Repeated Review and Revocation',
     script: 'scripts/verify-task-run-feedback.mjs',
-    args: ['--verify-repeated-reviews'],
+    args: SOURCE_ONLY || IS_FULL ? ['--verify-evaluation-budget'] : ['--verify-repeated-reviews'],
   }, {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',

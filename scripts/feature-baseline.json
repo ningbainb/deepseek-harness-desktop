@@ -561,8 +561,10 @@
         "keeps-new-acceptance-sources-when-the-skill-body-is-unchanged",
         "requires-the-admitted-host-owner-for-private-skill-candidate-requests",
         "pairs-owner-approved-candidate-evaluations-through-configured-sdk-models-with-local-grading-and-durable-usage",
+        "reserves-and-reconciles-the-owner-evaluation-request-allowance-across-versions-and-host-restarts",
         "enables-owner-approved-skill-trials-with-matching-baseline-evidence-and-restores-immutable-versions-through-the-sdk",
         "keeps-private-trial-instructions-out-of-history-and-rechecks-authorization-for-requests-in-the-same-session",
+        "lists-enabled-trial-metadata-on-the-first-owned-cold-session-catalog-read",
         "keeps-queued-edits-when-a-host-refresh-returns-the-already-saved-revision",
         "keeps-host-verified-run-reviews-available-during-unrelated-task-draft-conflicts",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
@@ -1525,6 +1527,7 @@
       "features": [
         "routed-inherited-reasoning-effort-revalidated-against-exact-destination",
         "controller-and-worker-model-selection-precedes-sdk-step-preparation",
+        "guides-independent-delegations-to-fresh-worker-sessions-with-bounded-task-context",
         "unsupported-saved-effort-follows-target-adapter-default",
         "model-picker-empty-state-when-bai-requires-sign-in",
         "canonical-cost-mode-events",

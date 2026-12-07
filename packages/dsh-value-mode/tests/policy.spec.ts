@@ -44,6 +44,18 @@ describe('ValueMode Policy', () => {
     expect(powerful.length).toBeLessThan(450)
   })
 
+  it.each(['saver', 'balanced', 'powerful'] as const)(
+    'guides %s controllers to delegate minimal, self-contained tasks by default',
+    strategy => {
+      const prompt = buildSystemPromptGuidance({ enabled: true, strategy })
+      expect(prompt).toMatch(/默认用 subagent\b/u)
+      expect(prompt).toMatch(/仅.*已完成轮次.*subagent_fork/u)
+      for (const requirement of ['目标', '必要材料', '范围', '权限', '预算', '验收标准', '证据']) {
+        expect(prompt).toContain(requirement)
+      }
+    },
+  )
+
   it('gives delegated child agents a bounded worker role', () => {
     const prompt = buildSystemPromptGuidance({ enabled: true }, { role: 'subagent' })
     expect(prompt).toContain('副模型子代理')

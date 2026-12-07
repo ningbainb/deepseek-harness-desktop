@@ -3,7 +3,7 @@ import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import {
   evaluationCallCount, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS,
   SKILL_EVALUATION_MAX_TEXT, SKILL_EVALUATION_PAGE_SIZE, TASK_SKILL_EVALUATIONS_PATH,
-  type SkillEvaluationInput, type SkillEvaluationPage, type SkillEvaluationReport,
+  type SkillEvaluationBudget, type SkillEvaluationInput, type SkillEvaluationPage, type SkillEvaluationReport,
 } from '../../core/skill-evaluation.ts'
 import css from '../board.module.css'
 import { t, type TaskBoardKey } from '../locales.ts'
@@ -61,7 +61,7 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
   const [cases, setCases] = useState([{ input: '', expected: '' }])
   const [approved, setApproved] = useState(false)
   const [active, setActive] = useState(false)
-  const [error, setError] = useState<TaskBoardKey>()
+  const [error, setError] = useState<{ key: TaskBoardKey; params?: Record<string, string> }>()
   const [offset, setOffset] = useState(0)
   const [reload, setReload] = useState(0)
   const [receipts, setReceipts] = useState<SkillEvaluationPage | null>()
@@ -131,15 +131,23 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
         method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
       })
       if (!response.ok) {
-        const failure = await response.json().catch(() => undefined) as { code?: string } | undefined
-        if (!controller.signal.aborted) setError(failure?.code === 'skill-evaluation-busy' ? 'skillEvaluation.busy' : 'skillEvaluation.failedToStart')
+        const failure = await response.json().catch(() => undefined) as {
+          code?: string; budget?: SkillEvaluationBudget & { requested: number }
+        } | undefined
+        if (controller.signal.aborted) return
+        if (failure?.code === 'skill-evaluation-budget-exhausted' && failure.budget) {
+          const { remaining, requested } = failure.budget
+          setError({ key: 'skillEvaluation.budgetExhausted', params: { remaining: String(remaining), requested: String(requested) } })
+        } else {
+          setError({ key: failure?.code === 'skill-evaluation-busy' ? 'skillEvaluation.busy' : 'skillEvaluation.failedToStart' })
+        }
       } else {
         await response.json()
         retryId.current = undefined
         if (!controller.signal.aborted) onEvaluated()
       }
     } catch {
-      if (!controller.signal.aborted) setError('skillEvaluation.disconnected')
+      if (!controller.signal.aborted) setError({ key: 'skillEvaluation.disconnected' })
     } finally {
       if (pending.current === controller) {
         pending.current = undefined
@@ -151,6 +159,7 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
   }
 
   const caseReady = cases.every(fixture => fixture.input.trim() && fixture.expected.trim())
+  const budget = receipts?.budget
   const earlierVersions = new Set([comparableActive, candidate.version - 1, baselineVersion])
   earlierVersions.delete(0)
   return <section className={css.skillDraftForm} aria-label={t('skillEvaluation.title')}>
@@ -223,6 +232,9 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
         <p className={css.fieldHint}>{t('skillEvaluation.consent', {
           calls: String(evaluationCallCount(cases.length, repetitions)), tokens: String(SKILL_EVALUATION_MAX_OUTPUT_TOKENS),
         })}</p>
+        {budget && <p className={css.fieldHint}>{t('skillEvaluation.budget', {
+          limit: String(budget.limit), remaining: String(budget.remaining), hours: String(budget.windowMs / 3_600_000),
+        })}</p>}
         <label className={css.fieldHint}>
           <input type="checkbox" checked={approved} disabled={active || !model || !caseReady} onChange={event => setApproved(event.target.checked)} />{' '}
           {t('skillEvaluation.approve')}
@@ -234,7 +246,7 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
       </> : <p role="status" className={css.fieldHint}>{t(providers === undefined ? 'taskReview.loading' : 'skillEvaluation.noProviders')}</p>}
     </form>
     {active && <p role="status">{t('skillEvaluation.running')}</p>}
-    {error && <p className={css.executionError} role="alert">{t(error)}</p>}
+    {error && <p className={css.executionError} role="alert">{t(error.key, error.params)}</p>}
     <h4 className={css.fieldLabel}>{t('skillEvaluation.history')}</h4>
     {receipts?.reports.length ? <ul className={css.reviewTasks}>{receipts.reports.map(report => <EvaluationReceipt key={report.id} report={report} />)}</ul>
       : <p className={css.fieldHint}>{t(receipts === undefined ? 'taskReview.loading' : receipts === null ? 'skillEvaluation.historyFailed' : 'taskReview.candidatePending')}</p>}

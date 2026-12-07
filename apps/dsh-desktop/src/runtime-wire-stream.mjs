@@ -1,3 +1,5 @@
+import { clientRequestSchema } from '@deepseek-ai/dsh-client-connection'
+
 async function *emptyUplink() {}
 
 const CODEX_PROVIDER = 'openai-codex'
@@ -5,6 +7,8 @@ const CODEX_PROVIDER = 'openai-codex'
 // configured/kind projection, never the grant payload.
 const CODEX_CREDENTIAL_RECORD = `llm-pi-ai/${CODEX_PROVIDER}`
 const MODEL_CATALOG_PATH = '/api/session/modelCatalog'
+const SKILL_CATALOG_METHOD = 'skills/list'
+const SKILL_CATALOG_PATH = `/api/${SKILL_CATALOG_METHOD}`
 
 async function projectDesktopModelCatalog(ctx, response) {
   if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) return response
@@ -47,9 +51,47 @@ function connectionPeer(ctx) {
   return peer
 }
 
+async function fetchDesktopSkillCatalog(ctx, api, request, peer) {
+  const fetchCatalog = () => api.fetch(request, peer)
+  const { signal } = request
+  if (peer.principal?.kind !== 'owner' || peer.signal?.aborted || signal.aborted
+    || request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') return fetchCatalog()
+
+  const trialCatalog = ctx.get('desktopSkillTrialCatalog', false)
+  const authority = ctx.get('userScope', false)
+  const controller = ctx.get('sessionController', false)
+  const scope = authority?.currentScope() ?? authority?.desktopScope()
+  if (scope?.source !== 'desktop' || !trialCatalog || !controller) return fetchCatalog()
+
+  const envelope = clientRequestSchema.safeParse(await request.clone().json().catch(() => undefined))
+  if (!envelope.success || envelope.data.method !== SKILL_CATALOG_METHOD) return fetchCatalog()
+  const { payload } = envelope.data
+  const args = payload?.args
+  const sessionId = args?.request?.sessionId
+  if (typeof sessionId !== 'string' || Object.keys(payload).length !== 1 || Object.keys(args).length !== 1) return fetchCatalog()
+
+  // The private pipe carries the Desktop owner grant. The official catalog
+  // chooses the live Agent's skill scope once its provider is registered.
+  return authority.run(scope, async () => {
+    try {
+      if (!signal.aborted && !peer.signal?.aborted && await trialCatalog.hasActiveTrial(sessionId)
+        && !signal.aborted && !peer.signal?.aborted) {
+        const result = await controller.resolveAgent(sessionId)
+        if (result.agent && !signal.aborted && !peer.signal?.aborted) await trialCatalog.ensureProvider(result.agent)
+      }
+    } catch {
+      // Keep the SDK catalog available if trial storage or activation fails.
+    }
+    return fetchCatalog()
+  })
+}
+
 export function fetchDesktopConnectionApi(ctx, api, request) {
-  const response = api.fetch(request, connectionPeer(ctx))
-  if (request.method !== 'POST' || new URL(request.url).pathname !== MODEL_CATALOG_PATH) return response
+  const peer = connectionPeer(ctx)
+  const path = new URL(request.url).pathname
+  if (request.method === 'POST' && path === SKILL_CATALOG_PATH) return fetchDesktopSkillCatalog(ctx, api, request, peer)
+  const response = api.fetch(request, peer)
+  if (request.method !== 'POST' || path !== MODEL_CATALOG_PATH) return response
   return Promise.resolve(response).then(result => projectDesktopModelCatalog(ctx, result))
 }
 

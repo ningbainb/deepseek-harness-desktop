@@ -20,6 +20,7 @@ export const CONTROLLED_PREFIXES = Object.freeze([
   'apps/dsh-desktop/src/runtime-client-hmr.mjs',
   'apps/dsh-desktop/src/runtime-market-team-compat.mjs',
   'apps/dsh-desktop/src/runtime-provider.mjs',
+  'apps/dsh-desktop/src/runtime-wire-stream.mjs',
   'apps/dsh-desktop/src/runtime-remote-web-patches.mjs',
   'packages/dsh-agent-inbox/src/host/sdk-adapter.ts',
   'packages/dsh-chat-artifacts/src/client/sdk-adapter.ts',

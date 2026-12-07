@@ -13089,27 +13089,33 @@ function installSkillReleaseProviders(ctx, source) {
 	const agents = /* @__PURE__ */ new Map();
 	let active = true;
 	const attach = (agent) => {
-		if (!active || agents.has(agent)) return;
+		const existing = agents.get(agent);
+		if (existing) return existing;
+		const entry = {};
+		entry.registration = agent.ctx.inject(["skills"], (sessionCtx) => {
+			const registry = sessionCtx.skills;
+			const unregister = registry.registerProvider((control) => {
+				entry.control = control;
+				return makeProvider(registry, agent, source, control, entry);
+			});
+			return () => {
+				entry.control = void 0;
+				unregister();
+			};
+		});
+		agents.set(agent, entry);
+		return entry;
+	};
+	const ensureProvider = async (agent) => {
+		if (!active) return;
 		try {
-			const entry = { remove: async () => {} };
-			entry.remove = agent.ctx.inject(["skills"], (sessionCtx) => {
-				const registry = sessionCtx.skills;
-				const unregister = registry.registerProvider((control) => {
-					entry.control = control;
-					return makeProvider(registry, agent, source, control, entry);
-				});
-				return () => {
-					entry.control = void 0;
-					unregister();
-				};
-			}).dispose;
-			agents.set(agent, entry);
+			await attach(agent).registration?.await();
 		} catch {
 			ctx.logger?.warn?.("dsh-desktop-compat: could not register skill trials for the session");
 		}
 	};
 	ctx.on("agent/created", ({ agent }) => {
-		attach(agent);
+		ensureProvider(agent);
 	});
 	ctx.on("agent/disposed", ({ agent }) => {
 		agents.delete(agent);
@@ -13198,16 +13204,19 @@ function installSkillReleaseProviders(ctx, source) {
 			messages: [...request.messages, ...instructions]
 		});
 	}, { prepend: true });
-	for (const agent of ctx.agents.list()) attach(agent);
+	for (const agent of ctx.agents.list()) ensureProvider(agent);
 	const unsubscribe = source.subscribe(() => {
 		Array.from(agents.values()).find((entry) => entry.control && !entry.control.signal.aborted)?.control?.invalidate();
 	});
-	return async () => {
-		active = false;
-		unsubscribe();
-		const pending = [...agents.values()].map(({ remove }) => remove());
-		agents.clear();
-		await Promise.all(pending);
+	return {
+		ensureProvider,
+		async dispose() {
+			active = false;
+			unsubscribe();
+			const pending = [...agents.values()].map(({ registration }) => registration?.dispose());
+			agents.clear();
+			await Promise.all(pending);
+		}
 	};
 }
 const PATCH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -13449,9 +13458,14 @@ function apply(ctx) {
 	], (skillCtx) => {
 		const source = skillCtx.get("taskBoardSkillReleaseSource", false);
 		if (!source) return;
-		const dispose = installSkillReleaseProviders(skillCtx, source);
+		const { ensureProvider, dispose } = installSkillReleaseProviders(skillCtx, source);
 		const ready = skillCtx.provide("desktopSkillReleaseRuntime", true);
+		const catalog = typeof source.hasActiveTrial === "function" ? skillCtx.provide("desktopSkillTrialCatalog", {
+			hasActiveTrial: source.hasActiveTrial,
+			ensureProvider
+		}) : void 0;
 		return async () => {
+			await catalog?.();
 			await ready();
 			await dispose();
 		};

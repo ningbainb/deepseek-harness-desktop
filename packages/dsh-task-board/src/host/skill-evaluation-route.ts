@@ -60,25 +60,39 @@ async function runEvaluation(
   // Recording an already admitted call survives cancellation. New calls still
   // check live access, connection state and the worker's persistent reservation.
   const ledgerOwner = () => principal
+  const interrupt = () => store.skillEvaluations(ledgerOwner, { kind: 'interrupt', id: input.id })
+  // Release unused capacity as soon as the run stops, even if the provider has
+  // yet to return an admitted call's usage.
+  const onAbort = () => { void interrupt().catch(() => {}) }
+  const prepareSignal = AbortSignal.any([signal, AbortSignal.timeout(SKILL_EVALUATION_TRIAL_MS)])
+  prepareSignal.addEventListener('abort', onAbort, { once: true })
+  let run = signal
   try {
-    if (signal.aborted || owner() === undefined) return await store.skillEvaluations(ledgerOwner, { kind: 'interrupt', id: input.id })
-    const prepareSignal = AbortSignal.any([signal, AbortSignal.timeout(SKILL_EVALUATION_TRIAL_MS)])
+    if (prepareSignal.aborted || owner() === undefined) return await interrupt()
     const prepared = await model.prepare(input.provider, input.model, plan.maxOutputTokens, prepareSignal)
-    const run = AbortSignal.any([signal, prepared.invalidated])
+    prepareSignal.removeEventListener('abort', onAbort)
+    if (prepareSignal.aborted) return await interrupt()
+    run = AbortSignal.any([signal, prepared.invalidated])
+    run.addEventListener('abort', onAbort, { once: true })
+    const dispatchOwner = () => run.aborted ? undefined : owner()
     const callCount = evaluationCallCount(input.cases.length, input.repetitions)
     for (let ordinal = 0; ordinal < callCount; ++ordinal) {
-      if (run.aborted) break
+      if (dispatchOwner() === undefined) break
       const trial = evaluationTrial(plan, ordinal)
       const fixture = input.cases[trial.caseIndex]!
-      const admitted = await store.skillEvaluations(owner, { kind: 'dispatch', id: input.id, ordinal })
-      if (admitted.kind !== 'admitted' || run.aborted || owner() === undefined) break
+      const admitted = await store.skillEvaluations(dispatchOwner, { kind: 'dispatch', id: input.id, ordinal })
+      if (admitted.kind === 'report') return admitted
+      if (admitted.kind !== 'admitted' || dispatchOwner() === undefined) break
 
       const timer = performance.now()
-      const attempt = AbortSignal.any([run, AbortSignal.timeout(SKILL_EVALUATION_TRIAL_MS)])
+      const timeout = AbortSignal.timeout(SKILL_EVALUATION_TRIAL_MS)
+      const attempt = AbortSignal.any([run, timeout])
+      timeout.addEventListener('abort', onAbort, { once: true })
       let result: SkillEvaluationCompletion
       try {
         result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body, signal: attempt })
       } catch { result = { outcome: attempt.aborted ? 'cancelled' : 'failed' } }
+      finally { timeout.removeEventListener('abort', onAbort) }
       const output = typeof result.text === 'string' ? evaluationText(result.text) : undefined
       const usage = providerUsage(result.usage)
       const observed = await store.skillEvaluations(ledgerOwner, { kind: 'observe', id: input.id, observation: {
@@ -91,7 +105,11 @@ async function runEvaluation(
       if (observed.report.status !== 'running') return observed
     }
   } catch { /* A committed run remains visible even when its provider cannot start. */ }
-  return store.skillEvaluations(ledgerOwner, { kind: 'interrupt', id: input.id })
+  finally {
+    prepareSignal.removeEventListener('abort', onAbort)
+    run.removeEventListener('abort', onAbort)
+  }
+  return interrupt()
 }
 
 export function makeTaskBoardSkillEvaluationRoute(
@@ -127,7 +145,7 @@ export function makeTaskBoardSkillEvaluationRoute(
           return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
         }
         const result = await store.skillEvaluations(owner, { kind: 'list', name, version, offset })
-        return result.kind === 'list' ? writeJson(response, 200, { reports: result.reports, hasMore: result.hasMore })
+        return result.kind === 'list' ? writeJson(response, 200, { reports: result.reports, hasMore: result.hasMore, budget: result.budget })
           : writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
       }
       const input = parseSkillEvaluationInput(await readReviewObject(request, bodyCap))
@@ -156,6 +174,9 @@ export function makeTaskBoardSkillEvaluationRoute(
         if (owner() === undefined) return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
         if (result.kind === 'report') return writeJson(response, 200, { report: result.report })
         if (result.kind === 'busy') return writeJson(response, 409, { code: 'skill-evaluation-busy' })
+        if (result.kind === 'budget-exhausted') {
+          return writeJson(response, 429, { code: 'skill-evaluation-budget-exhausted', budget: result.budget })
+        }
         if (result.kind === 'conflict') return writeJson(response, 409, { code: 'skill-evaluation-conflict' })
         return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
       } finally {

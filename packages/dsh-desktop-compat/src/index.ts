@@ -49,6 +49,10 @@ declare module '@deepseek-ai/cordis' {
     desktopReviewDeviceGate?: () => Promise<boolean>
     desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>
     desktopSkillReleaseRuntime?: true
+    desktopSkillTrialCatalog?: {
+      hasActiveTrial: NonNullable<SkillReleaseSource['hasActiveTrial']>
+      ensureProvider: ReturnType<typeof installSkillReleaseProviders>['ensureProvider']
+    }
   }
 }
 
@@ -59,9 +63,13 @@ export function apply(ctx: Context): void {
   ctx.inject(['skills', 'agents', 'taskBoardSkillReleaseSource'] as never, skillCtx => {
     const source = skillCtx.get('taskBoardSkillReleaseSource' as never, false) as SkillReleaseSource | undefined
     if (!source) return
-    const dispose = installSkillReleaseProviders(skillCtx, source)
+    const { ensureProvider, dispose } = installSkillReleaseProviders(skillCtx, source)
     const ready = skillCtx.provide('desktopSkillReleaseRuntime', true)
+    const catalog = typeof source.hasActiveTrial === 'function'
+      ? skillCtx.provide('desktopSkillTrialCatalog', { hasActiveTrial: source.hasActiveTrial, ensureProvider })
+      : undefined
     return async () => {
+      await catalog?.()
       await ready()
       await dispose()
     }

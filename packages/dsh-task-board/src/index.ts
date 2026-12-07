@@ -194,9 +194,9 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     feedbackCtx.inject(['agents'] as never, trialCtx => {
       const agents = trialCtx.get('agents' as never, false) as { get(sessionId: SessionId): unknown } | undefined
       if (!agents || typeof agents.get !== 'function') return
-      const trialOwner = privateSkillTrialOwner(userScope,
-        sessionId => fieldValue(config?.enabled, true) && agents.get(sessionId) != null)
-      const source = createSkillReleaseSource(v3Store, trialOwner)
+      const trialOwner = privateSkillTrialOwner(userScope, sessionId => agents.get(sessionId) != null)
+      const source = createSkillReleaseSource(v3Store, (sessionId, use) =>
+        fieldValue(config?.enabled, true) ? trialOwner(sessionId, use) : undefined)
       const disposeSource = trialCtx.provide('taskBoardSkillReleaseSource' as never, source as never)
       const skillReleases = makeTaskBoardSkillReleaseRoute(v3Store, owner,
         () => trialCtx.get('desktopSkillReleaseRuntime' as never, false) === true, source.changed)

@@ -8,6 +8,9 @@ export const SKILL_EVALUATION_MAX_OUTPUT_TOKENS = 384
 export const SKILL_EVALUATION_PAGE_SIZE = 6
 export const SKILL_EVALUATION_LEASE_MS = 15 * 60_000
 export const SKILL_EVALUATION_TRIAL_MS = 35_000
+// Allow two full comparisons at the current maximum of 24 requests per run.
+export const SKILL_EVALUATION_REQUEST_LIMIT = 48
+export const SKILL_EVALUATION_BUDGET_WINDOW_MS = 24 * 60 * 60_000
 
 export interface SkillEvaluationCase {
   input: string
@@ -73,9 +76,16 @@ export interface SkillEvaluationReport {
   unsettled: boolean
 }
 
+export interface SkillEvaluationBudget {
+  limit: number
+  remaining: number
+  windowMs: number
+}
+
 export interface SkillEvaluationPage {
   reports: SkillEvaluationReport[]
   hasMore: boolean
+  budget: SkillEvaluationBudget
 }
 
 export type SkillEvaluationCommand =
@@ -88,6 +98,7 @@ export type SkillEvaluationCommand =
 export type SkillEvaluationResult =
   | ({ kind: 'list' } & SkillEvaluationPage)
   | { kind: 'created' | 'report'; report: SkillEvaluationReport }
+  | { kind: 'budget-exhausted'; budget: SkillEvaluationBudget & { requested: number } }
   | { kind: 'admitted' | 'busy' | 'conflict' | 'unavailable' }
 
 const keyPattern = /^[A-Za-z0-9._:-]{1,128}$/u

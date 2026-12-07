@@ -47,9 +47,11 @@ const updatedSkillLine = 'Verify the subtotal independently.'
 const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withRecap = withDeviceGate || process.argv.includes('--local-recap')
-const withRepeatedReviews = process.argv.includes('--verify-repeated-reviews')
+const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
+const withRepeatedReviews = withEvaluationBudget || process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
+let providerRequests = 0
 const evaluationCalls = []
 const trialCalls = []
 let trialPrompt
@@ -63,6 +65,7 @@ const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
+    providerRequests++
     const userMessages = body.messages.filter(message => message.role === 'user')
     const initial = userMessages.some(message => JSON.stringify(message.content).includes(initialEvaluationPrompt))
     if (initial || userMessages.some(message => JSON.stringify(message.content).includes(evaluationPrompt))) {
@@ -415,6 +418,55 @@ async function readSkillCandidate(page, version) {
   }, `${candidatePath}?name=${trialName}&version=${version}`)
 }
 
+async function evaluationWire(page, input) {
+  return page.evaluate(async ({ path, input }) => {
+    const reply = await fetch(path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    })
+    return { status: reply.status, payload: await reply.json() }
+  }, { path: evaluationPath, input })
+}
+
+async function assertExhaustedEvaluationBudget(page, probe, replay, receipt) {
+  const before = providerRequests
+  const budget = { limit: 48, remaining: 0, windowMs: 86_400_000 }
+  const listing = await page.evaluate(async path => {
+    const reply = await fetch(path)
+    if (!reply.ok) throw new Error('Missing evaluation budget')
+    return reply.json()
+  }, `${evaluationPath}?name=${probe.name}&version=${probe.version}`)
+  assert.deepEqual(listing.budget, budget)
+  assert.deepEqual(await evaluationWire(page, probe), {
+    status: 429, payload: { code: 'skill-evaluation-budget-exhausted', budget: { ...budget, requested: 2 } },
+  })
+  assert.deepEqual(await evaluationWire(page, replay), { status: 200, payload: { report: receipt } })
+  assert.equal(providerRequests, before, 'A budget rejection or an idempotent retry must not call the provider')
+}
+
+async function exhaustEvaluationBudget(page) {
+  stage = 'candidate evaluation: exhaust the rolling request allowance'
+  assert.equal(evaluationCalls.length, 6)
+  const [first, second] = await Promise.all([readSkillCandidate(page, 1), readSkillCandidate(page, 2)])
+  const common = { name: trialName, provider, model: provider, repetitions: 3, approved: true }
+  const firstRun = { ...common, id: randomUUID(), version: 1, digest: first.digest, baselineVersion: 0,
+    cases: Array.from({ length: 4 }, () => ({ input: initialEvaluationPrompt, expected: initialAnswer })) }
+  const replay = { ...common, id: randomUUID(), version: 2, digest: second.digest, baselineVersion: 1,
+    cases: Array.from({ length: 3 }, () => ({ input: evaluationPrompt, expected: heldOutAnswer })) }
+  const firstResult = await evaluationWire(page, firstRun)
+  assert.equal(firstResult.status, 200)
+  assert.equal(firstResult.payload.report.status, 'completed')
+  assert.equal(firstResult.payload.report.observations.length, 24)
+  const replayResult = await evaluationWire(page, replay)
+  assert.equal(replayResult.status, 200)
+  const receipt = replayResult.payload.report
+  assert.equal(receipt.status, 'completed')
+  assert.equal(receipt.observations.length, 18)
+  assert.equal(evaluationCalls.length, 48)
+  const probe = { ...replay, id: randomUUID(), repetitions: 1, cases: replay.cases.slice(0, 1) }
+  await assertExhaustedEvaluationBudget(page, probe, replay, receipt)
+  return { probe, replay, receipt }
+}
+
 async function changeTrial(page, history, action, revision, fromVersion, toVersion) {
   stage = `skill trial: ${action}, revision ${revision}`
   const label = { enable: '启用试用', restore: '恢复此版本', disable: '停用试用' }[action]
@@ -759,6 +811,7 @@ try {
     stage = 'repeated task acceptance and revocation'
     const result = await verifyRepeatedReviews(page, board, completed, settled.tasks.find(item => item.title === title))
     repeatedReviews = result.repeatedReviews
+    const budgetProbe = withEvaluationBudget ? await exhaustEvaluationBudget(page) : undefined
     stage = 'skill trial: restart with restored version'
     await closeIsolatedElectron(app)
     app = undefined
@@ -769,6 +822,16 @@ try {
     const history = restored.dialog.getByRole('region', { name: '技能候选版本', exact: true })
     await history.getByRole('button', { name: `${trialName} v1`, exact: true }).click()
     await history.getByRole('status').getByText('正在试用 v1', { exact: true }).waitFor()
+    if (budgetProbe) {
+      stage = 'candidate evaluation: read the exhausted allowance after restart'
+      await assertExhaustedEvaluationBudget(page, budgetProbe.probe, budgetProbe.replay, budgetProbe.receipt)
+    }
+    stage = 'skill trial: first catalog for the restored cold session'
+    const beforeCatalog = providerRequests
+    const catalog = await rpc(page, 'skills/list', { sessionId: result.trialSessionId })
+    assert.ok(catalog.skills.some(skill => skill.name === trialName), 'The first official catalog must include the restored trial')
+    assert.ok(!JSON.stringify(catalog).includes(originalSkillLine), 'The catalog must return metadata only')
+    assert.equal(providerRequests, beforeCatalog, 'Listing skills must not call a model')
     await verifyTrialInvocation(page, [originalSkillLine], { sessionId: result.trialSessionId, checkBefore: false })
     await changeTrial(page, history, 'disable', 4, 1, null)
     await verifyTrialInvocation(page, [], { sessionId: result.trialSessionId })
@@ -810,8 +873,11 @@ try {
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
-  assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort(), withRepeatedReviews ? [0, 0, 1] : [])
-  assert.ok(evaluationRows.every(row => row.status === 'completed' && JSON.parse(row.observations).length === 2))
+  const expectedBaselines = withEvaluationBudget ? [0, 0, 0, 1, 1] : withRepeatedReviews ? [0, 0, 1] : []
+  const expectedObservations = withEvaluationBudget ? [2, 2, 2, 18, 24] : withRepeatedReviews ? [2, 2, 2] : []
+  assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort((a, b) => a - b), expectedBaselines)
+  assert.deepEqual(evaluationRows.map(row => JSON.parse(row.observations).length).sort((a, b) => a - b), expectedObservations)
+  assert.ok(evaluationRows.every(row => row.status === 'completed'))
   assert.ok(!JSON.stringify(evaluationRows).includes(heldOutAnswer) && !JSON.stringify(evaluationRows).includes(evaluationPrompt))
   assert.deepEqual(releaseRows.map(row => [row.action, row.from_version, row.to_version, row.evaluation_id !== null]),
     withRepeatedReviews ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, false], ['disable', 1, null, false]] : [])
@@ -825,7 +891,8 @@ try {
     ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
       configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true,
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
-      trialReadAfterRestart: true, privateTrialInstructionsRequestOnly: true } : {}),
+      trialReadAfterRestart: true, firstColdTrialCatalog: true, privateTrialInstructionsRequestOnly: true } : {}),
+    ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)

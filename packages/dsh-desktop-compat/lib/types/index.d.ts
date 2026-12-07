@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { createSkillEvaluationModel } from './skill-evaluation-model.ts';
+import { installSkillReleaseProviders, type SkillReleaseSource } from './skill-release-provider.ts';
 export declare const name = "desktop-compat";
 export declare const inject: string[];
 declare module '@deepseek-ai/cordis' {
@@ -7,6 +8,10 @@ declare module '@deepseek-ai/cordis' {
         desktopReviewDeviceGate?: () => Promise<boolean>;
         desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>;
         desktopSkillReleaseRuntime?: true;
+        desktopSkillTrialCatalog?: {
+            hasActiveTrial: NonNullable<SkillReleaseSource['hasActiveTrial']>;
+            ensureProvider: ReturnType<typeof installSkillReleaseProviders>['ensureProvider'];
+        };
     }
 }
 /** Install Desktop-only compatibility behavior through public DSH hooks. */

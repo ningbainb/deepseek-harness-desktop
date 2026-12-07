@@ -28,12 +28,13 @@ interface TrialStep {
 }
 
 interface TrialAgent {
-  remove: () => Promise<void>
+  registration?: ReturnType<Context['inject']>
   control?: SkillProviderControl
   step?: TrialStep
 }
 
 export interface SkillReleaseSource {
+  hasActiveTrial?(sessionId: string): Promise<boolean>
   catalog(sessionId: string): Promise<SkillReference[] | undefined>
   load(sessionId: string, reference: Omit<SkillReference, 'description'>): Promise<{ skill: SkillReference; body: string } | undefined>
   subscribe(listener: () => void): () => void
@@ -95,32 +96,38 @@ function trialClaim(message: UserMessage, step: TrialStep): TrialClaim | undefin
     ? claim : undefined
 }
 
-export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseSource): () => Promise<void> {
+export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseSource) {
   const agents = new Map<Agent, TrialAgent>()
   let active = true
   const attach = (agent: Agent) => {
-    if (!active || agents.has(agent)) return
-    try {
-      const entry: TrialAgent = { remove: async () => {} }
-      const registration = agent.ctx.inject(['skills'], sessionCtx => {
-        const registry = sessionCtx.skills
-        const unregister = registry.registerProvider(control => {
-          entry.control = control
-          return makeProvider(registry, agent, source, control, entry)
-        })
-        return () => {
-          entry.control = undefined
-          unregister()
-        }
+    const existing = agents.get(agent)
+    if (existing) return existing
+    const entry: TrialAgent = {}
+    entry.registration = agent.ctx.inject(['skills'], sessionCtx => {
+      const registry = sessionCtx.skills
+      const unregister = registry.registerProvider(control => {
+        entry.control = control
+        return makeProvider(registry, agent, source, control, entry)
       })
-      entry.remove = registration.dispose
-      agents.set(agent, entry)
+      return () => {
+        entry.control = undefined
+        unregister()
+      }
+    })
+    agents.set(agent, entry)
+    return entry
+  }
+  const ensureProvider = async (agent: Agent) => {
+    if (!active) return
+    try {
+      // A live Agent can be found before its serial creation listeners run.
+      await attach(agent).registration?.await()
     } catch {
       ctx.logger?.warn?.('dsh-desktop-compat: could not register skill trials for the session')
     }
   }
   ctx.on('agent/created', ({ agent }) => {
-    attach(agent)
+    void ensureProvider(agent)
     return undefined
   })
   ctx.on('agent/disposed', ({ agent }) => { agents.delete(agent) })
@@ -199,17 +206,20 @@ export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseS
     // middleware still applies. The frozen AgentLoop request is unchanged.
     yield* this.stream({ ...request, messages: [...request.messages, ...instructions] })
   }, { prepend: true })
-  for (const agent of ctx.agents.list()) attach(agent)
+  for (const agent of ctx.agents.list()) void ensureProvider(agent)
   const unsubscribe = source.subscribe(() => {
     // Invalidation on one live registration refreshes the whole registry.
     const registered = Array.from(agents.values()).find(entry => entry.control && !entry.control.signal.aborted)
     registered?.control?.invalidate()
   })
-  return async () => {
-    active = false
-    unsubscribe()
-    const pending = [...agents.values()].map(({ remove }) => remove())
-    agents.clear()
-    await Promise.all(pending)
+  return {
+    ensureProvider,
+    async dispose() {
+      active = false
+      unsubscribe()
+      const pending = [...agents.values()].map(({ registration }) => registration?.dispose())
+      agents.clear()
+      await Promise.all(pending)
+    },
   }
 }
