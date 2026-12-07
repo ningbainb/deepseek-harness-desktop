@@ -22,3 +22,13 @@
 - [x] 计价首次使用时创建北京时区格式化器，后续请求复用。账本使用同一次计算提供的费率时段计算缓存金额。
 - [x] Windows Node 24.19.0 中，每批 2,000 次计算共运行七组交替对照。原实现中位数 248.868 毫秒，复用后 7.108 毫秒。自动峰谷分界和两个固定费率下的结果逐项一致。同源对照的中位数为 203.233 和 206.900 毫秒。输入、源码摘要和样本在 `benchmark-token-price.mjs`、`token-pricing-control.json` 和 `token-pricing-formatter-comparison.json`。
 - [x] 源码 Electron 复验性价比路由和回报口径。议会的 13 次环回请求合计 234 个供应商回报 Token，普通会话步骤数为零。回执为 `value-mode-usage-pricing-source.log` 和 `council-provider-usage-source.log`。
+## 任务结算的本地开销
+
+基准复用看板的控制器、Host HTTP 路由和 SQLite Worker，比较 `bb02a0e1` 与 `0fd90964`。两组输入在采样前冻结，每个版本按交替顺序各执行七次。耗时从输入结算事件起算，到收到完整账本的写入响应为止。
+
+| 工作负载 | 修改前后写入次数 | 修改前后请求字节中位数 | 修改前后耗时中位数 |
+| --- | ---: | ---: | ---: |
+| 37 个历史任务中的单次实时结算 | 3 → 1 | 212,197 → 70,900 | 83.0 → 26.6 ms |
+| 173 个历史任务中的三次重启对账结算 | 7 → 1 | 3,294,101 → 470,960 | 754.4 → 100.6 ms |
+
+每组最终任务和审核证据的摘要完全一致。原有任务历史、独立 profile 的哨兵和指令隐私检查通过。同版本对照的两组写入次数和请求字节均一致。CLI 复算与首轮比较报告一致，重复测量通过最终账本摘要的强制校验。脚本为 `scripts/benchmark-evolution-task-settlement.mjs`，回执为 `task-settlement-holdout-v1/{manifest,evidence,comparison,comparison-cli}.json`、`task-settlement-holdout-control/comparison.json` 和 `task-settlement-holdout-validation/comparison.json`。
