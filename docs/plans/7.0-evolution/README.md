@@ -44,3 +44,5 @@
 第六个隔离快照 `b0d74b3065d1699a2db2fa4e802b6b77b449194c` 的 65 项 Windows 源码核心套件全部首次通过，总耗时 3,171.6 秒。使用 Electron 44.7.0 和离线冻结锁文件，校验 81 份生成的运行文件。流式输出套件、SSH、长会话、自动复盘和反复验收均通过。回执为 `windows-source-core-b0d74b3.json`，运行文件记录为 `source-b0d74b3-generated-runtime.json`。之后的定向验证记录在各阶段。 [本机成长预览操作说明](preview-workflows.md)
 
 第七个源码快照 `6043d8a0c1de84e5205f76c26116475a6076d94d` 运行全部 65 项 Windows 核心套件，64 项通过，用时 3,089.1 秒。任务看板重复验收套件在重跑后等待验收状态时超时。同一源码隔离复测中，两次重跑的任务、验收来源和版本回执均核对一致。首次失败原因仍待确认。完整回执为 `windows-source-core-6043d8a0.json`，定向复测为 `task-review-6043d8a0-isolated-diagnostic.log`，受影响的运行文件记录在 `source-6043d8a0-candidate-runtime-files.json`。
+
+后续源码 `844d4bef18006535fb540d06ce27e5571900fbc1` 的任务看板重复验收和性价比模式定向回归均通过。回执为 `windows-candidate-shard-844d4bef.json` 和 `windows-value-mode-shard-844d4bef.json`。同一源码的官方 Runtime 执行 16 个冻结用例各三次，独立复算 48 次观察及 12 份日历文件的验收结果，详见 `skill-invocation-844d4bef-live-runtime/quality-verified.json`。 [技能评测范围](phase-3.md#评测与优化)
