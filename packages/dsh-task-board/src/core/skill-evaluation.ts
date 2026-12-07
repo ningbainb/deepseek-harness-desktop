@@ -1,5 +1,6 @@
 import { isSkillDraftName } from './skill-candidates.ts'
 import { expectedCalendarEvaluationOutput, parseCalendarEvaluationEvents } from './skill-calendar-evaluation.ts'
+import { expectedEpubEvaluationOutput, parseEpubEvaluationBook } from './skill-epub-evaluation.ts'
 import type { SkillReflectionKind, SkillReflectionSuggestion } from './skill-reflection.ts'
 import type { RoutineModelUsage } from './task-scheduler-contract.ts'
 
@@ -23,7 +24,11 @@ export interface SkillEvaluationCase {
   expected: string
 }
 
-export type SkillEvaluationGrader = 'calendar-ics'
+export type SkillEvaluationGrader = 'calendar-ics' | 'book-epub'
+
+export function isSkillEvaluationGrader(value: unknown): value is SkillEvaluationGrader {
+  return value === 'calendar-ics' || value === 'book-epub'
+}
 
 export interface SkillEvaluationCaseDigest extends SkillEvaluationCase {
   grader?: SkillEvaluationGrader
@@ -185,6 +190,10 @@ function evaluationCases(cases: unknown, grader: SkillEvaluationGrader | undefin
       const events = parseCalendarEvaluationEvents(expected)
       if (events === undefined) return undefined
       fixtures.push({ input, expected: expectedCalendarEvaluationOutput(events) })
+    } else if (grader === 'book-epub') {
+      const book = parseEpubEvaluationBook(expected)
+      if (book === undefined) return undefined
+      fixtures.push({ input, expected: expectedEpubEvaluationOutput(book) })
     } else {
       fixtures.push({ input, expected: evaluationText(expected) })
     }
@@ -194,7 +203,7 @@ function evaluationCases(cases: unknown, grader: SkillEvaluationGrader | undefin
 
 export function parseSkillEvaluationFreezeInput(value: Record<string, unknown>): SkillEvaluationFreezeInput | undefined {
   const { kind, name, baselineVersion, baselineDigest, approved, grader } = value
-  if ((grader !== undefined && grader !== 'calendar-ics') || Object.keys(value).length !== 6 + Number(grader !== undefined)
+  if ((grader !== undefined && !isSkillEvaluationGrader(grader)) || Object.keys(value).length !== 6 + Number(grader !== undefined)
     || kind !== 'freeze-holdout' || !isSkillDraftName(name) || !isEvaluationVersion(baselineVersion)
     || !isEvaluationDigest(baselineDigest) || approved !== true) return undefined
   const cases = evaluationCases(value.cases, grader)
@@ -206,7 +215,7 @@ export function parseSkillEvaluationInput(value: Record<string, unknown> | undef
   const { id, name, version, digest, baselineVersion, provider, model, repetitions, approved, holdout, automaticTrial, grader } = value
   const hasAutomaticTrial = automaticTrial !== undefined
   if ((holdout !== undefined && holdout !== true)
-    || (grader !== undefined && grader !== 'calendar-ics')
+    || (grader !== undefined && !isSkillEvaluationGrader(grader))
     || Object.keys(value).length !== 10 + Number(holdout === true) + Number(hasAutomaticTrial) + Number(grader !== undefined)) return undefined
   if (!isEvaluationKey(id) || !isSkillDraftName(name) || !isEvaluationVersion(version)
     || !isEvaluationDigest(digest)

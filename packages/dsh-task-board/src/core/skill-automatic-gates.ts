@@ -1,5 +1,5 @@
 import {
-  evaluationCallCount, evaluationTrial, isEvaluationDigest, isEvaluationKey, isEvaluationModel, isEvaluationVersion,
+  evaluationCallCount, evaluationTrial, isEvaluationDigest, isEvaluationKey, isEvaluationModel, isEvaluationVersion, isSkillEvaluationGrader,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS, SKILL_EVALUATION_TRIAL_MS,
   type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationUsage,
 } from './skill-evaluation.ts'
@@ -13,7 +13,7 @@ function hasIndependentHoldout(plan: SkillEvaluationPlan): boolean {
   return holdout != null && isEvaluationVersion(baselineVersion) && isEvaluationVersion(version)
     && isEvaluationDigest(baselineDigest) && isEvaluationDigest(candidateDigest) && baselineDigest !== candidateDigest
     && holdout.baselineVersion === baselineVersion && holdout.baselineDigest === baselineDigest && isCount(holdout.frozenAt)
-    && (grader === undefined || grader === 'calendar-ics') && holdout.grader === grader
+    && (grader === undefined || isSkillEvaluationGrader(grader)) && holdout.grader === grader
     && isEvaluationVersion(holdout.frozenAfterVersion) && holdout.frozenAfterVersion >= baselineVersion && holdout.frozenAfterVersion < version
     && Number.isSafeInteger(repetitions) && repetitions >= 2 && repetitions <= SKILL_EVALUATION_MAX_REPETITIONS
     && caseDigests.length >= 2 && caseDigests.length <= SKILL_EVALUATION_MAX_CASES && holdout.caseCount === caseDigests.length
@@ -59,7 +59,7 @@ export function qualifiesForAutomaticTrial(plan: SkillEvaluationPlan, observatio
     const { caseIndex, repetition, variant } = evaluationTrial(plan, ordinal)
     if (!sample || sample.caseIndex !== caseIndex || sample.repetition !== repetition || sample.variant !== variant
       || sample.controlsDigest !== controls || sample.outcome !== 'stop' || !isEvaluationDigest(sample.outputDigest)
-      || (plan.grader === 'calendar-ics' && !isEvaluationDigest(sample.artifactDigest))
+      || (plan.grader !== undefined && !isEvaluationDigest(sample.artifactDigest))
       || sample.matched !== (sample.outputDigest === caseDigests[caseIndex]?.expected) || (variant === 'candidate' && !sample.matched)
       || !isCount(sample.durationMs) || sample.durationMs > SKILL_EVALUATION_TRIAL_MS) return false
   }

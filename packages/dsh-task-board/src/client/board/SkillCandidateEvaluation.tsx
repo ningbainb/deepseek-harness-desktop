@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { parseCalendarEvaluationEvents } from '../../core/skill-calendar-evaluation.ts'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
+import { parseEpubEvaluationBook } from '../../core/skill-epub-evaluation.ts'
 import {
-  evaluationCallCount, evaluationText, SKILL_AUTOMATIC_MIN_CASES, SKILL_AUTOMATIC_MIN_REPETITIONS,
+  evaluationCallCount, evaluationText, isSkillEvaluationGrader, SKILL_AUTOMATIC_MIN_CASES, SKILL_AUTOMATIC_MIN_REPETITIONS,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS,
   SKILL_EVALUATION_MAX_TEXT, SKILL_EVALUATION_PAGE_SIZE, TASK_SKILL_EVALUATIONS_PATH,
   type SkillEvaluationAutomaticRelease, type SkillEvaluationBudget, type SkillEvaluationCase, type SkillEvaluationFreezeInput,
@@ -17,7 +18,20 @@ import { t, type TaskBoardKey } from '../locales.ts'
 import { isPendingOptimization, SkillIdleOptimizationStatus, useSkillIdleOptimization } from './SkillIdleOptimization.tsx'
 import { formatTime } from './TaskCard.tsx'
 
-const calendarExample = '{"events": [{"summary": "Design review", "start": "2027-01-06T02:00:00Z", "end": "2027-01-06T03:00:00Z"}]}'
+const artifactFormats = {
+  'calendar-ics': {
+    label: 'skillEvaluation.calendarFormat', explain: 'skillEvaluation.holdoutCalendarExplain',
+    expected: 'skillEvaluation.expectedCalendar', help: 'skillEvaluation.calendarHelp', invalid: 'skillEvaluation.calendarInvalid',
+    consent: 'skillEvaluation.calendarConsent', parse: parseCalendarEvaluationEvents,
+    example: '{"events": [{"summary": "Design review", "start": "2027-01-06T02:00:00Z", "end": "2027-01-06T03:00:00Z"}]}',
+  },
+  'book-epub': {
+    label: 'skillEvaluation.epubFormat', explain: 'skillEvaluation.holdoutEpubExplain',
+    expected: 'skillEvaluation.expectedEpub', help: 'skillEvaluation.epubHelp', invalid: 'skillEvaluation.epubInvalid',
+    consent: 'skillEvaluation.epubConsent', parse: parseEpubEvaluationBook,
+    example: '{"book": {"title": "Field notes", "language": "en", "chapters": [{"title": "Entry", "body": "Record the actual result."}]}}',
+  },
+} as const
 
 async function readEvaluation<T>(query: Record<string, string>, signal: AbortSignal): Promise<T> {
   const response = await fetch(`${TASK_SKILL_EVALUATIONS_PATH}?${new URLSearchParams(query)}`, { cache: 'no-store', signal })
@@ -37,7 +51,7 @@ function EvaluationReceipt({ report }: { report: SkillEvaluationReport }) {
     <details>
       <summary>
         {formatTime(report.createdAt)} · {t(`skillEvaluation.${report.status}`)}
-        {plan.grader === 'calendar-ics' && ` · ${t('skillEvaluation.calendarFormat')}`}
+        {plan.grader && ` · ${t(artifactFormats[plan.grader].label)}`}
       </summary>
       <p className={css.detailText}>{plan.provider} / {plan.model} · {t('skillEvaluation.calls', {
         observed: String(observations.length), planned: String(pairs * 2),
@@ -70,7 +84,7 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
   onOptimized?: () => void
 }) {
   const automaticHelpId = useId()
-  const calendarHelpId = useId()
+  const artifactHelpId = useId()
   const reflectionHelpId = useId()
   const [providers, setProviders] = useState<string[] | null>()
   const [models, setModels] = useState<string[] | null>()
@@ -117,11 +131,11 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
   const selectedHoldout = eligibleHoldouts.find(suite => suite.baselineVersion === baselineVersion)
   const lockedToHoldout = formMode === 'evaluation' && useHoldout
   const grader = idleMode ? 'calendar-ics' : lockedToHoldout ? selectedHoldout?.grader : chosenGrader
-  const calendar = grader === 'calendar-ics'
+  const artifact = grader ? artifactFormats[grader] : undefined
   const approvalScope = JSON.stringify([candidate.name, candidate.version, candidate.digest, formMode, grader, lockedToHoldout && selectedHoldout,
     idleMode && [provider, model, release?.revision, frozen, reflection?.evaluationId]])
   const approved = approval === approvalScope && (!idleMode || canOptimize)
-  const expectedReady = cases.map(fixture => calendar ? Boolean(parseCalendarEvaluationEvents(fixture.expected)) : Boolean(fixture.expected.trim()))
+  const expectedReady = cases.map(fixture => artifact ? Boolean(artifact.parse(fixture.expected)) : Boolean(fixture.expected.trim()))
   const distinctCases = new Set(cases.map(fixture => evaluationText(fixture.input))).size === cases.length
   const caseReady = cases.every((fixture, index) => fixture.input.trim() && expectedReady[index])
     && (!lockedToHoldout || selectedHoldout?.caseCount === cases.length)
@@ -304,9 +318,9 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
           {t('skillEvaluation.holdoutSaved', {
             version: String(frozen.baselineVersion), watermark: String(frozen.frozenAfterVersion), cases: String(frozen.caseCount),
           })}
-          {frozen.grader === 'calendar-ics' && ` · ${t('skillEvaluation.calendarFormat')}`}
+          {frozen.grader && ` · ${t(artifactFormats[frozen.grader].label)}`}
         </p>
-        : <p className={css.fieldHint}>{t(calendar ? 'skillEvaluation.holdoutCalendarExplain' : 'skillEvaluation.holdoutExplain', {
+        : <p className={css.fieldHint}>{t(artifact?.explain ?? 'skillEvaluation.holdoutExplain', {
           version: String(candidate.version),
         })}</p>
       : providers?.length ? <>
@@ -374,21 +388,21 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('skillEvaluation.format')}</span>
           <select className={css.input} value={grader ?? ''} disabled={busy || lockedToHoldout || idleMode} onChange={event => {
-            setChosenGrader(event.target.value === 'calendar-ics' ? 'calendar-ics' : undefined)
+            setChosenGrader(isSkillEvaluationGrader(event.target.value) ? event.target.value : undefined)
             reviseForm()
           }}>
             <option value="">{t('skillEvaluation.exactFormat')}</option>
-            <option value="calendar-ics">{t('skillEvaluation.calendarFormat')}</option>
+            {Object.entries(artifactFormats).map(([value, format]) => <option key={value} value={value}>{t(format.label)}</option>)}
           </select>
         </label>
-        {calendar && <div id={calendarHelpId}>
-          <p className={css.fieldHint}>{t('skillEvaluation.calendarHelp')}</p>
-          <p className={css.fieldHint}><code>{calendarExample}</code></p>
+        {artifact && <div id={artifactHelpId}>
+          <p className={css.fieldHint}>{t(artifact.help)}</p>
+          <p className={css.fieldHint}><code>{artifact.example}</code></p>
         </div>}
         {cases.map((fixture, index) => {
-          const invalidCalendar = calendar && Boolean(fixture.expected.trim()) && !expectedReady[index]
-          const errorId = `${calendarHelpId}-${index}`
-          const expectedHelp = invalidCalendar ? `${calendarHelpId} ${errorId}` : calendar ? calendarHelpId : undefined
+          const invalidArtifact = artifact !== undefined && Boolean(fixture.expected.trim()) && !expectedReady[index]
+          const errorId = `${artifactHelpId}-${index}`
+          const expectedHelp = invalidArtifact ? `${artifactHelpId} ${errorId}` : artifact ? artifactHelpId : undefined
           return <fieldset key={index} className={css.skillEvaluationCase} disabled={busy}>
             <legend>{t('skillEvaluation.case', { number: String(index + 1) })}</legend>
             <label className={css.field}>
@@ -397,12 +411,12 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
                 onChange={event => updateCase(index, 'input', event.target.value)} />
             </label>
             <label className={css.field}>
-              <span className={css.fieldLabel}>{t(calendar ? 'skillEvaluation.expectedCalendar' : 'skillEvaluation.expected')}</span>
+              <span className={css.fieldLabel}>{t(artifact?.expected ?? 'skillEvaluation.expected')}</span>
               <textarea className={css.input} value={fixture.expected} required rows={2} maxLength={SKILL_EVALUATION_MAX_TEXT}
-                aria-describedby={expectedHelp} aria-invalid={invalidCalendar || undefined}
+                aria-describedby={expectedHelp} aria-invalid={invalidArtifact || undefined}
                 onChange={event => updateCase(index, 'expected', event.target.value)} />
             </label>
-            {invalidCalendar && <p id={errorId} className={css.formError}>{t('skillEvaluation.calendarInvalid')}</p>}
+            {artifact && invalidArtifact && <p id={errorId} className={css.formError}>{t(artifact.invalid)}</p>}
             {!idleMode && cases.length > 1 && <button type="button" className={css.ghostButton} onClick={() => {
               setCases(current => current.filter((_, item) => item !== index))
               reviseForm()
@@ -422,7 +436,7 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
           <p className={css.fieldHint}>{t('skillOptimization.scope')}</p>
           <p className={css.fieldHint}>{t('skillEvaluation.automaticPolicy')}</p>
         </>}
-        {!idleMode && !freezeMode && <p className={css.fieldHint}>{t(calendar ? 'skillEvaluation.calendarConsent' : 'skillEvaluation.consent', {
+        {!idleMode && !freezeMode && <p className={css.fieldHint}>{t(artifact?.consent ?? 'skillEvaluation.consent', {
           calls: String(evaluationCallCount(cases.length, repetitions)), tokens: String(SKILL_EVALUATION_MAX_OUTPUT_TOKENS),
         })}</p>}
         {!freezeMode && budget && <>

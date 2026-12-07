@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "6.2.3",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "ea13ef2ddf63bda4f49be5f352cd2ca255cbd3bf72f7fb7bc21566a648d0a7f0",
+  "lockfileSha256": "d5cea7867cd3cc7c8897929375da556e942d9221c6809ac5ea0a980acd874513",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",

@@ -33,6 +33,7 @@ import {
   type SkillDraftArchive, type SkillDraftArtifacts,
 } from './host/run-feedback-route.ts'
 import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationCalendarPreview, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
+import type { SkillEvaluationEpubPreview } from './host/skill-epub-evaluation.ts'
 import { makeTaskBoardSkillDistillationRoute, type SkillDistillationSource } from './host/skill-distillation-route.ts'
 import { makeTaskBoardSkillAutomationRoute } from './host/skill-automation-route.ts'
 import { runSkillAutomationWhenIdle } from './host/skill-automation-runtime.ts'
@@ -264,8 +265,12 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const preview: unknown = feedbackCtx.get('utilityKitCalendarPreview' as never, false)
       return typeof preview === 'function' ? preview as SkillEvaluationCalendarPreview : undefined
     }
+    const resolveEpubPreview = () => {
+      const preview = feedbackCtx.get('utilityKitEpubPreview' as never, false) as SkillEvaluationEpubPreview | undefined
+      return typeof preview?.generate === 'function' && typeof preview.unpack === 'function' ? preview : undefined
+    }
     const release = { ready: releaseRuntimeReady, changed: releaseChanged }
-    const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, resolveModel, release, resolveCalendarPreview)
+    const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, resolveModel, release, resolveCalendarPreview, resolveEpubPreview)
     const optimization = { reviewOwner: owner, resolveModel, resolveArtifacts: skillDraftArtifacts, resolveCalendarPreview, release }
     const skillOptimization = makeTaskBoardSkillOptimizationRoute(v3Store, optimization, () => hostScheduler?.status().available === true)
     let optimizing: Promise<void> | undefined

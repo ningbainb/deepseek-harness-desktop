@@ -52,6 +52,8 @@
 
 评测日历技能时，将 **评测格式** 设为 **日历文件（.ics）**，在输入中描述要导出的日历，然后填写预期事件。可用同样方式冻结给后续候选版本。每个用例可填写 1 至 4 条事件，包括事件名、开始日期或带时区的时间，以及可选的结束、说明和地点。全天事件结束日期是最后一天的下一天。模型收到评测任务和仅开放 ICS 导出的 Utility Kit 工具定义。桌面端在内存中生成 ICS 并检查事件内容，回执保存摘要和判分。
 
+评测电子书技能时，选择 **电子书（.epub）**，填写预期书名、作者、语言及 1 至 4 章的标题和正文。冻结用例可用于比较下一版。桌面端从 Utility Kit 在内存中生成的 EPUB 读取书目信息、目录与正文并判分，回执保留文件与内容摘要。
+
 可为当前版本冻结一组独立的日历用例，再用其他日历任务运行普通配对评测。至少两个不同输入出现同类时间偏移或全天结束日期错误时，打开 **按评测建议修订** 可在原草案末尾预览一条具体核对规则。可以编辑内容并确认保存。生成和保存建议只使用本机已存的评测证据，无需额外模型请求。此类候选的自动试用要求所选冻结用例能核对输入独立性。较早的冻结用例可继续用于普通评测。
 
 ### 授权一次空闲优化
@@ -113,6 +115,8 @@ To keep several versions, enter a reason and choose **Save candidate version**. 
 ### Run a paired evaluation
 
 Open **Candidate evaluation** in a saved version. Choose a configured text model and a baseline. Enter inputs and expected answers, check the request limit, and approve the calls. Both sides use the same input and model settings. Your current privacy rules apply to instructions and inputs sent to the provider. Expected answers are graded locally. Stop an evaluation to cancel further calls, then refresh the receipt history to see recorded results and reported token usage.
+
+For a book skill, choose **EPUB book (.epub)** and enter the expected title, author, language, and the titles and text for one to four chapters. Freeze cases to use for a later version. Desktop grades the metadata, contents and chapter text in the EPUB that Utility Kit generates in memory. The receipt records file and content digests.
 
 ### Authorize one idle optimization
 

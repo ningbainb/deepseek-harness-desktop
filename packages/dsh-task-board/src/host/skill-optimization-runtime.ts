@@ -75,7 +75,7 @@ export async function runSkillOptimizationWhenIdle(
       approved: true, grader: 'calendar-ics', holdout: true, automaticTrial: { expectedRevision: plan.expectedReleaseRevision },
     }
     const result = await runEvaluation(store, model, input, principal, authorizedOwner, revised.candidate, base.candidate,
-      signal, context.release, preview, { authorizationKey: plan.authorizationKey, canDispatch })
+      signal, context.release, { calendar: preview }, { authorizationKey: plan.authorizationKey, canDispatch })
     completed = result.kind === 'report' && result.report.status === 'completed'
     release = result.automaticRelease?.kind
   } finally {

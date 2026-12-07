@@ -93,6 +93,25 @@ const calendarReflectionCases = [
   },
 ]
 const expectedCalendar = event => JSON.stringify({ events: [event] })
+const withEpubEvaluation = process.argv.includes('--verify-epub-evaluation')
+const epubSkillLine = 'Use Utility Kit to turn the source material into an EPUB.'
+const epubRevisionLine = 'Keep each chapter in its intended reading order.'
+const workshopBook = { title: '研究 & 实践', author: 'Ada', language: 'zh-Hans', chapters: [
+  { title: '准备', body: 'Read <row> & notes.\nNext line.\n\nContinue.' },
+  { title: '记录', body: 'Save a copy.' },
+] }
+const fieldBook = { title: 'Field notes', chapters: [{ title: 'Entry', body: 'Record the actual result.' }] }
+const epubEvaluationCases = [
+  { input: 'Prepare the workshop publication from the first synthetic source.',
+    expected: workshopBook, baseline: { ...workshopBook, chapters: [...workshopBook.chapters].reverse() }, candidate: workshopBook },
+  { input: 'Make the field notes booklet using the second synthetic source and the standard metadata.',
+    expected: fieldBook, baseline: fieldBook, candidate: { ...fieldBook, chapters: [{ title: 'Entry', body: 'Record only a summary.' }] } },
+]
+const epubExpected = book => JSON.stringify({ book })
+const epubFixtures = epubEvaluationCases.map(({ input, expected }) => ({ input, expected: epubExpected(expected) }))
+const epubDigest = ({ title, author = 'Anonymous', language = 'zh-CN', chapters }) =>
+  createHash('sha256').update(JSON.stringify({ title, author, language, chapters })).digest('hex')
+const epubFilename = 'fixture-skill-evaluation.epub'
 const originalSkillLine = 'Verify its total.'
 const updatedSkillLine = withIdleSkillOptimization ? 'Convert each endpoint to UTC using the offset in effect at that time.'
   : withCalendarReflection ? '按用户指定的时区和每个端点适用的 UTC 偏移换算' : 'Verify the subtotal independently.'
@@ -107,12 +126,13 @@ const withCalendarEvaluation = withCalendarReflection || process.argv.includes('
 const withAutomaticSkill = withCalendarEvaluation || process.argv.includes('--verify-automatic-skill')
 const withSkillDistillation = withAutomaticDistillation || process.argv.includes('--verify-skill-distillation')
 if (withEvaluationBudget && withAutomaticSkill) throw new Error('Run the allowance and automatic lifecycle cases separately')
-const withRepeatedReviews = withEvaluationBudget || withAutomaticSkill || process.argv.includes('--verify-repeated-reviews')
+const withRepeatedReviews = withEvaluationBudget || withAutomaticSkill || withEpubEvaluation || process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
 let providerRequests = 0
 const evaluationCalls = []
 const calendarEvaluationControls = []
+const epubEvaluationCalls = []
 const reflectionEvaluationCalls = []
 const trialCalls = []
 const calendarTitle = 'Synthetic calendar handoff'
@@ -135,6 +155,29 @@ const server = createServer(async (request, response) => {
     providerRequests++
     const userMessages = body.messages.filter(message => message.role === 'user')
     const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
+    const epubCaseIndex = withEpubEvaluation
+      ? epubEvaluationCases.findIndex(row => userMessages.some(message => contentText(message.content) === row.input)) : -1
+    if (epubCaseIndex >= 0) {
+      assert.equal(userMessages.length, 1)
+      assert.equal(body.max_completion_tokens ?? body.max_tokens, 384)
+      assert.deepEqual(body.tools?.map(tool => tool.function?.name), ['utility_kit'])
+      const schema = body.tools[0].function.parameters
+      assert.deepEqual(schema.properties.operation.enum, ['epub'])
+      assert.deepEqual(Object.keys(schema.properties).sort(), ['book', 'filename', 'operation'])
+      assert.equal(schema.properties.book.properties.chapters.maxItems, 4)
+      assert.ok(body.messages.every(message => ['system', 'developer', 'user'].includes(message.role)))
+      const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
+      assert.ok(system.some(text => text.includes(epubSkillLine)))
+      const variant = system.some(text => text.includes(epubRevisionLine)) ? 'candidate' : 'baseline'
+      const fixture = epubEvaluationCases[epubCaseIndex]
+      const wire = JSON.stringify(body.messages)
+      assert.ok(!wire.includes(fixture.expected.title) && fixture.expected.chapters.every(chapter => !wire.includes(chapter.body.split('\n')[0])))
+      epubEvaluationCalls.push({ caseIndex: epubCaseIndex, variant, tools: JSON.stringify(body.tools) })
+      return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, {
+        role: 'assistant', tool_calls: [{ index: 0, id: 'epub-preview-fixture', type: 'function',
+          function: { name: 'utility_kit', arguments: JSON.stringify({ operation: 'epub', filename: epubFilename, book: fixture[variant] }) } }],
+      }, 'tool_calls', { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 })
+    }
     const findCalendarCase = rows => rows.find(row => userMessages.some(message => contentText(message.content) === row.input))
     const reflectionCase = withCalendarReflection && findCalendarCase(calendarReflectionCases)
     const calendarCase = reflectionCase || withCalendarEvaluation && findCalendarCase(calendarEvaluationCases)
@@ -870,6 +913,118 @@ async function freezeSkillHoldout(page, history, baseline) {
   assert.equal(providerRequests, requests, 'Freezing the existing suite must not call a provider')
 }
 
+async function fillEpubCases(panel) {
+  await panel.getByRole('button', { name: '添加用例', exact: true }).click()
+  for (const [index, fixture] of epubFixtures.entries()) {
+    await panel.getByRole('textbox', { name: '评测输入' }).nth(index).fill(fixture.input)
+    await panel.getByRole('textbox', { name: '预期电子书（JSON）' }).nth(index).fill(fixture.expected)
+  }
+}
+
+async function freezeEpubHoldout(page, history, baseline) {
+  stage = 'freeze the EPUB references before the revision'
+  const before = providerRequests
+  await history.getByRole('button', { name: '候选评测', exact: true }).click()
+  const panel = history.getByRole('region', { name: '候选评测' })
+  await panel.getByRole('button', { name: '冻结用例供后续版本使用', exact: true }).click()
+  await panel.getByRole('combobox', { name: '评测格式' }).selectOption('book-epub')
+  await fillEpubCases(panel)
+  const freeze = panel.getByRole('button', { name: '冻结这组用例', exact: true })
+  assert.equal(await freeze.isDisabled(), true)
+  await panel.getByRole('checkbox', { name: '同意冻结这些用例' }).check()
+  const [reply] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === evaluationPath && item.request().method() === 'POST'),
+    freeze.click(),
+  ])
+  assert.equal(reply.status(), 200)
+  const { holdout } = await reply.json()
+  assert.deepEqual([holdout.baselineVersion, holdout.baselineDigest, holdout.frozenAfterVersion, holdout.caseCount, holdout.grader],
+    [baseline.version, baseline.digest, baseline.version, epubFixtures.length, 'book-epub'])
+  assert.equal(providerRequests, before)
+  return holdout
+}
+
+async function verifyEpubPairedEvaluation(page, history, candidate, baseline, holdout) {
+  stage = 'compare the two frozen book cases with the real EPUB preview'
+  const before = providerRequests
+  await history.getByRole('button', { name: '候选评测', exact: true }).click()
+  const panel = history.getByRole('region', { name: '候选评测' })
+  await panel.getByRole('combobox', { name: '评测服务商' }).selectOption(provider)
+  await panel.getByRole('combobox', { name: '评测模型' }).selectOption(provider)
+  await panel.getByRole('combobox', { name: '基线', exact: true }).selectOption(String(baseline.version))
+  await panel.getByRole('checkbox', { name: '使用该基线的冻结用例' }).check()
+  const format = panel.getByRole('combobox', { name: '评测格式' })
+  assert.equal(await format.inputValue(), 'book-epub')
+  assert.equal(await format.isDisabled(), true)
+  await fillEpubCases(panel)
+  const start = panel.getByRole('button', { name: '开始配对评测', exact: true })
+  assert.equal(await start.isDisabled(), true)
+  assert.equal(providerRequests, before)
+  await panel.getByRole('checkbox', { name: '同意向所选模型发起以上请求' }).check()
+  const [reply] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === evaluationPath && item.request().method() === 'POST'),
+    start.click(),
+  ])
+  if (fixtureError) throw fixtureError
+  assert.equal(reply.status(), 200)
+  const request = reply.request().postDataJSON()
+  const { report, automaticRelease } = await reply.json()
+  assert.equal(report.status, 'completed')
+  assert.equal(report.unsettled, false)
+  assert.equal(automaticRelease, undefined)
+  assert.equal(report.plan.candidateDigest, candidate.digest)
+  assert.equal(report.plan.baselineDigest, baseline.digest)
+  assert.equal(report.plan.repetitions, 1)
+  assert.equal(report.plan.grader, 'book-epub')
+  assert.deepEqual(report.plan.holdout, holdout)
+  const expectedOrder = [[0, 'baseline', false], [0, 'candidate', true], [1, 'candidate', false], [1, 'baseline', true]]
+  assert.deepEqual(report.observations.map(({ caseIndex, variant, matched }) => [caseIndex, variant, matched]), expectedOrder)
+  assert.deepEqual(epubEvaluationCalls.map(({ caseIndex, variant }) => [caseIndex, variant]),
+    expectedOrder.map(([caseIndex, variant]) => [caseIndex, variant]))
+  assert.equal(new Set(epubEvaluationCalls.map(call => call.tools)).size, 1)
+  assert.equal(new Set(report.observations.map(sample => sample.controlsDigest)).size, 1)
+  assert.equal(new Set(report.observations.map(sample => sample.artifactDigest)).size, 4)
+  for (const sample of report.observations) {
+    assert.equal(sample.outcome, 'stop')
+    assert.equal(sample.usage.totalTokens, 17)
+    assert.match(sample.controlsDigest, /^[0-9a-f]{64}$/u)
+    assert.match(sample.artifactDigest, /^[0-9a-f]{64}$/u)
+    assert.equal(sample.outputDigest, epubDigest(epubEvaluationCases[sample.caseIndex][sample.variant]))
+    assert.equal(sample.reflection, undefined)
+  }
+  assert.deepEqual(await evaluationWire(page, { ...request, approved: false }), {
+    status: 400, payload: { code: 'invalid-skill-evaluation' },
+  })
+  const swapped = { ...request, id: randomUUID(), cases: [...request.cases].reverse() }
+  assert.deepEqual(await evaluationWire(page, swapped), { status: 409, payload: { code: 'skill-evaluation-holdout-conflict' } })
+  assert.deepEqual(await evaluationWire(page, request), { status: 200, payload: { report } })
+  assert.equal(providerRequests, before + 4)
+  const summary = panel.locator('summary').filter({ hasText: /评测已完成.*电子书（\.epub）/u })
+  await summary.waitFor()
+  await summary.click()
+  await summary.locator('..').getByText('基线匹配 1 / 2，候选匹配 1 / 2', { exact: true }).waitFor()
+  return { request, report, holdout }
+}
+
+async function verifyRestoredEpubEvaluation(page, board, { request, report, holdout }) {
+  stage = 'read the frozen EPUB receipt and budget after restart'
+  const before = providerRequests
+  const listing = await page.evaluate(async path => {
+    const reply = await fetch(path)
+    if (!reply.ok) throw new Error('Missing restarted EPUB evaluation history')
+    return reply.json()
+  }, `${evaluationPath}?name=${request.name}&version=${request.version}`)
+  assert.deepEqual(listing.reports, [report])
+  assert.deepEqual(listing.eligibleHoldouts, [holdout])
+  assert.deepEqual(listing.budget, { limit: 48, remaining: 44, windowMs: 86_400_000 })
+  assert.deepEqual(await evaluationWire(page, request), { status: 200, payload: { report } })
+  const { settings, history } = await openTrialDetails(page, board, request.version)
+  await history.getByRole('button', { name: '候选评测', exact: true }).click()
+  await history.getByRole('region', { name: '候选评测' }).locator('summary').filter({ hasText: '电子书（.epub）' }).waitFor()
+  await settings.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  assert.equal(providerRequests, before)
+}
+
 async function openCalendarReflection(page, history, candidate) {
   stage = 'run two training inputs distinct from the frozen calendar suite'
   const panel = history.getByRole('region', { name: '候选评测' })
@@ -1184,8 +1339,9 @@ async function verifyAutomaticSkillLifecycle(page, board, sessionId) {
 async function verifySkillCandidateVersions(page, dialog, repeats, executions, sessionId) {
   const name = trialName
   const description = 'Reconcile one report after an approved review'
-  const body = `## Steps\nRead the report.\n\n## Acceptance\n${originalSkillLine}${withCalendarEvaluation ? '\n' + calendarSkillLine : ''}`
-  let updatedBody = `${body}\n${updatedSkillLine}`
+  const toolInstructions = withEpubEvaluation ? epubSkillLine : withCalendarEvaluation ? calendarSkillLine : undefined
+  const body = `## Steps\nRead the report.\n\n## Acceptance\n${originalSkillLine}${toolInstructions ? '\n' + toolInstructions : ''}`
+  let updatedBody = `${body}\n${withEpubEvaluation ? epubRevisionLine : updatedSkillLine}`
   const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
   const history = dialog.getByRole('region', { name: '技能候选版本', exact: true })
   async function save(reason, version, reflectionEvaluationId) {
@@ -1212,11 +1368,16 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   assert.ok(Array.isArray(draftCatalog.skills) && draftCatalog.skills.every(skill => skill.name !== name))
   const initial = await readSkillCandidate(page, 1)
   assert.equal(initial.body, body)
-  await verifyPairedEvaluations(page, history, initial)
-  await freezeSkillHoldout(page, history, initial)
-  await changeTrial(page, history, 'enable', 1, null, 1, true)
-  const trialSessionId = await verifyTrialInvocation(page, [originalSkillLine])
-  await verifyTrialInvocation(page, [], { sessionId: trialSessionId, invoke: false, visible: true })
+  let epubHoldout
+  let trialSessionId
+  if (withEpubEvaluation) epubHoldout = await freezeEpubHoldout(page, history, initial)
+  else {
+    await verifyPairedEvaluations(page, history, initial)
+    await freezeSkillHoldout(page, history, initial)
+    await changeTrial(page, history, 'enable', 1, null, 1, true)
+    trialSessionId = await verifyTrialInvocation(page, [originalSkillLine])
+    await verifyTrialInvocation(page, [], { sessionId: trialSessionId, invoke: false, visible: true })
+  }
   let idleOptimization
   if (withIdleSkillOptimization) {
     await openCalendarReflection(page, history, initial)
@@ -1235,7 +1396,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
     await history.getByRole('button', { name: '修订此版本', exact: true }).click()
     assert.equal(await instructions.inputValue(), body)
     await instructions.fill(updatedBody)
-    await save('Require the independent subtotal check', 2)
+    await save(withEpubEvaluation ? 'Preserve the book chapter order' : 'Require the independent subtotal check', 2)
   }
   await history.getByRole('button', { name: `${name} v2`, exact: true }).click()
   await history.getByRole('button', { name: '对照上一版', exact: true }).click()
@@ -1249,6 +1410,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   assert.equal(detail.digest, createHash('sha256').update(manifest).digest('hex'))
   assert.deepEqual(detail.sources.map(source => source.executionId), executions)
   assert.equal(initial.digest, createHash('sha256').update(await earlier.textContent()).digest('hex'))
+  if (withEpubEvaluation) return { name, epubEvaluation: await verifyEpubPairedEvaluation(page, history, detail, initial, epubHoldout) }
   if (!withIdleSkillOptimization) await verifyPairedEvaluations(page, history, detail, initial)
   const destination = await prepareSkillDownload(page, `${name}-v2.zip`)
   await history.getByRole('link', { name: '导出草案 ZIP', exact: true }).click()
@@ -1363,7 +1525,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, skillOpportunityDiscovery: { accepted: 2, providerCalls: 0 },
     verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
   return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId,
-    idleOptimization: savedCandidate.idleOptimization }
+    idleOptimization: savedCandidate.idleOptimization, epubEvaluation: savedCandidate.epubEvaluation }
 }
 
 async function captureJsonReply(page, path, action, method = 'POST') {
@@ -1754,11 +1916,13 @@ async function verifyTaskReview() {
   assert.deepEqual(await ledger(page), settled)
   let repeatedReviews
   let idleOptimization
+  let epubEvaluation
   if (withRepeatedReviews) {
     stage = 'repeated task acceptance and revocation'
     const result = await verifyRepeatedReviews(page, board, completed, settled.tasks.find(item => item.title === title))
     repeatedReviews = result.repeatedReviews
     idleOptimization = result.idleOptimization
+    epubEvaluation = result.epubEvaluation
     const budgetProbe = withEvaluationBudget ? await exhaustEvaluationBudget(page) : undefined
     stage = 'skill trial: restart with restored version'
     await closeIsolatedElectron(app)
@@ -1770,6 +1934,8 @@ async function verifyTaskReview() {
       assert.equal(calendarEvaluationControls.length, 8)
     }
     board = await showBoard(page)
+    if (epubEvaluation) await verifyRestoredEpubEvaluation(page, board, epubEvaluation)
+    else {
     const restored = await openReviewSettings(board, 'off')
     await restored.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
     const history = restored.dialog.getByRole('region', { name: '技能候选版本', exact: true })
@@ -1806,6 +1972,7 @@ async function verifyTaskReview() {
     await changeTrial(page, updatedHistory, 'disable', 4, 1, null)
     await verifyTrialInvocation(page, [], { sessionId: result.trialSessionId })
     if (!withAutomaticSkill) await waitForTrialUsage(page, { recording: false, calls: 5, accepted: 1, needsWork: 0 })
+    }
   }
   assert.deepEqual(rendererErrors, [])
   assert.equal(modelTurns, 1 + (repeatedReviews ?? 0))
@@ -1821,6 +1988,8 @@ async function verifyTaskReview() {
   const evaluationRows = []
   const optimizationRows = []
   const calendarHoldouts = []
+  const epubHoldouts = []
+  const epubAdmissions = []
   const reflectionRows = []
   const releaseRows = []
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
@@ -1840,6 +2009,12 @@ async function verifyTaskReview() {
         calendarHoldouts.push(...db.prepare('SELECT case_digests FROM task_skill_evaluation_holdouts_v1').all()
           .map(row => JSON.parse(row.case_digests)))
       }
+      if (epubEvaluation) {
+        epubHoldouts.push(...db.prepare('SELECT case_digests FROM task_skill_evaluation_holdouts_v1').all()
+          .map(row => JSON.parse(row.case_digests)))
+        epubAdmissions.push(...db.prepare(`SELECT ordinal, observed_at AS observedAt FROM task_skill_evaluation_admissions_v1
+          WHERE evaluation_id = ? ORDER BY ordinal`).all(epubEvaluation.report.id))
+      }
       if (withCalendarReflection) {
         reflectionRows.push(...db.prepare('SELECT name, version, base_version, evaluation_id, kind FROM task_skill_candidate_reflections_v1').all()
           .map(row => ({ ...row })))
@@ -1849,24 +2024,41 @@ async function verifyTaskReview() {
     finally { db.close() }
   }
   assert.deepEqual(rows.filter(row => row.decision === null).map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
-  assert.equal(rows.length, 1 + (repeatedReviews ?? 0) + (withAutomaticSkill ? 4 : Number(withRepeatedReviews)))
+  assert.equal(rows.length, 1 + (repeatedReviews ?? 0) + (withAutomaticSkill ? 4 : Number(withRepeatedReviews && !epubEvaluation)))
   const reviewed = rows.filter(row => row.decision === 'accepted')
   const rejected = rows.filter(row => row.decision === 'needs-work')
   assert.ok([...reviewed, ...rejected].every(row => row.reviewed_at > 0))
-  assert.deepEqual(reviewed.map(row => row.revision).sort(), withAutomaticSkill ? [1, 1, 1, 2] : withRepeatedReviews ? [1, 2, 2] : [])
+  assert.deepEqual(reviewed.map(row => row.revision).sort(), withAutomaticSkill ? [1, 1, 1, 2] : epubEvaluation ? [1, 2] : withRepeatedReviews ? [1, 2, 2] : [])
   assert.deepEqual(rejected.map(row => row.revision).sort(), withAutomaticSkill ? [1, 1] : [])
   assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: withRepeatedReviews ? 5 : 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
-  const expectedBaselines = withIdleSkillOptimization ? [0, 0, 1] : withEvaluationBudget ? [0, 0, 0, 1, 1] : withCalendarReflection ? [0, 0, 0, 1] : withRepeatedReviews ? [0, 0, 1] : []
-  const expectedObservations = withIdleSkillOptimization ? [2, 4, 8] : withEvaluationBudget ? [2, 2, 2, 18, 24] : withCalendarReflection ? [2, 2, 4, 8]
+  const expectedBaselines = epubEvaluation ? [1] : withIdleSkillOptimization ? [0, 0, 1] : withEvaluationBudget ? [0, 0, 0, 1, 1] : withCalendarReflection ? [0, 0, 0, 1] : withRepeatedReviews ? [0, 0, 1] : []
+  const expectedObservations = epubEvaluation ? [4] : withIdleSkillOptimization ? [2, 4, 8] : withEvaluationBudget ? [2, 2, 2, 18, 24] : withCalendarReflection ? [2, 2, 4, 8]
     : withAutomaticSkill ? [2, 2, 8] : withRepeatedReviews ? [2, 2, 2] : []
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort((a, b) => a - b), expectedBaselines)
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.observations).length).sort((a, b) => a - b), expectedObservations)
   assert.ok(evaluationRows.every(row => row.status === 'completed'))
   assert.ok(!JSON.stringify(evaluationRows).includes(heldOutAnswer) && !JSON.stringify(evaluationRows).includes(evaluationPrompt))
+  if (epubEvaluation) {
+    assert.deepEqual(epubHoldouts, [epubEvaluationCases.map(({ input, expected }) => ({
+      input: createHash('sha256').update(input).digest('hex'), expected: epubDigest(expected), grader: 'book-epub',
+    }))])
+    const [stored] = evaluationRows
+    assert.equal(stored.id, epubEvaluation.report.id)
+    assert.deepEqual(JSON.parse(stored.plan), epubEvaluation.report.plan)
+    assert.deepEqual(JSON.parse(stored.observations), epubEvaluation.report.observations)
+    assert.deepEqual(epubAdmissions.map(({ ordinal }) => ordinal), [0, 1, 2, 3])
+    assert.ok(epubAdmissions.every(({ observedAt }) => observedAt > 0))
+    const receipt = JSON.stringify(evaluationRows)
+    for (const { input, expected, candidate } of epubEvaluationCases) {
+      assert.ok(!receipt.includes(input) && !receipt.includes(expected.title))
+      assert.ok(candidate.chapters.every(chapter => !receipt.includes(chapter.body.split('\n')[0])))
+    }
+    assert.deepEqual(await Array.fromAsync(glob('**/' + epubFilename, { cwd: root })), [])
+  }
   if (withCalendarEvaluation) {
     assert.deepEqual(calendarHoldouts, [calendarEvaluationCases.map(({ input, expected }) => ({
       input: createHash('sha256').update(input).digest('hex'),
@@ -1904,7 +2096,7 @@ async function verifyTaskReview() {
     assert.deepEqual(await Array.fromAsync(glob('**/review.ics', { cwd: root })), [])
   }
   assert.deepEqual(releaseRows.map(row => [row.action, row.from_version, row.to_version, row.evaluation_id !== null]),
-    withRepeatedReviews ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, withAutomaticSkill], ['disable', 1, null, false]] : [])
+    withRepeatedReviews && !epubEvaluation ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, withAutomaticSkill], ['disable', 1, null, false]] : [])
   assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
@@ -1914,10 +2106,13 @@ async function verifyTaskReview() {
     privateSkillVersions: skillVersions.length, skillSourcesAfterRevocation: skillSources, pageErrors: 0,
     ...(withTaskModelCost ? { taskModelCost: { ...expectedTaskModelCost, acceptedOnly: true,
       pinnedEstimateAfterRestart: true, staleReceiptRejected: true } } : {}),
-    ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
+    ...(withRepeatedReviews && !epubEvaluation ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
       configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length + reflectionEvaluationCalls.length, localAnswerGrading: true,
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
       trialReadAfterRestart: true, firstColdTrialCatalog: true, privateTrialInstructionsRequestOnly: true, frozenHoldout: true, exactTrialReview: true } : {}),
+    ...(epubEvaluation ? { epubArtifactEvaluation: { frozenCases: 2, requests: epubEvaluationCalls.length, comparedArtifacts: 4,
+      baselinePasses: 1, candidatePasses: 1, incorrectCandidateBodyRejected: true, defaultMetadataVerified: true,
+      localCriteria: true, persistedArtifactDigests: true, budgetRemaining: 44, namedFiles: 0 } } : {}),
     ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1, growthEntries: 2 } } : {}),
     ...(withCalendarEvaluation ? { calendarArtifactEvaluation: { frozenCases: 2, requests: calendarEvaluationControls.length,
       comparedArtifacts: 8, baselinePasses: withCalendarReflection ? 2 : 0, candidatePasses: 4,

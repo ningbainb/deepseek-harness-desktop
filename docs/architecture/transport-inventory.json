@@ -548,7 +548,7 @@
       "endpoint": "/api/dsh-task-board/v3/skill-evaluations",
       "method": "GET and POST",
       "requestSchema": "provider or model catalog, receipt page, or an explicitly approved request ID with candidate digest, baseline, configured model, cases and repeat count",
-      "responseSchema": "configured catalog or owner-scoped evidence with plan and control digests, outcomes, duration and reported token counts",
+      "responseSchema": "configured catalog or owner-scoped evidence with plan and control digests, outcomes, duration, reported token counts and optional ICS or EPUB artifact digests",
       "kind": "JSON",
       "authPrincipal": "admitted SDK owner Peer, same-origin private runtime and current Desktop task-review owner",
       "workspaceScope": "the owner's immutable versions and evaluation records in the current profile",

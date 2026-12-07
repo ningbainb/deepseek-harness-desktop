@@ -383,6 +383,11 @@ const CORE_SUITES = [
     args: ['--verify-calendar-evaluation'],
     durationHint: 100,
   }, {
+    name: 'Task Board Frozen EPUB Artifact Evaluation',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-epub-evaluation'],
+    durationHint: 130,
+  }, {
     name: 'Task Board Calendar Skill Reflection from Independent Failures',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-calendar-reflection'],

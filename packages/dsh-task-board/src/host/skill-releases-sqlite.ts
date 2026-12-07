@@ -49,7 +49,7 @@ function qualifies(row: Row): boolean {
     && isEvaluationDigest(controls)
     && observations.every(sample => {
       if (sample.controlsDigest !== controls || sample.outcome !== 'stop') return false
-      return sample.variant === 'baseline' || (sample.matched && (plan.grader !== 'calendar-ics' || isEvaluationDigest(sample.artifactDigest)))
+      return sample.variant === 'baseline' || (sample.matched && (plan.grader === undefined || isEvaluationDigest(sample.artifactDigest)))
     })
 }
 

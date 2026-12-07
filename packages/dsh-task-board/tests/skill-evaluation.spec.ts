@@ -16,6 +16,7 @@ import { makeTaskBoardSkillOptimizationRoute } from '../src/host/skill-optimizat
 import { createSkillReleaseSource, privateSkillTrialOwner } from '../src/host/skill-release-source.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import type { WebRoute } from '../src/host/v3-routes.ts'
+import { realEpubPreview } from './fixtures/utility-epub.ts'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -192,6 +193,120 @@ it('binds trial enablement to exact evidence and restores only a previously acti
 function pickEvaluationVersion(input: { version: number; digest: string }) {
   return { version: input.version, digest: input.digest }
 }
+
+it('grades real EPUB files against immutable local holdouts and settles the same request budget', async () => {
+  const { store, storeOptions, owner, input, previous } = await fixture()
+  const codec = realEpubPreview()
+  const reopened = new HostTaskStoreV3(storeOptions)
+  const workshop = { title: '研究 & 实践', author: 'Ada', language: 'zh-Hans', chapters: [
+    { title: '准备', body: 'Read <row> & notes.\nNext line.\n\nContinue.' },
+    { title: '记录', body: 'Save a copy.' },
+  ] }
+  const notes = { title: 'Field notes', chapters: [{ title: 'Entry', body: 'Record the actual result.' }] }
+  const cases = [
+    { input: 'Prepare the workshop publication', expected: JSON.stringify({ book: workshop }) },
+    { input: 'Make the field notes booklet', expected: JSON.stringify({ book: notes }) },
+  ]
+  const hashes: string[] = []
+  const preview = {
+    ...codec,
+    async generate(...args: Parameters<typeof codec.generate>) {
+      const bytes = await codec.generate(...args)
+      hashes.push(createHash('sha256').update(bytes).digest('hex'))
+      return bytes
+    },
+  }
+  const revisedBody = 'Keep the original text and preserve chapter order.'
+  const complete = vi.fn<SkillEvaluationCall>().mockImplementation(async ({ prompt, skill }) => {
+    const reference = prompt === cases[0]!.input ? workshop : notes
+    const chapters = skill === revisedBody ? reference.chapters : reference.chapters.map(chapter => ({ ...chapter, body: 'A summary.' }))
+    return { outcome: 'stop', text: JSON.stringify({ book: reference }),
+      epubArguments: JSON.stringify({ operation: 'epub', book: { ...reference, chapters } }),
+      controlsDigest: 'a'.repeat(64), usage: { inputTokens: 20, outputTokens: 15, totalTokens: 35 } }
+  })
+  const model = { ...configuredModel(complete), artifactGraders: ['book-epub'] as const }
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model, undefined, undefined, () => preview)
+  const freeze = { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+    cases, approved: true, grader: 'book-epub' }
+  try {
+    expect(await request(route, freeze, { ownerPeer: false })).toMatchObject({ status: 403 })
+    expect(await request(route, { ...freeze, approved: false })).toMatchObject({ status: 400 })
+    expect(await request(route, freeze)).toMatchObject({ status: 200, body: { holdout: { grader: 'book-epub', caseCount: 2, frozenAfterVersion: 1 } } })
+    const revised = await saveEvaluationRevision(store, owner, input.name, 1, previous, revisedBody)
+    const run = { ...input, ...pickEvaluationVersion(revised), baselineVersion: 1, holdout: true, grader: 'book-epub', cases }
+    const legacyModel = makeTaskBoardSkillEvaluationRoute(store, owner, () => configuredModel(complete), undefined, undefined, () => preview)
+    expect(await request(legacyModel, run)).toMatchObject({ status: 503 })
+    expect(await request(route, { ...run, grader: undefined })).toMatchObject({ status: 409 })
+    expect(await request(route, { ...run, cases: [cases[0], { ...cases[1], expected: JSON.stringify({ book: { ...notes, title: 'Different' } }) }] })).toMatchObject({ status: 409 })
+    expect(complete).not.toHaveBeenCalled()
+
+    const result = await request(route, run)
+    expect(result).toMatchObject({ status: 200, body: { report: { status: 'completed', plan: { grader: 'book-epub', holdout: { grader: 'book-epub' } }, observations: [
+      { variant: 'baseline', matched: false }, { variant: 'candidate', matched: true },
+      { variant: 'candidate', matched: true }, { variant: 'baseline', matched: false },
+    ] } } })
+    expect(result.body.report.observations.map(({ artifactDigest }: { artifactDigest: string }) => artifactDigest)).toEqual(hashes)
+    expect(hashes).toHaveLength(4)
+    expect(complete.mock.calls.map(([{ signal: _, ...sample }]) => sample)).toEqual([
+      { prompt: cases[0]!.input, skill: 'Use the exact approved total.', grader: 'book-epub' },
+      { prompt: cases[0]!.input, skill: revisedBody, grader: 'book-epub' },
+      { prompt: cases[1]!.input, skill: revisedBody, grader: 'book-epub' },
+      { prompt: cases[1]!.input, skill: 'Use the exact approved total.', grader: 'book-epub' },
+    ])
+    expect(JSON.stringify(result.body)).not.toMatch(/Continue|A summary|Field notes|Prepare the workshop/u)
+    expect(await request(route, run)).toEqual(result)
+    expect(complete).toHaveBeenCalledTimes(4)
+    expect(await reopened.skillEvaluations(owner, { kind: 'list', name: input.name, version: revised.version, offset: 0 })).toMatchObject({
+      kind: 'list', reports: [result.body.report], budget: { limit: 48, remaining: 44 },
+    })
+  } finally { await Promise.all([codec.dispose(), reopened.close(), store.close()]) }
+})
+
+it('keeps admitted model usage and releases unused requests when an EPUB preview finishes after disconnect', async () => {
+  const { store, owner, input } = await fixture()
+  const codec = realEpubPreview()
+  const book = { title: 'Lab notes', chapters: [{ title: 'Entry', body: 'Record the measurement.' }] }
+  const requestInput = { ...input, grader: 'book-epub', cases: [{ input: 'Make the booklet', expected: JSON.stringify({ book }) }] }
+  let started!: () => void
+  const previewStarted = new Promise<void>(resolve => { started = resolve })
+  let release!: () => void
+  const delay = new Promise<void>(resolve => { release = resolve })
+  const complete = vi.fn<SkillEvaluationCall>().mockResolvedValue({ outcome: 'stop',
+    epubArguments: JSON.stringify({ operation: 'epub', book }), usage: { inputTokens: 9, outputTokens: 7, totalTokens: 16 } })
+  const model = { ...configuredModel(complete), artifactGraders: ['book-epub'] as const }
+  let response: EventEmitter | undefined
+  let running: ReturnType<typeof request> | undefined
+  try {
+    const bytes = await codec.generate(book, undefined, AbortSignal.timeout(10_000))
+    const unpack = vi.fn(codec.unpack)
+    const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model, undefined, undefined, () => ({
+      async generate() { started(); await delay; return bytes },
+      unpack,
+    }))
+    running = request(route, requestInput, { onResponse: value => { response = value } })
+    await previewStarted
+    response?.emit('close')
+    const read = () => request(route, undefined, { query: '?name=check-totals&version=1' })
+    expect(await read()).toMatchObject({ status: 200, body: {
+      reports: [{ status: 'interrupted', unsettled: true, observations: [] }], budget: { limit: 48, remaining: 47 },
+    } })
+    release()
+    await running
+    const final = await read()
+    expect(final).toMatchObject({ status: 200, body: {
+      reports: [{ status: 'interrupted', unsettled: false, observations: [{ variant: 'baseline', matched: false,
+        usage: { inputTokens: 9, outputTokens: 7, totalTokens: 16 } }] }], budget: { remaining: 47 },
+    } })
+    expect(final.body.reports[0].observations[0]).not.toHaveProperty('artifactDigest')
+    expect(unpack).not.toHaveBeenCalled()
+    expect(complete).toHaveBeenCalledTimes(1)
+  } finally {
+    response?.emit('close')
+    release()
+    await running?.catch(() => {})
+    await Promise.all([codec.dispose(), store.close()])
+  }
+})
 
 async function saveEvaluationRevision(
   store: HostTaskStoreV3, owner: () => string, name: string, baseVersion: number, previous: string, body: string,

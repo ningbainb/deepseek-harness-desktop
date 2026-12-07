@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { GrowthReportWindow, TaskBoardGrowthReport } from '../core/growth-report.ts'
 import {
-  evaluationCallCount, evaluationTrial, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
+  evaluationCallCount, evaluationTrial, isSkillEvaluationGrader, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
   type SkillEvaluationBudget, type SkillEvaluationCaseDigest, type SkillEvaluationCommand,
   type SkillEvaluationHoldout, type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
 } from '../core/skill-evaluation.ts'
@@ -49,7 +49,7 @@ function frozenHoldout(row: EvaluationRow): SkillEvaluationHoldout {
   const [first] = JSON.parse(String(row.case_digests)) as SkillEvaluationCaseDigest[]
   return { baselineVersion: Number(row.baseline_version), baselineDigest: String(row.baseline_digest),
     frozenAfterVersion: Number(row.frozen_after_version), frozenAt: Number(row.frozen_at), caseCount: Number(row.case_count),
-    ...(first?.grader === 'calendar-ics' ? { grader: first.grader } : {}) }
+    ...(isSkillEvaluationGrader(first?.grader) ? { grader: first.grader } : {}) }
 }
 
 function sameFrozenCases(row: EvaluationRow, proposed: readonly SkillEvaluationCaseDigest[]): boolean {

@@ -12,6 +12,7 @@ import {
 } from '../core/skill-evaluation.ts'
 import { writeJson } from './private-json-response.ts'
 import { isTrustedReviewRequest, readReviewObject } from './run-feedback-route.ts'
+import { gradeEpub, type SkillEvaluationEpubPreview } from './skill-epub-evaluation.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
 import type { WebRoute } from './v3-routes.ts'
 
@@ -19,6 +20,7 @@ export interface SkillEvaluationCompletion {
   outcome: SkillEvaluationOutcome
   text?: string
   calendarArguments?: string
+  epubArguments?: string
   usage?: SkillEvaluationUsage
   controlsDigest?: string
 }
@@ -30,6 +32,7 @@ export type SkillEvaluationCall = (sample: {
 export type SkillEvaluationCalendarPreview = (events: readonly CalendarEvent[], filename?: string) => string
 
 export interface SkillEvaluationModel {
+  artifactGraders?: readonly SkillEvaluationGrader[]
   providers(): string[]
   models(provider: string): Promise<string[]>
   authorizationKey?(provider: string, model: string): string | undefined
@@ -84,10 +87,15 @@ interface BackgroundSkillEvaluation {
   canDispatch(): boolean | Promise<boolean>
 }
 
+interface SkillEvaluationArtifacts {
+  calendar?: SkillEvaluationCalendarPreview
+  epub?: SkillEvaluationEpubPreview
+}
+
 export async function runEvaluation(
   store: Pick<HostTaskStoreV3, 'skillEvaluations' | 'skillReleases'>, model: SkillEvaluationModel, input: SkillEvaluationInput,
   principal: string, owner: () => string | undefined, candidate: SkillCandidate, baseline: SkillCandidate | undefined,
-  signal: AbortSignal, automation: SkillEvaluationAutomation | undefined, calendarPreview: SkillEvaluationCalendarPreview | undefined,
+  signal: AbortSignal, automation: SkillEvaluationAutomation | undefined, artifacts: SkillEvaluationArtifacts,
   background?: BackgroundSkillEvaluation,
 ): Promise<EvaluationResult> {
   const authorization = background ? { optimizationId: input.id } : {}
@@ -159,30 +167,35 @@ export async function runEvaluation(
       const attempt = AbortSignal.any([run, timeout])
       timeout.addEventListener('abort', onAbort, { once: true })
       let result: SkillEvaluationCompletion
+      let artifact: { output: string; artifactDigest: string } | undefined
       try {
-        result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body,
-          signal: attempt, ...(input.grader ? { grader: input.grader } : {}) })
-      } catch { result = { outcome: attempt.aborted ? 'cancelled' : 'failed' } }
-      finally { timeout.removeEventListener('abort', onAbort) }
-      const calendar = input.grader === 'calendar-ics' && result.outcome === 'stop' && !attempt.aborted && owner() !== undefined
-        ? gradeCalendar(result.calendarArguments, calendarPreview) : undefined
-      const output = input.grader === 'calendar-ics' ? calendar?.output
+        try {
+          result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body,
+            signal: attempt, ...(input.grader ? { grader: input.grader } : {}) })
+        } catch { result = { outcome: attempt.aborted ? 'cancelled' : 'failed' } }
+        if (result.outcome === 'stop' && !attempt.aborted && owner() !== undefined) {
+          if (input.grader === 'calendar-ics') artifact = gradeCalendar(result.calendarArguments, artifacts.calendar)
+          if (input.grader === 'book-epub') artifact = await gradeEpub(result.epubArguments, artifacts.epub, attempt, () => owner() !== undefined)
+        }
+      } finally { timeout.removeEventListener('abort', onAbort) }
+      const output = input.grader ? artifact?.output
         : typeof result.text === 'string' ? evaluationText(result.text) : undefined
       // A frozen comparison contributes only verdicts and metering.
-      const reflection = calendar && !input.holdout && trial.variant === 'candidate'
-        ? { inputDigest: digest(evaluationText(fixture.input)), failure: calendarReflectionFailure(calendar.output, fixture.expected) }
+      const reflection = input.grader === 'calendar-ics' && artifact && !input.holdout && trial.variant === 'candidate'
+        ? { inputDigest: digest(evaluationText(fixture.input)), failure: calendarReflectionFailure(artifact.output, fixture.expected) }
         : undefined
       const usage = providerUsage(result.usage)
       const observed = await store.skillEvaluations(ledgerOwner, { kind: 'observe', id: input.id, observation: {
         ...trial, outcome: result.outcome, matched: result.outcome === 'stop' && output === fixture.expected,
         ...(output === undefined ? {} : { outputDigest: digest(output) }),
-        ...(calendar ? { artifactDigest: calendar.artifactDigest } : {}),
+        ...(artifact ? { artifactDigest: artifact.artifactDigest } : {}),
         ...(reflection ? { reflection } : {}),
         ...(result.controlsDigest === undefined ? {} : { controlsDigest: result.controlsDigest }),
         durationMs: Math.round(performance.now() - timer), ...(usage === undefined ? {} : { usage }),
       } })
       if (observed.kind !== 'report') break
       if (observed.report.status !== 'running') return await finish(observed, attempt)
+      if (attempt.aborted) break
     }
   } catch { /* A committed run remains visible even when its provider cannot start. */ }
   finally {
@@ -198,6 +211,7 @@ export function makeTaskBoardSkillEvaluationRoute(
   resolveModel: () => SkillEvaluationModel | undefined,
   automation?: SkillEvaluationAutomation,
   resolveCalendarPreview?: () => SkillEvaluationCalendarPreview | undefined,
+  resolveEpubPreview?: () => SkillEvaluationEpubPreview | undefined,
 ): WebRoute {
   return {
     kind: 'exact', path: TASK_SKILL_EVALUATIONS_PATH,
@@ -258,8 +272,10 @@ export function makeTaskBoardSkillEvaluationRoute(
       if (input === undefined) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
       if (input.automaticTrial && !automation?.ready()) return writeJson(response, 503, { code: 'skill-runtime-unavailable' })
       const calendarPreview = input.grader === 'calendar-ics' ? resolveCalendarPreview?.() : undefined
+      const epubPreview = input.grader === 'book-epub' ? resolveEpubPreview?.() : undefined
       const model = resolveModel()
-      if (model === undefined || (input.grader === 'calendar-ics' && !calendarPreview)) {
+      if (model === undefined || (input.grader === 'calendar-ics' && !calendarPreview)
+        || (input.grader === 'book-epub' && (!epubPreview || !model.artifactGraders?.includes('book-epub')))) {
         return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
       }
       if (!model.providers().includes(input.provider)) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
@@ -279,7 +295,8 @@ export function makeTaskBoardSkillEvaluationRoute(
       response.once('close', disconnect)
       try {
         const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(SKILL_EVALUATION_LEASE_MS)])
-        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal, automation, calendarPreview)
+        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal, automation,
+          { calendar: calendarPreview, epub: epubPreview })
         if (response.destroyed || connection.signal.aborted) return
         if (owner() === undefined) return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
         if (result.kind === 'report') return writeJson(response, 200, { report: result.report,

@@ -35,6 +35,17 @@ it('accepts improved exact answers at the same metered usage with SDK-omitted ze
   expect(qualifiesForAutomaticTrial(plan, comparison())).toBe(true)
 })
 
+it('requires a real EPUB artifact for every side of a separately frozen book comparison', () => {
+  const grader = 'book-epub'
+  const epubPlan: SkillEvaluationPlan = { ...plan, grader, holdout: { ...plan.holdout!, grader },
+    caseDigests: plan.caseDigests.map(fixture => ({ ...fixture, grader })) }
+  const artifacts = comparison().map(sample => ({ ...sample, artifactDigest: digest('a') }))
+  expect(qualifiesForAutomaticTrial(epubPlan, artifacts)).toBe(true)
+  expect(qualifiesForAutomaticTrial(epubPlan, [{ ...artifacts[0]!, artifactDigest: undefined }, ...artifacts.slice(1)])).toBe(false)
+  expect(qualifiesForAutomaticTrial(epubPlan, [artifacts[0]!, { ...artifacts[1]!, artifactDigest: undefined }, ...artifacts.slice(2)])).toBe(false)
+  expect(qualifiesForAutomaticTrial({ ...epubPlan, holdout: { ...epubPlan.holdout!, grader: 'calendar-ics' } }, artifacts)).toBe(false)
+})
+
 it('requires an independently frozen baseline and distinct exact cases in at least two repetitions', () => {
   const holdout = plan.holdout!
   const invalidPlans: Partial<SkillEvaluationPlan>[] = [

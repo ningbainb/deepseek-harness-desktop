@@ -86,6 +86,7 @@ async function fillCases(values: string[]): Promise<void> {
 
 const timedCalendar = '{"events":[{"summary":"Design review","start":"2027-01-06T02:00:00Z","end":"2027-01-06T03:00:00Z"}]}'
 const allDayCalendar = '{"events":[{"summary":"Offsite","start":"2027-01-06","end":"2027-01-07"}]}'
+const fieldBook = '{"book":{"title":"Field notes","chapters":[{"title":"Entry","body":"Record the actual result."}]}}'
 
 function formatControl(label = 'Evaluation format'): HTMLSelectElement {
   const field = Array.from(document.querySelectorAll('label')).find(item => item.querySelector('span')?.textContent === label)
@@ -97,6 +98,7 @@ function formatControl(label = 'Evaluation format'): HTMLSelectElement {
 it.each([
   { format: 'Exact answer', expected: 'Private reference A' },
   { format: 'Calendar file (.ics)', grader: 'calendar-ics', expected: timedCalendar },
+  { format: 'EPUB book (.epub)', grader: 'book-epub', expected: fieldBook },
 ] as const)('can freeze $format cases without a configured provider after the owner approves', async testCase => {
   document.documentElement.lang = 'en'
   const candidate = { ...comparisonCandidate, version: 1, digest: 'b'.repeat(64) }
@@ -118,7 +120,7 @@ it.each([
   expect(Array.from(formatControl().options, option => option.textContent)).toContain(testCase.format)
   if (testCase.grader) {
     await selectControl(formatControl(), testCase.grader)
-    await fillCases(['Create a calendar event', '{"events":[]}'])
+    await fillCases(['Create the artifact', '{"events":[]}'])
     expect(checkbox('Approve freezing these cases')?.disabled).toBe(true)
   }
   await fillCases(['Use row A', testCase.expected])
