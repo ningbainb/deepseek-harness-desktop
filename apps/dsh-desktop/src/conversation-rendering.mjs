@@ -3,8 +3,7 @@
 export const CONVERSATION_RENDERING_CSS = `
 [data-conversation-scroll] { overflow-anchor: none; }
 @media screen {
-  [data-conversation-scroll] [data-chat-flow][data-dsh-long-chat-flow] > [data-chat-flow-kind]:not([hidden]):not(:empty),
-  [data-conversation-scroll] [data-chat-flow-kind="assistant-step"][data-dsh-long-chat-row]:not([hidden]):not(:empty) {
+  [data-conversation-scroll] [data-chat-flow][data-dsh-long-chat-flow] > [data-chat-flow-kind]:not([hidden]):not(:empty) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 80px;
   }
@@ -22,26 +21,6 @@ export const CONVERSATION_RENDERING_CSS = `
 export function installConversationRendering() {
   globalThis.dshConversationRenderingController?.dispose()
   let stop = () => {}
-  const assistantSelector = '[data-chat-flow-kind="assistant-step"]'
-  const inspectedRows = new WeakSet()
-  const inspectAssistantRow = row => {
-    if (!row?.isConnected || inspectedRows.has(row) || !row.closest('[data-conversation-scroll]')) return
-    // Inspect text lengths without materializing a copy of the message or reading layout.
-    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
-    let text = walker.nextNode()
-    if (!text) return
-    inspectedRows.add(row)
-    let size = 0
-    for (let visited = 1; text; visited++) {
-      size += text.length
-      if (size >= 32 * 1024) {
-        row.toggleAttribute('data-dsh-long-chat-row', true)
-        return
-      }
-      if (visited === 128) return
-      text = walker.nextNode()
-    }
-  }
   const updateFlow = flow => {
     if (!flow?.isConnected) return
     const enabled = flow.childElementCount > 200
@@ -51,29 +30,21 @@ export function installConversationRendering() {
   // whole long list. Count once per changed flow without any geometry reads.
   const flowObserver = new MutationObserver(records => {
     const changed = new Set()
-    const assistantRows = new Set()
     for (const record of records ?? []) {
       const flow = record.target?.closest?.('[data-chat-flow]')
-      if (flow && record.target === flow) changed.add(flow)
-      if (record.addedNodes.length > 0) {
-        const row = record.target?.closest?.(assistantSelector)
-        if (row) assistantRows.add(row)
+      if (flow) {
+        if (record.target === flow) changed.add(flow)
+        continue
       }
       for (const node of record.addedNodes) {
-        if (!flow) {
-          if (node.matches?.('[data-chat-flow]')) changed.add(node)
-          else for (const found of node.querySelectorAll?.('[data-chat-flow]') ?? []) changed.add(found)
-        }
-        if (node.matches?.(assistantSelector)) assistantRows.add(node)
-        else for (const row of node.querySelectorAll?.(assistantSelector) ?? []) assistantRows.add(row)
+        if (node.matches?.('[data-chat-flow]')) changed.add(node)
+        else for (const found of node.querySelectorAll?.('[data-chat-flow]') ?? []) changed.add(found)
       }
     }
     for (const flow of changed) updateFlow(flow)
-    for (const row of assistantRows) inspectAssistantRow(row)
   })
   flowObserver.observe(document, { childList: true, subtree: true })
   for (const flow of document.querySelectorAll('[data-chat-flow]')) updateFlow(flow)
-  for (const row of document.querySelectorAll(assistantSelector)) inspectAssistantRow(row)
   const begin = event => {
     const nav = event.target?.closest?.('[data-conversation-scroll] nav')
     if (!nav || !['轮次导航', 'Turn navigation'].includes(nav.getAttribute('aria-label'))) return

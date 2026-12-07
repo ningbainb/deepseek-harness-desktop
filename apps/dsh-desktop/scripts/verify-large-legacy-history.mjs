@@ -21,7 +21,8 @@ assert.ok(process.argv[2], 'provide an explicit legacy session.jsonl.zstd input'
 const input = resolve(process.argv[2])
 const output = process.argv[3] ? resolve(process.argv[3]) : undefined
 const navigateHistory = process.argv.includes('--navigate-history')
-const verifyLongAssistantRows = process.argv.includes('--verify-long-assistant-rows')
+const verifyHistoryPrint = process.argv.includes('--verify-history-print')
+assert.ok(!verifyHistoryPrint || navigateHistory, 'print verification requires loading earlier messages')
 const profileNavigation = process.argv.includes('--profile-navigation')
 const profileColdOpen = process.argv.includes('--profile-cold-open')
 const profileHostReads = process.argv.includes('--profile-host-reads')
@@ -380,27 +381,6 @@ try {
       report.coldOpenProfile = report.navigationProfile
       delete report.navigationProfile
     }
-    let longAssistantRows
-    if (verifyLongAssistantRows) {
-      stage = `screen-and-print-layout-${run + 1}`
-      const marked = page.locator('[data-chat-flow-kind="assistant-step"][data-dsh-long-chat-row]:not([hidden]):not(:empty)')
-      await marked.first().waitFor({ state: 'attached' })
-      longAssistantRows = await marked.count()
-      const screen = await marked.first().evaluate(row => {
-        const style = getComputedStyle(row)
-        return { visibility: style.contentVisibility, display: style.display }
-      })
-      assert.equal(screen.visibility, 'auto')
-      assert.ok(screen.display !== 'contents' && screen.display !== 'none', 'a marked assistant row must own a layout box')
-      try {
-        await page.emulateMedia({ media: 'print' })
-        const print = await marked.first().evaluate(row => {
-          const style = getComputedStyle(row)
-          return { visibility: style.contentVisibility, reservedHeight: style.containIntrinsicBlockSize }
-        })
-        assert.deepEqual(print, { visibility: 'visible', reservedHeight: 'none' })
-      } finally { await page.emulateMedia({ media: 'screen' }) }
-    }
     stage = `interact-${run + 1}`
     const settingsStart = stamp()
     await page.getByRole('button', { name: '账号菜单', exact: true }).click()
@@ -419,7 +399,6 @@ try {
       heapBytes: performance.memory?.usedJSHeapSize, ...window.historyUIProbe }))
     const memory = await app.evaluate(({ app }) => app.getAppMetrics().reduce((sum, item) => sum + item.memory.workingSetSize * 1024, 0))
     report.runs.push({ startupMs, listMs, initiallyRenderedUsers, firstMessageMs, settingsMs, loadingFeedback,
-      ...(longAssistantRows === undefined ? {} : { longAssistantRows }),
       ...metrics, electronWorkingSetBytes: memory })
     if (navigateHistory && run === 0) {
       stage = 'load-earlier'
@@ -469,6 +448,40 @@ try {
       await finalizeProfileSources().catch(() => { report.sourceAttributionUnavailable = true })
       report.navigation = { beforeEarliestTurn: before, afterEarliestTurn: after, loadEarlierMs, totalTurns: turns.length, jumps,
         domNodesAfter: await page.locator('*').count() }
+      if (verifyHistoryPrint) {
+        stage = 'screen-and-print-long-flow'
+        const flow = page.locator('#history-print-fixture')
+        const rowCount = 201
+        await page.locator('[data-conversation-scroll]:visible').first().evaluate((scroll, count) => {
+          const list = document.createElement('div')
+          list.id = 'history-print-fixture'
+          list.setAttribute('data-chat-flow', '')
+          for (let index = 0; index < count; index += 1) {
+            const item = document.createElement('div')
+            item.setAttribute('data-chat-flow-kind', 'assistant-step')
+            item.textContent = 'Synthetic print row ' + (index + 1)
+            list.append(item)
+          }
+          scroll.append(list)
+        }, rowCount)
+        const row = page.locator('#history-print-fixture[data-dsh-long-chat-flow] > [data-chat-flow-kind]').first()
+        const layout = () => row.evaluate(element => {
+          const style = getComputedStyle(element)
+          return { visibility: style.contentVisibility, reservedHeight: style.containIntrinsicBlockSize }
+        })
+        try {
+          await row.waitFor({ state: 'attached', timeout: 10_000 })
+          const screen = await layout()
+          assert.deepEqual(screen, { visibility: 'auto', reservedHeight: 'auto 80px' })
+          await page.emulateMedia({ media: 'print' })
+          const print = await layout()
+          report.printLayout = { rowCount, screen, print }
+          assert.deepEqual(print, { visibility: 'visible', reservedHeight: 'none' })
+        } finally {
+          await page.emulateMedia({ media: 'screen' })
+          await flow.evaluate(element => element.remove())
+        }
+      }
     }
     stage = `close-${run + 1}`
     await app.close()

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { CONVERSATION_RENDERING_CSS, CONVERSATION_RENDERING_SCRIPT } from '../src/conversation-rendering.mjs'
 
-function fixture({ createTreeWalker = () => ({ nextNode: () => null }) } = {}) {
+function fixture() {
   let now = 0, serial = 0, contentTop = 1000, busy = false, rowPresent = true
   const frames = new Map(), timers = new Map(), listeners = new Map(), windowListeners = new Map(), observers = []
   const add = map => (name, fn) => { const set = map.get(name) ?? new Set(); set.add(fn); map.set(name, set) }
@@ -16,8 +16,7 @@ function fixture({ createTreeWalker = () => ({ nextNode: () => null }) } = {}) {
   const nav = { getAttribute: () => 'Turn navigation', querySelectorAll: () => [button], closest: selector => selector === 'button' ? null : selector.endsWith(' nav') ? nav : scroll }
   const context = {
     performance: { now: () => now },
-    document: { addEventListener: add(listeners), removeEventListener: remove(listeners), querySelectorAll: () => [], createTreeWalker },
-    NodeFilter: { SHOW_TEXT: 4 },
+    document: { addEventListener: add(listeners), removeEventListener: remove(listeners), querySelectorAll: () => [] },
     addEventListener: add(windowListeners), removeEventListener: remove(windowListeners),
     requestAnimationFrame: fn => { const id = ++serial; frames.set(id, fn); return id },
     cancelAnimationFrame: id => frames.delete(id),
@@ -123,42 +122,4 @@ test('token and markdown mutations do not recount an unchanged message list', ()
   const record = { target: { closest: () => flow }, addedNodes: [] }
   subject.allObservers[0].fn(Array.from({ length: 120 }, () => record))
   assert.equal(reads, 0)
-})
-
-test('new oversized assistant rows defer screen layout with bounded text inspection', () => {
-  const reads = new Map()
-  const f = fixture({ createTreeWalker(row) {
-    const index = (reads.get(row)?.length ?? 0)
-    reads.set(row, [...(reads.get(row) ?? []), 0])
-    return { nextNode() {
-      const attempts = reads.get(row)
-      const offset = attempts[index]++
-      return row.textLengths[offset] === undefined ? null : { length: row.textLengths[offset] }
-    } }
-  } })
-  f.install()
-  const makeRow = (kind, textLengths) => ({
-    isConnected: true, textLengths, flags: new Set(),
-    closest: selector => selector === '[data-conversation-scroll]' ? {} : null,
-    matches: selector => selector === `[data-chat-flow-kind="${kind}"]`,
-    querySelectorAll: () => [],
-    toggleAttribute(name, value) { if (value) this.flags.add(name); else this.flags.delete(name) },
-  })
-  const long = makeRow('assistant-step', [40956])
-  const short = makeRow('assistant-step', [10, 50])
-  const fragments = makeRow('assistant-step', Array(512).fill(100))
-  const tool = makeRow('tool-call', [40956])
-  const mutation = { target: { closest: () => null }, addedNodes: [long, short, fragments, tool] }
-  f.allObservers[0].fn([mutation, mutation])
-  f.allObservers[0].fn([mutation])
-
-  assert.ok(long.flags.has('data-dsh-long-chat-row'))
-  assert.equal(short.flags.size, 0)
-  assert.equal(fragments.flags.size, 0)
-  assert.equal(tool.flags.size, 0)
-  assert.deepEqual(reads.get(long), [1])
-  assert.deepEqual(reads.get(short), [3])
-  assert.ok(reads.get(fragments)[0] <= 128)
-  assert.equal(reads.get(fragments).length, 1)
-  assert.equal(reads.has(tool), false)
 })
