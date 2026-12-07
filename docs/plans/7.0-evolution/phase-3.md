@@ -9,6 +9,9 @@
 
 ## 评测与优化
 
-- [ ] 以实际独立证据冻结留出用例。核对成功、安全、权限与原始结果，再比较同一配置下的时间和可观测用量。
+- [x] 使用独立的技能目录语料先冻结用例摘要，再进行七组交替运行。混合工作区根的耗时中位数为 39.76 与 18.19 毫秒。大正文与重名遮蔽用例为 93.39 与 29.37 毫秒。两组均逐项核验清单、归属、正文缺席和文件内容。证据为 `skill-catalog-holdout-v1/manifest.json`、`evidence.json` 和 `comparison.json`。
+- [x] `scripts/compare-evolution-workloads.mjs` 校验冻结清单与输入摘要、重复次数和证据摘要。质量、权限、隐私或完整性失败、缺少计量及未通过的基线均保留在结果中。只有通过校验的候选进入非支配集合。4 项脚本测试和真实留出报告的独立 CLI 重算通过。
 - [ ] 验证技能草案版本、触发条件与范例。保存反思证据，按基线质量与费用比较。未通过或缺少证据的版本保留待处理。
 - [ ] 接入受控提升、保留用户手写内容和版本回滚，验证旧版技能仍可用。
+
+Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，随后调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。当前留出只计量清单读取，后续工作负载可用同一证据格式记录各自可观测的计量。
