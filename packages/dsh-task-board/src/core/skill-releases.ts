@@ -69,8 +69,14 @@ export interface SkillReleaseState {
   automatic?: { status: 'trial' | 'stable'; accepted: number; needsWork: number }
 }
 
+export interface SkillReleaseGrowth {
+  current: { name: string; version: number; status: 'trial' | 'stable'; accepted?: number; needsWork?: number }[]
+  recovery: { name: string; fromVersion: number; toVersion: number | null; occurredAt: number }[]
+}
+
 export type SkillReleaseCommand =
   | { kind: 'state'; name: string; version: number }
+  | { kind: 'growth' }
   | { kind: 'transition'; input: SkillReleaseInput }
   | { kind: 'auto-start'; evaluationId: string }
   | { kind: 'observe'; sessionId: string; evidence: SkillTrialUseEvidence }
@@ -79,6 +85,7 @@ export type SkillReleaseCommand =
 
 export type SkillReleaseResult =
   | { kind: 'state'; state: SkillReleaseState }
+  | { kind: 'growth'; growth: SkillReleaseGrowth }
   | { kind: 'transitioned' | 'replayed'; event: SkillReleaseEvent }
   | { kind: 'catalog'; skills: SkillReleaseReference[] }
   | { kind: 'definition'; skill: SkillReleaseReference; body: string }

@@ -9,7 +9,7 @@ import { BoardController } from '../src/core/controller.ts'
 import { notifyDesktopExecutionSettled } from '../src/client/desktop-notifications.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { ExecutionService, type ExecutionEnvironment, type ExecutionHistoryEvent, type SessionDriver } from '../src/core/execution.ts'
+import { ExecutionService, type ExecutionEnvironment, type ExecutionEvent, type ExecutionHistoryEvent, type SessionDriver } from '../src/core/execution.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 
 const NOW = 1_700_000_000_000
@@ -168,6 +168,43 @@ describe('ExecutionService.run', () => {
     await running
     expect(drivers.get('s-1')!.promptCalls).toEqual([])
     expect(emitted).toMatchObject([{ kind: 'started', turnBoundary: { count: 0 } }, { kind: 'settled', outcome: 'failed' }])
+  })
+
+  it('binds the exact title fallback before waiting for admission', async () => {
+    const { env, drivers } = makeEnv()
+    const title = '  标题 \t'
+    const { task, execution } = startExecution({ ...sampleTask(), title, prompt: ' \t\n' }, NOW, 'exec-title')
+    const observe = vi.fn((event: ExecutionEvent) => {
+      if (event.kind === 'started') task.title = 'Changed during admission'
+      return true
+    })
+
+    await new ExecutionService(env).run(task, execution, observe)
+
+    expect(observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: 'started', workspaceId: 'ws-1', promptDigest: '997f969f33e96c8ea9a240d9ddfbc634dbf82e0f92d15f4c90f662f410d5a19d',
+    }))
+    expect(drivers.get('s-1')!.promptCalls).toEqual([[{ type: 'text', text: title }]])
+  })
+
+  it.each([
+    ['unavailable', undefined],
+    ['rejects', { subtle: { digest: async () => { throw new Error('unsupported') } } }],
+  ])('still dispatches an execution when Web Crypto %s', async (_condition, crypto) => {
+    const { env, drivers } = makeEnv()
+    const { task, execution } = startExecution(sampleTask(), NOW, 'exec-without-crypto')
+    const observe = vi.fn()
+    vi.stubGlobal('crypto', crypto)
+    try {
+      await new ExecutionService(env).run(task, execution, observe)
+      const driver = drivers.get('s-1')!
+      expect(driver.promptCalls).toEqual([[{ type: 'text', text: task.prompt }]])
+      expect(observe.mock.calls[0]?.[0]).not.toHaveProperty('promptDigest')
+      driver.setSnapshot({ running: false, turns: 1, reason: 'completed' })
+      expect(observe).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'settled', outcome: 'succeeded' }))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it.each(['deleted', 'settled elsewhere', 'moved'])('does not send a prompt after its task is %s while the session opens', async change => {
@@ -416,26 +453,31 @@ describe('ExecutionService.run', () => {
 })
 
 describe('scheduled execution turn outcomes', () => {
-  it('saves the boundary before prompting and honors it after reopening the SQLite ledger', async () => {
+  it('persists the prompt identity and turn boundary before dispatch and across a SQLite reload', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-task-turn-boundary-'))
     const options = { path: join(root, 'tasks-v3.json'), storage: 'sqlite' as const }
     let ledger = new HostTaskStoreV3(options)
     let board: BoardController | undefined
     try {
-      const task = sampleTask()
+      const text = '  生成\r\ncafé \t'
+      const task = { ...sampleTask(), prompt: text }
+      const promptDigest = '5b98060308235a3096ef28e67409d05b4bc01682d2f5506f45286d483beb08e3'
       await ledger.save([task])
       const { env, drivers } = makeEnv()
       const oldEnd = { type: 'turn/end', seq: 20, time: NOW, data: { reason: { kind: 'completed' } } }
       const newEnd = { type: 'turn/end', seq: 21, time: NOW + 1, data: { reason: { kind: 'blocked' } } }
-      let boundaryAtPrompt: unknown
+      let executionAtSessionCreation: unknown
+      let executionAtPrompt: unknown
+      const prompt = vi.fn<SessionDriver['prompt']>(async () => {
+        executionAtPrompt = (await ledger.load()).tasks[0]?.executions.at(-1)
+        return { ok: true }
+      })
       env.sessions.create = async id => {
+        executionAtSessionCreation = (await ledger.load()).tasks[0]?.executions.at(-1)
         const sessionId = await env.workspaces.connectWorkspace(id)
         const driver = drivers.get(sessionId)!
         driver.eventSource.replace([{ event: oldEnd }])
-        driver.prompt = async () => {
-          boundaryAtPrompt = (await ledger.load()).tasks[0]?.executions.at(-1)?.turnBoundary
-          return { ok: true }
-        }
+        driver.prompt = prompt
         return sessionId
       }
       board = new BoardController({
@@ -443,16 +485,23 @@ describe('scheduled execution turn outcomes', () => {
           save: async tasks => { await ledger.save(tasks) } },
         sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
         exec: new ExecutionService(env),
+        uuid: () => 'exec-sqlite',
       })
       await board.start()
       expect(await board.runTask(task.id)).toBe(true)
-      expect(boundaryAtPrompt).toEqual({ seq: 20 })
+      expect(executionAtSessionCreation).toMatchObject({ id: 'exec-sqlite' })
+      expect(executionAtSessionCreation).not.toHaveProperty('promptDigest')
+      expect(executionAtPrompt).toMatchObject({ sessionId: 's-1', workspaceId: 'ws-1', turnBoundary: { seq: 20 }, promptDigest })
+      expect(prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text }], 'queue', undefined, 'exec-sqlite')
+      board.updateTask(task.id, { prompt: 'Edited after dispatch' })
+      expect(await board.waitForPersistence()).toBe(true)
       board.dispose()
       await ledger.close()
 
       ledger = new HostTaskStoreV3(options)
       const stored = (await ledger.load()).tasks[0]!
-      expect(stored.executions.at(-1)).toMatchObject({ sessionId: 's-1', turnBoundary: { seq: 20 } })
+      expect(stored.prompt).toBe('Edited after dispatch')
+      expect(stored.executions.at(-1)).toMatchObject({ sessionId: 's-1', workspaceId: 'ws-1', turnBoundary: { seq: 20 }, promptDigest })
       const next = makeEnv()
       next.summaries.set('s-1', { running: false })
       const events = [oldEnd]

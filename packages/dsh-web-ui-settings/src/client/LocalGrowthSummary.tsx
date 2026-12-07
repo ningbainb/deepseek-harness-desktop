@@ -20,6 +20,21 @@ interface TaskReview extends TaskCounts {
   acceptedMedianMs?: number
   lastRecap?: TaskCounts & { completedAt: number }
 }
+interface CurrentSkill extends Partial<TaskCounts> {
+  name: string
+  version: number
+  status: 'trial' | 'stable'
+}
+interface SkillRecovery {
+  name: string
+  fromVersion: number
+  toVersion: number | null
+  occurredAt: number
+}
+interface SkillGrowth {
+  current: CurrentSkill[]
+  recovery: SkillRecovery[]
+}
 
 const modeLabels = {
   off: 'dockGrowthOff',
@@ -39,6 +54,10 @@ function isReviewMode(value: unknown): value is ReviewMode {
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isTimestamp(value: unknown): value is number {
+  return isCount(value) && Number.isFinite(new Date(value).getTime())
 }
 
 function parseMemory(payload: unknown): MemoryReview | null {
@@ -71,13 +90,47 @@ function parseTasks(payload: unknown): TaskReview | null {
   const recap = record(review?.lastRecap)
   const completedAt = recap?.completedAt
   const recapCounts = taskCounts(recap)
-  const lastRecap = isCount(completedAt) && Number.isFinite(new Date(completedAt).getTime()) && recapCounts
+  const lastRecap = isTimestamp(completedAt) && recapCounts
     ? { ...recapCounts, completedAt }
     : undefined
   return { mode, ...counts, firstPass, acceptedMedianMs, lastRecap }
 }
 
-async function readReview<T>(
+function isSkillName(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value)
+}
+
+function isVersion(value: unknown): value is number {
+  return isCount(value) && value > 0
+}
+
+function parseCurrentSkill(value: unknown): CurrentSkill | null {
+  const skill = record(value)
+  if (!skill) return null
+  const { name, version, status, accepted, needsWork } = skill
+  if (!isSkillName(name) || !isVersion(version) || (status !== 'trial' && status !== 'stable')) return null
+  if ((accepted !== undefined && !isCount(accepted)) || (needsWork !== undefined && !isCount(needsWork))) return null
+  return { name, version, status, accepted, needsWork }
+}
+
+function parseSkillRecovery(value: unknown): SkillRecovery | null {
+  const recovery = record(value)
+  if (!recovery) return null
+  const { name, fromVersion, toVersion, occurredAt } = recovery
+  if (!isSkillName(name) || !isVersion(fromVersion) || (toVersion !== null && !isVersion(toVersion))
+    || !isTimestamp(occurredAt)) return null
+  return { name, fromVersion, toVersion, occurredAt }
+}
+
+function parseSkills(payload: unknown): SkillGrowth | null {
+  const projection = record(payload)
+  if (!Array.isArray(projection?.current) || !Array.isArray(projection.recovery)) return null
+  const current = projection.current.slice(0, 4).map(parseCurrentSkill).filter(skill => skill !== null)
+  const recovery = projection.recovery.slice(0, 3).map(parseSkillRecovery).filter(event => event !== null)
+  return current.length > 0 || recovery.length > 0 ? { current, recovery } : null
+}
+
+async function readGrowthSource<T>(
   path: string,
   signal: AbortSignal,
   parse: (payload: unknown) => T | null,
@@ -88,7 +141,7 @@ async function readReview<T>(
     const response = await fetch(path, { signal, cache: 'no-store' })
     if (response.ok) review = parse(await response.json())
   } catch {
-    // A missing plugin or interrupted carrier is local to this review source.
+    // A missing plugin or interrupted carrier is local to this source.
   }
   if (!signal.aborted) update(review)
 }
@@ -99,15 +152,58 @@ function ReviewCounts({ counts }: { counts: ReadonlyArray<{ label: string; value
   </dl>
 }
 
+function GrowthTime({ timestamp }: { timestamp: number }) {
+  const time = new Date(timestamp)
+  return <time dateTime={time.toISOString()}>{time.toLocaleString(document.documentElement.lang || undefined)}</time>
+}
+
+function SkillActivity({ skills, t }: GrowthCopy & { skills: SkillGrowth }) {
+  return <section className={css.growthSkills} aria-label={t('dockGrowthSkills')} data-local-growth-source="skills">
+    <h2>{t('dockGrowthSkills')}</h2>
+    {skills.current.length > 0 && <ul className={css.growthSkillList} role="list">
+      {skills.current.map(({ name, version, status, accepted, needsWork }) => {
+        const label = t(status === 'stable' ? 'dockGrowthSkillStable' : 'dockGrowthSkillTrial')
+        const counts = [
+          ...(accepted === undefined ? [] : [{ label: t('dockGrowthSkillAccepted'), value: accepted }]),
+          ...(needsWork === undefined ? [] : [{ label: t('dockGrowthSkillNeedsWork'), value: needsWork }]),
+        ]
+        return <li key={name}>
+          <div className={css.growthSkillMeta}>
+            <strong>{name}</strong>
+            <span>{label.replace('{version}', String(version))}</span>
+          </div>
+          {counts.length > 0 && <ReviewCounts counts={counts} />}
+        </li>
+      })}
+    </ul>}
+    {skills.recovery.length > 0 && <section className={css.growthRecap} aria-label={t('dockGrowthSkillRecovery')}>
+      <h3>{t('dockGrowthSkillRecovery')}</h3>
+      <ul className={css.growthSkillList} role="list">
+        {skills.recovery.map(({ name, fromVersion, toVersion, occurredAt }, index) => {
+          const label = toVersion === null ? t('dockGrowthSkillPaused')
+            : t('dockGrowthSkillRestored').replace('{toVersion}', String(toVersion))
+          return <li className={css.growthSkillMeta} key={`${name}:${occurredAt}:${index}`}>
+            <strong>{name}</strong>
+            <span>{label.replace('{fromVersion}', String(fromVersion))}</span>
+            <GrowthTime timestamp={occurredAt} />
+          </li>
+        })}
+      </ul>
+    </section>}
+  </section>
+}
+
 function LocalGrowthDetails({ t }: GrowthCopy) {
   const [memory, setMemory] = useState<MemoryReview | null>()
   const [tasks, setTasks] = useState<TaskReview | null>()
+  const [skills, setSkills] = useState<SkillGrowth | null>(null)
   const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
-    void readReview('/api/dsh-memory/review-stats', controller.signal, parseMemory, setMemory)
-    void readReview('/api/dsh-task-board/v3/review-stats', controller.signal, parseTasks, setTasks)
+    void readGrowthSource('/api/dsh-memory/review-stats', controller.signal, parseMemory, setMemory)
+    void readGrowthSource('/api/dsh-task-board/v3/review-stats', controller.signal, parseTasks, setTasks)
+    void readGrowthSource('/api/dsh-task-board/v3/skill-releases?growth=1', controller.signal, parseSkills, setSkills)
     return () => controller.abort()
   }, [refresh])
 
@@ -119,7 +215,6 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
     { label: t('dockGrowthNeedsWork'), value: counts.needsWork },
   ]
   const recap = tasks?.mode === 'off' ? undefined : tasks?.lastRecap
-  const recapTime = recap && new Date(recap.completedAt)
 
   return <>
     <p>{t('dockGrowthWindow')}</p>
@@ -141,16 +236,18 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
           ...(tasks.acceptedMedianMs === undefined ? [] : [{ label: t('dockGrowthAcceptedDuration'),
             value: `${(tasks.acceptedMedianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s` }]),
         ]} />}
-        {recap && recapTime && <section className={css.growthRecap} aria-label={t('dockGrowthLastRecap')}>
+        {recap && <section className={css.growthRecap} aria-label={t('dockGrowthLastRecap')}>
           <h3>{t('dockGrowthLastRecap')}</h3>
-          <time dateTime={recapTime.toISOString()}>{recapTime.toLocaleString(document.documentElement.lang || undefined)}</time>
+          <GrowthTime timestamp={recap.completedAt} />
           <ReviewCounts counts={taskMetrics(recap)} />
         </section>}
       </section>
     </div>
+    {skills && <SkillActivity skills={skills} t={t} />}
     <button type="button" className={css.growthRefresh} onClick={() => {
       setMemory(undefined)
       setTasks(undefined)
+      setSkills(null)
       setRefresh(current => current + 1)
     }}>{t('dockGrowthRefresh')}</button>
   </>

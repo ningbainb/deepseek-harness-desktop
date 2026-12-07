@@ -179,7 +179,7 @@ async function showBoard(page) {
   return board
 }
 
-async function verifyGrowthContents(growth, taskStatus, recap, firstPass, durationText) {
+async function verifyGrowthContents(growth, taskStatus, recap, firstPass, durationText, skillState) {
   const summary = growth.locator('summary')
   if (await growth.evaluate(element => element.open)) await growth.getByRole('button', { name: '刷新成长概览' }).click()
   else await summary.press('Enter')
@@ -203,9 +203,24 @@ async function verifyGrowthContents(growth, taskStatus, recap, firstPass, durati
   const duration = tasks.locator('dl > div').filter({ hasText: '已验收执行的中位耗时' })
   if (durationText !== undefined) await duration.getByText(durationText, { exact: true }).waitFor()
   else if (taskStatus === '已关闭') assert.equal(await duration.count(), 0)
+  if (skillState) {
+    const skills = growth.getByRole('region', { name: '技能动态', exact: true })
+    const current = skills.getByRole('listitem').filter({ hasText: trialName })
+    if (skillState === 'stable') {
+      const stable = current.filter({ hasText: '稳定版 v2' })
+      await stable.waitFor()
+      assert.deepEqual(await stable.locator('dd').allTextContents(), ['2', '0'])
+    } else {
+      await current.getByText('试用中 v1', { exact: true }).waitFor()
+      const recovery = skills.getByRole('region', { name: '近期恢复与暂停', exact: true })
+      const restored = recovery.getByRole('listitem').filter({ hasText: trialName })
+      await restored.getByText('从 v2 恢复至 v1', { exact: true }).waitFor()
+      assert.ok(Number.isFinite(Date.parse(await restored.locator('time').getAttribute('datetime'))))
+    }
+  }
 }
 
-async function verifyLocalGrowth(page, taskStatus, recap, firstPass, durationText) {
+async function verifyLocalGrowth(page, taskStatus, recap, firstPass, durationText, skillState) {
   const opened = await page.evaluate(() => window.dshDesktop.openExtensionDock())
   assert.equal(opened.opened, true)
   const { dock, settings } = await openDockSetting(app, page, 'personal-prompt')
@@ -213,7 +228,7 @@ async function verifyLocalGrowth(page, taskStatus, recap, firstPass, durationTex
   await nativeDock.evaluate(window => window.setSize(680, 530))
   await settings.waitForFunction(() => innerWidth < 600, undefined, { polling: 100 })
   const growth = settings.locator('[data-dsh-local-growth]')
-  await verifyGrowthContents(growth, taskStatus, recap, firstPass, durationText)
+  await verifyGrowthContents(growth, taskStatus, recap, firstPass, durationText, skillState)
   const layout = await growth.evaluate(element => ({
     width: innerWidth,
     overflow: element.scrollWidth > element.clientWidth,
@@ -222,7 +237,7 @@ async function verifyLocalGrowth(page, taskStatus, recap, firstPass, durationTex
   if (recap && process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
     await settings.screenshot({ path: join(root, 'local-growth-narrow.png') })
   }
-  if (recap || firstPass !== undefined) {
+  if (recap || firstPass !== undefined || skillState) {
     await dock.locator('#dock-search').fill('记忆')
     const personal = page.locator('[data-dsh-native-settings="personal"]')
     await Promise.all([
@@ -233,7 +248,7 @@ async function verifyLocalGrowth(page, taskStatus, recap, firstPass, durationTex
     ])
     await personal.locator('[data-memory-card]').waitFor()
     const nativeGrowth = personal.locator('[data-dsh-local-growth]')
-    await verifyGrowthContents(nativeGrowth, taskStatus, recap, firstPass, durationText)
+    await verifyGrowthContents(nativeGrowth, taskStatus, recap, firstPass, durationText, skillState)
     if (process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
       await nativeGrowth.screenshot({ path: join(root, 'local-growth-native.png') })
     }
@@ -680,11 +695,21 @@ async function verifyAutomaticSkillLifecycle(page, board, sessionId) {
       const { settings, history } = await openTrialDetails(page, board, 2)
       await history.getByRole('status').getByText('已启用稳定版 v2', { exact: true }).waitFor()
       await settings.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+      stage = 'stable skill with verified counts in both Growth Center entries'
+      const beforeGrowth = providerRequests
+      await verifyLocalGrowth(page, '已关闭', undefined, undefined, undefined, 'stable')
+      assert.equal(providerRequests, beforeGrowth)
+      board = await showBoard(page)
     }
   }
   stage = 'automatic rollback after the second separate needs-work execution'
   const rollback = await waitForAutomaticState(page, 1, 'rollback')
   assert.equal(rollback.revision, 3)
+  stage = 'restored version and recovery in both Growth Center entries'
+  const beforeGrowth = providerRequests
+  await verifyLocalGrowth(page, '已关闭', undefined, undefined, undefined, 'rollback')
+  assert.equal(providerRequests, beforeGrowth)
+  await showBoard(page)
   await verifyTrialInvocation(page, [originalSkillLine], { sessionId })
 }
 
@@ -711,6 +736,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   const instructions = editor.getByRole('textbox', { name: '执行步骤和验收条件' })
   await instructions.fill(body)
   await save('Record the repeatable checks', 1)
+  assert.equal(await repeats.locator('[data-task-skill-opportunity]').count(), 0)
   await history.getByRole('button', { name: `${name} v1`, exact: true }).click()
   await history.getByText('有效验收来源 2', { exact: true }).waitFor()
   const draftCatalog = await rpc(page, 'skills/list', { sessionId })
@@ -764,6 +790,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   await setReviewMode(page, closed, 'active', 4, 0, 0)
   const freshExecutions = []
   const durations = []
+  let resolvedWorkspace
   let latestSession
   for (let index = 1; index <= 2; index++) {
     await completed().click()
@@ -778,6 +805,10 @@ async function verifyRepeatedReviews(page, board, completed, task) {
       return match?.executions.length === total && execution?.result === 'succeeded' && evidenceId
         && document.evidences.some(item => item.evidenceId === evidenceId) ? execution : undefined
     }, { taskId: task.id, total: task.executions.length + index }, { timeout: 45_000, polling: 300 })
+    assert.equal(next.promptDigest, createHash('sha256').update(task.prompt).digest('hex'))
+    assert.ok(next.workspaceId)
+    if (resolvedWorkspace === undefined) resolvedWorkspace = next.workspaceId
+    else assert.equal(next.workspaceId, resolvedWorkspace)
     const review = board.getByRole('region', { name: '成果验收' })
     const feedbackReads = []
     const observeFeedback = reply => {
@@ -819,10 +850,12 @@ async function verifyRepeatedReviews(page, board, completed, task) {
     const response = await fetch(path)
     if (!response.ok) throw new Error('Could not read the active review summary')
     return response.json()
-  }, statsPath)
+  }, `${statsPath}?opportunities=1`)
   assert.deepEqual(stats.acceptedDuration, { medianMs, samples: 2 })
+  assert.deepEqual(stats.repeatedTasks, [{ taskId: task.id, accepted: 2, skillOpportunity: { accepted: 2 } }])
   const candidates = active.dialog.getByRole('region', { name: '多次获验收的任务', exact: true })
   await candidates.getByText('验收通过 2', { exact: true }).waitFor()
+  await candidates.getByText('同一提示词在同一工作区通过 2 次验收，适合提炼为技能。', { exact: true }).waitFor()
   await verifySkillDraftArchive(page, candidates)
   const savedCandidate = await verifySkillCandidateVersions(page, active.dialog, candidates, freshExecutions, latestSession)
   await candidates.getByRole('button', { name: task.title, exact: true }).click()
@@ -840,7 +873,8 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   await revoked.dialog.getByText('有效验收来源 0', { exact: true }).waitFor()
   assert.equal(await revoked.dialog.getByRole('button', { name: '修订此版本', exact: true }).count(), 0)
   await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
-  console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
+  console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, skillOpportunityDiscovery: { accepted: 2, providerCalls: 0 },
+    verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
   return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId }
 }
 
@@ -1113,7 +1147,7 @@ try {
       configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true,
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
       trialReadAfterRestart: true, firstColdTrialCatalog: true, privateTrialInstructionsRequestOnly: true, frozenHoldout: true, exactTrialReview: true } : {}),
-    ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1 } } : {}),
+    ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1, growthEntries: 2 } } : {}),
     ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {

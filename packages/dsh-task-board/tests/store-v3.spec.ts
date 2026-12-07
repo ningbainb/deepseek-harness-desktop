@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createLedgerDocumentV2 } from '../src/core/store.ts'
-import { parseLedgerDocumentV3, TASK_LEDGER_SCHEMA_VERSION_V3 } from '../src/core/store-v3.ts'
+import { ledgerDocumentV3Hash, parseLedgerDocumentV3, TASK_LEDGER_SCHEMA_VERSION_V3 } from '../src/core/store-v3.ts'
 import { createTask } from '../src/core/tasks.ts'
 import { HostTaskStoreV3, TaskLedgerRevisionConflictError, TaskLedgerUnsupportedMajorError } from '../src/host/v3-file-store.ts'
 
@@ -14,6 +14,19 @@ afterEach(async () => {
 })
 
 describe('HostTaskStoreV3 lazy legacy normalization', () => {
+  it('retains the existing ledger hash for an older execution without a prompt digest', () => {
+    const document = parseLedgerDocumentV3(JSON.stringify({
+      schemaVersion: 3, revision: 4, updatedAt: 13, projects: [], evidences: [],
+      tasks: [{
+        id: 'legacy', title: 'Legacy run', description: '', prompt: 'recorded prompt', status: 'done',
+        createdAt: 10, updatedAt: 12,
+        executions: [{ id: 'legacy-execution', runId: 'legacy-execution', startedAt: 11, endedAt: 12, finishedAt: 12, result: 'succeeded' }],
+      }],
+    }))
+    expect(document?.tasks[0]?.executions[0]).not.toHaveProperty('promptDigest')
+    expect(ledgerDocumentV3Hash(document!)).toBe('f1fe346b')
+  })
+
   it('reads v2 without writing and publishes v3 only after a real mutation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-task-board-v3-'))
     roots.push(root)

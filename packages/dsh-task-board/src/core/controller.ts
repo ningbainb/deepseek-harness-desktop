@@ -1006,17 +1006,21 @@ function linkSharedEvidence(task: TaskRecord, evidence: Evidence): TaskRecord {
   }
 }
 
-/** Record which session ran an execution (once the execution service reports it). */
+/** Persist the session and any prompt identity bound to the execution. */
 function attachExecutionSession(
   task: TaskRecord,
-  { executionId, sessionId, workspaceId, turnBoundary }: Extract<ExecutionEvent, { kind: 'started' }>,
+  { executionId, sessionId, workspaceId, turnBoundary, promptDigest }: Extract<ExecutionEvent, { kind: 'started' }>,
   now: number,
 ): TaskRecord {
   return {
     ...task,
     updatedAt: now,
     executions: task.executions.map(execution =>
-      execution.id === executionId ? { ...execution, sessionId, workspaceId, ...(turnBoundary === undefined ? {} : { turnBoundary }) } : execution),
+      execution.id === executionId ? {
+        ...execution, sessionId, workspaceId,
+        ...(turnBoundary === undefined ? {} : { turnBoundary }),
+        ...(promptDigest === undefined ? {} : { promptDigest }),
+      } : execution),
   }
 }
 

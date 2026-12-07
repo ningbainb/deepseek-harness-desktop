@@ -112,12 +112,16 @@
 .growthSummary { width: 100%; max-width: 740px; min-width: 0; box-sizing: border-box; margin: 0 auto 18px; padding-bottom: 9px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .growthSummary p { margin: 4px 0 8px; }
 .growthSources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 8px; margin: 8px 0; }
-.growthSources > section { min-width: 0; padding: 10px 12px; overflow-wrap: anywhere; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
-.growthSources h2, .growthSources h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.growthSources > section, .growthSkills { min-width: 0; padding: 10px 12px; overflow-wrap: anywhere; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.growthSources h2, .growthSources h3, .growthSkills h2, .growthSkills h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .growthCounts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; }
 .growthCounts > div { display: flex; gap: 5px; align-items: baseline; }
 .growthCounts dd { margin: 0; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
 .growthRecap { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.growthSkills { margin: 8px 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.growthSkillList { display: grid; gap: 6px; margin: 5px 0 0; padding: 0; list-style: none; }
+.growthSkillMeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.growthSkillMeta strong { min-width: 0; color: var(--dsw-alias-label-primary); font-weight: 600; }
 .growthRefresh { background: transparent; color: var(--dsw-alias-brand-primary); border: 0; border-radius: 5px; padding: 4px; font: inherit; cursor: pointer; }
 .growthRefresh:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .collaborationCard { margin: 0 0 28px; padding: 12px 0; border: 0; border-radius: 0; background: transparent; }

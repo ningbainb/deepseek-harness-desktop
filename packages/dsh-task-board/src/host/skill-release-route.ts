@@ -21,6 +21,12 @@ export function makeTaskBoardSkillReleaseRoute(
       const owner = () => reviewOwner() === principal ? principal : undefined
       if (request.method === 'GET') {
         const query = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams
+        if (query.has('growth')) {
+          if (query.size !== 1 || query.get('growth') !== '1') return writeJson(response, 400, { code: 'invalid-skill-release' })
+          const result = await store.skillReleases(owner, { kind: 'growth' })
+          return result.kind === 'growth' ? writeJson(response, 200, result.growth)
+            : writeJson(response, 404, { code: 'skill-release-unavailable' })
+        }
         const name = query.get('name')
         const version = Number(query.get('version'))
         if (!isSkillDraftName(name) || !isEvaluationVersion(version)) return writeJson(response, 400, { code: 'invalid-skill-release' })

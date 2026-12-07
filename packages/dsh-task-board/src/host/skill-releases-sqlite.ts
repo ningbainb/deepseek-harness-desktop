@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { qualifiesForAutomaticTrial } from '../core/skill-automatic-gates.ts'
 import { isSkillDraftName } from '../core/skill-candidates.ts'
 import { evaluationCallCount, isEvaluationKey, isEvaluationVersion, type SkillEvaluationObservation, type SkillEvaluationPlan } from '../core/skill-evaluation.ts'
-import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseReference, SkillReleaseResult } from '../core/skill-releases.ts'
+import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseGrowth, SkillReleaseReference, SkillReleaseResult } from '../core/skill-releases.ts'
 import { transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openSkillTrialObservations } from './skill-trial-observations-sqlite.ts'
@@ -12,6 +12,13 @@ type Row = Record<string, SQLOutputValue>
 type Reference = Omit<SkillReleaseReference, 'description'>
 
 const REVIEW_THRESHOLD = 2
+const GROWTH_CURRENT_LIMIT = 4
+const GROWTH_RECOVERY_LIMIT = 3
+const GROWTH_RECOVERY_WINDOW_MS = 30 * 86_400_000
+
+function trialStatus({ accepted, needsWork }: { accepted: number; needsWork: number }): 'trial' | 'stable' {
+  return accepted >= REVIEW_THRESHOLD && needsWork === 0 ? 'stable' : 'trial'
+}
 
 function event(row: Row): SkillReleaseEvent {
   const automatic = row.automatic_kind
@@ -75,6 +82,8 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       FOREIGN KEY (principal_id, name, subject_version) REFERENCES task_skill_candidates_v1
     ) WITHOUT ROWID, STRICT;
     CREATE INDEX IF NOT EXISTS task_skill_release_targets ON task_skill_release_events_v1(principal_id, name, to_version);
+    CREATE INDEX IF NOT EXISTS task_skill_release_recent
+      ON task_skill_release_events_v1(principal_id, created_at DESC, name, revision DESC) WHERE from_version IS NOT NULL;
     CREATE TABLE IF NOT EXISTS task_skill_release_current_v1 (
       principal_id TEXT NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL,
       PRIMARY KEY (principal_id, name),
@@ -107,14 +116,31 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
     LEFT JOIN task_skill_release_automatic_v1 a USING (principal_id, name, revision)
     LEFT JOIN task_skill_candidates_v1 t ON t.principal_id = h.principal_id AND t.name = h.name AND t.version = r.to_version
     WHERE h.principal_id = ? AND h.name = ?`)
-  const active = `FROM task_skill_release_current_v1 h JOIN task_skill_release_events_v1 r USING (principal_id, name, revision)
-    LEFT JOIN task_skill_release_automatic_v1 a USING (principal_id, name, revision)
+  const activeTarget = `LEFT JOIN task_skill_release_automatic_v1 a USING (principal_id, name, revision)
     JOIN task_skill_candidates_v1 t ON t.principal_id = h.principal_id AND t.name = h.name AND t.version = r.to_version`
+  const active = `FROM task_skill_release_current_v1 h JOIN task_skill_release_events_v1 r USING (principal_id, name, revision)
+    ${activeTarget}`
   const currentDigestMatches = '(a.candidate_digest IS NULL OR a.candidate_digest = t.digest)'
   const catalog = db.prepare(`SELECT h.revision, t.name, t.version, t.digest, t.description ${active}
     WHERE h.principal_id = ? AND ${currentDigestMatches} ORDER BY h.name`)
   const resolve = db.prepare(`SELECT h.revision, t.*, a.kind AS automatic_kind ${active}
     WHERE h.principal_id = ? AND h.name = ? AND h.revision = ? AND t.version = ? AND t.digest = ? AND ${currentDigestMatches}`)
+  // Drive this read from the owner's current pointers, independent of release history size.
+  const growthHeads = db.prepare(`SELECT r.*, t.version, t.digest,
+      a.kind AS automatic_kind, a.candidate_digest, a.baseline_digest, a.provider, a.model
+    FROM task_skill_release_current_v1 h CROSS JOIN task_skill_release_events_v1 r USING (principal_id, name, revision)
+    ${activeTarget}
+    WHERE h.principal_id = ? AND r.subject_version = r.to_version
+      AND r.action IN ('enable', 'restore') AND ${currentDigestMatches}
+    ORDER BY r.created_at DESC, h.name`)
+  const growthRecoveries = db.prepare(`SELECT r.*, a.kind AS automatic_kind ${fromEvent}
+    WHERE r.principal_id = ? AND r.created_at BETWEEN ? AND ? AND r.from_version IS NOT NULL
+      AND a.kind IN ('rollback', 'pause') ORDER BY r.created_at DESC, r.name, r.revision DESC`)
+  const precedingTrial = db.prepare(`SELECT r.from_version AS baseline_version, a.baseline_digest ${fromEvent}
+    WHERE r.principal_id = ? AND r.name = ? AND r.revision = ? AND r.evaluation_id = ?
+      AND r.to_version = ? AND r.created_at <= ? AND a.kind = 'trial'
+      AND r.action = 'enable' AND r.id = 'auto-trial/' || r.evaluation_id
+      AND r.subject_version = r.to_version AND r.from_version < r.to_version`)
   const evaluations = db.prepare(`SELECT id, plan, observations FROM task_skill_evaluations_v1
     WHERE principal_id = ? AND name = ? AND version = ? AND status = 'completed'
       AND json_extract(plan, '$.candidateDigest') = ? AND json_extract(plan, '$.baselineVersion') = ?
@@ -177,6 +203,47 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
     return observations.decisions(principal, trial.ref, trial.provider, trial.model, trial.releasedAt)
   }
 
+  function recovery(principal: string, row: Row) {
+    const { name, revision, id, action, subject_version: subject, evaluation_id: evaluationId,
+      created_at: occurredAt, from_version: fromVersion, to_version: toVersion, automatic_kind: kind } = row
+    if (!isSkillDraftName(name) || !isEvaluationVersion(revision) || revision < 3 || !isEvaluationKey(evaluationId)
+      || typeof occurredAt !== 'number' || !isEvaluationVersion(fromVersion) || id !== `auto-${kind}/${revision - 1}`) return undefined
+    if (kind === 'rollback' ? action !== 'restore' || !isEvaluationVersion(toVersion) || subject !== toVersion
+      : kind !== 'pause' || action !== 'disable' || toVersion !== null || subject !== fromVersion) return undefined
+
+    const trial = precedingTrial.get(principal, name, revision - 1, evaluationId, fromVersion, occurredAt)
+    if (!isEvaluationVersion(trial?.baseline_version) || typeof trial.baseline_digest !== 'string'
+      || !/^[a-f0-9]{64}$/u.test(trial.baseline_digest) || (kind === 'rollback' && toVersion !== trial.baseline_version)) return undefined
+    return { entry: { name, fromVersion, toVersion: kind === 'rollback' ? trial.baseline_version : null, occurredAt },
+      baselineDigest: trial.baseline_digest }
+  }
+
+  function growth(principal: string, now: number): SkillReleaseResult {
+    const current: SkillReleaseGrowth['current'] = []
+    const recentRecovery: SkillReleaseGrowth['recovery'] = []
+    db.exec('BEGIN')
+    try {
+      // Sort active metadata only. Load manifests individually until four verify.
+      for (const row of growthHeads.iterate(principal)) {
+        const { name, version, revision, digest } = row
+        if (!isSkillDraftName(name) || !isEvaluationVersion(version) || !isEvaluationVersion(revision) || typeof digest !== 'string') continue
+        const expectedDigest = row.automatic_kind === 'rollback' ? recovery(principal, row)?.baselineDigest : digest
+        if (expectedDigest === undefined || !verifiedPrivateManifest(candidateManifest.get(principal, name, version), expectedDigest)) continue
+        const trial = activeTrial(row)
+        const decisions = trial && observations.isRecording(principal, name, revision) ? trialDecisions(principal, trial) : undefined
+        current.push({ name, version, status: decisions ? trialStatus(decisions) : 'trial', ...decisions })
+        if (current.length === GROWTH_CURRENT_LIMIT) break
+      }
+      for (const row of growthRecoveries.iterate(principal, Math.max(0, now - GROWTH_RECOVERY_WINDOW_MS), now)) {
+        const recorded = recovery(principal, row)
+        if (recorded) recentRecovery.push(recorded.entry)
+        if (recentRecovery.length === GROWTH_RECOVERY_LIMIT) break
+      }
+      db.exec('COMMIT')
+      return { kind: 'growth', growth: { current, recovery: recentRecovery } }
+    } catch (error) { db.exec('ROLLBACK'); throw error }
+  }
+
   // Called within the transaction that makes the new task evidence visible.
   function reconcile(principal: string, now: number, refs: Reference[]): boolean {
     let changed = false
@@ -217,6 +284,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       return reconcile(principal, now, recorded) ? { kind: 'observed', skillReleaseChanged: true } : { kind: 'observed' }
     })
     if (command.kind === 'catalog') return { kind: 'catalog', skills: catalog.all(principal).map(reference) }
+    if (command.kind === 'growth') return growth(principal, now)
     if (command.kind === 'resolve') {
       const { name, revision, version, digest } = command.reference
       const row = resolve.get(principal, name, revision, version, digest)
@@ -242,9 +310,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
           usage: observations.summary(principal, name, version, String(target.digest),
             current?.version === version && observations.isRecording(principal, name, current.revision)),
           automaticTrialSupported: true,
-          ...(decisions && { automatic: {
-            ...decisions, status: decisions.accepted >= REVIEW_THRESHOLD && decisions.needsWork === 0 ? 'stable' : 'trial',
-          } }),
+          ...(decisions && { automatic: { ...decisions, status: trialStatus(decisions) } }),
         } }
         db.exec('COMMIT')
         return result

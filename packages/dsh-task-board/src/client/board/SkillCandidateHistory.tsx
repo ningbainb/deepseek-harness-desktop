@@ -10,11 +10,11 @@ import { formatTime } from './TaskCard.tsx'
 import { SkillCandidateEvaluation } from './SkillCandidateEvaluation.tsx'
 import { SkillCandidateRelease } from './SkillCandidateRelease.tsx'
 
-function versionUrl(name: string, version: number): string {
+export function skillCandidateVersionUrl(name: string, version: number): string {
   return `${TASK_SKILL_CANDIDATES_PATH}?${new URLSearchParams({ name, version: String(version) })}`
 }
 
-async function getCandidateData<T>(url: string, signal: AbortSignal): Promise<T> {
+export async function getCandidateData<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Skill candidate unavailable')
   return response.json() as Promise<T>
@@ -53,7 +53,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   useEffect(() => {
     if (selected === undefined) return
     const controller = new AbortController()
-    void getCandidateData<SkillCandidate>(versionUrl(selected.name, selected.version), controller.signal)
+    void getCandidateData<SkillCandidate>(skillCandidateVersionUrl(selected.name, selected.version), controller.signal)
       .then(value => { if (!controller.signal.aborted) setCandidate(value) })
       .catch(() => { if (!controller.signal.aborted) setCandidate(null) })
     return () => { controller.abort() }
@@ -62,7 +62,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   useEffect(() => {
     if (!compare || !candidate || candidate.version < 2) return
     const controller = new AbortController()
-    void getCandidateData<SkillCandidate>(versionUrl(candidate.name, candidate.version - 1), controller.signal)
+    void getCandidateData<SkillCandidate>(skillCandidateVersionUrl(candidate.name, candidate.version - 1), controller.signal)
       .then(value => { if (!controller.signal.aborted) setPrevious(value) })
       .catch(() => { if (!controller.signal.aborted) setPrevious(null) })
     return () => { controller.abort() }
@@ -113,7 +113,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
           <Manifest candidate={candidate} />
         </div>
         <div className={css.modalFooter}>
-          {canArchive && <a className={css.ghostButton} href={`${versionUrl(candidate.name, candidate.version)}&download=zip`} download>{t('taskReview.exportDraft')}</a>}
+          {canArchive && <a className={css.ghostButton} href={`${skillCandidateVersionUrl(candidate.name, candidate.version)}&download=zip`} download>{t('taskReview.exportDraft')}</a>}
           {candidate.version > 1 && <button className={css.ghostButton} type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{t('taskReview.compareCandidate')}</button>}
           <button className={css.ghostButton} type="button" aria-expanded={evaluate} onClick={() => setEvaluate(!evaluate)}>{t('skillEvaluation.title')}</button>
           {candidate.latestVersion === candidate.version && canRevise(candidate.taskId)

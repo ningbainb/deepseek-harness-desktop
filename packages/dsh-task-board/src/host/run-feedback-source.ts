@@ -4,6 +4,8 @@ import type { TaskRecord } from '../core/tasks.ts'
 
 export interface RunFeedbackSource extends RunFeedbackKey, RunFeedbackExecution {
   sourceVersion: string
+  workspaceId?: string
+  promptDigest?: string
 }
 
 export type RunFeedbackResult =
@@ -16,13 +18,15 @@ export function resolveRunFeedbackSource(tasks: readonly TaskRecord[], key: RunF
   if (matches.length !== 1) return undefined
   const executions = matches[0]!.executions.filter(execution => execution.id === key.executionId)
   if (executions.length !== 1) return undefined
-  const settled = reviewableExecution(executions[0]!)
+  const execution = executions[0]!
+  const settled = reviewableExecution(execution)
   if (settled === undefined) return undefined
   const { sessionId, startedAt, finishedAt } = settled
   const sourceVersion = createHash('sha256')
     .update(JSON.stringify([key.taskId, key.executionId, sessionId, startedAt, finishedAt]))
     .digest('hex')
-  return { taskId: key.taskId, executionId: key.executionId, sessionId, startedAt, finishedAt, sourceVersion }
+  return { taskId: key.taskId, executionId: key.executionId, sessionId, startedAt, finishedAt, sourceVersion,
+    workspaceId: execution.workspaceId, promptDigest: execution.promptDigest }
 }
 
 export function emptyRunFeedback(source: RunFeedbackSource): RunFeedbackReceipt {

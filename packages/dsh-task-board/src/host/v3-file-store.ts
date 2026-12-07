@@ -269,6 +269,7 @@ export class HostTaskStoreV3 {
   async taskReviewStats(
     reviewOwner: () => string | undefined,
     change?: TaskReviewModeChange,
+    includeSkillOpportunities = false,
   ): Promise<TaskReviewStatsResult> {
     const database = this.database
     let result: TaskReviewStatsResult = { status: 'unavailable' }
@@ -276,7 +277,7 @@ export class HostTaskStoreV3 {
     await this.enqueue(async () => {
       const owner = reviewOwner()
       if (owner === undefined) return
-      const resolved = await database.call<TaskReviewStatsResult>('task-review-stats', owner, this.now(), change)
+      const resolved = await database.call<TaskReviewStatsResult>('task-review-stats', owner, this.now(), change, includeSkillOpportunities)
       if (reviewOwner() === owner) result = resolved
     })
     return result

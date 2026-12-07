@@ -169,6 +169,17 @@ describe('parseLedger', () => {
     expect(parsed[0]).not.toHaveProperty('toolResult')
     expect(parsed[0]?.executions[0]).not.toHaveProperty('rawToolOutput')
   })
+
+  it('retains only lowercase SHA-256 prompt digests without dropping legacy executions', () => {
+    const digest = '5b98060308235a3096ef28e67409d05b4bc01682d2f5506f45286d483beb08e3'
+    const executions = [digest, undefined, digest.toUpperCase(), digest + '\n', 42].map((promptDigest, index) => ({
+      id: `run-${index}`, startedAt: 1, endedAt: 2, result: 'succeeded', promptDigest,
+    }))
+    const parsed = parseLedger(JSON.stringify([{ ...sampleLedger()[0], executions }]))
+    expect(parsed[0]?.executions).toHaveLength(5)
+    expect(parsed[0]?.executions[0]).toHaveProperty('promptDigest', digest)
+    for (const execution of parsed[0]!.executions.slice(1)) expect(execution).not.toHaveProperty('promptDigest')
+  })
 })
 
 describe('isTaskRecord', () => {

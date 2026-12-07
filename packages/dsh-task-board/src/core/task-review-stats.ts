@@ -1,4 +1,7 @@
+import { isSkillDraftName, type SkillCandidateSummary } from './skill-candidates.ts'
+
 export const TASK_REVIEW_STATS_PATH = '/api/dsh-task-board/v3/review-stats'
+export const TASK_REVIEW_OPPORTUNITIES_PATH = `${TASK_REVIEW_STATS_PATH}?opportunities=1`
 export const TASK_SKILL_DRAFT_PATH = '/api/dsh-task-board/v3/skill-draft'
 export const MAX_REPEATED_TASK_REVIEWS = 10
 
@@ -21,6 +24,12 @@ export interface TaskReviewRecap extends TaskReviewCounts {
 export interface RepeatedTaskReview {
   taskId: string
   accepted: number
+  skillOpportunity?: SkillOpportunity
+}
+
+export interface SkillOpportunity {
+  accepted: number
+  candidate?: Pick<SkillCandidateSummary, 'name' | 'version' | 'digest'>
 }
 
 export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
@@ -69,9 +78,9 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
     ? repeatedTasks.flatMap(row => {
       const taskId = row?.taskId
       const count = row?.accepted
-      return typeof taskId === 'string' && taskId.length > 0 && taskId.length <= 128 && isCount(count) && count >= 2
-        ? [{ taskId, accepted: count }]
-        : []
+      if (typeof taskId !== 'string' || taskId.length === 0 || taskId.length > 128 || !isCount(count) || count < 2) return []
+      const skillOpportunity = settings.mode === 'active' ? parseSkillOpportunity(row.skillOpportunity, count) : undefined
+      return [{ taskId, accepted: count, ...(skillOpportunity === undefined ? {} : { skillOpportunity }) }]
     })
     : []
   return {
@@ -83,6 +92,15 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
     ...(canSaveSkillCandidate === true ? { canSaveSkillCandidate: true } : {}),
     ...(settings.mode === 'off' || repeats.length === 0 ? {} : { repeatedTasks: repeats, ...(canExportSkillDraft === true ? { canExportSkillDraft } : {}) }),
   }
+}
+
+function parseSkillOpportunity(value: SkillOpportunity | undefined, accepted: number): SkillOpportunity | undefined {
+  if (!isCount(value?.accepted) || value.accepted < 2 || value.accepted > accepted) return undefined
+  if (value.candidate === undefined) return { accepted: value.accepted }
+  const candidate = value.candidate
+  if (!isSkillDraftName(candidate?.name) || !isCount(candidate.version) || candidate.version === 0
+    || typeof candidate.digest !== 'string' || !/^[a-f0-9]{64}$/u.test(candidate.digest)) return undefined
+  return { accepted: value.accepted, candidate: { name: candidate.name, version: candidate.version, digest: candidate.digest } }
 }
 
 function isCount(value: unknown): value is number {

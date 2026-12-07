@@ -554,6 +554,8 @@
         "local-task-review-captures-versioned-outcomes-only-during-consent",
         "first-task-review-ratio-uses-current-owner-authorized-original-decisions-across-corrections",
         "lists-only-distinct-current-accepted-executions-for-the-authorized-task-reviewer",
+        "suggests-private-skill-work-from-distinct-owner-reviews-of-the-same-dispatched-prompt-and-workspace",
+        "reuses-the-latest-matching-skill-candidate-when-new-verified-executions-arrive",
         "exports-an-inactive-standard-skill-draft-only-from-current-owned-repeat-reviews",
         "preserves-unexported-skill-draft-text-during-canceled-navigation-and-review-revocation",
         "stores-private-skill-candidate-versions-with-current-acceptance-sources-and-exact-zip-export",
@@ -1494,7 +1496,8 @@
         "preference-editor-preserves-unsaved-changes-until-replacement-is-confirmed",
         "preference-editor-rejects-writes-after-a-concurrent-settings-revision",
         "on-demand-local-growth-summary-of-owned-memory-and-task-reviews",
-        "local-growth-summary-displays-owned-accepted-execution-duration"
+        "local-growth-summary-displays-owned-accepted-execution-duration",
+        "local-growth-summary-displays-owned-skill-trials-stability-and-recovery"
       ]
     },
     {

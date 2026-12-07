@@ -12,7 +12,7 @@
  * (a narrow slice of the real `ctx.sessions` / `ctx.workspaces` contracts)
  * so tests drive it with plain fakes.
  */
-import type { ExecutionRecord, TaskRecord, TurnBoundary } from './tasks.ts'
+import { taskExecutionPrompt, type ExecutionRecord, type TaskRecord, type TurnBoundary } from './tasks.ts'
 import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 
 /** The narrow sessions face the service needs. */
@@ -101,8 +101,29 @@ export interface ExecutionEnvironment {
 
 /** Outcome events the service emits to the controller. */
 export type ExecutionEvent =
-  | { kind: 'started'; taskId: string; executionId: string; sessionId: string; workspaceId?: string; turnBoundary?: TurnBoundary }
+  | {
+    kind: 'started'
+    taskId: string
+    executionId: string
+    sessionId: string
+    workspaceId?: string
+    turnBoundary?: TurnBoundary
+    promptDigest?: string
+  }
   | { kind: 'settled'; taskId: string; executionId: string; outcome: TaskExecutionOutcome; error?: string }
+
+/** Hash the same string the execution driver receives, without retaining its text. */
+async function digestExecutionPrompt(text: string): Promise<string | undefined> {
+  try {
+    const subtle = globalThis.crypto?.subtle
+    if (subtle === undefined) return undefined
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text))
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  } catch {
+    // An environment without working Web Crypto can still run the task.
+    return undefined
+  }
+}
 
 /** Human copy for a run failure. */
 function messageOf(error: unknown): string {
@@ -214,17 +235,22 @@ export class ExecutionService {
       const { session: driver } = binding
       // Best-effort rename so the execution is recognizable in the session list.
       await driver.rename(task.title).catch(() => { /* rename is cosmetic */ })
+      const text = taskExecutionPrompt(task)
+      const promptDigest = await digestExecutionPrompt(text)
       // Capture the boundary BEFORE the prompt round-trip: a turn that
       // completes while prompt is in flight must still advance past this
       // baseline, or the watch below would never observe it settle.
       const baseline = captureTurnBoundary(binding)
-      const admitted = await onEvent({ kind: 'started', taskId: task.id, executionId: execution.id, sessionId, workspaceId, turnBoundary: baseline })
+      const admitted = await onEvent({
+        kind: 'started', taskId: task.id, executionId: execution.id, sessionId, workspaceId, turnBoundary: baseline,
+        ...(promptDigest === undefined ? {} : { promptDigest }),
+      })
       if (admitted === 'superseded') {
         onEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'cancelled' })
         return
       }
       if (admitted === false) throw new Error('task execution session was not saved')
-      const accepted = await this.sendPrompt(driver, task, execution.id)
+      const accepted = await driver.prompt([{ type: 'text', text }], 'queue', undefined, execution.id)
       if (!accepted.ok) {
         onEvent({
           kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed',
@@ -323,20 +349,6 @@ export class ExecutionService {
       ? await this.env.sessions.create(workspaceId)
       : await this.env.workspaces.connectWorkspace(workspaceId)
     return { sessionId, workspaceId }
-  }
-
-  private async sendPrompt(
-    driver: SessionDriver,
-    task: TaskRecord,
-    requestId: string,
-  ): Promise<{ ok: true } | { ok: false; error: unknown }> {
-    const text = task.prompt.trim() !== '' ? task.prompt : task.title
-    try {
-      const result = await driver.prompt([{ type: 'text', text }], 'queue', undefined, requestId)
-      return result
-    } catch (error) {
-      return { ok: false, error }
-    }
   }
 
   /**

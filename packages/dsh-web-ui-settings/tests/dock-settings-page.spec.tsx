@@ -28,7 +28,7 @@ it('keeps one model advanced page title and makes all explanatory text expandabl
   expect(screen.getByRole('switch', { name: 'Agent Team' })).toBeTruthy()
 })
 
-it('loads only scoped review totals after the user opens the local growth summary', async () => {
+it('loads scoped growth sources after the user opens the local growth summary', async () => {
   window.history.replaceState({}, '', '/?desktop-dock-setting=personal-prompt')
   const recapTime = Date.UTC(2026, 11, 7, 3)
   const fetch = vi.fn(async (path: string, _options?: RequestInit) => {
@@ -41,6 +41,7 @@ it('loads only scoped review totals after the user opens the local growth summar
         acceptedDuration: { medianMs: 3_250, samples: 4 },
         lastRecap: { completedAt: recapTime, accepted: 2, needsWork: 1 } })
     }
+    if (path === '/api/dsh-task-board/v3/skill-releases?growth=1') return new Response(null, { status: 400 })
     throw new Error('unexpected request')
   })
   vi.stubGlobal('fetch', fetch)
@@ -60,9 +61,10 @@ it('loads only scoped review totals after the user opens the local growth summar
   expect(task.getByText('dockGrowthAcceptedDuration').closest('div')?.querySelector('dd')?.textContent).toBe('3.25 s')
   expect(task.getByText('dockGrowthLastRecap').closest('section')?.querySelector('time')?.dateTime).toBe(new Date(recapTime).toISOString())
   expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
-    '/api/dsh-memory/review-stats', '/api/dsh-task-board/v3/review-stats',
+    '/api/dsh-memory/review-stats', '/api/dsh-task-board/v3/review-stats', '/api/dsh-task-board/v3/skill-releases?growth=1',
   ])
   expect(fetch.mock.calls.every(([, options]) => options?.method === undefined && options?.cache === 'no-store')).toBe(true)
+  expect(screen.queryByRole('region', { name: 'dockGrowthSkills' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Original preferences' })).toBeTruthy()
 })
 

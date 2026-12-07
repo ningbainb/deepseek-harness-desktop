@@ -97,7 +97,7 @@ export function makeTaskBoardTaskReviewRoute(
   reviewOwner: () => string | undefined,
   canExportSkillDraft: () => boolean = () => false,
   candidateSupport?: () => boolean,
-) {
+): WebRoute {
   const withCapabilities = (stats: TaskReviewStats): TaskReviewStats => ({
     ...stats,
     ...(stats.repeatedTasks?.length && canExportSkillDraft() ? { canExportSkillDraft: true } : {}),
@@ -106,7 +106,7 @@ export function makeTaskBoardTaskReviewRoute(
   return {
     kind: 'exact' as const,
     path: TASK_REVIEW_STATS_PATH,
-    async handler(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    async handler(request, response, peer): Promise<void> {
       if (!isTrustedReviewRequest(request)) {
         writeJson(response, 403, { code: 'forbidden' })
         return
@@ -121,7 +121,9 @@ export function makeTaskBoardTaskReviewRoute(
         writeJson(response, 400, { code: 'invalid-task-review-settings' })
         return
       }
-      const result = await store.taskReviewStats(reviewOwner, change)
+      const includeSkillOpportunities = peer?.principal.kind === 'owner'
+        && new URL(request.url ?? '', 'http://localhost').searchParams.get('opportunities') === '1'
+      const result = await store.taskReviewStats(reviewOwner, change, includeSkillOpportunities)
       if (result.status === 'unavailable') writeJson(response, 404, { code: 'task-review-unavailable' })
       else if (result.status === 'conflict') writeJson(response, 409, { code: 'task-review-conflict', current: withCapabilities(result.stats) })
       else writeJson(response, 200, withCapabilities(result.stats))

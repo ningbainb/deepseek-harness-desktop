@@ -26,6 +26,8 @@ export interface ExecutionRecord {
   runId?: string
   /** Workspace chosen for this attempt; absent in legacy v1 rows. */
   workspaceId?: string
+  /** Lowercase SHA-256 of the exact UTF-8 prompt bound to this execution. */
+  promptDigest?: string
   /** The dsh session that ran this attempt; absent until creation resolves. */
   sessionId: string | undefined
   /** Older ledgers predate the prompt boundary. */
@@ -175,6 +177,11 @@ export function createTask(input: NewTaskInput, now: number, id: string): TaskRe
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.isolationMode === undefined ? {} : { isolationMode: input.isolationMode }),
   }
+}
+
+/** Effective input to the shared-workspace session driver. */
+export function taskExecutionPrompt(task: Pick<TaskRecord, 'title' | 'prompt'>): string {
+  return task.prompt.trim() !== '' ? task.prompt : task.title
 }
 
 /** Clone a task with an updated status and a fresh updatedAt. */

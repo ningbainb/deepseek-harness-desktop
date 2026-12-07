@@ -2,10 +2,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import {
-  EMPTY_TASK_REVIEW_STATS, MAX_REPEATED_TASK_REVIEWS, isTaskReviewMode, type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
+  EMPTY_TASK_REVIEW_STATS, MAX_REPEATED_TASK_REVIEWS, isTaskReviewMode, type RepeatedTaskReview,
+  type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
 } from '../core/task-review-stats.ts'
 import { transaction } from './private-sqlite.ts'
 import { resolveRunFeedbackSource, type RunFeedbackSource } from './run-feedback-source.ts'
+import type { openSkillOpportunitiesSqlite, VerifiedTaskReview } from './skill-opportunities-sqlite.ts'
 
 const MAX_RETAINED_REVIEWS = 128
 const DAY_MS = 86_400_000
@@ -82,10 +84,10 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     GROUP BY s.task_id HAVING count(*) >= 2
     ORDER BY accepted DESC, max(s.reviewed_at) DESC, s.task_id LIMIT ?
   `)
-  const listAcceptedSources = db.prepare(`
-    SELECT s.task_id, s.execution_id, s.source_version
+  const listReviewSources = db.prepare(`
+    SELECT s.sequence, s.task_id, s.execution_id, s.source_version, f.decision
     FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
-    WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision = 'accepted'
+    WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision IS NOT NULL
     ORDER BY s.sequence DESC LIMIT ?
   `)
   const listAcceptedTaskSources = db.prepare(`
@@ -124,24 +126,28 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     )
   `)
 
-  function read(principalId: string, now: number): TaskReviewStats {
+  function read(principalId: string, now: number, findOpportunity?: ReturnType<typeof openSkillOpportunitiesSqlite>): TaskReviewStats {
     const row = readStats.get({ $since: now - TASK_REVIEW_RETENTION_MS, $now: now, $owner: principalId })
     if (!isTaskReviewMode(row?.mode)) return { ...EMPTY_TASK_REVIEW_STATS }
     const stats: TaskReviewStats = { mode: row.mode, revision: Number(row.revision), accepted: Number(row.accepted), needsWork: Number(row.needs_work) }
     if (stats.mode === 'off') return stats
     const firstReviews = { accepted: Number(row.first_accepted), needsWork: Number(row.first_needs_work) }
     if (firstReviews.accepted + firstReviews.needsWork > 0) stats.firstReviews = firstReviews
+    const verifiedByTask = new Map<string, { tasks: readonly TaskRecord[]; reviews: VerifiedTaskReview[] }>()
     if (stats.accepted > 0) {
-      const tasksById = new Map<string, readonly TaskRecord[]>()
-      const durations = listAcceptedSources.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
+      const durations = listReviewSources.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
+        const { decision } = row
+        if (decision !== 'accepted' && (decision !== 'needs-work' || stats.mode !== 'active' || findOpportunity === undefined)) return []
         const taskId = String(row.task_id)
-        let tasks = tasksById.get(taskId)
-        if (tasks === undefined) {
-          tasks = readTasks(taskId)
-          tasksById.set(taskId, tasks)
+        let entry = verifiedByTask.get(taskId)
+        if (entry === undefined) {
+          entry = { tasks: readTasks(taskId), reviews: [] }
+          verifiedByTask.set(taskId, entry)
         }
-        const source = resolveRunFeedbackSource(tasks, { taskId, executionId: String(row.execution_id) })
+        const source = resolveRunFeedbackSource(entry.tasks, { taskId, executionId: String(row.execution_id) })
         if (source === undefined || source.sourceVersion !== row.source_version) return []
+        entry.reviews.push({ source, sequence: Number(row.sequence), decision })
+        if (decision !== 'accepted') return []
         const elapsed = source.finishedAt - source.startedAt
         return Number.isSafeInteger(elapsed) ? [elapsed] : []
       }).sort((left, right) => left - right)
@@ -153,7 +159,16 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     }
     if (stats.accepted >= 2) {
       const repeatedTasks = listRepeatedTasks.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
-        .map(item => ({ taskId: String(item.task_id), accepted: Number(item.accepted) }))
+        .map((item): RepeatedTaskReview => {
+          const taskId = String(item.task_id)
+          const result: RepeatedTaskReview = { taskId, accepted: Number(item.accepted) }
+          const entry = verifiedByTask.get(taskId)
+          if (stats.mode === 'active' && findOpportunity !== undefined && entry?.tasks.length === 1) {
+            const skillOpportunity = findOpportunity(principalId, entry.tasks[0]!, entry.reviews)
+            if (skillOpportunity !== undefined) result.skillOpportunity = skillOpportunity
+          }
+          return result
+        })
       if (repeatedTasks.length > 0) stats.repeatedTasks = repeatedTasks
     }
     const recap = getRecap.get(principalId)
@@ -189,17 +204,25 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
         return source?.sourceVersion === row.source_version ? [Number(row.sequence)] : []
       })
     },
-    resolve(principalId: string, now: number, change?: TaskReviewModeChange): TaskReviewStatsResult {
-      if (change === undefined) return { status: 'ok', stats: read(principalId, now) }
+    resolve(principalId: string, now: number, change?: TaskReviewModeChange,
+      findOpportunity?: ReturnType<typeof openSkillOpportunitiesSqlite>): TaskReviewStatsResult {
+      if (change === undefined) {
+        db.exec('BEGIN')
+        try {
+          const stats = read(principalId, now, findOpportunity)
+          db.exec('COMMIT')
+          return { status: 'ok', stats }
+        } catch (error) { db.exec('ROLLBACK'); throw error }
+      }
       return transaction(db, () => {
-        const current = read(principalId, now)
+        const current = read(principalId, now, findOpportunity)
         if (current.revision !== change.revision) return { status: 'conflict', stats: current }
         if (current.mode === change.mode) return { status: 'ok', stats: current }
         saveMode.run(principalId, change.mode, current.revision + 1)
         // Local review versions that predate recaps also replace this mode
         // row. The trigger reclaims the new cursor even during a downgrade.
         if (change.mode === 'off') clear.run(principalId)
-        return { status: 'ok', stats: read(principalId, now) }
+        return { status: 'ok', stats: read(principalId, now, findOpportunity) }
       })
     },
     readFirstReview(source: RunFeedbackSource, principalId: string, currentRevision: number): FirstReview | undefined {
