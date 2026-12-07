@@ -105,9 +105,12 @@ const model = createServer(async (request, response) => {
     const latestText = typeof latestUser?.content === 'string' ? latestUser.content
       : latestUser?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
     if (verifyConversationGrowth) {
-      const entry = Object.entries(growthTurns).find(([, turn]) => turn.prompt === latestText)
-      assert.ok(entry && body.tools?.length, 'only explicit fixture turns may call the model')
-      const [name, turn] = entry
+      const [name, turn] = Object.entries(growthTurns)[growthRequests.length] ?? []
+      // The SDK appends runtime reminders with a user role after the direct input.
+      const expectedPrompt = turn && body.messages.some(({ role, content }) => role === 'user'
+        && (content === turn.prompt || Array.isArray(content)
+          && content.some(part => part.type === 'text' && part.text === turn.prompt)))
+      assert.ok(expectedPrompt && body.tools?.length, `expected only the next explicit fixture turn (${name ?? 'none'})`)
       growthRequests.push(name)
       if (name === 'held') {
         heldTurnStarted.resolve()
