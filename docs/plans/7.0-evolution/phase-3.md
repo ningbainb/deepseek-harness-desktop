@@ -63,6 +63,10 @@
 - [x] 配对评测中可为当前候选单独授权自动试用。准入要求至少两组已冻结的不同用例各比较两次，两侧控制参数一致、候选全匹配，而且在可比用量和耗时下有可测改进。写入前重新核对当前基线、最新候选和回执租约。过期、并发变更或证据不完整时保留当前版本。
 - [x] 自动试用只统计当前版本及所评测模型的有效任务验收。两次验收通过且没有待修改记录时显示稳定。至少两次待修改且次数不少于通过时恢复原基线，校验不通过时停用试用。SQLite 在同一事务更新指针及历史；旧版回执仍可读取。更正、撤销和重复提交以当前验收为准。
 - [x] Windows 原生套件在真实 Host 中冻结两组用例，显式授权 v2，再用独立任务完成两次通过和两次待修改。确认稳定状态、回滚提示、历史和原会话恢复 v1 正文。环回评测 12 次，付费请求为零。回执为 `windows-automatic-skill-lifecycle-c4a51d7b.json`。
+- [x] 候选详情支持冻结和运行日历文件评测。两边各用同一 SDK 配置和仅开放 `ics` 的 `utility_kit`，每次请求生成一份内存 ICS。独立读取事件标题、起止、说明和地点进行本机判分。评测保存冻结标准摘要、产物摘要和模型用量，调用沿用滚动 48 次额度。自动试用要求每个样本都有完整产物证据，并拒绝仅靠首尾空白区分的重复输入。
+
+Windows 源码 `38510ea6` 使用两个冻结用例分别核对带时区时间、全天排他结束日、中文标题、多行说明和地点。基线通过 0/4，候选通过 4/4。独立核对八份产物的内容摘要和重启后的 SQLite 回执，同时验证自动试用、稳定及回滚。评测试验使用八次环回 SDK 请求，付费请求和生成的命名文件均为零。回执为 `windows-calendar-artifact-evaluation-38510ea6.json`。另有旧文本路径的额度耗尽、重启后 429 和同 ID 重试回读回执 `windows-exact-skill-budget-with-artifact-evaluation.json`。
+
 - [ ] 自动挑选低风险候选、从获授权来源读取留出样本、实际供应商费用判断、更多真实工具任务和反思优化仍待完成。
 
 Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，再调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。触发权限与日历文件验收使用 `node scripts/benchmark-evolution-skill-invocation.mjs <新证据目录>`。
