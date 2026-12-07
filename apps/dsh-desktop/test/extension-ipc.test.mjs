@@ -18,6 +18,61 @@ import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
 import * as desktopProfile from '../src/profile.mjs'
 
+test('Growth shortcut is opt-in, shared by owner settings views, and survives a Desktop restart', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-growth-shortcut-ipc-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const ipcMain = new FakeIpcMain()
+  const surfaceRegistry = new DesktopSurfaceRegistry()
+  const ownerFrame = { url: 'dsh-runtime://app/' }
+  const dockFrame = { url: 'dsh-runtime://app/?desktop-dock-setting=personal-prompt' }
+  const notices = []
+  const owner = { mainFrame: ownerFrame, send: channel => notices.push([channel, 'owner']) }
+  const dock = { mainFrame: dockFrame, send: channel => notices.push([channel, 'dock']) }
+  surfaceRegistry.register(owner, 'main')
+  const start = dshHome => registerExtensionIpc({
+    ipcMain, surfaceRegistry, isDockSettingsSender: sender => sender === dock,
+    dialog: {}, shell: {}, getWindow: () => undefined, pluginManager: {},
+    controller: { status: { state: 'ready', url: 'dsh-runtime://app/' } },
+    ensureProfile: async () => {}, dshHome, qqBotBinding: new EventEmitter(), pluginRecovery: new EventEmitter(),
+  })
+  const getChannel = 'desktop:growth-shortcut-get'
+  const setChannel = 'desktop:growth-shortcut-set'
+  const home = join(root, 'owner')
+  let stop = start(home)
+  const ownerEvent = { sender: owner, senderFrame: ownerFrame }
+  const dockEvent = { sender: dock, senderFrame: dockFrame }
+  try {
+    const get = ipcMain.handlers.get(getChannel)
+    const set = ipcMain.handlers.get(setChannel)
+    assert.equal(typeof get, 'function')
+    assert.equal(typeof set, 'function')
+    assert.equal(await get(ownerEvent), false)
+    assert.equal(await get(dockEvent), false)
+    assert.equal(await set(dockEvent, true), true)
+    assert.equal(await get(ownerEvent), true)
+    assert.deepEqual(notices, [['desktop:growth-shortcut-changed', 'owner'], ['desktop:growth-shortcut-changed', 'dock']])
+    await assert.rejects(set({ sender: { mainFrame: ownerFrame }, senderFrame: ownerFrame }, false), error => error.code === DESKTOP_ERROR_CODES.CAPABILITY_DENIED)
+    await assert.rejects(set({ sender: owner, senderFrame: { ...ownerFrame } }, false), error => error.code === DESKTOP_ERROR_CODES.CAPABILITY_DENIED)
+    ownerFrame.url = 'http://127.0.0.1:9000/'
+    await assert.rejects(set(ownerEvent, false), error => error.code === DESKTOP_ERROR_CODES.CAPABILITY_DENIED)
+    ownerFrame.url = 'dsh-runtime://app/'
+    await assert.rejects(set(dockEvent, 'false'), error => error.code === DESKTOP_ERROR_CODES.INVALID_ARGUMENT)
+    assert.equal(await get(ownerEvent), true)
+
+    await stop()
+    stop = start(join(root, 'other-owner'))
+    assert.equal(await ipcMain.handlers.get(getChannel)(ownerEvent), false)
+
+    await stop()
+    stop = start(home)
+    assert.equal(await ipcMain.handlers.get(getChannel)(ownerEvent), true)
+    assert.equal(await ipcMain.handlers.get(setChannel)(ownerEvent, false), false)
+    assert.equal(await ipcMain.handlers.get(getChannel)(dockEvent), false)
+  } finally {
+    await stop()
+  }
+})
+
 test('Dock-only Agent WSL permission requires explicit confirmation before always-allow', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-shell-ipc-'))
   const ipcMain = new FakeIpcMain()

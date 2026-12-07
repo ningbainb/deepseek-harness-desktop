@@ -14,6 +14,7 @@ import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
+import { openNativeSettings } from './native-settings-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 
@@ -38,7 +39,8 @@ const routineUsage = { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17
 const folders = { action: 'create', source: 'incoming', archive: 'archive' }
 const web = { action: 'create', url: 'https://example.invalid/status', intervalMinutes: 60 }
 const blocked = /rejected|denied|not approved/u
-const verifyRoutineExecution = process.argv.includes('--verify-routine-execution')
+const verifyAutomationGrowth = process.argv.includes('--verify-growth-automation')
+const verifyRoutineExecution = verifyAutomationGrowth || process.argv.includes('--verify-routine-execution')
 const checks = new Set()
 const fixtureFailure = Promise.withResolvers()
 let app, page, attempt, routineId, folderId, webpageId
@@ -148,6 +150,56 @@ function sharedRequestAllowance() {
     if (!response.ok) throw new Error('Model request allowance read failed: ' + response.status)
     return (await response.json()).budget
   })
+}
+
+async function changeTaskReviewMode(mode) {
+  return page.evaluate(async mode => {
+    const path = '/api/dsh-task-board/v3/review-stats'
+    const current = await fetch(path, { cache: 'no-store' })
+    if (!current.ok) throw new Error('Task review settings read failed: ' + current.status)
+    const before = await current.json()
+    const updated = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, revision: before.revision }) })
+    if (!updated.ok) throw new Error('Task review settings update failed: ' + updated.status)
+    const after = await updated.json()
+    return { before: before.mode, after: after.mode }
+  }, mode)
+}
+
+function readAutomationGrowth(period) {
+  return page.evaluate(async period => {
+    const response = await fetch('/api/dsh-task-board/v3/growth-report?period=' + period, { cache: 'no-store' })
+    if (!response.ok) throw new Error('Growth report read failed: ' + response.status)
+    return (await response.json()).automation
+  }, period)
+}
+
+async function verifyAutomationGrowthReport(scheduledRoutine) {
+  const expected = { succeeded: 1, failed: 0 }
+  assert.deepEqual(await readAutomationGrowth('day'), expected)
+  assert.deepEqual(await readAutomationGrowth('week'), expected)
+
+  const settings = await openNativeSettings(page)
+  await settings.locator(':scope > nav').getByRole('button', { name: '个人偏好', exact: true }).click()
+  const growth = settings.locator('[data-dsh-native-settings="personal"] [data-dsh-local-growth]')
+  await growth.locator(':scope > summary').press('Enter')
+  const report = growth.locator('[data-dsh-growth-report]')
+  await report.locator(':scope > summary').press('Enter')
+  const body = report.locator('[data-dsh-growth-report-content]')
+  await body.getByText('已核验的后台定时执行', { exact: true }).waitFor({ state: 'visible' })
+  await body.getByText('执行成功', { exact: true }).locator('..').getByText('1', { exact: true }).waitFor({ state: 'visible' })
+  await body.getByText('执行失败', { exact: true }).locator('..').getByText('0', { exact: true }).waitFor({ state: 'visible' })
+  await page.keyboard.press('Escape')
+  await settings.waitFor({ state: 'hidden' })
+
+  assert.deepEqual(await changeTaskReviewMode('paused'), { before: 'active', after: 'paused' })
+  assert.deepEqual(await readAutomationGrowth('day'), expected, 'Pausing retains the authorized outcome')
+  assert.deepEqual(await changeTaskReviewMode('off'), { before: 'paused', after: 'off' })
+  assert.equal(await readAutomationGrowth('day'), undefined, 'Revocation removes the report outcome')
+  assert.equal(await readAutomationGrowth('week'), undefined)
+  const [routine] = await ledgerTask()
+  assert.equal(routine.runs[0].finishedAt, scheduledRoutine.originalCompletionTime, 'Revocation leaves the actual run in the user ledger')
+  return { day: expected, week: expected, seenInNativeSettings: true, retainedWhilePaused: true, removedOnRevocation: true }
 }
 
 async function verifyRoutineReceipt(task, run) {
@@ -284,6 +336,10 @@ try {
   await dismissFirstRunModelChooserWhenShown(page)
   const initialAllowance = verifyRoutineExecution ? await sharedRequestAllowance() : undefined
   if (initialAllowance) assert.deepEqual(initialAllowance, { limit: 48, remaining: 48, windowMs: 86_400_000 })
+  if (verifyAutomationGrowth) {
+    assert.deepEqual(await changeTaskReviewMode('active'), { before: 'off', after: 'active' })
+    assert.equal(await readAutomationGrowth('day'), undefined, 'Consent alone does not create an outcome')
+  }
   const nudge = page.locator('#dsh-extension-dock-nudge button')
   if (await nudge.isVisible()) await nudge.click()
   const workspaceId = await createFixtureWorkspace(page, workspace)
@@ -339,9 +395,10 @@ try {
   }
   await restoreFolderRule()
   const scheduledRoutine = verifyRoutineExecution ? await verifyScheduledRoutine(initialLease, initialAllowance) : undefined
+  const automationGrowth = verifyAutomationGrowth ? await verifyAutomationGrowthReport(scheduledRoutine) : undefined
   assert.deepEqual([...checks], [...attempts.map(check => check.id), 'folder-state-restore',
     ...(verifyRoutineExecution ? ['routine-executed', 'routine-shares-evaluation-allowance', 'routine-records-reported-usage'] : [])])
-  console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks], scheduledRoutine }))
+  console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks], scheduledRoutine, automationGrowth }))
 } catch (error) {
   console.error('Background tools fixture stage ' + (attempt?.id ?? 'startup'))
   throw error

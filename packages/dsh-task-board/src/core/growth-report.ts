@@ -78,5 +78,6 @@ export interface TaskBoardGrowthReport {
 export interface GrowthReport extends TaskBoardGrowthReport {
   window: GrowthReportWindow
   memory?: MemoryGrowthReport
+  automation?: { succeeded: number; failed: number }
   unavailable?: ('memory' | 'taskBoard')[]
 }

@@ -350,7 +350,7 @@ const CORE_SUITES = [
   }, {
     name: 'Personal Routines, Native Folder Rules and Webpage Monitoring',
     script: 'scripts/verify-background-tools.mjs',
-    args: SOURCE_ONLY || IS_FULL ? ['--verify-routine-execution'] : [],
+    args: SOURCE_ONLY || IS_FULL ? ['--verify-growth-automation'] : [],
     durationHint: SOURCE_ONLY || IS_FULL ? 125 : undefined,
   }, {
     name: 'Task Board User Result Review and Restart',
@@ -404,6 +404,11 @@ const CORE_SUITES = [
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-automatic-distillation'],
     durationHint: 100,
+  }] : []), ...(SOURCE_ONLY && !IS_FULL ? [{
+    name: 'Desktop Memory Expiry and Growth Shortcut',
+    script: 'scripts/verify-packaged-personalization.mjs',
+    args: ['--verify-memory-expiry', '--verify-growth-shortcut'],
+    durationHint: 140,
   }] : []), {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',
@@ -623,7 +628,7 @@ const PACKAGED_SUITES = [
   {
     name: 'Packaged Personalization (Prompt & Memory Cards)',
     script: 'scripts/verify-packaged-personalization.mjs',
-    args: [],
+    args: ['--verify-memory-expiry', '--verify-growth-shortcut'],
   },
   {
     name: 'Packaged Model Preferences Card',

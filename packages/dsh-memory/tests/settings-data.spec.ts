@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryPublicItem } from '../src/core/schema.ts'
-import { filterMemoryItems, readMemoryCatalog } from '../src/client/settings-data.ts'
+import { filterMemoryItems, memoryExpiryDraft, memoryExpiryTimestamp, readMemoryCatalog } from '../src/client/settings-data.ts'
 
 const item = (id: string, changes: Partial<MemoryPublicItem> = {}): MemoryPublicItem => ({
   id, scope: 'global', content: 'Short summaries', tags: ['Preference'], pinned: false,
@@ -48,5 +48,33 @@ describe('memory settings list', () => {
     const { signal } = new AbortController()
     await expect(readMemoryCatalog(signal)).rejects.toThrow('invalid memory response')
     await expect(readMemoryCatalog(signal)).rejects.toMatchObject({ code: 'scope-unavailable' })
+  })
+})
+
+describe('memory expiry editing', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('uses local minutes while preserving the exact saved instant in a repeated hour', () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    const saved = 1_793_514_659_417
+    const draft = memoryExpiryDraft(saved)
+    expect(draft.value).toBe('2026-11-01T01:30')
+    expect(memoryExpiryTimestamp(draft)).toBe(saved)
+    expect(memoryExpiryTimestamp({ ...draft, value: '2026-11-06T13:30' })).toBe(1_793_989_800_000)
+  })
+
+  it('rejects impossible dates and skipped local minutes instead of normalizing them', () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    for (const value of ['2026-02-29T12:00', '2026-03-08T02:30', '2026-03-08T24:01', '1793514659417']) {
+      expect(memoryExpiryTimestamp({ value })).toBeNull()
+    }
+  })
+
+  it('keeps out-of-range legacy instants until the expiry is explicitly cleared', () => {
+    const draft = memoryExpiryDraft(Number.MAX_SAFE_INTEGER)
+    expect(draft.value).toBe('')
+    expect(memoryExpiryTimestamp(draft)).toBe(Number.MAX_SAFE_INTEGER)
+    expect(memoryExpiryTimestamp(memoryExpiryDraft())).toBeUndefined()
+    expect(memoryExpiryTimestamp({ ...memoryExpiryDraft(1_793_514_659_417), value: '' })).toBeUndefined()
   })
 })

@@ -156,6 +156,37 @@ it('mounts the lazy growth summary alongside the original native personal settin
   } finally { dispose() }
 })
 
+it('opens the existing growth disclosure from the shortcut and focuses its summary once', () => {
+  const register = vi.fn((_options: Record<string, unknown>, _component: unknown) => () => {})
+  const dispose = installDesktopNativeSettings({
+    locale: { register: () => () => {}, bind: () => (key: string) => key },
+    slots: {
+      inject: (_name: string, install: () => () => void) => install(),
+      register, entriesOfSlot: () => [], subscribe: () => () => {},
+    },
+  } as never)
+  const Personal = register.mock.calls.find(([options]) => options.id === 'desktop-personal-preferences')![1] as ComponentType<{
+    t: (key: string) => string
+    renderSlot: () => ReactNode
+  }>
+  const openSection = vi.fn()
+  vi.spyOn(window, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
+  const page = <Personal t={key => key} renderSlot={() => null} />
+  try {
+    const first = render(<><SettingsShell openSection={openSection} />{page}</>)
+    const summary = screen.getByText('dockGrowthTitle', { selector: 'summary' })
+    expect(summary.closest('details')?.open).toBe(false)
+    act(() => { expect(openDesktopNativeSettings('growth-center')).toBe(true) })
+    expect(openSection).toHaveBeenCalledExactlyOnceWith('desktop-personal-preferences')
+    expect(summary.closest('details')?.open).toBe(true)
+    expect(document.activeElement).toBe(summary)
+    first.unmount()
+
+    render(page)
+    expect(screen.getByText('dockGrowthTitle', { selector: 'summary' }).closest('details')?.open).toBe(false)
+  } finally { dispose() }
+})
+
 it('declares a dedicated slot per built-in settings page and mirrors its original card', () => {
   const ids = ['data-location', 'agent-inbox', 'llm-antigravity', 'win-control', 'fast-ops', 'im-hub']
   const cards = ids.map(id => ({ options: { id }, component: () => <h3>{id}</h3> }))

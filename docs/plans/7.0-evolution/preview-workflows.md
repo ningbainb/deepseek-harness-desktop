@@ -6,7 +6,9 @@
 
 打开拓展坞，进入 **桌面设置 → 个人偏好**，展开 **本机成长概览**。查看自己启用的记忆和任务复盘。调整复盘设置后，可点击 **刷新成长概览** 读取当前结果。任务的首次验收通过率分母只包含有首次验收记录的执行。耗时基于当前可核对的验收通过记录。
 
-在概览内展开 **成长报告**，选择 **今天** 或 **本周**。周期按 UTC 日期计算，每周从周一开始。有确认的记忆、通过验收的任务或经过核验的技能进展时，会显示该周期的记录。后台技能评测显示已记录的模型请求和可用的 Token 用量，实际账单暂不可用。
+在概览内展开 **成长报告**，选择 **今天** 或 **本周**。周期按 UTC 日期计算，每周从周一开始。有确认的记忆、通过验收的任务、经过核验的技能进展或后台定时执行时，会显示该周期的记录。任务复盘启用后，报告可统计已核验的定时执行结果。后台技能评测显示已记录的模型请求和可用的 Token 用量，实际账单暂不可用。
+
+选择 **将成长中心固定到侧栏** 后，可从侧栏直接打开 **个人偏好** 中的成长概览。固定状态保存在当前桌面数据目录，可随时取消固定。
 
 ### 启用对话成长证据
 
@@ -27,6 +29,8 @@
 ### 确认和管理本机记忆
 
 在 **记忆 → 待确认建议** 查看候选，选择 **确认保存** 或 **忽略**。开启 **重启后保留自动建议** 后，本机最多保留 32 条待确认的自动建议，每条保留七天。已确认的内容可以在 **已保存的记忆** 中查看。启用 **使用已保存的记忆** 后，相关内容可随当前请求发送给选定模型。
+
+编辑已保存的记忆，在 **更多选项** 中按本机时间设置或取消过期时间，然后保存。过期条目仍可编辑，检索只使用有效的记忆。
 
 ### 从已验收任务导出技能草案
 
@@ -64,7 +68,9 @@
 
 Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop settings → Personal preferences). Expand **Local growth summary**. Select **Refresh growth summary** after changing a review setting. The first-review acceptance rate counts runs with an actual first decision. The duration statistic uses verifiable accepted runs.
 
-Expand **Growth report** within the summary and select **Today** or **This week**. Reports use UTC dates and start the week on Monday. The details appear when the period includes a confirmed memory, an accepted task, or verified skill progress. Background skill evaluation shows recorded model requests and available token usage. Provider bills are unavailable.
+Expand **Growth report** within the summary and select **Today** or **This week**. Reports use UTC dates and start the week on Monday. The details appear when the period includes a confirmed memory, an accepted task, verified skill progress, or a verified background run. With task review enabled, the report counts verified scheduled outcomes. Background skill evaluation shows recorded model requests and available token usage. Provider bills are unavailable.
+
+Choose **Pin Growth Center to sidebar** to open the growth summary in **Personal preferences** from the sidebar. The pin belongs to the current Desktop data directory. You can unpin it at any time.
 
 ### Enable conversation growth evidence
 
@@ -85,6 +91,8 @@ Open a completed run in **Task Board**. After accepting the result in **Result r
 ### Review suggested memories
 
 In **Memory → Pending suggestions**, choose **Confirm save** or **Dismiss**. **Keep automatic suggestions after restart** retains up to 32 pending automatic suggestions locally for seven days. Confirmed items appear under **Saved memories**. With **Allow memory in model requests** enabled, relevant saved content can be sent to the selected model as part of your request.
+
+Edit a saved memory and use **More options** to set or clear its expiry in local time, then save. Expired memories remain editable. Retrieval uses active memories.
 
 ### Export and import a skill draft
 

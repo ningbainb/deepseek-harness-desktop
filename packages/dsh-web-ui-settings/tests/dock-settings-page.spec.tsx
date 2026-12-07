@@ -75,6 +75,29 @@ it('loads scoped growth sources after the user opens the local growth summary', 
   expect(screen.getByRole('button', { name: 'Original preferences' })).toBeTruthy()
 })
 
+it('changes the shortcut from embedded preferences without expanding the growth summary', async () => {
+  window.history.replaceState({}, '', '/?desktop-dock-setting=personal-prompt')
+  let pinned = false
+  let notify: (() => void) | undefined
+  vi.stubGlobal('dshDockSettings', {
+    getGrowthShortcutPinned: async () => pinned,
+    setGrowthShortcutPinned: async (next: boolean) => { pinned = next; notify?.(); return pinned },
+    onGrowthShortcutChanged: (callback: () => void) => { notify = callback; return () => { notify = undefined } },
+  })
+  const fetch = vi.spyOn(window, 'fetch')
+  render(<DockSettingsPage renderSlot={(() => null) as never} t={key => key} />)
+  const pin = await screen.findByRole<HTMLButtonElement>('button', { name: 'growthShortcutPin' })
+  await waitFor(() => expect(pin.disabled).toBe(false))
+  fireEvent.click(pin)
+  const unpin = await screen.findByRole<HTMLButtonElement>('button', { name: 'growthShortcutUnpin' })
+  expect(pinned).toBe(true)
+  fireEvent.click(unpin)
+  await screen.findByRole('button', { name: 'growthShortcutPin' })
+  expect(pinned).toBe(false)
+  expect(screen.getByText('dockGrowthTitle', { selector: 'summary' }).closest('details')?.open).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('keeps disabled or unavailable review domains distinct and cancels hidden reads', async () => {
   window.history.replaceState({}, '', '/?desktop-dock-setting=memory')
   const signals: AbortSignal[] = []

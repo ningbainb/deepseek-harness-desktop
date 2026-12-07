@@ -12,6 +12,16 @@ export interface MemoryCatalog {
     retainTurnSuggestions?: boolean;
     reviewStats?: MemoryReviewStats;
 }
+export interface MemoryExpiryDraft {
+    value: string;
+    saved?: {
+        value: string;
+        timestamp: number;
+    };
+}
+export declare function memoryExpiryDraft(timestamp?: number): MemoryExpiryDraft;
+/** A null result denotes an invalid local time. An empty field has no expiry. */
+export declare function memoryExpiryTimestamp({ value, saved }: MemoryExpiryDraft): number | undefined | null;
 export declare function isMemoryItem(value: unknown): value is MemoryPublicItem;
 export declare function memoryRequestErrorCode(reason: unknown): unknown;
 export declare function readMemoryCatalog(signal: AbortSignal): Promise<MemoryCatalog>;

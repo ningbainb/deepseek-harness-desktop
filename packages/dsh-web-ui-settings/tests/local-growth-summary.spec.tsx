@@ -60,6 +60,30 @@ it('loads the daily report on demand and discards a late daily reply after chang
   expect(report.getByText('Accepted')).toBeTruthy()
 })
 
+it('displays verified scheduled failures as activity and clears the section for an invalid period aggregate', async () => {
+  const asOf = Date.parse('2026-12-09T12:05:00Z')
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === `${GROWTH_REPORT_PATH}?period=day`) return Response.json({ window: growthReportWindow('day', asOf),
+      automation: { succeeded: 0, failed: 2, sessionId: 'private-session' },
+    })
+    if (path === `${GROWTH_REPORT_PATH}?period=week`) return Response.json({ window: growthReportWindow('week', asOf),
+      automation: { succeeded: -1, failed: 3 },
+    })
+    return new Response(null, { status: 404 })
+  })
+  openSummary('zh')
+  const title = await screen.findByText('成长报告', { selector: 'summary' })
+  fireEvent.click(title)
+  const report = within(title.closest('details')!)
+  const automation = within(await report.findByRole('region', { name: '已核验的后台定时执行' }))
+  expect(automation.getByText('执行成功').nextElementSibling?.textContent).toBe('0')
+  expect(automation.getByText('执行失败').nextElementSibling?.textContent).toBe('2')
+  expect(report.queryByText('private-session')).toBeNull()
+  fireEvent.change(report.getByRole('combobox', { name: '报告周期' }), { target: { value: 'week' } })
+  expect(await report.findByText('本周期暂无已验证的成长进展')).toBeTruthy()
+  expect(report.queryByRole('region', { name: '已核验的后台定时执行' })).toBeNull()
+})
+
 it('shows an empty period for unaccepted work without claiming growth', async () => {
   vi.stubGlobal('fetch', async (path: string) => path === `${GROWTH_REPORT_PATH}?period=day`
     ? Response.json({ window: growthReportWindow('day', Date.parse('2026-12-09T12:05:00Z')),

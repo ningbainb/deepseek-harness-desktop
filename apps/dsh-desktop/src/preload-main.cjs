@@ -166,6 +166,9 @@ const api = Object.freeze({
   toolAction: (action) => ipcRenderer.invoke('desktop:tool-action', action),
   getDockEntryState: () => ipcRenderer.invoke('desktop:dock-entry-state'),
   dismissDockNudge: (reason) => ipcRenderer.invoke('desktop:dock-nudge-dismiss', reason),
+  getGrowthShortcutPinned: () => ipcRenderer.invoke('desktop:growth-shortcut-get'),
+  setGrowthShortcutPinned: pinned => ipcRenderer.invoke('desktop:growth-shortcut-set', pinned),
+  onGrowthShortcutChanged: createSubscription('desktop:growth-shortcut-changed', 'growth shortcut change'),
   openExtensionDock: (options) => ipcRenderer.invoke('desktop:dock-open', options),
   claimStarPrompt: () => ipcRenderer.invoke('desktop:star-prompt-claim'),
   recordStarPromptSuccess: (sessionId, turn) => process.isMainFrame

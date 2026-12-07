@@ -165,6 +165,58 @@ describe('tiered memory recall', () => {
     }
   })
 
+  it('keeps a legacy expiry editable at the recall boundary with revision-safe updates', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-expiry-edit-'))
+    const legacy = new MemoryStore({ rootDir: root })
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const peer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const userScope = authority()
+    const expiresAt = 17_123
+    let now = expiresAt - 1
+    const service = new MemoryService({ userScope, store, now: () => now })
+    const otherWindow = new MemoryService({ userScope, store: peer, now: () => now })
+    const owner = service.localContext()!
+    const session = service.contextForCurrentSession(sessions[0].id)!
+    const selection = { principalId: ownerA, scope: 'global' } as const
+    const record = item('legacy-expiry', 'protocol temporary preference', { expiresAt })
+    const edit = { id: record.id, scope: record.scope, content: record.content, expectedUpdatedAt: record.updatedAt }
+    try {
+      await legacy.save(ownerA, { version: 1, items: [record] })
+      await expect(service.readRecall(session, 'protocol', record.id, record.updatedAt)).resolves.toMatchObject({
+        ok: true, value: { id: record.id, expiresAt },
+      })
+      expect(service.prepareRecall(session, 'protocol', true)).toContain(record.id)
+      await expect(service.exportMemory(selection)).resolves.toMatchObject({
+        version: 1, target: { scope: 'global' }, items: [{ id: record.id, expiresAt }],
+      })
+
+      now = expiresAt
+      expect(service.prepareRecall(session, 'protocol', true)).toBe('')
+      await expect(service.readRecall(session, 'protocol', record.id, record.updatedAt)).resolves.toEqual({ ok: true, value: undefined })
+      await expect(service.list(session)).resolves.toEqual({ ok: true, value: [] })
+      await expect(service.exportMemory(selection)).resolves.toMatchObject({ items: [] })
+      await expect(service.listManaged(owner, true)).resolves.toEqual({ ok: true, value: [record] })
+
+      const updated = await service.save(owner, { ...edit, expiresAt: expiresAt + 1 })
+      await expect(otherWindow.save(owner, edit)).rejects.toMatchObject({ code: 'conflict' })
+      await expect(otherWindow.listManaged(owner, true)).resolves.toEqual({ ok: true, value: [updated] })
+      const cleared = await otherWindow.save(owner, { ...edit, expectedUpdatedAt: updated.updatedAt })
+      expect(cleared).not.toHaveProperty('expiresAt')
+      expect(cleared).toMatchObject({ id: record.id, createdAt: record.createdAt, updatedAt: updated.updatedAt + 1 })
+      const exported = await service.exportMemory(selection)
+      expect(exported.items).toMatchObject([{ id: record.id }])
+      expect(exported.items[0]).not.toHaveProperty('expiresAt')
+      await expect(legacy.load(ownerA)).resolves.toEqual({ version: 1, items: [record] })
+
+      userScope.switchOwner(ownerB)
+      await expect(otherWindow.listManaged(otherWindow.localContext()!, true)).resolves.toEqual({ ok: true, value: [] })
+      await expect(otherWindow.save(owner, { ...edit, expectedUpdatedAt: cleared.updatedAt })).rejects.toMatchObject({ code: 'invalid-target' })
+    } finally {
+      await Promise.all([store.close(), peer.close()])
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('exports and imports one explicit desktop scope, filters credentials, and rejects cross-scope overwrite', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-sync-'))
     const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })

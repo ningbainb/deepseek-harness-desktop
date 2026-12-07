@@ -14,7 +14,11 @@ import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
 import { MemoryActivityPanel } from './MemoryActivityPanel.tsx'
 import { LocalSearchPanel } from './LocalSearchPanel.tsx'
-import { filterMemoryItems, isMemoryItem, memoryRequestErrorCode, postMemoryJson, readMemoryCatalog, readMemoryTurnSource, type MemoryCatalog, type PendingMemoryItem } from './settings-data.ts'
+import {
+  filterMemoryItems, isMemoryItem, memoryExpiryDraft, memoryExpiryTimestamp, memoryRequestErrorCode,
+  postMemoryJson, readMemoryCatalog, readMemoryTurnSource,
+  type MemoryCatalog, type MemoryExpiryDraft, type PendingMemoryItem,
+} from './settings-data.ts'
 
 type CatalogState = { status: 'loading' | 'error' } | { status: 'ready'; value: MemoryCatalog }
 
@@ -28,7 +32,7 @@ interface Draft {
   content: string
   tags: string
   pinned: boolean
-  expiresAt: string
+  expiry: MemoryExpiryDraft
   expectedUpdatedAt?: number
 }
 
@@ -48,7 +52,7 @@ function emptyDraft(scope: MemoryScope = 'global'): Draft {
     content: '',
     tags: '',
     pinned: false,
-    expiresAt: '',
+    expiry: memoryExpiryDraft(),
   }
 }
 
@@ -62,11 +66,11 @@ function draftOf(item: MemoryPublicItem): Draft {
     content: item.content,
     tags: item.tags.join(', '),
     pinned: item.pinned,
-    expiresAt: item.expiresAt === undefined ? '' : String(item.expiresAt),
+    expiry: memoryExpiryDraft(item.expiresAt),
   }
 }
 
-function itemFromDraft(draft: Draft): Record<string, unknown> | undefined {
+function itemFromDraft(draft: Draft, expiresAt?: number): Record<string, unknown> | undefined {
   const content = draft.content.trim()
   if (content === '' || content.length > MAX_MEMORY_CONTENT_LENGTH) return undefined
   const tags = draft.tags.split(',').map(tag => tag.trim()).filter(Boolean)
@@ -79,6 +83,7 @@ function itemFromDraft(draft: Draft): Record<string, unknown> | undefined {
     content,
     tags,
     pinned: draft.pinned,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   }
   if (draft.scope === 'workspace') {
     if (draft.workspaceId.trim() === '') return undefined
@@ -86,11 +91,6 @@ function itemFromDraft(draft: Draft): Record<string, unknown> | undefined {
   } else if (draft.scope === 'session') {
     if (draft.sessionId.trim() === '') return undefined
     body.sessionId = draft.sessionId.trim()
-  }
-  if (draft.expiresAt.trim() !== '') {
-    const expiresAt = Number(draft.expiresAt.trim())
-    if (!Number.isSafeInteger(expiresAt) || expiresAt < 0) return undefined
-    body.expiresAt = expiresAt
   }
   return body
 }
@@ -140,11 +140,14 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [expiryNow, setExpiryNow] = useState(Date.now)
   const pendingRead = useRef<AbortController>()
   const mounted = useRef(false)
   const content = useRef<HTMLTextAreaElement>(null)
+  const expiryInput = useRef<HTMLInputElement>(null)
   const [focusRequest, setFocusRequest] = useState(0)
   const panelId = useId()
+  const expiryHelpId = panelId + '-expiry-help'
   const ready = catalog.status === 'ready'
   const { items, pending, retainTurnSuggestions, reviewStats } = ready ? catalog.value : emptyCatalog
   const mayWrite = ready && settingsSnapshot.writable && !saving
@@ -153,6 +156,35 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const selectedItem = items.find(item => item.id === selectedId)
   const visibleSource = turnSource && selectedItem?.id === turnSource.id && selectedItem.updatedAt === turnSource.updatedAt
     ? turnSource.source : undefined
+  const documentLanguage = typeof document === 'undefined' ? '' : document.documentElement.lang
+  const expiryFormatter = useMemo(() => {
+    const format: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
+    try { return new Intl.DateTimeFormat(documentLanguage || undefined, format) }
+    catch { return new Intl.DateTimeFormat(undefined, format) }
+  }, [documentLanguage])
+
+  useEffect(() => {
+    if (!items.some(item => item.expiresAt !== undefined)) return
+    let timer: number | undefined
+    const refresh = () => {
+      window.clearTimeout(timer)
+      const now = Date.now()
+      setExpiryNow(now)
+      let next = Infinity
+      for (const { expiresAt } of items) {
+        if (expiresAt !== undefined && expiresAt > now) next = Math.min(next, expiresAt)
+      }
+      if (next !== Infinity) timer = window.setTimeout(refresh, Math.min(next - now, 2_147_483_647))
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [items])
 
   useEffect(() => {
     if (!editorVisible || selectedItem?.scope !== 'session' || selectedItem.source !== 'confirmed-suggestion') return
@@ -287,7 +319,13 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   }
 
   const save = (): void => {
-    const body = itemFromDraft(draft)
+    const expiresAt = memoryExpiryTimestamp(draft.expiry)
+    if (expiresAt === null || expiryInput.current?.validity.badInput) {
+      setError(t('settings.errorExpiry'))
+      expiryInput.current?.focus()
+      return
+    }
+    const body = itemFromDraft(draft, expiresAt)
     if (body === undefined) {
       setError(t('settings.errorInvalid'))
       return
@@ -335,6 +373,12 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     if (tab === 'pending' && memoryTab !== tab && !saving && catalog.status !== 'loading') load()
   }
   const activityStatus = saving ? 'settings.saving' : dirty ? 'settings.unsaved' : saved ? 'settings.saved' : undefined
+  const expiryText = (expiresAt?: number): string | undefined => {
+    if (expiresAt === undefined) return undefined
+    if (expiresAt <= expiryNow) return t('settings.expired')
+    if (Number.isNaN(new Date(expiresAt).getTime())) return t('settings.expiryScheduled')
+    return t('settings.expiresOn', { date: expiryFormatter.format(expiresAt) })
+  }
   const readStatus = catalog.status === 'loading'
     ? <p className={styles.muted} role="status">{t('settings.loading')}</p>
     : catalog.status === 'error'
@@ -422,7 +466,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
             <li key={item.id}>
               <button type="button" disabled={saving} aria-pressed={item.id === selectedId} className={item.id === selectedId ? styles.itemSelected : styles.item} onClick={() => select(item)}>
                 <span className={styles.itemContent}>{item.content}</span>
-                <span className={styles.itemMeta}>{[t(`settings.${item.scope}`), item.workspaceId ?? item.sessionId, item.pinned ? t('settings.pinned') : undefined, item.source === 'confirmed-suggestion' ? t('settings.sourceSuggested') : undefined, item.expiresAt !== undefined && item.expiresAt <= Date.now() ? t('settings.expired') : undefined, ...item.tags].filter(Boolean).join(' · ')}</span>
+                <span className={styles.itemMeta}>{[t(`settings.${item.scope}`), item.workspaceId ?? item.sessionId, item.pinned ? t('settings.pinned') : undefined, item.source === 'confirmed-suggestion' ? t('settings.sourceSuggested') : undefined, expiryText(item.expiresAt), ...item.tags].filter(Boolean).join(' · ')}</span>
               </button>
             </li>
           ))}
@@ -467,7 +511,17 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
         <p className={styles.muted}>{t('settings.targetHint')}</p>
         <label className={styles.field}><span>{t('settings.tags')}</span><input value={draft.tags} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, tags: event.target.value }))} /></label>
         <label className={styles.toggle}><input type="checkbox" checked={draft.pinned} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, pinned: event.target.checked }))} />{t('settings.pinned')}</label>
-        <label className={styles.field}><span>{t('settings.expiresAt')}</span><input value={draft.expiresAt} inputMode="numeric" disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, expiresAt: event.target.value }))} /></label>
+        <label className={styles.field}>
+          <span>{t('settings.expiresAt')}</span>
+          <input ref={expiryInput} type="datetime-local" step={60} aria-describedby={expiryHelpId} value={draft.expiry.value}
+            disabled={!mayWrite} onChange={event => setDraft(current => ({ ...current, expiry: { ...current.expiry, value: event.target.value } }))} />
+        </label>
+        <p id={expiryHelpId} className={styles.muted}>{t(draft.expiry.saved?.value === '' && draft.expiry.value === ''
+          ? 'settings.expiryOutsideCalendar' : 'settings.expiryHint')}</p>
+        <div className={styles.actions}>
+          <button type="button" className={styles.button} disabled={!mayWrite || (!draft.expiry.value && draft.expiry.saved === undefined)}
+            onClick={() => setDraft(current => ({ ...current, expiry: memoryExpiryDraft() }))}>{t('settings.clearExpiry')}</button>
+        </div>
         </details>
         {deleteRequested && <div className={styles.notice} role="alert"><p>{t('settings.deleteConfirm')}</p><div className={styles.actions}><button type="button" className={styles.button} disabled={saving} onClick={() => setDeleteRequested(false)}>{t('settings.cancelAction')}</button><button type="button" className={styles.danger} disabled={!mayWrite} onClick={remove}>{t('settings.confirmDelete')}</button></div></div>}
         <footer className={styles.actions} data-dock-save-bar={dock || undefined}>

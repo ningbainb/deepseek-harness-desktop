@@ -1429,7 +1429,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 1 | root |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | settings.models.footer |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | settings.section |
-| slot | packages/dsh-web-ui-settings/src/client/index.ts | 1 | sidebar.footer.action |
+| slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | sidebar.footer.action |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | web-ui.plugin.item |
 | slot | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | conversation.input.left |
 | slot | packages/dsh-web-ui-settings/src/client/work-mode/StarterPromptDock.tsx | 1 | conversation.input.dock |

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
 import type { DesktopPalette } from './desktop-appearance.ts'
 import type { PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import { LocalGrowthSummary } from './LocalGrowthSummary.tsx'
+import { GrowthSummaryWithShortcut } from './growth-shortcut.tsx'
 import { SafePluginBoundary } from './SafePluginBoundary.tsx'
 import { BrowserComponentCard } from './BrowserComponentCard.tsx'
 import { AgentTeamSettingsCard } from './AgentTeamSettingsCard.tsx'
@@ -178,7 +178,7 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
           document.getElementById(`${next}-tab`)?.focus()
         }}>{id === 'personal-prompt' ? t('dockResponsePreferences') : t('dockMemory')}</button>)}
       </div>
-      <LocalGrowthSummary t={t} />
+      <GrowthSummaryWithShortcut t={t} />
     </>}
     {selected === 'value-mode' && <div className={css.collaborationIntro}>
       <h1 className={css.heading}>模型高级：性价比模式</h1>

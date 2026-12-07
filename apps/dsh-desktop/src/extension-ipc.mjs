@@ -7,7 +7,7 @@ import semver from 'semver'
 import { COMMUNITY_PLUGIN_CATALOG, resolveCommunityPluginUrl } from './extensions/community-catalog.mjs'
 import { createPluginUIStates } from './extensions/plugin-ui-state.mjs'
 import { defaultSkillRoots, discoverSkills, importSkill, importSkillDraft } from './extensions/skills.mjs'
-import { DESKTOP_ERROR_CODES, DesktopContractError } from './desktop-contract.mjs'
+import { DESKTOP_ERROR_CODES, DESKTOP_SURFACES, DesktopContractError } from './desktop-contract.mjs'
 import { assertExternalPluginDescriptor } from './external-plugin-source.mjs'
 import { desktopDeepLink } from './distribution-identity.mjs'
 import { assertOptionalContextPluginActivation, getOptionalContextPluginStatus } from './runtime-optional-context-safety.mjs'
@@ -21,6 +21,9 @@ import { pluginEnvironmentFailureMessage } from './runtime-integrity-audit.mjs'
 import { normalizeFeatureEvent } from './feature-telemetry.mjs'
 import { AgentShellPermissionStore, AGENT_SHELL_PERMISSION_MODES } from './agent-shell-permission.mjs'
 import { runBestEffort } from './best-effort-events.mjs'
+import { writeOrderedJsonAtomic } from './atomic-write-adapter.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
+import { desktopRuntimeOrigin } from './runtime-origin.mjs'
 
 export const EXTENSION_QUIESCE_TIMEOUT_MS = 15_000
 const PROFILE_RESET_BACKUP_LIMIT = 3
@@ -210,6 +213,8 @@ const CHANNELS = [
   'dock-settings:control-permission-open',
   'dock-settings:agent-shell-policy-get',
   'dock-settings:agent-shell-policy-set',
+  'desktop:growth-shortcut-get',
+  'desktop:growth-shortcut-set',
   'extensions:preset-export',
   'extensions:preset-select',
   'extensions:preset-import',
@@ -319,6 +324,8 @@ export function registerExtensionIpc({
   for (const channel of CHANNELS) ipcMain.removeHandler(channel)
   let skillPaths = new Map()
   const agentShellPermission = new AgentShellPermissionStore({ dshHome })
+  const growthShortcutPath = join(dshHome, 'desktop-growth-shortcut.json')
+  const growthShortcutReaders = new Map()
   let pluginMutationQueue = Promise.resolve()
   let acceptingPluginMutations = true
   let pendingPluginMutations = 0
@@ -774,6 +781,43 @@ export function registerExtensionIpc({
       }
     })
   }
+
+  const isGrowthShortcutFrame = (sender, frame) => {
+    const origin = desktopRuntimeOrigin(controller.status?.url, { loopbackOnly: true })
+    return origin !== undefined && frame && frame === sender?.mainFrame
+      && desktopRuntimeOrigin(frame.url, { loopbackOnly: true }) === origin
+      && (surfaceRegistry.surfaceOf?.(sender) === DESKTOP_SURFACES.MAIN || isDockSettingsSender(sender))
+  }
+  const handleGrowthShortcut = (channel, handler) => ipcMain.handle(channel, async (event, ...args) => {
+    if (!isGrowthShortcutFrame(event?.sender, event?.senderFrame)) {
+      throw new DesktopContractError(DESKTOP_ERROR_CODES.CAPABILITY_DENIED, 'Growth shortcut requires a local Desktop settings view')
+    }
+    return handler(event.sender, ...args)
+  })
+  handleGrowthShortcut('desktop:growth-shortcut-get', async sender => {
+    if (!growthShortcutReaders.has(sender)) {
+      const dispose = () => growthShortcutReaders.delete(sender)
+      growthShortcutReaders.set(sender, dispose)
+      sender.once?.('destroyed', dispose)
+    }
+    try {
+      const value = await readJsonIfPresent(growthShortcutPath)
+      return value?.schemaVersion === 1 && value.pinned === true
+    } catch (error) {
+      if (error instanceof SyntaxError) return false
+      throw error
+    }
+  })
+  handleGrowthShortcut('desktop:growth-shortcut-set', async (_sender, pinned) => {
+    if (typeof pinned !== 'boolean') {
+      throw new DesktopContractError(DESKTOP_ERROR_CODES.INVALID_ARGUMENT, 'Growth shortcut state must be a boolean')
+    }
+    await writeOrderedJsonAtomic(growthShortcutPath, { schemaVersion: 1, pinned }, { mode: 0o600, dirMode: 0o700 })
+    for (const reader of growthShortcutReaders.keys()) {
+      sendRendererEvent(() => isGrowthShortcutFrame(reader, reader.mainFrame) ? reader : undefined, 'desktop:growth-shortcut-changed')
+    }
+    return pinned
+  })
 
   handleExtension('extensions:list', scan)
   handleExtension('extensions:workbench-suite', async () => {
@@ -1455,6 +1499,8 @@ export function registerExtensionIpc({
     if (disposed) return
     disposed = true
     acceptingPluginMutations = false
+    for (const [reader, dispose] of growthShortcutReaders) reader.off?.('destroyed', dispose)
+    growthShortcutReaders.clear()
     qqBotBinding.off('event', forwardQqBotEvent)
     for (const channel of CHANNELS) ipcMain.removeHandler(channel)
     await pluginMutationQueue

@@ -502,7 +502,7 @@
 /* The official footer action seat is a single nowrap row. Stack Desktop's
    labeled destinations in the wide sidebar so intermediate widths never crop
    an action or leave only part of its icon visible. */
-:global([data-pane='sidebar'] [class*='footerActions']):has(.dockEntry[data-dsh-extension-dock-entry][data-wide='wide']) {
+:global([data-pane='sidebar'] [class*='footerActions']):has(.dockEntry:is([data-dsh-extension-dock-entry], [data-dsh-growth-shortcut-entry])[data-wide='wide']) {
   flex-wrap: wrap;
   row-gap: 4px;
 }

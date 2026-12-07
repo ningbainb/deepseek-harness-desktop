@@ -30,6 +30,7 @@ import { ModelAdvancedEntry } from './ModelAdvancedEntry.tsx'
 import { installDesktopNativeSettings, openDesktopNativeSettings } from './desktop-native-settings.tsx'
 import { RelayOnboardingCard } from './RelayOnboardingCard.tsx'
 import { DesktopExtensionDockEntry, installDesktopManagementRouting, type WorkshopDiscovery } from './desktop-extension-dock.tsx'
+import { GrowthShortcutEntry } from './growth-shortcut.tsx'
 import { dockSettingFromUrl } from './DockSettingsPage.tsx'
 import { DockSettingsOutlet, mirrorDockSlot } from './dock-slot-mirror.tsx'
 import { createPluginOptionsDirectory } from './plugin-options-directory.ts'
@@ -320,6 +321,13 @@ export function apply(ctx: ClientContext): void {
     order: 100,
     locale: 'web-ui-plugins',
   }, DesktopExtensionDockEntry))
+  if (nativeDesktopSettings) ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+    name: 'sidebar.footer.action',
+    id: 'desktop-growth-shortcut',
+    order: 101,
+    locale: 'web-ui-plugins',
+    inject: () => ({ openGrowthCenter: () => { openDesktopNativeSettings('growth-center') } }),
+  }, GrowthShortcutEntry))
 
   // Desktop's pinned aggregate predates the standalone particle loader row.
   // The particle installer is document-idempotent, so newer aggregates that

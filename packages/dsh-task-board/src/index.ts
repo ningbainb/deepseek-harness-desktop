@@ -38,7 +38,7 @@ import { makeTaskBoardSkillAutomationRoute } from './host/skill-automation-route
 import { runSkillAutomationWhenIdle } from './host/skill-automation-runtime.ts'
 import { makeTaskBoardSkillOptimizationRoute } from './host/skill-optimization-route.ts'
 import { runSkillOptimizationWhenIdle } from './host/skill-optimization-runtime.ts'
-import type { SkillDistillationRun } from './host/skill-opportunities-sqlite.ts'
+import type { ScheduledGrowthScope } from './host/scheduled-growth-sqlite.ts'
 import { makeTaskBoardSkillReleaseRoute } from './host/skill-release-route.ts'
 import { createSkillReleaseSource, privateSkillTrialOwner } from './host/skill-release-source.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
@@ -145,6 +145,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     storage: 'sqlite',
   })
   let hostScheduler: HostDurableScheduler | undefined
+  let scheduledGrowthOwner: ((run: ScheduledGrowthScope) => string | undefined) | undefined
   let taskReviewOwner: (() => string | undefined) | undefined
   let autoDistillWhenIdle: ((allowsIdleWork: () => boolean | Promise<boolean>) => Promise<boolean>) | undefined
   let optimizeWhenIdle: ((allowsIdleWork: () => boolean | Promise<boolean>) => void) | undefined
@@ -202,12 +203,21 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const disposeModelMeter = feedbackCtx.provide(TASK_RUN_MODEL_METER_SERVICE, modelMeter)
     const owner = () => localScope()?.principalId
     taskReviewOwner = owner
+    const privateRunOwner = privateSkillTrialOwner(userScope, () => true)
+    const privateWorkspaceRunOwner = (run: ScheduledGrowthScope) => {
+      const scope = localScope()
+      if (scope !== undefined && privateRunOwner(run.sessionId) === scope.principalId
+        && userScope.canAccess(scope, { kind: 'workspace', workspaceId: run.workspaceId as WorkspaceId }).allowed) return scope.principalId
+      return undefined
+    }
+    const canReadRun = (principal: string, run: ScheduledGrowthScope) => privateWorkspaceRunOwner(run) === principal
+    scheduledGrowthOwner = privateWorkspaceRunOwner
     const reportOwner = () => {
       const scope = userScope.currentScope()
       if (scope?.source !== 'desktop' || scope.principalId !== userScope.desktopScope()?.principalId) return undefined
       return owner() === scope.principalId ? scope.principalId : undefined
     }
-    const growthReport = makeTaskBoardGrowthReportRoute((readOwner, window) => v3Store.growthReport(readOwner, window), reportOwner, () => {
+    const growthReport = makeTaskBoardGrowthReportRoute((readOwner, window) => v3Store.growthReport(readOwner, window, canReadRun), reportOwner, () => {
       const source: unknown = feedbackCtx.get(GROWTH_REPORT_MEMORY_SERVICE as never, false)
       return typeof source === 'function' ? source as GrowthReportMemorySource : undefined
     })
@@ -238,12 +248,6 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       canDistill, canDistill)
     const skillDraft = makeTaskBoardSkillDraftRoute(v3Store, owner, skillDraftArchive)
     const skillCandidates = makeTaskBoardSkillCandidateRoute(v3Store, owner, skillDraftArtifacts)
-    const privateDistillationOwner = privateSkillTrialOwner(userScope, () => true)
-    const canReadRun = (principal: string, run: SkillDistillationRun) => {
-      const scope = localScope()
-      return scope?.principalId === principal && privateDistillationOwner(run.sessionId) === principal
-        && userScope.canAccess(scope, { kind: 'workspace', workspaceId: run.workspaceId as WorkspaceId }).allowed
-    }
     const skillDistillation = makeTaskBoardSkillDistillationRoute(v3Store, owner, distillationSource, canReadRun, skillDraftArtifacts)
     const skillAutomation = makeTaskBoardSkillAutomationRoute(v3Store, owner, () => hostScheduler?.status().available === true && canDistill(), canReadRun)
     const automationLifetime = new AbortController()
@@ -294,6 +298,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const disposers = [feedback, runCost, growthReport, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
       .map(route => feedbackCtx.webServer.register(route))
     return async () => {
+      if (scheduledGrowthOwner === privateWorkspaceRunOwner) scheduledGrowthOwner = undefined
       if (taskReviewOwner === owner) taskReviewOwner = undefined
       if (autoDistillWhenIdle === prepareWhenIdle) autoDistillWhenIdle = undefined
       if (optimizeWhenIdle === startOptimization) optimizeWhenIdle = undefined
@@ -315,6 +320,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       store: v3Store,
       runner,
       ownerId: `task-board-${randomUUID()}`,
+      scheduledGrowthOwner: run => scheduledGrowthOwner?.(run),
       reviewWhenIdle: async allowsIdleWork => {
         await v3Store.recapTaskReviewsIfDue(() => taskReviewOwner?.(), allowsIdleWork)
         await autoDistillWhenIdle?.(allowsIdleWork)

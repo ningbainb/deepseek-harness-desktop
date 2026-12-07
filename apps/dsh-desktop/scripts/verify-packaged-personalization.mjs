@@ -15,6 +15,9 @@ import { createSettingsRpcRequest, settingsNamespace } from './verify-runtime-se
 
 const appDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const sourceMode = process.env.DSH_DESKTOP_E2E_SOURCE === '1'
+const verifyMemoryExpiry = process.argv.includes('--verify-memory-expiry')
+const verifyGrowthShortcut = process.argv.includes('--verify-growth-shortcut')
+const expiryFixture = { future: '2099-06-15T16:24', past: '2001-06-15T16:24' }
 const appPath = sourceMode ? electronPath : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
   ?? join(appDir, 'dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe'))
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-packaged-personalization-'))
@@ -178,6 +181,7 @@ async function saveMemory(memory) {
   const item = memory.getByRole('listitem').filter({ hasText: stored }).getByRole('button')
   await create.click()
   await content.fill(stored)
+  if (verifyMemoryExpiry) await (await openMemoryExpiry(memory)).fill(expiryFixture.future)
   await memory.getByRole('button', { name: '保存', exact: true }).click()
   await item.waitFor({ state: 'visible', timeout: 15_000 })
   await savedSection.getByText('1 条', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
@@ -194,6 +198,67 @@ async function saveMemory(memory) {
   await respondToDiscardPrompt(item, true)
   assert.equal(await content.inputValue(), stored, 'confirming selection opens the stored memory')
   return { enabled: await enabled.isChecked(), itemVisible: true, countOne: true, draftSwitching: true }
+}
+
+async function openMemoryExpiry(memory) {
+  const advanced = memory.locator('details[data-memory-advanced="true"]')
+  if (!await advanced.evaluate(element => element.open)) await advanced.locator(':scope > summary').click()
+  const expiry = advanced.locator('input[type="datetime-local"]')
+  await expiry.waitFor({ state: 'visible' })
+  return expiry
+}
+
+async function verifyRestoredMemoryExpiry(memory, row) {
+  await row.getByRole('button').click()
+  const expiry = await openMemoryExpiry(memory)
+  assert.equal(await expiry.inputValue(), expiryFixture.future, 'the saved local expiry survives restart')
+  await row.filter({ hasText: '过期于' }).waitFor({ state: 'visible' })
+
+  const save = memory.getByRole('button', { name: '保存', exact: true })
+  const expired = row.filter({ hasText: '已过期，不参与引用' })
+  await expiry.fill(expiryFixture.past)
+  await save.click()
+  await expired.waitFor({ state: 'visible' })
+  assert.equal(await row.count(), 1, 'expiry must leave the memory editable')
+
+  await openMemoryExpiry(memory)
+  await memory.getByRole('button', { name: '取消过期时间', exact: true }).click()
+  await save.click()
+  await expired.waitFor({ state: 'detached' })
+  assert.equal(await (await openMemoryExpiry(memory)).inputValue(), '')
+  assert.equal(await row.count(), 1)
+  return { restoredLocalTime: true, expiredRemainsEditable: true, cleared: true }
+}
+
+async function pinGrowthShortcut(dock, page) {
+  const shortcut = page.locator('[data-dsh-growth-shortcut]')
+  const unpinned = dock.getByRole('button', { name: '将成长中心固定到侧栏', exact: true })
+  await unpinned.waitFor({ state: 'visible', timeout: 20_000 })
+  assert.equal(await shortcut.count(), 0, 'the default does not pin the shortcut')
+  await unpinned.click()
+  await dock.getByRole('button', { name: '从侧栏取消固定成长中心', exact: true }).waitFor({ state: 'visible' })
+  await shortcut.waitFor({ state: 'visible' })
+}
+
+async function verifyRestoredGrowthShortcut(page) {
+  const shortcut = page.getByRole('button', { name: '成长中心', exact: true }).filter({ visible: true })
+  await shortcut.waitFor({ state: 'visible', timeout: 20_000 })
+  assert.equal(await shortcut.isEnabled(), true)
+  await shortcut.press('Enter')
+  const settings = page.locator('[data-shortcut-modal="settings"]')
+  await settings.waitFor({ state: 'visible' })
+  const personal = settings.locator('[data-dsh-native-settings="personal"]')
+  const growth = personal.locator('[data-dsh-local-growth]')
+  await growth.waitFor({ state: 'visible' })
+  await page.waitForFunction(() => {
+    const current = document.querySelector('[data-shortcut-modal="settings"] [data-dsh-native-settings="personal"] [data-dsh-local-growth]')
+    return current?.open === true && current.querySelector(':scope > summary') === document.activeElement
+  })
+  await personal.getByRole('button', { name: '从侧栏取消固定成长中心', exact: true }).click()
+  await page.locator('[data-dsh-growth-shortcut]').waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  await settings.waitFor({ state: 'hidden' })
+  return { restoredPin: true, openedExistingGrowth: true, focusedSummary: true, unpinned: true }
 }
 
 async function respondToDiscardPrompt(control, accept, message = '放弃未保存的记忆修改？') {
@@ -259,6 +324,7 @@ try {
   app = first.instance
   const firstSettings = await openSettings(first.page)
   const promptPass = await savePrompt(firstSettings.prompt)
+  if (verifyGrowthShortcut) await pinGrowthShortcut(firstSettings.settings, first.page)
   await openDockSetting(app, first.page, 'memory')
   const memoryPass = await saveMemory(firstSettings.memory)
   const writtenTasks = await taskLedger(first.page, true)
@@ -270,6 +336,7 @@ try {
 
   const second = await launch()
   app = second.instance
+  const growthShortcut = verifyGrowthShortcut ? await verifyRestoredGrowthShortcut(second.page) : undefined
   const restoredTasks = await taskLedger(second.page)
   assert.equal(restoredTasks.revision, writtenTasks.revision)
   assert.equal(restoredTasks.tasks.find(task => task.id === 'sqlite-fixture-task')?.title, 'Restart check')
@@ -305,6 +372,7 @@ try {
   const savedMemorySection = secondSettings.memory.locator('section').first()
   assert.equal(await savedMemorySection.getByText('1 条', { exact: true }).count(), 1)
   const restartPass = { promptRestored: true, memoryRestored: true, taskRestored: true, memoryEnabled: await secondSettings.memory.locator('input[type="checkbox"]').first().isChecked() }
+  if (verifyMemoryExpiry) restartPass.expiry = await verifyRestoredMemoryExpiry(secondSettings.memory, memoryContent)
   await secondSettings.memory.getByRole('button', { name: '清空当前结果', exact: true }).click()
   await secondSettings.memory.getByRole('button', { name: '确认删除', exact: true }).click()
   await savedMemorySection.getByText('0 条', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
@@ -324,6 +392,11 @@ try {
   const third = await launch()
   app = third.instance
   const thirdSettings = await openSettings(third.page)
+  if (growthShortcut) {
+    await thirdSettings.settings.getByRole('button', { name: '将成长中心固定到侧栏', exact: true }).waitFor({ state: 'visible' })
+    assert.equal(await third.page.locator('[data-dsh-growth-shortcut]').count(), 0, 'the unpinned state survives restart')
+    growthShortcut.persistedUnpin = true
+  }
   await openDockSetting(app, third.page, 'memory')
   const thirdSavedSection = thirdSettings.memory.locator('section').first()
   await thirdSavedSection.getByRole('alert').filter({ hasText: '暂时无法读取记忆。请重新加载。' }).waitFor({ state: 'visible', timeout: 15_000 })
@@ -340,7 +413,7 @@ try {
   assert.deepEqual(unexpectedThirdErrors, [], JSON.stringify(third.errors))
   assert.deepEqual(second.errors, [], JSON.stringify(second.errors))
   assert.deepEqual(first.errors, [], JSON.stringify(first.errors))
-  console.log(JSON.stringify({ prompt: promptPass, memory: memoryPass, restart: restartPass, clear: clearPass, corrupt: { ...corruptPass, expectedUnavailableResponses: expectedCorruptErrors.length }, pageErrorCount: first.errors.length + second.errors.length + unexpectedThirdErrors.length }, null, 2))
+  console.log(JSON.stringify({ prompt: promptPass, memory: memoryPass, restart: restartPass, growthShortcut, clear: clearPass, corrupt: { ...corruptPass, expectedUnavailableResponses: expectedCorruptErrors.length }, pageErrorCount: first.errors.length + second.errors.length + unexpectedThirdErrors.length }, null, 2))
 } finally {
   await app?.close()
   if (process.env.DSH_DESKTOP_KEEP_E2E === '1') console.error(`preserved E2E state: ${temporary}`)

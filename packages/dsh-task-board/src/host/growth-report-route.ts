@@ -1,15 +1,16 @@
 import {
   GROWTH_REPORT_PATH, growthReportWindow, isGrowthReportPeriod,
-  type GrowthReport, type GrowthReportMemorySource, type GrowthReportSnapshot, type GrowthReportWindow, type TaskBoardGrowthReport,
+  type GrowthReport, type GrowthReportMemorySource, type GrowthReportWindow,
 } from '../core/growth-report.ts'
 import { writeJson } from './private-json-response.ts'
 import { isTrustedReviewRequest } from './run-feedback-route.ts'
+import type { TaskBoardGrowthSnapshot } from './v3-file-store.ts'
 import type { WebRoute } from './v3-routes.ts'
 
 type DesktopOwner = () => string | undefined
 
 export function makeTaskBoardGrowthReportRoute(
-  readTasks: (owner: DesktopOwner, window: GrowthReportWindow) => Promise<GrowthReportSnapshot<TaskBoardGrowthReport> | undefined>,
+  readTasks: (owner: DesktopOwner, window: GrowthReportWindow) => Promise<TaskBoardGrowthSnapshot | undefined>,
   owner: DesktopOwner,
   readMemory: () => GrowthReportMemorySource | undefined,
 ): WebRoute {
@@ -45,6 +46,7 @@ export function makeTaskBoardGrowthReportRoute(
         report.tasks = tasks.value.report.tasks
         report.skills = tasks.value.report.skills
         report.evaluation = tasks.value.report.evaluation
+        report.automation = tasks.value.readAutomation?.()
       }
       if (memory.status === 'rejected') unavailable.push('memory')
       else if (memory.value?.isCurrent()) {

@@ -3,6 +3,7 @@
  */
 
 import { asideMessages } from './aside-messages.ts'
+import { growthShortcutCopy } from './growth-shortcut-copy.ts'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const localGrowthCopy = {
@@ -50,6 +51,9 @@ export const localGrowthCopy = {
     dockGrowthReportEmpty: '本周期暂无已验证的成长进展',
     dockGrowthReportPartial: '部分成长记录暂不可用',
     dockGrowthReportMemoryDays: '记忆决策按 UTC 日期汇总。',
+    dockGrowthReportAutomation: '已核验的后台定时执行',
+    dockGrowthReportAutomationSucceeded: '执行成功',
+    dockGrowthReportAutomationFailed: '执行失败',
     dockGrowthReportReused: '复用技能并通过验收的任务执行',
     dockGrowthReportVerified: '技能优化通过实际任务验证',
     dockGrowthReportFailed: '未通过验证或被暂停的优化',
@@ -106,6 +110,9 @@ export const localGrowthCopy = {
     dockGrowthReportEmpty: 'No verified progress in this period yet',
     dockGrowthReportPartial: 'Some growth records are unavailable',
     dockGrowthReportMemoryDays: 'Memory decisions are grouped by UTC date.',
+    dockGrowthReportAutomation: 'Verified background runs',
+    dockGrowthReportAutomationSucceeded: 'Succeeded',
+    dockGrowthReportAutomationFailed: 'Failed',
     dockGrowthReportReused: 'Accepted runs that reused a skill',
     dockGrowthReportVerified: 'Skill improvements verified in tasks',
     dockGrowthReportFailed: 'Improvements that failed verification or were paused',
@@ -163,6 +170,7 @@ export const zh = {
   dockModels: '模型与能力',
   dockResponsePreferences: '回复偏好',
   ...localGrowthCopy.zh,
+  ...growthShortcutCopy.zh,
   dockCollaboration: '模型协作', dockAppearance: '外观与动效', dockVision: '图像理解', dockMemory: '记忆',
   'title': 'Web UI 插件',
   'description': '统一管理 dsh-web-ui 全家桶插件的启用与配置。',
@@ -267,6 +275,7 @@ export const en = {
   dockModels: 'Models and capabilities',
   dockResponsePreferences: 'Response preferences',
   ...localGrowthCopy.en,
+  ...growthShortcutCopy.en,
   dockCollaboration: 'Model collaboration', dockAppearance: 'Appearance and motion', dockVision: 'Image understanding', dockMemory: 'Memory',
   'dockSettingUnavailable': 'This setting is unavailable. Reload the Dock or restart the runtime.',
   'title': 'Web UI Plugins',

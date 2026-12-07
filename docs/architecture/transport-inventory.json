@@ -580,7 +580,7 @@
       "endpoint": "/api/dsh-task-board/v3/growth-report",
       "method": "GET",
       "requestSchema": "one day or week period; the runtime selects the UTC window",
-      "responseSchema": "UTC reporting window and authorized aggregates for memory decisions, conversation observations, task reviews, skill activity and recorded background evaluation usage",
+      "responseSchema": "UTC reporting window and authorized aggregates for memory decisions, conversation observations, task reviews, skill activity, recorded background evaluation usage and optional Host scheduler outcomes",
       "kind": "JSON",
       "authPrincipal": "admitted SDK owner Peer and live Desktop owner scope on the authenticated private runtime pipe",
       "workspaceScope": "the local owner's private sources in the active profile",

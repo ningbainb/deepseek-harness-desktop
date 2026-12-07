@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import type { PropsRenderSlots } from './settings-sdk-adapter.ts'
 import { mirrorDockSlot } from './dock-slot-mirror.tsx'
-import { LocalGrowthSummary } from './LocalGrowthSummary.tsx'
+import { GrowthSummaryWithShortcut } from './growth-shortcut.tsx'
+import { growthShortcutCopy } from './growth-shortcut-copy.ts'
 import { localGrowthCopy } from './locales.ts'
 import { SafePluginBoundary } from './SafePluginBoundary.tsx'
 import css from './desktop-native-settings.module.css'
@@ -37,6 +38,7 @@ const sections = {
   'describe-image': ADVANCED_MODEL_SECTION,
   'personal-prompt': PERSONAL_SECTION,
   memory: PERSONAL_SECTION,
+  'growth-center': PERSONAL_SECTION,
   usage: 'dsh-usage',
   sessions: 'archived-sessions',
 } as const
@@ -50,6 +52,7 @@ type SettingsActions = { openSection?: OpenSection }
 const copy = {
   zh: {
     ...localGrowthCopy.zh,
+    ...growthShortcutCopy.zh,
     'data-location': '数据目录迁移', 'agent-inbox': '审批收件箱', 'llm-antigravity': 'Antigravity CLI (Gemini)',
     'win-control': 'Windows 桌面操控', 'fast-ops': 'nbfast', 'im-hub': 'IM 远程通道中心',
     personal: '个人偏好', responses: '回复偏好', memory: '记忆', advancedModels: '高级模型策略',
@@ -58,6 +61,7 @@ const copy = {
   },
   en: {
     ...localGrowthCopy.en,
+    ...growthShortcutCopy.en,
     'data-location': 'Data directory migration', 'agent-inbox': 'Approval inbox', 'llm-antigravity': 'Antigravity CLI (Gemini)',
     'win-control': 'Windows Control', 'fast-ops': 'nbfast', 'im-hub': 'IM Hub',
     personal: 'Personal preferences', responses: 'Response preferences', memory: 'Memory', advancedModels: 'Advanced models',
@@ -84,8 +88,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 const listeners = new Set<() => void>()
-let selection: { personal: PersonalTab; model: ModelPane | undefined; revision: number } = {
-  personal: 'personal-prompt', model: undefined, revision: 0,
+let selection: { personal: PersonalTab; model: ModelPane | undefined; growth: boolean; revision: number } = {
+  personal: 'personal-prompt', model: undefined, growth: false, revision: 0,
 }
 let handledModelRevision = 0
 let activeShell: OpenSection | undefined
@@ -116,6 +120,7 @@ export function openDesktopNativeSettings(target: unknown): boolean {
   select({
     personal: id === 'personal-prompt' || id === 'memory' ? id : selection.personal,
     model: id === 'value-mode' || id === 'describe-image' ? id : undefined,
+    growth: id === 'growth-center',
     revision: selection.revision + 1,
   })
   return true
@@ -152,7 +157,7 @@ export function useDesktopNativeSettingsNavigation(actions?: SettingsActions): v
 const personalTabs = ['personal-prompt', 'memory'] as const
 
 function PersonalPreferences({ t, renderSlot }: SettingsCopy & PropsRenderSlots<'desktop-native.settings.personal'>) {
-  const { personal: active } = useSyncExternalStore(subscribe, snapshot)
+  const { personal: active, growth, revision } = useSyncExternalStore(subscribe, snapshot)
   const [visited, setVisited] = useState<readonly PersonalTab[]>([active])
   useLayoutEffect(() => { setVisited(previous => previous.includes(active) ? previous : [...previous, active]) }, [active])
   const changeTab = (id: PersonalTab) => select({ ...selection, personal: id })
@@ -168,7 +173,7 @@ function PersonalPreferences({ t, renderSlot }: SettingsCopy & PropsRenderSlots<
           event.currentTarget.parentElement?.querySelector<HTMLElement>(`#desktop-native-${next}-tab`)?.focus()
         }}>{t(id === 'memory' ? 'memory' : 'responses')}</button>)}
     </div>
-    <LocalGrowthSummary t={t} />
+    <GrowthSummaryWithShortcut t={t} revealRevision={growth ? revision : undefined} />
     {personalTabs.map(id => <section key={id} id={`desktop-native-${id}`} role="tabpanel" aria-labelledby={`desktop-native-${id}-tab`} hidden={id !== active}>
       {(id === active || visited.includes(id)) && <SafePluginBoundary pluginName={id}>
         {renderSlot('desktop-native.settings.personal', {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}

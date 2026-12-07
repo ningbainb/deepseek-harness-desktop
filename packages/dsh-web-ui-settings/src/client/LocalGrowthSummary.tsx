@@ -276,6 +276,12 @@ function parseReport(value: unknown, period: GrowthReportPeriod): GrowthReport |
       totalTokens: meteredRequests > 0 && isCount(totalTokens) ? totalTokens : undefined,
     }
   }
+  const automation = record(payload?.automation)
+  const succeeded = automation?.succeeded
+  const failed = automation?.failed
+  if (isCount(succeeded) && isCount(failed) && isCount(succeeded + failed) && succeeded + failed > 0) {
+    report.automation = { succeeded, failed }
+  }
   const unavailable = payload?.unavailable
   if (Array.isArray(unavailable)) {
     report.unavailable = (['memory', 'taskBoard'] as const).filter(source => unavailable.includes(source))
@@ -292,10 +298,10 @@ function GrowthPeriodReport({ period, t }: GrowthCopy & { period: GrowthReportPe
   }, [period])
   if (report === undefined) return <p role="status">{t('dockGrowthLoading')}</p>
   if (report === null) return <p role="status">{t('dockGrowthUnavailable')}</p>
-  const { window, memory, tasks, skills, evaluation } = report
+  const { window, memory, tasks, skills, evaluation, automation } = report
   const partial = (report.unavailable?.length ?? 0) > 0
   const hasProgress = (memory?.decisions?.confirmed ?? 0) > 0 || (tasks?.accepted ?? 0) > 0
-    || (skills?.reused ?? 0) > 0 || (skills?.verified ?? 0) > 0 || (skills?.rolledBack ?? 0) > 0
+    || (skills?.reused ?? 0) > 0 || (skills?.verified ?? 0) > 0 || (skills?.rolledBack ?? 0) > 0 || automation !== undefined
   if (!hasProgress) return <p role="status">{t(partial ? 'dockGrowthReportPartial' : 'dockGrowthReportEmpty')}</p>
 
   return <div data-dsh-growth-report-content>
@@ -325,6 +331,13 @@ function GrowthPeriodReport({ period, t }: GrowthCopy & { period: GrowthReportPe
           ...(tasks.firstReviewed > 0 ? [{ label: t('dockGrowthFirstPass'), value: `${tasks.firstAccepted} / ${tasks.firstReviewed}` }] : []),
           ...(tasks.acceptedDuration ? [{ label: t('dockGrowthAcceptedDuration'),
             value: `${(tasks.acceptedDuration.medianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s (n=${tasks.acceptedDuration.samples})` }] : []),
+        ]} />
+      </section>}
+      {automation && <section aria-label={t('dockGrowthReportAutomation')}>
+        <h3>{t('dockGrowthReportAutomation')}</h3>
+        <ReviewCounts counts={[
+          { label: t('dockGrowthReportAutomationSucceeded'), value: automation.succeeded },
+          { label: t('dockGrowthReportAutomationFailed'), value: automation.failed },
         ]} />
       </section>}
       {skills && <section aria-label={t('dockGrowthSkills')}>

@@ -1,6 +1,6 @@
 import { ledgerDocumentV3Hash, parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { RunFeedbackChange } from '../core/run-feedback.ts'
-import { isGrowthReportWindow, type TaskBoardGrowthReport } from '../core/growth-report.ts'
+import { isGrowthReportWindow } from '../core/growth-report.ts'
 import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest } from '../core/skill-candidates.ts'
 import type { SkillAutomationCommand } from '../core/skill-automation.ts'
@@ -11,6 +11,7 @@ import type { TaskRunModelRequest, TaskRunModelResult } from '../core/task-run-m
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
+import { openScheduledGrowthSqlite, type ScheduledGrowthReceipt, type TaskBoardGrowthData } from './scheduled-growth-sqlite.ts'
 import type { AcceptedTaskRunModelCostProof, TaskRunModelAnchor } from './task-run-model-cost-source.ts'
 import { openTaskRunModelCostSqlite } from './task-run-model-cost-sqlite.ts'
 import { openSkillAutomationSqlite } from './skill-automation-sqlite.ts'
@@ -41,7 +42,7 @@ export function openSqliteEndpoint({ path }: { path: string }) {
       const findSkillOpportunity = openSkillOpportunitiesSqlite(db)
       const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
         feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
-      return { feedback, modelCosts: openTaskRunModelCostSqlite(db), skillCandidates,
+      return { feedback, modelCosts: openTaskRunModelCostSqlite(db), scheduledGrowth: openScheduledGrowthSqlite(db), skillCandidates,
         ...openSkillEvaluationsSqlite(db, skillOptimization), skillOptimization,
         skillReleases: openSkillReleasesSqlite(db, skillOptimization), findSkillOpportunity, readDistillation,
         skillAutomation: openSkillAutomationSqlite(db, readDistillation) }
@@ -52,10 +53,11 @@ export function openSqliteEndpoint({ path }: { path: string }) {
 
 function makeLedgerEndpoint(
   db: ReturnType<typeof openPrivateSqlite>,
-  { feedback, modelCosts, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation,
+  { feedback, modelCosts, scheduledGrowth, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation,
     skillAutomation, skillOptimization, canReserveEvaluation, skillEvaluationGrowthReport }: {
     feedback: ReturnType<typeof openRunFeedbackSqlite>
     modelCosts: ReturnType<typeof openTaskRunModelCostSqlite>
+    scheduledGrowth: ReturnType<typeof openScheduledGrowthSqlite>
     skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>
     skillReleases: ReturnType<typeof openSkillReleasesSqlite>
     findSkillOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>
@@ -108,11 +110,11 @@ function makeLedgerEndpoint(
   return {
     dispatch(operation: string, args: readonly unknown[]) {
       if (operation === 'growth-report') {
-        const [principal, window] = args
+        const [principal, window, includeScheduledRuns] = args
         if (typeof principal !== 'string' || principal === '' || !isGrowthReportWindow(window)) return undefined
         db.exec('BEGIN')
         try {
-          const report: TaskBoardGrowthReport = {}
+          const report: TaskBoardGrowthData = {}
           if (feedback.review.allowsGrowthReport(principal)) {
             const tasks = feedback.review.growthReport(principal, window)
             if (tasks !== undefined) report.tasks = tasks
@@ -121,6 +123,7 @@ function makeLedgerEndpoint(
             skills.failed += failed + skillOptimization.growthReportFailures(principal, window)
             if (skills.reused + skills.verified + skills.failed + skills.rolledBack > 0) report.skills = skills
             if (evaluation !== undefined) report.evaluation = evaluation
+            if (includeScheduledRuns === true) report.scheduledRuns = scheduledGrowth.read(principal, window)
           }
           db.exec('COMMIT')
           return report
@@ -208,7 +211,9 @@ function makeLedgerEndpoint(
         } catch (error) { db.exec('ROLLBACK'); throw error }
       }
       if (operation !== 'publish') throw new Error('Invalid task ledger operation')
-      const [expected, input] = args as [number | undefined, TaskLedgerDocumentV3]
+      const [expected, input, growthReceipts] = args as [
+        expected: number | undefined, input: TaskLedgerDocumentV3, growthReceipts?: readonly ScheduledGrowthReceipt[],
+      ]
       return transaction(db, () => {
         const current = readMetadata.get()
         const actual = current && Number(current.revision)
@@ -226,7 +231,9 @@ function makeLedgerEndpoint(
         for (const taskId of changedTasks) {
           feedback.prune(taskId)
           modelCosts.prune(taskId)
+          scheduledGrowth.prune(taskId)
         }
+        if (growthReceipts?.length) scheduledGrowth.record(growthReceipts, verified.updatedAt)
       })
     },
     close() { db.close() },

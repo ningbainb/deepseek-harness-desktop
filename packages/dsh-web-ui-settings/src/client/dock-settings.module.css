@@ -109,6 +109,9 @@
 }
 .disclosure > summary:focus-visible, .modelDiscoveryHint > summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 6px; }
 .disclosure p, .modelDiscoveryHint p { margin: 8px 0 4px 13px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; }
+.growthSummaryContainer { max-width: 740px; min-width: 0; width: 100%; margin-inline: auto; }
+.growthShortcutControls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.growthShortcutControls button:is(:disabled, [aria-disabled='true']) { opacity: 0.6; cursor: default; }
 .growthSummary { width: 100%; max-width: 740px; min-width: 0; box-sizing: border-box; margin: 0 auto 18px; padding-bottom: 9px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .growthSummary p { margin: 4px 0 8px; }
 .growthSources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 8px; margin: 8px 0; }

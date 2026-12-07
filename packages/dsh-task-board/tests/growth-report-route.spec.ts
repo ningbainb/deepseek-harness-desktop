@@ -79,3 +79,19 @@ it('drops a source whose consent changed while the other source was reading', as
   expect(output).toMatchObject({ status: 200, body: { memory } })
   expect(output.body.tasks).toBeUndefined()
 })
+
+it('includes only the automation counts authorized at reply time', async () => {
+  let readable = true
+  const automation = { succeeded: 1, failed: 2 }
+  const readAutomation = vi.fn(() => readable ? automation : undefined)
+  const readTasks = async () => ({ report: {}, isCurrent: () => true, readAutomation })
+  const owner = () => 'desktop-owner'
+  const route = makeTaskBoardGrowthReportRoute(readTasks, owner, () => async () => undefined)
+  expect((await request(route)).body.automation).toEqual(automation)
+  const revoked = makeTaskBoardGrowthReportRoute(readTasks, owner, () => async () => {
+    readable = false
+    return undefined
+  })
+  expect((await request(revoked)).body.automation).toBeUndefined()
+  expect(readAutomation).toHaveBeenCalledTimes(2)
+})

@@ -23,6 +23,7 @@ import {
 import { settleExecution, startExecution, withSchedule, type ExecutionRecord, type ScheduleFailure, type ScheduleLease, type TaskRecord } from '../core/tasks.ts'
 import type { TaskExecutionOutcome } from '../core/task-scheduler-contract.ts'
 import type { TaskLedgerDocumentV3 } from '../core/store-v3.ts'
+import type { ScheduledGrowthReceipt, ScheduledGrowthScope } from './scheduled-growth-sqlite.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
 
 export {
@@ -110,6 +111,7 @@ export interface HostDurableSchedulerOptions {
   tickMs?: number
   leaseMs?: number
   reviewWhenIdle?: (allowsIdleWork: () => boolean | Promise<boolean>) => Promise<unknown>
+  scheduledGrowthOwner?: (run: ScheduledGrowthScope) => string | undefined
   /** Used only for legacy rules that do not yet persist an IANA zone. */
   defaultTimeZone?: string
 }
@@ -256,16 +258,17 @@ export class HostDurableScheduler {
           if (document.revision !== snapshot.revision) return { result: undefined, changed: false }
           const now = this.now()
           const admitted: AdmittedRun[] = []
+          const scheduledGrowthReceipts: ScheduledGrowthReceipt[] = []
           let changed = false
           for (const receipt of observed) {
-            if (this.applyRunnerResult(document, receipt, now)) changed = true
+            if (this.applyRunnerResult(document, receipt, now, scheduledGrowthReceipts)) changed = true
           }
           for (const taskId of this.ownedTaskIds) {
             const claim = this.claim(document, taskId, now)
             if (claim.changed) changed = true
             if (claim.result.kind === 'dispatch') admitted.push(claim.result.input)
           }
-          return { result: admitted, changed }
+          return { result: admitted, changed, scheduledGrowthReceipts }
         })
         if (dispatches !== undefined) {
           // An admission can commit while the scheduler is stopping.
@@ -423,11 +426,12 @@ export class HostDurableScheduler {
   private async publishReceipts(receipts: readonly ScheduledRunReceipt[]): Promise<void> {
     await this.options.store.mutate(document => {
       const now = this.now()
+      const scheduledGrowthReceipts: ScheduledGrowthReceipt[] = []
       let changed = false
       for (const receipt of receipts) {
-        if (this.applyRunnerResult(document, receipt, now)) changed = true
+        if (this.applyRunnerResult(document, receipt, now, scheduledGrowthReceipts)) changed = true
       }
-      return { result: undefined, changed }
+      return { result: undefined, changed, scheduledGrowthReceipts }
     })
   }
 
@@ -622,6 +626,7 @@ export class HostDurableScheduler {
     document: TaskLedgerDocumentV3,
     receipt: ScheduledRunReceipt,
     now: number,
+    growthReceipts: ScheduledGrowthReceipt[],
   ): boolean {
     const { taskId, executionKey, scheduledAt, dispatchId, receivedAt, result } = receipt
     const index = document.tasks.findIndex(task => task.id === taskId)
@@ -637,7 +642,10 @@ export class HostDurableScheduler {
     const error = result.kind === 'settled' ? boundedError(result.error) : undefined
     let next = attachScheduledStart(task, execution.id, executionKey, workspaceId, sessionId, now, result.run)
     if (result.kind === 'settled') {
-      next = settleScheduledRun(next, execution, executionKey, result.outcome, error, receivedAt, result.run)
+      const finishedAt = scheduledFinishTime(execution.startedAt, receivedAt, result.run?.finishedAt)
+      next = settleScheduledRun(next, execution, executionKey, result.outcome, error, finishedAt, result.run)
+      const growth = this.growthReceipt(receipt, execution, finishedAt)
+      if (growth !== undefined) growthReceipts.push(growth)
       if (task.schedule?.lastRunId === executionKey && task.schedule.lastScheduledAt === scheduledAt) {
         const failure: ScheduleFailure | undefined = result.outcome === 'failed'
           ? { at: receivedAt, executionKey, message: error ?? 'scheduled runner failed' }
@@ -662,6 +670,24 @@ export class HostDurableScheduler {
     }
     document.tasks[index] = { ...next, updatedAt: now }
     return true
+  }
+
+  private growthReceipt(receipt: ScheduledRunReceipt, execution: ExecutionRecord, finishedAt: number): ScheduledGrowthReceipt | undefined {
+    const { result, executionKey, taskId, dispatchId } = receipt
+    const owner = this.options.scheduledGrowthOwner
+    if (!owner || result.kind !== 'settled' || result.outcome === 'cancelled') return undefined
+    const { run, outcome } = result
+    const resultStatus = outcome === 'succeeded' ? 'awaiting-review' : 'failed'
+    // This proof comes from the provider settlement, outside the browser's ledger snapshot.
+    if (!run?.sessionId || !run.workspaceId || execution.id !== executionKey || run.runId !== executionKey
+      || run.startedAt !== execution.startedAt || run.finishedAt !== finishedAt || run.resultStatus !== resultStatus
+      || run.runtimeProviderEvidence?.sessionCwdVerified !== true
+      || (result.sessionId !== undefined && run.sessionId !== result.sessionId)
+      || (result.workspaceId !== undefined && run.workspaceId !== result.workspaceId)) return undefined
+    const scope = { sessionId: run.sessionId, workspaceId: run.workspaceId }
+    let principalId: string | undefined
+    try { principalId = owner(scope) } catch { /* An unavailable scope cannot establish receipt ownership. */ }
+    return principalId ? { ...scope, principalId, taskId, executionKey, dispatchId, outcome, finishedAt } : undefined
   }
 }
 
@@ -741,14 +767,9 @@ function settleScheduledRun(
   executionKey: string,
   outcome: TaskExecutionOutcome,
   error: string | undefined,
-  receivedAt: number,
+  finishedAt: number,
   providerRun: TaskRunReference | undefined,
 ): TaskRecord {
-  const reported = providerRun?.finishedAt
-  const observedAt = Math.max(execution.startedAt, receivedAt)
-  const finishedAt = reported !== undefined && Number.isSafeInteger(reported) && reported >= execution.startedAt && reported <= observedAt
-    ? reported
-    : observedAt
   const settled = settleExecution(task, execution.id, outcome, finishedAt, error)
   const resultStatus: TaskRunReference['resultStatus'] = outcome === 'succeeded' ? 'awaiting-review' : outcome
   return {
@@ -768,6 +789,13 @@ function settleScheduledRun(
       }
       : run),
   }
+}
+
+function scheduledFinishTime(startedAt: number, receivedAt: number, reported: number | undefined): number {
+  const observedAt = Math.max(startedAt, receivedAt)
+  return reported !== undefined && Number.isSafeInteger(reported) && reported >= startedAt && reported <= observedAt
+    ? reported
+    : observedAt
 }
 
 function stableHash(value: string): string {

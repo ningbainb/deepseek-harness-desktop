@@ -10929,7 +10929,7 @@
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
       "operation": "sidebar.footer.action",
-      "count": 1
+      "count": 2
     },
     {
       "category": "slot",

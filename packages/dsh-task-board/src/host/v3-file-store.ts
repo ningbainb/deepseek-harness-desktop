@@ -15,7 +15,7 @@ import {
 } from '../core/store-v3.ts'
 import { parseLedgerDocumentV2 } from '../core/store.ts'
 import type { Evidence, Project } from '../core/runs.ts'
-import { isGrowthReportWindow, type GrowthReportSnapshot, type GrowthReportWindow, type TaskBoardGrowthReport } from '../core/growth-report.ts'
+import { isGrowthReportWindow, type GrowthReport, type GrowthReportSnapshot, type GrowthReportWindow, type TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange, TaskReviewStatsResult } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest, SkillCandidateResult } from '../core/skill-candidates.ts'
@@ -27,6 +27,7 @@ import { parseRequestTariff } from '../core/request-tariff.ts'
 import type { TaskRunModelInput, TaskRunModelMeter } from '../core/task-run-model-meter.ts'
 import type { ExecutionRecord, TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
+import type { ScheduledGrowthReceipt, ScheduledGrowthScope, TaskBoardGrowthData } from './scheduled-growth-sqlite.ts'
 import type { RoutineModelAdmission, RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
@@ -69,6 +70,12 @@ export interface TaskStoreV3Snapshot {
 export interface HostTaskStoreV3Mutation<T> {
   result: T
   changed?: boolean
+  scheduledGrowthReceipts?: readonly ScheduledGrowthReceipt[]
+}
+
+export interface TaskBoardGrowthSnapshot extends GrowthReportSnapshot<TaskBoardGrowthReport> {
+  /** Deferred to the response boundary so a concurrent scope change is respected. */
+  readAutomation?: () => GrowthReport['automation']
 }
 
 /** A stale browser document must never overwrite a Host-admitted TaskRun. */
@@ -206,7 +213,7 @@ export class HostTaskStoreV3 {
           updatedAt: this.now(),
           migration: migrationForWrite(working.migration),
         })
-        await this.publish(next)
+        await this.publish(next, outcome.scheduledGrowthReceipts)
         this.document = next
         this.notify(next)
       }
@@ -368,18 +375,31 @@ export class HostTaskStoreV3 {
   async growthReport(
     reviewOwner: () => string | undefined,
     window: GrowthReportWindow,
-  ): Promise<GrowthReportSnapshot<TaskBoardGrowthReport> | undefined> {
+    canReadScheduledRun?: (owner: string, run: ScheduledGrowthScope) => boolean,
+  ): Promise<TaskBoardGrowthSnapshot | undefined> {
     const database = this.database
     const owner = reviewOwner()
     if (database === undefined || !owner || !isGrowthReportWindow(window)) return undefined
     const { period, startAt, asOf } = window
     const generation = this.growthConsentGenerations.get(owner)
     const isCurrent = () => this.growthConsentGenerations.get(owner) === generation && reviewOwner() === owner
-    let snapshot: GrowthReportSnapshot<TaskBoardGrowthReport> | undefined
+    let snapshot: TaskBoardGrowthSnapshot | undefined
     await this.enqueue(async () => {
       if (!isCurrent()) return
-      const report = await database.call<TaskBoardGrowthReport | undefined>('growth-report', owner, { period, startAt, asOf })
-      if (report !== undefined && isCurrent()) snapshot = { report, isCurrent }
+      const data = await database.call<TaskBoardGrowthData | undefined>('growth-report', owner, { period, startAt, asOf }, canReadScheduledRun !== undefined)
+      if (data === undefined || !isCurrent()) return
+      const { scheduledRuns, ...report } = data
+      snapshot = { report, isCurrent }
+      if (!scheduledRuns || !canReadScheduledRun) return
+      const revision = this.databaseRevision
+      snapshot.readAutomation = () => {
+        if (!isCurrent() || this.databaseRevision !== revision) return undefined
+        const counts = { succeeded: 0, failed: 0 }
+        for (const run of scheduledRuns) {
+          if (canReadScheduledRun(owner, run)) counts[run.outcome] += 1
+        }
+        return counts.succeeded + counts.failed > 0 ? counts : undefined
+      }
     })
     return snapshot
   }
@@ -588,10 +608,10 @@ export class HostTaskStoreV3 {
     return structuredClone(fallback)
   }
 
-  private async publish(document: TaskLedgerDocumentV3): Promise<void> {
+  private async publish(document: TaskLedgerDocumentV3, growthReceipts?: readonly ScheduledGrowthReceipt[]): Promise<void> {
     if (this.database) {
       try {
-        await this.database.call('publish', this.databaseRevision, document)
+        await this.database.call('publish', this.databaseRevision, document, growthReceipts)
         this.databaseRevision = document.revision
         return
       } catch (error) {

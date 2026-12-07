@@ -58,6 +58,14 @@ contextBridge.exposeInMainWorld('dshDesktopTransport', Object.freeze({
 }))
 
 contextBridge.exposeInMainWorld('dshDockSettings', Object.freeze({
+  getGrowthShortcutPinned: () => ipcRenderer.invoke('desktop:growth-shortcut-get'),
+  setGrowthShortcutPinned: pinned => ipcRenderer.invoke('desktop:growth-shortcut-set', pinned),
+  onGrowthShortcutChanged: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('growth shortcut change callback must be a function')
+    const listener = () => callback()
+    ipcRenderer.on('desktop:growth-shortcut-changed', listener)
+    return () => ipcRenderer.removeListener('desktop:growth-shortcut-changed', listener)
+  },
   getPromptCustomizerStatus: () => ipcRenderer.invoke('dock-settings:prompt-customizer-status'),
   setPromptCustomizerEnabled: (enabled) => ipcRenderer.invoke('dock-settings:prompt-customizer-set', enabled),
   onPromptCustomizerProgress: (listener) => {

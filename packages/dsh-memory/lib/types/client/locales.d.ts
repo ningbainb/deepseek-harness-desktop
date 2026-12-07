@@ -110,7 +110,13 @@ export declare const zh: {
     readonly 'settings.contentPlaceholder': "只保存你愿意长期保留的事实或偏好…";
     readonly 'settings.tags': "标签（逗号分隔）";
     readonly 'settings.pinned': "置顶";
-    readonly 'settings.expiresAt': "过期时间（Unix 毫秒，可选）";
+    readonly 'settings.expiresAt': "过期时间（可选）";
+    readonly 'settings.expiresOn': "过期于 {date}";
+    readonly 'settings.expiryScheduled': "已设置过期时间";
+    readonly 'settings.expiryHint': "使用本机时间。到期后停止引用，仍可在这里编辑。";
+    readonly 'settings.expiryOutsideCalendar': "保存的过期时间超出日历范围。可以重新选择日期或取消过期时间。";
+    readonly 'settings.clearExpiry': "取消过期时间";
+    readonly 'settings.errorExpiry': "请选择有效的本地日期和时间。";
     readonly 'settings.save': "保存";
     readonly 'settings.cancel': "取消编辑";
     readonly 'settings.delete': "删除";

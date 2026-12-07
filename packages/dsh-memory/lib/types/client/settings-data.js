@@ -1,5 +1,31 @@
 import { isSafeMemoryId } from "../core/schema.js";
 import { isMemoryReviewMode } from "../core/review-stats.js";
+function localMinute(date) {
+    const twoDigits = (field) => String(field).padStart(2, '0');
+    const day = [String(date.getFullYear()).padStart(4, '0'), twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join('-');
+    return `${day}T${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
+}
+export function memoryExpiryDraft(timestamp) {
+    if (timestamp === undefined)
+        return { value: '' };
+    const date = new Date(timestamp);
+    const value = Number.isNaN(date.getTime()) ? '' : localMinute(date);
+    return { value, saved: { value, timestamp } };
+}
+/** A null result denotes an invalid local time. An empty field has no expiry. */
+export function memoryExpiryTimestamp({ value, saved }) {
+    if (saved && value === saved.value)
+        return saved.timestamp;
+    if (value === '')
+        return undefined;
+    const year = /^(\d{4,6})-\d{2}-\d{2}T\d{2}:\d{2}$/u.exec(value)?.[1];
+    if (!year)
+        return null;
+    const date = new Date(year.length === 4 ? value : `+${year.padStart(6, '0')}${value.slice(year.length)}`);
+    const timestamp = date.getTime();
+    // Check the local fields since Date can roll invalid dates and skipped DST minutes forward.
+    return timestamp >= 0 && localMinute(date) === value ? timestamp : null;
+}
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
