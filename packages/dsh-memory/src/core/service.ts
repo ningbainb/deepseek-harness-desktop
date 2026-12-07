@@ -28,6 +28,7 @@ import {
 import { memoryScopeMatches, rankMemories, type MemoryQuery, type RankedMemory } from './rank.ts'
 import { matchesRecallScope, rankIndexedMemories, renderMemoryRecall, type MemoryRecallMatch, type MemoryRecallSummary, type MemorySearchMatch } from './recall.ts'
 import { MemoryStore, MemoryStoreError } from '../store.ts'
+import type { MemoryVersionEvidence } from './memory-versions.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord, type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts'
 import { renderMemoryItems } from './rank.ts'
@@ -647,14 +648,19 @@ export class MemoryService {
       if (duplicate) throw new MemoryValidationError('memory already exists', 'duplicate')
       if (index < 0 && current.items.length >= MAX_MEMORY_ITEMS) throw new MemoryValidationError('memory capacity is full', 'capacity')
       const items = [...current.items]
-      if (index < 0) items.push(item)
-      else items[index] = { ...item, createdAt: items[index]!.createdAt, updatedAt: Math.max(now, items[index]!.updatedAt + 1) }
+      if (!existing) items.push(item)
+      else {
+        const preservesEvidence = source === 'explicit' && existing.content === item.content && sameTarget(existing, item)
+        items[index] = { ...item, source: preservesEvidence ? existing.source : item.source,
+          createdAt: existing.createdAt, updatedAt: Math.max(now, existing.updatedAt + 1) }
+      }
       return normalizeMemorySnapshot({ version: 1, items }, target.scope.principalId)
     }, {
       checkDeletedIds: [item.id],
       confirmTurn: turnReceipt,
       confirmTurnFor: turnReceipt === undefined ? undefined : item.id,
       pendingTurn: retainedId === undefined ? undefined : { id: retainedId, now },
+      recordVersionOf: item.id,
     })
     this.publish(target.scope.principalId, snapshot)
     return snapshot.items.find(candidate => candidate.id === item.id) ?? item
@@ -909,23 +915,36 @@ export class MemoryService {
   }
 
   async findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined> {
+    return (await this.findMemoryEvidence(context, id, updatedAt)).source
+  }
+
+  async findMemoryEvidence(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryVersionEvidence> {
     if (!this.isLocalManager(context)) throw new MemoryAccessError()
-    if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return undefined
+    if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return {}
     const owner = context.scope.principalId
     const mayView = (item: MemoryItem): boolean => {
-      if (!this.isLocalManager(context) || isExpired(item, this.now())) return false
+      if (!this.isLocalManager(context)) return false
       if (context.sessionId !== undefined && context.sessionId !== item.sessionId) return false
       const target = this.targetContext(context, item)
       return target !== undefined && (context.workspaceId === undefined || context.workspaceId === target.workspaceId)
     }
-    const record = await this.store.readTurnSource(owner, id, updatedAt)
-    if (!record || !mayView(record.item)) return undefined
-    const { source } = record
-    const key = JSON.stringify([source.sessionId, source.seq, source.time])
-    if (!await this.validateRetainedTurn?.({ key, item: record.item })) return undefined
-    const current = await this.store.readTurnSource(owner, id, updatedAt)
-    return current && mayView(current.item) && current.source.seq === source.seq && current.source.time === source.time
-      && current.source.sessionId === source.sessionId ? source : undefined
+    let record = await this.store.readVersionEvidence(owner, id, updatedAt)
+    if (!record || !mayView(record.item)) return {}
+    const candidate = record.source
+    let source: MemoryTurnSource | undefined
+    if (candidate && !isExpired(record.item, this.now())) {
+      const key = JSON.stringify([candidate.sessionId, candidate.seq, candidate.time])
+      const verified = await this.validateRetainedTurn?.({ key, item: record.item })
+      // A new revision or revoked scope must invalidate an in-flight source lookup.
+      record = await this.store.readVersionEvidence(owner, id, updatedAt)
+      if (!record || !mayView(record.item)) return {}
+      if (verified && !isExpired(record.item, this.now()) && record.source?.seq === candidate.seq
+        && record.source.time === candidate.time && record.source.sessionId === candidate.sessionId) source = candidate
+    }
+    return {
+      ...(source === undefined ? {} : { source }),
+      ...(record.replacesUpdatedAt === undefined ? {} : { replacesUpdatedAt: record.replacesUpdatedAt }),
+    }
   }
 
   /** Host-only export of one authenticated desktop owner's selected scope. */

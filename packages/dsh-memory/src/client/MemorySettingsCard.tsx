@@ -8,7 +8,6 @@ import {
   type MemoryScope,
 } from '../core/schema.ts'
 import { normalizeMemoryConfig, type MemoryConfig } from '../core/config.ts'
-import type { MemoryTurnSource } from '../core/turn-queue.ts'
 import { isMemoryReviewMode } from '../core/review-stats.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
@@ -16,8 +15,8 @@ import { MemoryActivityPanel } from './MemoryActivityPanel.tsx'
 import { LocalSearchPanel } from './LocalSearchPanel.tsx'
 import {
   filterMemoryItems, isMemoryItem, memoryExpiryDraft, memoryExpiryTimestamp, memoryRequestErrorCode,
-  postMemoryJson, readMemoryCatalog, readMemoryTurnSource,
-  type MemoryCatalog, type MemoryExpiryDraft, type PendingMemoryItem,
+  postMemoryJson, readMemoryCatalog, readMemorySource,
+  type MemoryCatalog, type MemoryExpiryDraft, type MemorySourceEvidence, type PendingMemoryItem,
 } from './settings-data.ts'
 
 type CatalogState = { status: 'loading' | 'error' } | { status: 'ready'; value: MemoryCatalog }
@@ -129,7 +128,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [cleanDraft, setCleanDraft] = useState(() => JSON.stringify(emptyDraft()))
   const [catalog, setCatalog] = useState<CatalogState>({ status: 'loading' })
   const [selectedId, setSelectedId] = useState<string | undefined>()
-  const [turnSource, setTurnSource] = useState<{ id: string; updatedAt: number; source: MemoryTurnSource }>()
+  const [editorEvidence, setEditorEvidence] = useState<{ id: string; updatedAt: number; evidence: MemorySourceEvidence }>()
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [filter, setFilter] = useState('')
   const [scopeFilter, setScopeFilter] = useState<'all' | MemoryScope>('all')
@@ -153,11 +152,14 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const mayWrite = ready && settingsSnapshot.writable && !saving
   const editorVisible = ready && editorOpen && (!dock || memoryTab === 'items')
   const dirty = editorOpen && JSON.stringify(draft) !== cleanDraft
-  const selectedItem = items.find(item => item.id === selectedId)
-  const visibleSource = turnSource && selectedItem?.id === turnSource.id && selectedItem.updatedAt === turnSource.updatedAt
-    ? turnSource.source : undefined
+  const editedItem = editorVisible ? items.find(item => item.id === selectedId && item.updatedAt === draft.expectedUpdatedAt) : undefined
+  const editedId = editedItem?.id
+  const editedUpdatedAt = editedItem?.updatedAt
+  const visibleEvidence = editorEvidence && editorEvidence.id === editedId && editorEvidence.updatedAt === editedUpdatedAt
+    ? editorEvidence.evidence : undefined
+  const { source: visibleSource, replacesUpdatedAt } = visibleEvidence ?? {}
   const documentLanguage = typeof document === 'undefined' ? '' : document.documentElement.lang
-  const expiryFormatter = useMemo(() => {
+  const dateTimeFormatter = useMemo(() => {
     const format: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
     try { return new Intl.DateTimeFormat(documentLanguage || undefined, format) }
     catch { return new Intl.DateTimeFormat(undefined, format) }
@@ -187,14 +189,14 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   }, [items])
 
   useEffect(() => {
-    if (!editorVisible || selectedItem?.scope !== 'session' || selectedItem.source !== 'confirmed-suggestion') return
+    setEditorEvidence(undefined)
+    if (editedId === undefined || editedUpdatedAt === undefined) return
     const read = new AbortController()
-    const { id, updatedAt } = selectedItem
-    void readMemoryTurnSource(id, updatedAt, read.signal)
-      .then(source => { if (!read.signal.aborted) setTurnSource(source === undefined ? undefined : { id, updatedAt, source }) })
-      .catch(() => { if (!read.signal.aborted) setTurnSource(undefined) })
+    void readMemorySource(editedId, editedUpdatedAt, read.signal).then(evidence => {
+      if (!read.signal.aborted) setEditorEvidence({ id: editedId, updatedAt: editedUpdatedAt, evidence })
+    }).catch(() => {})
     return () => read.abort()
-  }, [editorVisible, selectedItem])
+  }, [editedId, editedUpdatedAt])
 
   useEffect(() => {
     if (!focusRequest) return
@@ -377,7 +379,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     if (expiresAt === undefined) return undefined
     if (expiresAt <= expiryNow) return t('settings.expired')
     if (Number.isNaN(new Date(expiresAt).getTime())) return t('settings.expiryScheduled')
-    return t('settings.expiresOn', { date: expiryFormatter.format(expiresAt) })
+    return t('settings.expiresOn', { date: dateTimeFormatter.format(expiresAt) })
   }
   const readStatus = catalog.status === 'loading'
     ? <p className={styles.muted} role="status">{t('settings.loading')}</p>
@@ -498,6 +500,10 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
 
       <section className={styles.editor} hidden={!editorVisible}>
         {selectedId && <p className={styles.muted}>{t('settings.updated')} {new Date(draft.expectedUpdatedAt ?? 0).toLocaleString()}</p>}
+        {replacesUpdatedAt !== undefined && <p className={styles.muted} data-memory-replaces-version="true">{
+          Number.isNaN(new Date(replacesUpdatedAt).getTime()) ? t('settings.replacesPreviousVersion')
+            : t('settings.replacesVersion', { date: dateTimeFormatter.format(replacesUpdatedAt) })
+        }</p>}
         {visibleSource && <div className={styles.actions}>
           <span className={styles.muted}>{t('settings.turnSource')} {new Date(visibleSource.time).toLocaleString()} · {t('settings.sourceEvent')} {visibleSource.seq}</span>
           {props.onOpenSession && <button type="button" className={styles.button} onClick={() => props.onOpenSession?.(visibleSource.sessionId)}>{t('settings.openTurnSession')}</button>}

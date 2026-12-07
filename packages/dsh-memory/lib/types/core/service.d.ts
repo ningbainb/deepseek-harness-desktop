@@ -3,6 +3,7 @@ import { type MemoryItem, type MemoryPublicItem, type MemoryScope, type MemorySn
 import { type RankedMemory } from './rank.ts';
 import { type MemoryRecallSummary, type MemorySearchMatch } from './recall.ts';
 import { MemoryStore } from '../store.ts';
+import type { MemoryVersionEvidence } from './memory-versions.ts';
 import { memoryIndexGeneration } from '../memory-index-generation.ts';
 import { type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts';
 import type { MemoryActivity } from './activity.ts';
@@ -194,6 +195,7 @@ export declare class MemoryService {
     private growthMemoryReferences;
     private materializeGrowthMemory;
     findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined>;
+    findMemoryEvidence(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryVersionEvidence>;
     /** Host-only export of one authenticated desktop owner's selected scope. */
     exportMemory(selection: MemorySyncSelection): Promise<MemorySyncPayload>;
     /** Merge validated records into one scope without deleting local rows. */

@@ -205,8 +205,9 @@ export function makeMemoryRoutes(options: {
         return
       }
       try {
-        const source = await service.findTurnSource(context, id, Number(version))
-        writeJson(response, 200, { ok: true, source: source ?? null })
+        const { source, replacesUpdatedAt } = await service.findMemoryEvidence(context, id, Number(version))
+        writeJson(response, 200, { ok: true, source: source ?? null,
+          ...(replacesUpdatedAt === undefined ? {} : { replacesUpdatedAt }) })
       } catch (error) { writeJson(response, 503, { ok: false, code: genericErrorCode(error) }) }
       return
     }

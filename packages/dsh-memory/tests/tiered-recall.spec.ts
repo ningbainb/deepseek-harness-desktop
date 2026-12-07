@@ -423,9 +423,13 @@ describe('tiered memory recall', () => {
       expect(await reopened.listReviewableSuggestions(reopenedContext)).toEqual({ retainTurnSuggestions: true, items: [] })
       expect(await reopened.suggestFromTurn(reopenedContext, content, observation, () => true)).toBeUndefined()
       await reopenedStore.close()
-      const source = () => reopened.findTurnSource(reopenedContext, saved.id, saved.updatedAt)
+      const expiryOnly = await reopened.save(reopenedContext, {
+        id: saved.id, content, scope: 'session', sessionId, expiresAt: 1_000, expectedUpdatedAt: saved.updatedAt,
+      })
+      await expect(reopened.findTurnSource(reopenedContext, saved.id, saved.updatedAt)).resolves.toBeUndefined()
+      const source = () => reopened.findTurnSource(reopenedContext, expiryOnly.id, expiryOnly.updatedAt)
       await expect(source()).resolves.toEqual({ sessionId, ...observation })
-      await expect(reopened.findTurnSource(reopened.contextForCurrentSession(sessions[1].id)!, saved.id, saved.updatedAt))
+      await expect(reopened.findTurnSource(reopened.contextForCurrentSession(sessions[1].id)!, expiryOnly.id, expiryOnly.updatedAt))
         .resolves.toBeUndefined()
       evidenceCheck.mockResolvedValue(false)
       await expect(source()).resolves.toBeUndefined()
@@ -438,11 +442,13 @@ describe('tiered memory recall', () => {
       await started
       const edited = await reopened.save(reopenedContext, {
         id: saved.id, content: 'Use the edited fixture.', scope: 'session', sessionId,
-        expectedUpdatedAt: saved.updatedAt,
+        expectedUpdatedAt: expiryOnly.updatedAt,
       }).finally(() => finishVerification(true))
       await expect(staleRead).resolves.toBeUndefined()
       await expect(source()).resolves.toBeUndefined()
       await expect(reopened.findTurnSource(reopenedContext, edited.id, edited.updatedAt)).resolves.toBeUndefined()
+      await expect(reopened.findMemoryEvidence(reopenedContext, edited.id, edited.updatedAt))
+        .resolves.toEqual({ replacesUpdatedAt: expiryOnly.updatedAt })
       const database = new DatabaseSync(join(dirname(reopenedStore.filenameForPrincipal(ownerA)), 'memories.v1.sqlite'), { readOnly: true })
       try {
         expect(database.prepare('SELECT count(*) AS count FROM memory_turn_source_v1').get()?.count).toBe(0)
@@ -450,6 +456,48 @@ describe('tiered memory recall', () => {
     } finally {
       await writer.close()
       await reopenedStore.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ['sqlite', 'sqlite'], ['json', 'json'], ['json', 'sqlite'],
+  ] as const)('keeps current replacement metadata without older text across %s to %s', async (storage, reopenedStorage) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-version-links-'))
+    const writer = new MemoryStore({ rootDir: root, storage })
+    const reader = new MemoryStore({ rootDir: root, storage: reopenedStorage })
+    const userScope = authority()
+    const service = new MemoryService({ userScope, store: writer, now: () => 10 })
+    const reopened = new MemoryService({ userScope, store: reader, now: () => 20 })
+    const draft = { scope: 'global', content: 'The earlier workstation fact.' } as const
+    try {
+      const owner = service.localContext()!
+      const older = await service.save(owner, draft)
+      const current = await service.save(owner, { ...draft, id: older.id, expectedUpdatedAt: older.updatedAt, content: 'The new workstation fact.' })
+      await writer.close()
+
+      const newOwner = reopened.localContext()!
+      await expect(reopened.findMemoryEvidence(newOwner, older.id, older.updatedAt)).resolves.toEqual({})
+      await expect(reopened.findMemoryEvidence(newOwner, current.id, current.updatedAt))
+        .resolves.toEqual({ replacesUpdatedAt: older.updatedAt })
+      const pinned = await reopened.save(newOwner, { ...draft, id: current.id, content: current.content,
+        pinned: true, expectedUpdatedAt: current.updatedAt })
+      await expect(reopened.findMemoryEvidence(newOwner, pinned.id, pinned.updatedAt))
+        .resolves.toEqual({ replacesUpdatedAt: older.updatedAt })
+      const exported = await reopened.exportMemory({ principalId: ownerA, scope: 'global' })
+      expect(exported.items).toHaveLength(1)
+      expect(exported.items[0]).toMatchObject({ id: older.id, content: current.content })
+      expect(JSON.stringify(exported)).not.toMatch(/earlier workstation|replacesUpdatedAt/u)
+
+      userScope.switchOwner(ownerB)
+      await expect(reopened.findMemoryEvidence(reopened.localContext()!, pinned.id, pinned.updatedAt)).resolves.toEqual({})
+      userScope.switchOwner(ownerA)
+      const manager = reopened.localContext()!
+      await expect(reopened.remove(manager, pinned.id, pinned.updatedAt)).resolves.toBe(true)
+      await expect(reopened.findMemoryEvidence(manager, pinned.id, pinned.updatedAt)).resolves.toEqual({})
+    } finally {
+      await writer.close()
+      await reader.close()
       await rm(root, { recursive: true, force: true })
     }
   })

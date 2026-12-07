@@ -16,6 +16,10 @@ import {
 import { findRecallRecord, summarizeRecall, type MemoryRecallMatch, type MemoryRecallQuery } from './core/recall.ts'
 import type { MemoryQuery } from './core/rank.ts'
 import { memoryIndexGeneration } from './memory-index-generation.ts'
+import {
+  describeMemoryVersionChange, readLegacyMemoryReplacements, updateLegacyMemoryReplacements,
+  type MemoryVersionChange, type MemoryVersionReplacement, type StoredMemoryVersionEvidence,
+} from './core/memory-versions.ts'
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
 import { parseTurnSource, type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts'
@@ -55,6 +59,7 @@ interface StoredMemory {
   revision?: number
   deletedDigests?: string[]
   confirmedTurnDigests?: string[]
+  versionReplacements?: MemoryVersionReplacement[]
 }
 
 interface MemoryUpdateOptions {
@@ -63,6 +68,7 @@ interface MemoryUpdateOptions {
   confirmTurn?: string
   confirmTurnFor?: string
   pendingTurn?: { id: string; now: number }
+  recordVersionOf?: string
 }
 
 interface ConfirmedTurnSource {
@@ -183,7 +189,16 @@ export class MemoryStore {
   }
 
   async readTurnSource(principalId: PrincipalId, id: string, updatedAt: number): Promise<{ item: MemoryItem; source: MemoryTurnSource } | undefined> {
-    return this.turnQueueCall(principalId, 'read-turn-source', id, updatedAt)
+    const record = await this.readVersionEvidence(principalId, id, updatedAt)
+    return record?.source ? { item: record.item, source: record.source } : undefined
+  }
+
+  async readVersionEvidence(principalId: PrincipalId, id: string, updatedAt: number): Promise<StoredMemoryVersionEvidence | undefined> {
+    return this.readProjected(principalId, 'read-version-evidence', [id, updatedAt], ({ snapshot, versionReplacements }) => {
+      const link = versionReplacements?.find(entry => entry.id === id && entry.updatedAt === updatedAt)
+      const item = link && snapshot.items.find(entry => entry.id === id && entry.updatedAt === updatedAt)
+      return item && link ? { item, replacesUpdatedAt: link.replacesUpdatedAt } : undefined
+    })
   }
 
   async readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats> {
@@ -353,10 +368,12 @@ export class MemoryStore {
       if (!unsupported) await this.backupCorruptFile(filename, raw)
       throw new MemoryStoreError(code === 'unsupported-version' ? 'memory snapshot version is unsupported' : 'memory snapshot is corrupt', code, filename)
     }
+    const versionReplacements = readLegacyMemoryReplacements(value, snapshot)
     const revision = database
-      ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests, confirmedTurnDigests)
+      ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests, confirmedTurnDigests,
+        undefined, undefined, undefined, versionReplacements)
       : undefined
-    return { snapshot, revision, deletedDigests, confirmedTurnDigests }
+    return { snapshot, revision, deletedDigests, confirmedTurnDigests, versionReplacements }
   }
 
   async save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot> {
@@ -381,7 +398,7 @@ export class MemoryStore {
   async update(
     principalId: PrincipalId,
     update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
-    { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn }: MemoryUpdateOptions = {},
+    { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn, recordVersionOf }: MemoryUpdateOptions = {},
   ): Promise<MemorySnapshot> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
@@ -398,14 +415,15 @@ export class MemoryStore {
       const source = confirmTurnFor === undefined || confirmTurn === undefined ? undefined : parseTurnSource(confirmTurn)
       if (confirmTurnFor !== undefined && !source) throw new MemoryValidationError('invalid confirmed turn source')
       const sourceRecord = source && confirmTurnFor ? { id: confirmTurnFor, source } : undefined
-      await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord)
+      const versionChange = recordVersionOf === undefined ? undefined : describeMemoryVersionChange(recordVersionOf, current.snapshot, next)
+      await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord, versionChange)
       return normalizeMemorySnapshot(next, principalId)
     })
   }
 
   private async commit(
     principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[],
-    confirmTurn?: string, pendingTurn?: { id: string; now: number }, sourceRecord?: ConfirmedTurnSource,
+    confirmTurn?: string, pendingTurn?: { id: string; now: number }, sourceRecord?: ConfirmedTurnSource, versionChange?: MemoryVersionChange,
   ): Promise<void> {
     let deleted: string[] = []
     if (previousIds.length) {
@@ -415,20 +433,22 @@ export class MemoryStore {
     const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)]
     const db = this.sqlite(principalId)
     if (db) {
-      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord)
+      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord, versionChange)
     } else {
       const known = current.confirmedTurnDigests ?? []
       if (confirmed.some(digest => known.includes(digest))) throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
-      await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])], [...known, ...confirmed])
+      const replacements = updateLegacyMemoryReplacements(current.versionReplacements ?? [], next, versionChange)
+      await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])], [...known, ...confirmed], replacements)
     }
   }
 
   private async writeDatabase(
     database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot,
     deletedDigests: readonly string[], confirmedTurnDigests: readonly string[], pendingTurn?: { id: string; now: number },
-    sourceRecord?: ConfirmedTurnSource,
+    sourceRecord?: ConfirmedTurnSource, versionChange?: MemoryVersionChange, legacyReplacements?: readonly MemoryVersionReplacement[],
   ): Promise<number> {
-    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord) }
+    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord,
+      versionChange, legacyReplacements) }
     catch (error) {
       if (errorCode(error) === 'turn-already-confirmed') throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
       if (errorCode(error) === 'turn-candidate-unavailable') throw new MemoryValidationError('turn suggestion is unavailable', 'conflict')
@@ -511,12 +531,14 @@ export class MemoryStore {
 
   private async writeJson(
     filename: string, snapshot: MemorySnapshot, deletedDigests: readonly string[], confirmedTurnDigests: readonly string[],
+    versionReplacements: readonly MemoryVersionReplacement[],
   ): Promise<void> {
     try {
       const document = {
         ...snapshot,
         ...(deletedDigests.length ? { deletedDigests } : {}),
         ...(confirmedTurnDigests.length ? { confirmedTurnDigests } : {}),
+        ...(versionReplacements.length ? { versionReplacements } : {}),
       }
       await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
         mode: MEMORY_FILE_MODE,

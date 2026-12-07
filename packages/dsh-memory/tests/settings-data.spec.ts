@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryPublicItem } from '../src/core/schema.ts'
-import { filterMemoryItems, memoryExpiryDraft, memoryExpiryTimestamp, readMemoryCatalog } from '../src/client/settings-data.ts'
+import { filterMemoryItems, memoryExpiryDraft, memoryExpiryTimestamp, readMemoryCatalog, readMemorySource } from '../src/client/settings-data.ts'
 
 const item = (id: string, changes: Partial<MemoryPublicItem> = {}): MemoryPublicItem => ({
   id, scope: 'global', content: 'Short summaries', tags: ['Preference'], pinned: false,
@@ -76,5 +76,63 @@ describe('memory expiry editing', () => {
     expect(memoryExpiryTimestamp(draft)).toBe(Number.MAX_SAFE_INTEGER)
     expect(memoryExpiryTimestamp(memoryExpiryDraft())).toBeUndefined()
     expect(memoryExpiryTimestamp({ ...memoryExpiryDraft(1_793_514_659_417), value: '' })).toBeUndefined()
+  })
+})
+
+describe('memory source evidence', () => {
+  const source = { sessionId: 'session-source', seq: 12, time: 80 }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads the exact item revision and preserves both kinds of evidence', async () => {
+    const fetch = vi.fn(async () => Response.json({ ok: true, source, replacesUpdatedAt: 99 }))
+    vi.stubGlobal('fetch', fetch)
+    const { signal } = new AbortController()
+
+    await expect(readMemorySource('memory-id', 100, signal)).resolves.toEqual({ source, replacesUpdatedAt: 99 })
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/dsh-memory/source?id=memory-id&updatedAt=100', { cache: 'no-store', signal })
+  })
+
+  it('accepts zero and legacy-range timestamps even without a source turn', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ok: true, source: null, replacesUpdatedAt: 0 }))
+      .mockResolvedValueOnce(Response.json({ ok: true, source: null, replacesUpdatedAt: 8_640_000_000_000_001 }))
+    vi.stubGlobal('fetch', fetch)
+    const { signal } = new AbortController()
+
+    await expect(readMemorySource('memory-id', 1, signal)).resolves.toEqual({ replacesUpdatedAt: 0 })
+    await expect(readMemorySource('memory-id', Number.MAX_SAFE_INTEGER, signal)).resolves.toEqual({ replacesUpdatedAt: 8_640_000_000_000_001 })
+  })
+
+  it('preserves a verified turn when an older Host omits replacement evidence', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ok: true, source }))
+      .mockResolvedValueOnce(Response.json({ ok: true, source: null }))
+    vi.stubGlobal('fetch', fetch)
+    const { signal } = new AbortController()
+
+    await expect(readMemorySource('memory-id', 100, signal)).resolves.toEqual({ source })
+    await expect(readMemorySource('memory-id', 100, signal)).resolves.toEqual({})
+  })
+
+  it.each([-1, 4.5, '22', null, 100, 101, Number.MAX_SAFE_INTEGER + 1])(
+    'omits the invalid replacement version %s while preserving the source turn', async replacesUpdatedAt => {
+      vi.stubGlobal('fetch', async () => Response.json({ ok: true, source, replacesUpdatedAt }))
+      const { signal } = new AbortController()
+      await expect(readMemorySource('memory-id', 100, signal)).resolves.toEqual({ source })
+    },
+  )
+
+  it('rejects a malformed turn and drops a cancelled response for a previous revision', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ok: true, source: { ...source, seq: -1 }, replacesUpdatedAt: 99 }))
+      .mockResolvedValueOnce(Response.json({ ok: true, source: null, replacesUpdatedAt: 99 }))
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+
+    await expect(readMemorySource('memory-id', 100, controller.signal)).rejects.toThrow('invalid memory source response')
+    const stale = readMemorySource('memory-id', 100, controller.signal)
+    controller.abort()
+    await expect(stale).rejects.toMatchObject({ name: 'AbortError' })
   })
 })

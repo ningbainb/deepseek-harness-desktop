@@ -344,6 +344,7 @@
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "memory-fallback-recalls-single-han-queries-within-the-authorized-scope",
         "memory-expiry-management-preserves-stored-timestamps-and-owner-scope",
+        "memory-replacements-track-the-authorized-current-revision-and-preserve-unchanged-turn-evidence",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
         "memory-list-refresh-invalidates-positive-and-empty-recall-after-external-edit",
         "memory-read-failures-invalidate-cached-prompt-recall",

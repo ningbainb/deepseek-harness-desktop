@@ -30,6 +30,11 @@ export function openSqliteEndpoint({ path, principal }) {
         updated_at INTEGER NOT NULL,
         event_seq INTEGER NOT NULL,
         event_time INTEGER NOT NULL
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS memory_version_replacement_v1 (
+        id TEXT PRIMARY KEY,
+        updated_at INTEGER NOT NULL,
+        replaces_updated_at INTEGER NOT NULL CHECK (replaces_updated_at >= 0 AND replaces_updated_at < updated_at)
       ) STRICT, WITHOUT ROWID;`);
             initializeTurnQueue(db);
             initializeMemoryReview(db);
@@ -47,15 +52,24 @@ export function openSqliteEndpoint({ path, principal }) {
     const recordDeletion = db.prepare('INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)');
     const confirmation = db.prepare('SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?');
     const recordConfirmation = db.prepare('INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)');
-    const readSource = db.prepare(`SELECT m.payload, o.event_seq, o.event_time
-    FROM memory_snapshot m JOIN memory_turn_source_v1 o ON o.id = ? AND o.updated_at = ?
-    WHERE m.id = 1`);
+    const readEvidence = db.prepare(`WITH requested(id, updated_at) AS (VALUES (?, ?))
+    SELECT m.payload, o.event_seq, o.event_time, v.replaces_updated_at FROM memory_snapshot m CROSS JOIN requested r
+    LEFT JOIN memory_turn_source_v1 o ON o.id = r.id AND o.updated_at = r.updated_at
+    LEFT JOIN memory_version_replacement_v1 v ON v.id = r.id AND v.updated_at = r.updated_at
+    WHERE m.id = 1 AND (o.id IS NOT NULL OR v.id IS NOT NULL)`);
     const sourcesExist = db.prepare('SELECT 1 FROM memory_turn_source_v1 LIMIT 1');
     const pruneSources = db.prepare(`DELETE FROM memory_turn_source_v1 WHERE id NOT IN (
     SELECT o.id FROM json_each(?, '$.items') j CROSS JOIN memory_turn_source_v1 o
     WHERE o.id = json_extract(j.value, '$.id') AND o.updated_at = json_extract(j.value, '$.updatedAt')
       AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`);
     const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)');
+    const moveSource = db.prepare('UPDATE memory_turn_source_v1 SET updated_at = ? WHERE id = ? AND updated_at = ?');
+    const recordReplacement = db.prepare('INSERT OR REPLACE INTO memory_version_replacement_v1 VALUES (?, ?, ?)');
+    const moveReplacement = db.prepare('UPDATE memory_version_replacement_v1 SET updated_at = ? WHERE id = ? AND updated_at = ?');
+    const replacementsExist = db.prepare('SELECT 1 FROM memory_version_replacement_v1 LIMIT 1');
+    const pruneReplacements = db.prepare(`DELETE FROM memory_version_replacement_v1 WHERE id NOT IN (
+    SELECT v.id FROM json_each(?, '$.items') j CROSS JOIN memory_version_replacement_v1 v
+    WHERE v.id = json_extract(j.value, '$.id') AND v.updated_at = json_extract(j.value, '$.updatedAt'))`);
     const review = openMemoryReview(db);
     const growth = openGrowthObservations(db);
     const onDismissed = (now) => review.record(now, 'dismissed');
@@ -124,16 +138,23 @@ export function openSqliteEndpoint({ path, principal }) {
                 return turnQueue.discard(String(args[0]));
             if (operation === 'dismiss-turn-candidate')
                 return turnQueue.dismiss(...args);
-            if (operation === 'read-turn-source') {
+            if (operation === 'read-version-evidence') {
                 const [id, updatedAt] = args;
-                const row = readSource.get(id, updatedAt);
+                const row = readEvidence.get(id, updatedAt);
                 if (!row)
-                    return undefined;
+                    return readRevision.get() ? { value: undefined } : undefined;
                 const snapshot = normalizeMemorySnapshot(JSON.parse(String(row.payload)), principal);
                 const item = snapshot.items.find(record => record.id === id && record.updatedAt === updatedAt);
-                if (item?.scope !== 'session' || item.source !== 'confirmed-suggestion' || !item.sessionId)
-                    return undefined;
-                return { item, source: { sessionId: item.sessionId, seq: Number(row.event_seq), time: Number(row.event_time) } };
+                if (!item)
+                    return { value: undefined };
+                const value = { item };
+                if (typeof row.replaces_updated_at === 'number')
+                    value.replacesUpdatedAt = row.replaces_updated_at;
+                if (item.scope === 'session' && item.source === 'confirmed-suggestion' && item.sessionId
+                    && typeof row.event_seq === 'number' && typeof row.event_time === 'number') {
+                    value.source = { sessionId: item.sessionId, seq: row.event_seq, time: row.event_time };
+                }
+                return { value };
             }
             if (operation === 'has-confirmed-turn' || operation === 'has-reviewed-turn') {
                 const [digest] = args;
@@ -164,7 +185,7 @@ export function openSqliteEndpoint({ path, principal }) {
             }
             if (operation !== 'write')
                 throw new Error('Invalid memory database operation');
-            const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord] = args;
+            const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord, versionChange, legacyReplacements = []] = args;
             assertMemorySnapshot(snapshot, principal);
             return transaction(db, () => {
                 const stored = readRevision.get()?.revision;
@@ -191,6 +212,19 @@ export function openSqliteEndpoint({ path, principal }) {
                     growthReview.discardOrigin(digest);
                 }
                 const payload = JSON.stringify(snapshot);
+                for (const link of legacyReplacements)
+                    recordReplacement.run(link.id, link.updatedAt, link.replacesUpdatedAt);
+                if (versionChange) {
+                    const { id, before, after, replacesContent, keepsTurnSource } = versionChange;
+                    if (replacesContent)
+                        recordReplacement.run(id, after, before);
+                    else
+                        moveReplacement.run(after, id, before);
+                    if (keepsTurnSource)
+                        moveSource.run(after, id, before);
+                }
+                if (replacementsExist.get())
+                    pruneReplacements.run(payload);
                 if (sourcesExist.get())
                     pruneSources.run(payload);
                 if (sourceRecord) {

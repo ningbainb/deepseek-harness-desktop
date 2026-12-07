@@ -419,7 +419,8 @@ const CORE_SUITES = [
   }, {
     name: 'Local Conversation Search and Workspace Scope',
     script: 'scripts/verify-local-search.mjs',
-    args: [],
+    args: SOURCE_ONLY || IS_FULL ? ['--verify-memory-version-evidence'] : [],
+    durationHint: SOURCE_ONLY || IS_FULL ? 140 : undefined,
   }, ...(SOURCE_ONLY || IS_FULL ? [{
     name: 'Authorized Conversation Growth Evidence',
     script: 'scripts/verify-local-search.mjs',

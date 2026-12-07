@@ -32,6 +32,8 @@
 
 编辑已保存的记忆，在 **更多选项** 中按本机时间设置或取消过期时间，然后保存。过期条目仍可编辑，检索只使用有效的记忆。
 
+保存正文修改后，编辑器显示被替代版本的时间。只调整有效期、标签或置顶时，条目保留与现有正文和范围相符的会话来源。
+
 ### 从已验收任务导出技能草案
 
 在 **任务看板 → 本机任务复盘** 选择 **启用**。执行任务后，在 **成果验收** 中检查结果并标记 **验收通过** 或 **仍需修改**。同一任务有两次不同执行通过后，可在 **多次获验收的任务** 中打开 **创建技能草案**。填写技能名称、触发描述、执行步骤和验收条件，再选 **导出草案 ZIP**。
@@ -93,6 +95,8 @@ Open a completed run in **Task Board**. After accepting the result in **Result r
 In **Memory → Pending suggestions**, choose **Confirm save** or **Dismiss**. **Keep automatic suggestions after restart** retains up to 32 pending automatic suggestions locally for seven days. Confirmed items appear under **Saved memories**. With **Allow memory in model requests** enabled, relevant saved content can be sent to the selected model as part of your request.
 
 Edit a saved memory and use **More options** to set or clear its expiry in local time, then save. Expired memories remain editable. Retrieval uses active memories.
+
+After saving a content change, the editor shows the timestamp of the version it replaces. Changes to expiry, tags or pinning keep the conversation source when it still matches the saved content and scope.
 
 ### Export and import a skill draft
 

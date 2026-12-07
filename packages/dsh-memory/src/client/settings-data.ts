@@ -15,6 +15,11 @@ export interface MemoryCatalog {
   reviewStats?: MemoryReviewStats
 }
 
+export interface MemorySourceEvidence {
+  source?: MemoryTurnSource
+  replacesUpdatedAt?: number
+}
+
 export interface MemoryExpiryDraft {
   value: string
   saved?: { value: string; timestamp: number }
@@ -102,18 +107,25 @@ function parseReviewStats(value: unknown): MemoryReviewStats | undefined {
   return { mode, revision, confirmed, dismissed }
 }
 
-export async function readMemoryTurnSource(id: string, updatedAt: number, signal: AbortSignal): Promise<MemoryTurnSource | undefined> {
+export async function readMemorySource(id: string, updatedAt: number, signal: AbortSignal): Promise<MemorySourceEvidence> {
   const params = new URLSearchParams({ id, updatedAt: String(updatedAt) })
-  const { source } = await requestJson('/api/dsh-memory/source?' + params, { signal })
+  const { source, replacesUpdatedAt } = await requestJson('/api/dsh-memory/source?' + params, { signal })
   signal.throwIfAborted()
-  if (source === null) return undefined
-  if (!isRecord(source)) throw new Error('invalid memory source response')
-  const { sessionId, seq, time } = source
-  if (!isSafeMemoryId(sessionId) || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0
-    || typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0) {
-    throw new Error('invalid memory source response')
+  const evidence: MemorySourceEvidence = {}
+  if (source !== null) {
+    if (!isRecord(source)) throw new Error('invalid memory source response')
+    const { sessionId, seq, time } = source
+    if (!isSafeMemoryId(sessionId) || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0
+      || typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0) {
+      throw new Error('invalid memory source response')
+    }
+    evidence.source = { sessionId, seq, time }
   }
-  return { sessionId, seq, time }
+  if (typeof replacesUpdatedAt === 'number' && Number.isSafeInteger(replacesUpdatedAt)
+    && replacesUpdatedAt >= 0 && replacesUpdatedAt < updatedAt) {
+    evidence.replacesUpdatedAt = replacesUpdatedAt
+  }
+  return evidence
 }
 
 export function postMemoryJson(path: string, body: unknown): Promise<Record<string, unknown>> {

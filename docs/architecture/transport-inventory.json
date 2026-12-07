@@ -755,7 +755,7 @@
       "endpoint": "/api/dsh-memory/*",
       "method": "GET/POST/PUT/DELETE",
       "requestSchema": "memory scope, revision and pending suggestion operations",
-      "responseSchema": "bounded JSON memory metadata and user-authored content",
+      "responseSchema": "bounded JSON memory metadata and user-authored content, with optional verified source and predecessor timestamp for the exact current revision",
       "kind": "JSON",
       "authPrincipal": "local user and memory owner",
       "workspaceScope": "managed memory scope",

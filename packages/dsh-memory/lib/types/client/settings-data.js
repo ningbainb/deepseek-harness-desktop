@@ -79,20 +79,26 @@ function parseReviewStats(value) {
         return undefined;
     return { mode, revision, confirmed, dismissed };
 }
-export async function readMemoryTurnSource(id, updatedAt, signal) {
+export async function readMemorySource(id, updatedAt, signal) {
     const params = new URLSearchParams({ id, updatedAt: String(updatedAt) });
-    const { source } = await requestJson('/api/dsh-memory/source?' + params, { signal });
+    const { source, replacesUpdatedAt } = await requestJson('/api/dsh-memory/source?' + params, { signal });
     signal.throwIfAborted();
-    if (source === null)
-        return undefined;
-    if (!isRecord(source))
-        throw new Error('invalid memory source response');
-    const { sessionId, seq, time } = source;
-    if (!isSafeMemoryId(sessionId) || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0
-        || typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0) {
-        throw new Error('invalid memory source response');
+    const evidence = {};
+    if (source !== null) {
+        if (!isRecord(source))
+            throw new Error('invalid memory source response');
+        const { sessionId, seq, time } = source;
+        if (!isSafeMemoryId(sessionId) || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0
+            || typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0) {
+            throw new Error('invalid memory source response');
+        }
+        evidence.source = { sessionId, seq, time };
     }
-    return { sessionId, seq, time };
+    if (typeof replacesUpdatedAt === 'number' && Number.isSafeInteger(replacesUpdatedAt)
+        && replacesUpdatedAt >= 0 && replacesUpdatedAt < updatedAt) {
+        evidence.replacesUpdatedAt = replacesUpdatedAt;
+    }
+    return evidence;
 }
 export function postMemoryJson(path, body) {
     return requestJson(path, {

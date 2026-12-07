@@ -55,7 +55,8 @@ const literalSamples = [
   { prompt: '    以后请用四格缩进样例编号。', marker: '四格缩进样例编号', reply: 'The indented sample was received.' },
   { prompt: '<blockquote>\n以后请用日志示例编号。\n</blockquote>', marker: '日志示例编号', reply: 'The HTML quotation was received.' },
 ]
-const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
+const verifyMemoryVersionEvidence = process.argv.includes('--verify-memory-version-evidence')
+const verifyRetainedTurn = verifyMemoryVersionEvidence || process.argv.includes('--verify-turn-retention')
 const verifyConversationGrowth = process.argv.includes('--verify-conversation-growth')
 const verifyConversationMemoryReview = process.argv.includes('--verify-conversation-memory-review')
 const previousDesktopPath = process.argv.find(arg => arg.startsWith('--previous-desktop='))?.slice('--previous-desktop='.length)
@@ -317,12 +318,7 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     assert.equal(pending.ok, true)
     assert.equal(pending.items.some(item => item.id === suggestion.id), false)
     console.log('PASS Desktop retention consent, restart recovery and confirmed candidate removal')
-    const source = await page.evaluate(async item => {
-      const params = new URLSearchParams({ id: item.id, updatedAt: String(item.updatedAt) })
-      const response = await fetch('/api/dsh-memory/source?' + params)
-      if (!response.ok) throw new Error('Memory source is unavailable')
-      return (await response.json()).source
-    }, saved.confirmation.item)
+    const { source } = await memoryVersionEvidence(saved.confirmation.item)
     assert.equal(source?.sessionId, sessionId)
     assert.ok(Number.isSafeInteger(source.seq) && source.seq >= 0)
     settings = (await openDockSetting(app, page, 'memory')).settings
@@ -348,7 +344,60 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     await growthMemory.getByRole('status').filter({ hasText: /^已关闭$/u }).waitFor({ timeout })
     assert.equal(await growthMemory.locator('dl').count(), 0)
     console.log('PASS Desktop local review consent, counts, pause, revocation and shared overview')
+    if (verifyMemoryVersionEvidence) await verifyManagedMemoryReplacement(sessionId, saved.confirmation.item, source, relaunch)
   }
+}
+
+function memoryVersionEvidence({ id, updatedAt }) {
+  return page.evaluate(async ({ id, updatedAt }) => {
+    const params = new URLSearchParams({ id, updatedAt: String(updatedAt) })
+    const response = await fetch('/api/dsh-memory/source?' + params, { cache: 'no-store' })
+    if (!response.ok) throw new Error('Memory source is unavailable')
+    return response.json()
+  }, { id, updatedAt })
+}
+
+async function verifyManagedMemoryReplacement(sessionId, initial, originalSource, relaunch) {
+  const memory = () => settings.locator('[data-memory-card="true"]')
+  const openMemory = text => memory().getByRole('list', { name: '已保存的记忆', exact: true })
+    .getByRole('button').filter({ hasText: text }).click({ timeout })
+  const findEdited = ({ id, updatedAt }, content) => waitForAsyncPageFunction(page, async ({ sessionId, id, updatedAt, content }) => {
+    const response = await fetch('/api/dsh-memory/items?' + new URLSearchParams({ sessionId }), { cache: 'no-store' })
+    if (!response.ok) throw new Error('Saved memory is unavailable')
+    const { items } = await response.json()
+    return items.find(item => item.id === id && item.updatedAt > updatedAt && item.content === content)
+  }, { sessionId, id, updatedAt, content }, { timeout, polling: 250 })
+
+  const advanced = memory().locator('details[data-memory-advanced="true"]')
+  if (!await advanced.evaluate(element => element.open)) await advanced.locator(':scope > summary').click({ timeout })
+  await advanced.locator('input[type="datetime-local"]').fill('2099-09-15T10:20')
+  await memory().getByRole('button', { name: '保存', exact: true }).click({ timeout })
+  const dated = await findEdited(initial, initial.content)
+  assert.ok(dated.expiresAt > Date.now())
+  assert.equal(dated.source, 'confirmed-suggestion')
+  assert.deepEqual(await memoryVersionEvidence(initial), { ok: true, source: null })
+  assert.deepEqual(await memoryVersionEvidence(dated), { ok: true, source: originalSource })
+
+  const revisedText = '以后请保留此本地偏好的最新版。'
+  await memory().locator('textarea[placeholder="只保存你愿意长期保留的事实或偏好…"]').fill(revisedText)
+  await memory().getByRole('button', { name: '保存', exact: true }).click({ timeout })
+  const revised = await findEdited(dated, revisedText)
+  assert.equal(revised.expiresAt, dated.expiresAt)
+  assert.deepEqual(await memoryVersionEvidence(dated), { ok: true, source: null })
+  const expected = { ok: true, source: null, replacesUpdatedAt: dated.updatedAt }
+  assert.deepEqual(await memoryVersionEvidence(revised), expected)
+  await memory().locator('[data-memory-replaces-version="true"]').waitFor({ timeout })
+  await memory().getByText(/来源轮次.*事件序号/u).waitFor({ state: 'detached', timeout })
+
+  await closeIsolatedElectron(app, { child: app.process() })
+  settings = undefined
+  await relaunch()
+  assert.deepEqual((await readFixtureMemories(sessionId)).filter(item => item.id === initial.id), [revised])
+  assert.deepEqual(await memoryVersionEvidence(revised), expected)
+  settings = (await openDockSetting(app, page, 'memory')).settings
+  await openMemory(revisedText)
+  await memory().locator('[data-memory-replaces-version="true"]').waitFor({ timeout })
+  console.log('PASS Desktop memory expiry preserves the verified turn and a content replacement survives restart with its predecessor revision')
 }
 
 async function openFixtureConversation(workspace) {

@@ -1,6 +1,7 @@
 import { type MemoryItem, type MemorySnapshot } from './core/schema.ts';
 import { type MemoryRecallMatch, type MemoryRecallQuery } from './core/recall.ts';
 import type { MemoryQuery } from './core/rank.ts';
+import { type StoredMemoryVersionEvidence } from './core/memory-versions.ts';
 import type { PrincipalId } from '@ningbainb/dsh-user-scope';
 import { type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts';
@@ -28,6 +29,7 @@ interface MemoryUpdateOptions {
         id: string;
         now: number;
     };
+    recordVersionOf?: string;
 }
 /** One private database per principal with an independently readable legacy JSON source. */
 export declare class MemoryStore {
@@ -53,6 +55,7 @@ export declare class MemoryStore {
         item: MemoryItem;
         source: MemoryTurnSource;
     } | undefined>;
+    readVersionEvidence(principalId: PrincipalId, id: string, updatedAt: number): Promise<StoredMemoryVersionEvidence | undefined>;
     readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats>;
     readGrowthReport(principalId: PrincipalId, window: GrowthReportWindow): Promise<MemoryGrowthReport | undefined>;
     setReviewMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<MemoryReviewStats>;
@@ -77,7 +80,7 @@ export declare class MemoryStore {
     private loadUnlocked;
     save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot>;
     /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-    update(principalId: PrincipalId, update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>, { checkDeletedIds, recordDeletions, confirmTurn, confirmTurnFor, pendingTurn }?: MemoryUpdateOptions): Promise<MemorySnapshot>;
+    update(principalId: PrincipalId, update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>, { checkDeletedIds, recordDeletions, confirmTurn, confirmTurnFor, pendingTurn, recordVersionOf }?: MemoryUpdateOptions): Promise<MemorySnapshot>;
     private commit;
     private writeDatabase;
     private withLock;

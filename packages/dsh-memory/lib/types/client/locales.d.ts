@@ -57,6 +57,8 @@ export declare const zh: {
     readonly "settings.sourceExplicit": "手动保存";
     readonly "settings.sourceSuggested": "已确认的模型建议";
     readonly "settings.updated": "更新于";
+    readonly "settings.replacesVersion": "替代版本（{date}）";
+    readonly "settings.replacesPreviousVersion": "替代了先前版本";
     readonly "settings.turnSource": "来源轮次";
     readonly "settings.sourceEvent": "事件序号";
     readonly "settings.openTurnSession": "打开来源会话";

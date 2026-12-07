@@ -30,6 +30,52 @@ function normalizeMemoryConfig(value) {
 	};
 }
 //#endregion
+//#region src/core/memory-versions.ts
+function describeMemoryVersionChange(id, current, next) {
+	const previous = current.items.find((item) => item.id === id);
+	const updated = next.items.find((item) => item.id === id);
+	if (!previous || !updated || updated.updatedAt <= previous.updatedAt) return void 0;
+	const replacesContent = previous.content !== updated.content;
+	return {
+		id,
+		before: previous.updatedAt,
+		after: updated.updatedAt,
+		replacesContent,
+		keepsTurnSource: !replacesContent && previous.scope === "session" && updated.scope === "session" && previous.sessionId === updated.sessionId && previous.workspaceId === updated.workspaceId && previous.source === "confirmed-suggestion" && updated.source === "confirmed-suggestion"
+	};
+}
+/** Legacy files can carry private links alongside the v1 snapshot without changing exports. */
+function readLegacyMemoryReplacements(value, snapshot) {
+	if (value === null || typeof value !== "object") return [];
+	const rows = value.versionReplacements;
+	if (!Array.isArray(rows)) return [];
+	const live = new Map(snapshot.items.map((item) => [item.id, item.updatedAt]));
+	const links = /* @__PURE__ */ new Map();
+	for (const candidate of rows.slice(0, MAX_MEMORY_ITEMS)) {
+		if (candidate === null || typeof candidate !== "object") continue;
+		const { id, updatedAt, replacesUpdatedAt } = candidate;
+		if (isSafeMemoryId(id) && typeof updatedAt === "number" && updatedAt === live.get(id) && typeof replacesUpdatedAt === "number" && Number.isSafeInteger(replacesUpdatedAt) && replacesUpdatedAt >= 0 && replacesUpdatedAt < updatedAt) links.set(id, {
+			id,
+			updatedAt,
+			replacesUpdatedAt
+		});
+	}
+	return [...links.values()];
+}
+function updateLegacyMemoryReplacements(previous, next, change) {
+	const live = new Map(next.items.map((item) => [item.id, item.updatedAt]));
+	const links = previous.filter((link) => live.get(link.id) === link.updatedAt);
+	if (change) {
+		const replacesUpdatedAt = change.replacesContent ? change.before : previous.find((link) => link.id === change.id && link.updatedAt === change.before)?.replacesUpdatedAt;
+		if (replacesUpdatedAt !== void 0) links.push({
+			id: change.id,
+			updatedAt: change.after,
+			replacesUpdatedAt
+		});
+	}
+	return links;
+}
+//#endregion
 //#region src/sqlite-worker.ts
 var SqliteWorkerError = class extends Error {
 	code;
@@ -257,7 +303,21 @@ var MemoryStore = class {
 		return await this.turnQueueCall(principalId, "dismiss-turn-candidate", id, digestMemoryId(key), now) === true;
 	}
 	async readTurnSource(principalId, id, updatedAt) {
-		return this.turnQueueCall(principalId, "read-turn-source", id, updatedAt);
+		const record = await this.readVersionEvidence(principalId, id, updatedAt);
+		return record?.source ? {
+			item: record.item,
+			source: record.source
+		} : void 0;
+	}
+	async readVersionEvidence(principalId, id, updatedAt) {
+		return this.readProjected(principalId, "read-version-evidence", [id, updatedAt], ({ snapshot, versionReplacements }) => {
+			const link = versionReplacements?.find((entry) => entry.id === id && entry.updatedAt === updatedAt);
+			const item = link && snapshot.items.find((entry) => entry.id === id && entry.updatedAt === updatedAt);
+			return item && link ? {
+				item,
+				replacesUpdatedAt: link.replacesUpdatedAt
+			} : void 0;
+		});
 	}
 	async readReviewStats(principalId, now) {
 		return await this.turnQueueCall(principalId, "read-review-stats", now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS };
@@ -404,12 +464,14 @@ var MemoryStore = class {
 			if (!unsupported) await this.backupCorruptFile(filename, raw);
 			throw new MemoryStoreError(code === "unsupported-version" ? "memory snapshot version is unsupported" : "memory snapshot is corrupt", code, filename);
 		}
-		const revision = database ? await this.writeDatabase(database, filename, void 0, snapshot, deletedDigests, confirmedTurnDigests) : void 0;
+		const versionReplacements = readLegacyMemoryReplacements(value, snapshot);
+		const revision = database ? await this.writeDatabase(database, filename, void 0, snapshot, deletedDigests, confirmedTurnDigests, void 0, void 0, void 0, versionReplacements) : void 0;
 		return {
 			snapshot,
 			revision,
 			deletedDigests,
-			confirmedTurnDigests
+			confirmedTurnDigests,
+			versionReplacements
 		};
 	}
 	async save(principalId, snapshot) {
@@ -427,7 +489,7 @@ var MemoryStore = class {
 		});
 	}
 	/** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn } = {}) {
+	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn, recordVersionOf } = {}) {
 		const filename = this.filenameForPrincipal(principalId);
 		await this.ensureRoot();
 		await this.ensureOwnerDirectory(principalId);
@@ -446,11 +508,12 @@ var MemoryStore = class {
 				id: confirmTurnFor,
 				source
 			} : void 0;
-			await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord);
+			const versionChange = recordVersionOf === void 0 ? void 0 : describeMemoryVersionChange(recordVersionOf, current.snapshot, next);
+			await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord, versionChange);
 			return normalizeMemorySnapshot(next, principalId);
 		});
 	}
-	async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord) {
+	async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord, versionChange) {
 		let deleted = [];
 		if (previousIds.length) {
 			const retained = new Set(next.items.map((item) => item.id));
@@ -458,16 +521,17 @@ var MemoryStore = class {
 		}
 		const confirmed = confirmTurn === void 0 ? [] : [digestMemoryId(confirmTurn)];
 		const db = this.sqlite(principalId);
-		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord);
+		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord, versionChange);
 		else {
 			const known = current.confirmedTurnDigests ?? [];
 			if (confirmed.some((digest) => known.includes(digest))) throw new MemoryValidationError("turn suggestion already confirmed", "conflict");
-			await this.writeJson(filename, next, [.../* @__PURE__ */ new Set([...current.deletedDigests ?? [], ...deleted])], [...known, ...confirmed]);
+			const replacements = updateLegacyMemoryReplacements(current.versionReplacements ?? [], next, versionChange);
+			await this.writeJson(filename, next, [.../* @__PURE__ */ new Set([...current.deletedDigests ?? [], ...deleted])], [...known, ...confirmed], replacements);
 		}
 	}
-	async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord) {
+	async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord, versionChange, legacyReplacements) {
 		try {
-			return await database.call("write", expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord);
+			return await database.call("write", expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord, versionChange, legacyReplacements);
 		} catch (error) {
 			if (errorCode(error) === "turn-already-confirmed") throw new MemoryValidationError("turn suggestion already confirmed", "conflict");
 			if (errorCode(error) === "turn-candidate-unavailable") throw new MemoryValidationError("turn suggestion is unavailable", "conflict");
@@ -542,12 +606,13 @@ var MemoryStore = class {
 			});
 		} catch {}
 	}
-	async writeJson(filename, snapshot, deletedDigests, confirmedTurnDigests) {
+	async writeJson(filename, snapshot, deletedDigests, confirmedTurnDigests, versionReplacements) {
 		try {
 			const document = {
 				...snapshot,
 				...deletedDigests.length ? { deletedDigests } : {},
-				...confirmedTurnDigests.length ? { confirmedTurnDigests } : {}
+				...confirmedTurnDigests.length ? { confirmedTurnDigests } : {},
+				...versionReplacements.length ? { versionReplacements } : {}
 			};
 			await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
 				mode: 384,
@@ -1198,12 +1263,16 @@ var MemoryService = class {
 			if (current.items.find((candidate) => candidate.id !== item.id && sameTarget(candidate, item) && normalizedContent(candidate.content) === normalizedContent(item.content))) throw new MemoryValidationError("memory already exists", "duplicate");
 			if (index < 0 && current.items.length >= 2e3) throw new MemoryValidationError("memory capacity is full", "capacity");
 			const items = [...current.items];
-			if (index < 0) items.push(item);
-			else items[index] = {
-				...item,
-				createdAt: items[index].createdAt,
-				updatedAt: Math.max(now, items[index].updatedAt + 1)
-			};
+			if (!existing) items.push(item);
+			else {
+				const preservesEvidence = source === "explicit" && existing.content === item.content && sameTarget(existing, item);
+				items[index] = {
+					...item,
+					source: preservesEvidence ? existing.source : item.source,
+					createdAt: existing.createdAt,
+					updatedAt: Math.max(now, existing.updatedAt + 1)
+				};
+			}
 			return normalizeMemorySnapshot({
 				version: 1,
 				items
@@ -1215,7 +1284,8 @@ var MemoryService = class {
 			pendingTurn: retainedId === void 0 ? void 0 : {
 				id: retainedId,
 				now
-			}
+			},
+			recordVersionOf: item.id
 		});
 		this.publish(target.scope.principalId, snapshot);
 		return snapshot.items.find((candidate) => candidate.id === item.id) ?? item;
@@ -1466,29 +1536,40 @@ var MemoryService = class {
 		};
 	}
 	async findTurnSource(context, id, updatedAt) {
+		return (await this.findMemoryEvidence(context, id, updatedAt)).source;
+	}
+	async findMemoryEvidence(context, id, updatedAt) {
 		if (!this.isLocalManager(context)) throw new MemoryAccessError();
-		if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return void 0;
+		if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return {};
 		const owner = context.scope.principalId;
 		const mayView = (item) => {
-			if (!this.isLocalManager(context) || isExpired(item, this.now())) return false;
+			if (!this.isLocalManager(context)) return false;
 			if (context.sessionId !== void 0 && context.sessionId !== item.sessionId) return false;
 			const target = this.targetContext(context, item);
 			return target !== void 0 && (context.workspaceId === void 0 || context.workspaceId === target.workspaceId);
 		};
-		const record = await this.store.readTurnSource(owner, id, updatedAt);
-		if (!record || !mayView(record.item)) return void 0;
-		const { source } = record;
-		const key = JSON.stringify([
-			source.sessionId,
-			source.seq,
-			source.time
-		]);
-		if (!await this.validateRetainedTurn?.({
-			key,
-			item: record.item
-		})) return void 0;
-		const current = await this.store.readTurnSource(owner, id, updatedAt);
-		return current && mayView(current.item) && current.source.seq === source.seq && current.source.time === source.time && current.source.sessionId === source.sessionId ? source : void 0;
+		let record = await this.store.readVersionEvidence(owner, id, updatedAt);
+		if (!record || !mayView(record.item)) return {};
+		const candidate = record.source;
+		let source;
+		if (candidate && !isExpired(record.item, this.now())) {
+			const key = JSON.stringify([
+				candidate.sessionId,
+				candidate.seq,
+				candidate.time
+			]);
+			const verified = await this.validateRetainedTurn?.({
+				key,
+				item: record.item
+			});
+			record = await this.store.readVersionEvidence(owner, id, updatedAt);
+			if (!record || !mayView(record.item)) return {};
+			if (verified && !isExpired(record.item, this.now()) && record.source?.seq === candidate.seq && record.source.time === candidate.time && record.source.sessionId === candidate.sessionId) source = candidate;
+		}
+		return {
+			...source === void 0 ? {} : { source },
+			...record.replacesUpdatedAt === void 0 ? {} : { replacesUpdatedAt: record.replacesUpdatedAt }
+		};
 	}
 	/** Host-only export of one authenticated desktop owner's selected scope. */
 	async exportMemory(selection) {
@@ -2546,9 +2627,11 @@ function makeMemoryRoutes(options) {
 				return;
 			}
 			try {
+				const { source, replacesUpdatedAt } = await service.findMemoryEvidence(context, id, Number(version));
 				writeJson(response, 200, {
 					ok: true,
-					source: await service.findTurnSource(context, id, Number(version)) ?? null
+					source: source ?? null,
+					...replacesUpdatedAt === void 0 ? {} : { replacesUpdatedAt }
 				});
 			} catch (error) {
 				writeJson(response, 503, {
