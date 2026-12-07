@@ -87,6 +87,14 @@ Phase 0 的 [Windows 基线](../../archive/7.0-evolution-phase-0/windows-baselin
 
 Community Home 与档案迁移的 28 项 Node 测试通过。Windows 安装程序的升级及卸载、macOS 与 Linux 原生迁移继续按发布工作流验收。
 
+### Windows 安装事务与卸载检查
+
+源码 `6aca95c0` 的隔离原生 NSIS 用例全部通过，共 19 项。用例使用正式 NSIS 宏和独立注册表路径，覆盖新装、升级、中文路径、旧卸载器错误、被中断事务、损坏负载和恢复。每项均检查会话文件保留。回执为 `windows-installer-lifecycle-nsis-6aca95c0.log`，其应用负载为合成夹具。
+
+生产 Setup 验收记录两份安装程序和每次已安装 ASAR 的摘要。卸载完成须核对主程序、ASAR 和卸载器均移除，并逐字节复核卸载前的配置与会话。守卫和验证器的 Windows 测试覆盖卸载延迟、残留文件及用户数据被更改。生产 Setup 的完整升级与卸载由[隔离 Windows 工作流](../../../.github/workflows/desktop-three-platform-release.yml)执行。现有开发机预检发现已注册的桌面应用和已有 Home，正式安装验收仍待隔离运行环境。
+
+安装包复用校验对比当前声明式工作台资产、直接依赖和 ASAR 中的旧包名转发。`c9332ec6` 的新解包候选对照了 1,078 个文件和 54 个工作区包身份。已有 6.2.3 解包候选也通过了各自源码的校验，交叉使用不同源码的候选包会被拒绝。
+
 在 Windows 开发工作树加载构建环境，然后可用以下命令运行两项试验。旧版参数指向已核对来源的解包程序。
 
 ```powershell

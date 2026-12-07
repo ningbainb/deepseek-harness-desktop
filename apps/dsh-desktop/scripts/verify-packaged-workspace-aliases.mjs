@@ -12,11 +12,12 @@ const require = createRequire(import.meta.url)
 const asar = createRequire(require.resolve('electron-builder/package.json'))('@electron/asar')
 
 /** Verify the archive header and material bytes before applying the same resolver as the real Host. */
-export async function verifyPackagedWorkspaceAliases(resources) {
+export async function verifyPackagedWorkspaceAliases(resources, { appDirectory, aliases = desktopPackageAliases } = {}) {
   const packed = join(resources, 'app.asar')
   const image = join(resources, 'app.asar.unpacked')
   const modules = join(image, 'node_modules')
   const resolve = createRequire(join(image, 'package.json')).resolve
+  const resolveSource = appDirectory ? createRequire(join(appDirectory, 'package.json')).resolve : require.resolve
   const paths = []
   async function checkOriginal(name, target, source) {
     const file = join(modules, name, target)
@@ -27,8 +28,8 @@ export async function verifyPackagedWorkspaceAliases(resources) {
     assert.equal(entry.integrity.hash, createHash('sha256').update(bytes).digest('hex'), file)
     assert.deepEqual(bytes, source, file)
   }
-  for (const [old, current] of Object.entries(desktopPackageAliases)) {
-    const sourceRoot = dirname(require.resolve(current + '/package.json'))
+  for (const [old, current] of Object.entries(aliases)) {
+    const sourceRoot = dirname(resolveSource(current + '/package.json'))
     const manifest = JSON.parse(await readFile(join(modules, current, 'package.json'), 'utf8'))
     const sourceManifest = JSON.parse(await readFile(join(sourceRoot, 'package.json'), 'utf8'))
     assert.deepEqual(manifest.exports, sourceManifest.exports)
@@ -65,17 +66,20 @@ export async function verifyPackagedWorkspaceAliases(resources) {
       assert.deepEqual(bytes, await readFile(join(modules, current, patch)))
     }
   }
-  const hooks = installPackagedWorkspaceResolution(modules, desktopPackageAliases)
+  const hooks = installPackagedWorkspaceResolution(modules, aliases)
   try {
     for (const [old, current] of paths) {
       assert.equal(resolve(old), resolve(current), 'Packaged resolver mismatch: ' + old)
     }
     // Execute an actual public Host module from this artifact without starting an Agent or opening an app.
-    const sample = '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
-    const old = sample.replace('@ningbainb/', '@linxin666/')
-    const oldUrl = pathToFileURL(join(dirname(resolve(sample)), '../../../@linxin666/dsh-desktop-compat/lib/workspace-file-open-policy.js'))
-    assert.equal(await import(oldUrl.href), await import(pathToFileURL(resolve(sample)).href))
-    assert.equal(createRequire(join(image, 'package.json'))(old), createRequire(join(image, 'package.json'))(sample))
+    const compatibilityAlias = '@linxin666/dsh-desktop-compat'
+    if (Object.hasOwn(aliases, compatibilityAlias)) {
+      const sample = '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
+      const old = compatibilityAlias + '/workspace-file-open-policy'
+      const oldUrl = pathToFileURL(join(dirname(resolve(sample)), '../../../@linxin666/dsh-desktop-compat/lib/workspace-file-open-policy.js'))
+      assert.equal(await import(oldUrl.href), await import(pathToFileURL(resolve(sample)).href))
+      assert.equal(createRequire(join(image, 'package.json'))(old), createRequire(join(image, 'package.json'))(sample))
+    }
   } finally { hooks.deregister() }
   return paths.length
 }

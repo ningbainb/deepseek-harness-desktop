@@ -9853,6 +9853,12 @@
     },
     {
       "category": "profile-home",
+      "path": "scripts/benchmark-evolution-memory-recall.mjs",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "scripts/benchmark-evolution-skill-invocation.mjs",
       "operation": "ensureDesktopProfile",
       "count": 2

@@ -80,15 +80,35 @@ function Run-Installer([string] $path, [string] $label) {
   if ($process.ExitCode -ne 0) { throw "$label installer failed: $($process.ExitCode)" }
 }
 function Assert-Installed([string] $expectedVersion) {
-  $exe = Join-Path $install 'DeepSeek Harness Desktop.exe'
-  $archive = Join-Path $install 'resources\app.asar'
-  if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $archive)) { throw 'Installed payload is incomplete.' }
+  $installDirectory = [IO.Path]::GetFullPath($install).TrimEnd('\')
+  $exe = Join-Path $installDirectory 'DeepSeek Harness Desktop.exe'
+  $archive = Join-Path $installDirectory 'resources\app.asar'
+  $uninstaller = Join-Path $installDirectory 'Uninstall DeepSeek Harness Desktop.exe'
+  foreach ($file in @($exe, $archive, $uninstaller)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Installed payload is incomplete.' }
+  }
   $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
   if ($version -ne $expectedVersion -and $version -ne "$expectedVersion.0") { throw "Unexpected installed executable version: $version" }
+
   $registrations = @(Read-ProductRegistrations | Where-Object {
-    $_.InstallLocation -and [IO.Path]::GetFullPath($_.InstallLocation).TrimEnd('\') -ieq $install.TrimEnd('\')
+    $entry = $_
+    if ($entry.UninstallString -isnot [string] -or $entry.UninstallString -notmatch '^\s*"([^"]+)"(?:\s+/(?:currentuser|allusers))?(?:\s+/S)?\s*$') { return $false }
+    if (-not [string]::Equals($Matches[1], $uninstaller, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+
+    # NSIS stores InstallLocation in Software\<GUID> in the same hive and view.
+    $installKey = $entry.PSPath -replace '\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\([^\\]+)$', '\$1'
+    $pairedLocation = $null
+    if ($installKey -ne $entry.PSPath -and (Test-Path -LiteralPath $installKey)) {
+      $pairedLocation = (Get-ItemProperty -LiteralPath $installKey).InstallLocation
+    }
+    $locations = @($entry.InstallLocation, $pairedLocation | Where-Object { $null -ne $_ -and $_ -cne '' })
+    if ($locations.Count -eq 0) { return $false }
+    foreach ($location in $locations) {
+      if ($location -isnot [string] -or -not [string]::Equals($location.TrimEnd('\'), $installDirectory, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
   })
-  if ($registrations.Count -ne 1 -or $registrations[0].DisplayVersion -ne $expectedVersion) { throw 'Uninstall registration did not match the installed version and directory.' }
+  if ($registrations.Count -ne 1 -or $registrations[0].DisplayVersion -cne $expectedVersion) { throw 'Uninstall registration did not match the installed version and directory.' }
   return (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 }
 $savedEnvironment = @{}

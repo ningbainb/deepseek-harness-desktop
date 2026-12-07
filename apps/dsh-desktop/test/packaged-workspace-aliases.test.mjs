@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rename, rm, stat, symlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
+import { verifyInstallerReuseInputs } from '../scripts/installer-reuse-verification.mjs'
 import beforePack, { materializeWorkspaceAliases } from '../scripts/packaged-workspace-aliases.mjs'
 import { desktopPackageAliases } from '../src/desktop-package-identity.mjs'
 import { verifyPackagedWorkspaceAliases } from '../scripts/verify-packaged-workspace-aliases.mjs'
@@ -83,6 +84,51 @@ test('electron-builder archives all workspace implementations and aliases even w
     for (const scope of ['@ningbainb', '@linxin666']) assert.equal(archived.statFile(archive, join('node_modules', scope, name, file)).unpacked, true)
   }
   assert.ok(await verifyPackagedWorkspaceAliases(resources) > Object.keys(desktopPackageAliases).length)
+
+  await t.test('installer reuse audits canonical bytes and rejects changed forwarders or unknown aliases', async () => {
+    const legacyName = '@linxin666/dsh-client-ui-aionui-panel'
+    const canonicalName = '@ningbainb/dsh-client-ui-aionui-panel'
+    const unknownName = '@linxin666/dsh-unregistered'
+    const app = join(resources, 'reuse-source')
+    const modules = join(app, 'node_modules')
+    const unpacked = join(resources, 'app.asar.unpacked')
+    const expectedRoot = await realpath(join(appDir, 'node_modules', canonicalName))
+    await cp(join(unpacked, 'src'), join(app, 'src'), { recursive: true })
+    for (const name of [legacyName, canonicalName, unknownName]) {
+      await mkdir(dirname(join(modules, name)), { recursive: true })
+      await symlink(expectedRoot, join(modules, name), 'junction')
+    }
+    const appManifest = join(app, 'package.json')
+    const declareAlias = name => writeFile(appManifest, JSON.stringify({
+      dependencies: { [canonicalName]: 'workspace:*', [name]: `workspace:${canonicalName}@*` },
+    }))
+    const verifyReuse = () => verifyInstallerReuseInputs(app, resources)
+    await declareAlias(legacyName)
+    assert.equal((await verifyReuse()).checkedPackages, 2)
+
+    const canonicalEntry = join(unpacked, 'node_modules', canonicalName, 'lib/index.js')
+    const canonicalBytes = await readFile(canonicalEntry)
+    const replaceEntry = async (file, bytes) => {
+      await writeFile(file + '.test', bytes)
+      await rename(file + '.test', file)
+    }
+    await replaceEntry(canonicalEntry, 'export const changed = true')
+    await assert.rejects(verifyReuse(), /Current runtime source integrity mismatch/u)
+    await replaceEntry(canonicalEntry, canonicalBytes)
+
+    const unknownPackage = join(unpacked, 'node_modules', unknownName)
+    await mkdir(unknownPackage)
+    await cp(join(unpacked, 'node_modules', legacyName, 'package.json'), join(unknownPackage, 'package.json'))
+    await declareAlias(unknownName)
+    await assert.rejects(verifyReuse(), /Workspace package source identity mismatch/u)
+    await declareAlias(legacyName)
+
+    const forwarder = join(unpacked, 'node_modules', legacyName, 'lib/index.js')
+    const changed = await readFile(forwarder)
+    changed[changed.length - 1] ^= 1
+    await replaceEntry(forwarder, changed)
+    await assert.rejects(verifyReuse(), /Alias checksum/u)
+  })
 })
 
 test('workspace aliases survive relocation, share Host state and keep raw resources and external profiles independent', async t => {

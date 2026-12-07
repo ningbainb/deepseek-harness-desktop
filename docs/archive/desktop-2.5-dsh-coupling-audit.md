@@ -1250,6 +1250,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | resolveDshCliPath |
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | resolveRuntimePackages |
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | runtimeHome |
+| profile-home | scripts/benchmark-evolution-memory-recall.mjs | 1 | DSH_HOME |
 | profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | ensureDesktopProfile |
 | profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | resolveDshCliPath |
 | profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | resolveRuntimePackages |

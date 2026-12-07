@@ -65,3 +65,53 @@ test('installer-only reuse rejects same-version bundle-patch and client-registra
   await writeFile(join(source, 'package.json'), JSON.stringify(manifest))
   await assert.rejects(verifyInstallerReuseInputs(root, resources), /manifest.*mismatch/iu)
 })
+
+test('installer-only reuse verifies the declarative workbench suite assets', async t => {
+  const { verifyInstallerReuseInputs } = await import('../scripts/installer-reuse-verification.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'dsh-reuse-suite-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const resources = join(root, 'dist/win-unpacked/resources')
+  const name = '@ningbainb/ningbainbdsh'
+  const source = join(root, 'node_modules', name)
+  const target = join(resources, 'app.asar.unpacked/node_modules', name)
+  for (const path of [join(root, 'src'), join(resources, 'app.asar.unpacked/src'), source, target]) {
+    await mkdir(path, { recursive: true })
+  }
+  const manifest = {
+    name,
+    version: '0.1.0',
+    type: 'module',
+    exports: {
+      './package.json': './package.json',
+      './catalog.json': './catalog.json',
+      './cordis.patch.yml': './cordis.patch.yml',
+      './desktop.patch.yml': './desktop.patch.yml',
+      './workspace-aliases.json': './workspace-aliases.json',
+    },
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }
+  const entries = {
+    'catalog.json': '[]\n',
+    'cordis.patch.yml': '[]\n',
+    'desktop.patch.yml': '[]\n',
+    'workspace-aliases.json': '{}\n',
+  }
+  await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { [name]: 'workspace:*' } }))
+  for (const path of [source, target]) {
+    await writeFile(join(path, 'package.json'), JSON.stringify(manifest))
+    for (const [file, bytes] of Object.entries(entries)) await writeFile(join(path, file), bytes)
+  }
+  assert.deepEqual(await verifyInstallerReuseInputs(root, resources), { checkedFiles: 4, checkedPackages: 1 })
+
+  await writeFile(join(target, 'desktop.patch.yml'), '- changed\n')
+  await assert.rejects(verifyInstallerReuseInputs(root, resources), /Declared runtime asset integrity mismatch/u)
+
+  await writeFile(join(target, 'desktop.patch.yml'), entries['desktop.patch.yml'])
+  manifest.exports['./runtime'] = './dist/index.js'
+  for (const path of [source, target]) {
+    await writeFile(join(path, 'package.json'), JSON.stringify(manifest))
+    await mkdir(join(path, 'dist'))
+    await writeFile(join(path, 'dist/index.js'), 'export const runtime = true\n')
+  }
+  await assert.rejects(verifyInstallerReuseInputs(root, resources), /Unsupported declarative workspace assets/u)
+})
