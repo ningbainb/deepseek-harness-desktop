@@ -54,3 +54,6 @@
 - [x] 性价比模式接受按供应商和模型精确配置的每百万 Token 费率。模型请求准入时保存费率快照。已报告且可对齐的未缓存输入、缓存读取、缓存写入和输出按币种汇总。费用未知的请求单独计数。桌面所有者可通过现有 `value_mode_status` 查看最近一次委派的估算和计量覆盖。
 - [x] 167 项单测和构建通过。SQLite 使用兼容 v1 账本的追加列。Windows Node 使用 `c8bbef43` 的原编译入口打开新账本并继续扣减原额度。重新加载新版后，原金额保留，旧入口结算的请求显示为未知。回执为 `value-mode-pricing-v1-rollback-57205149.json`。
 - [x] Windows 源码 `57205149` 通过并行委派及推理档位回归。环回供应商返回的用量按合成费率计算，旧任务四笔合计 USD 0.000029。重启保留旧费率快照，中断的一笔费用未知，新费率下两笔合计 USD 0.0001165。对应金额和未知数由所有者调用现有状态工具读回。回执为 `windows-value-mode-delegated-estimates-57205149.json` 和 `windows-value-mode-routing-57205149.json`。
+- [x] 认证后的桌面用量入口只汇总本人创建会话的历史回执。费用按币种展示，日期图表和原有参考估算使用各自的数据。Windows 源码 `6e102e9c` 验证重启后保留 8 笔可估算请求、USD 0.000058 和 1 笔费用未知的中断请求。新费率请求完成后，两处默认用量页均显示 11 笔中的 10 笔已估算、1 笔费用未知，金额合计 USD 0.0001745。价格和用量来自环回夹具。
+
+756 项相关包单测和 37 项桌面运行时定向测试通过。验收回执为 `windows-usage-center-delegated-6e102e9c.json`，按阶段的汇总与两处界面文本见 `windows-usage-center-delegated-6e102e9c-display.json`。主提交 `51d4e307` 的余额及拓展坞页面回归分别记录在 `windows-usage-selected-balance-51d4e307.json` 和 `windows-usage-dock-settings-51d4e307.json`。推理档位兼容和专家咨询的验收回执为 `windows-usage-value-mode-routing-6e102e9c.json`。首次委派原生测试读到了金额，计数精确定位失败。保留失败回执 `windows-usage-center-delegated-51d4e307.json`，随后把三个计数拆成独立元素复验。
