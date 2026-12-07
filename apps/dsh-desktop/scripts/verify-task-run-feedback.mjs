@@ -12,7 +12,7 @@ import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { dismissKnownStartupNotices } from './dismiss-onboarding-fixture.mjs'
-import { dismissFirstRunModelChooserWhenShown, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, openDockSetting, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
@@ -88,6 +88,65 @@ async function showBoard(page) {
     }),
   ])
   return board
+}
+
+async function verifyGrowthContents(growth, taskStatus, recap) {
+  const summary = growth.locator('summary')
+  if (await growth.evaluate(element => element.open)) await growth.getByRole('button', { name: '刷新成长概览' }).click()
+  else await summary.press('Enter')
+  const memory = growth.getByRole('region', { name: '记忆复盘', exact: true })
+  await memory.getByRole('status').filter({ hasText: /^已关闭$/u }).waitFor()
+  const tasks = growth.getByRole('region', { name: '任务复盘', exact: true })
+  await tasks.getByRole('status').filter({ hasText: taskStatus }).waitFor()
+  const latest = tasks.getByRole('region', { name: '最近任务复盘', exact: true })
+  if (recap) {
+    await latest.locator('time').waitFor()
+    assert.equal(await latest.locator('time').getAttribute('datetime'), new Date(recap.completedAt).toISOString())
+    assert.deepEqual(await latest.locator('dd').allTextContents(), ['0', '1'])
+  } else {
+    assert.equal(await latest.count(), 0)
+    assert.equal(await tasks.locator('dl').count(), 0)
+  }
+}
+
+async function verifyLocalGrowth(page, taskStatus, recap) {
+  const opened = await page.evaluate(() => window.dshDesktop.openExtensionDock())
+  assert.equal(opened.opened, true)
+  const { dock, settings } = await openDockSetting(app, page, 'personal-prompt')
+  const nativeDock = await app.browserWindow(dock)
+  await nativeDock.evaluate(window => window.setSize(680, 530))
+  await settings.waitForFunction(() => innerWidth < 600, undefined, { polling: 100 })
+  const growth = settings.locator('[data-dsh-local-growth]')
+  await verifyGrowthContents(growth, taskStatus, recap)
+  const layout = await growth.evaluate(element => ({
+    width: innerWidth,
+    overflow: element.scrollWidth > element.clientWidth,
+  }))
+  assert.ok(layout.width >= 300 && layout.width < 600 && !layout.overflow)
+  if (recap && process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
+    await settings.screenshot({ path: join(root, 'local-growth-narrow.png') })
+  }
+  if (recap) {
+    await dock.locator('#dock-search').fill('记忆')
+    const personal = page.locator('[data-dsh-native-settings="personal"]')
+    await Promise.all([
+      personal.waitFor({ timeout: 30_000 }),
+      dock.locator('#dock-search-results').getByRole('button', { name: '记忆', exact: true }).click({ timeout: 8_000 }).catch(async error => {
+        if (error.name !== 'TimeoutError' || !await personal.isVisible()) throw error
+      }),
+    ])
+    await personal.locator('[data-memory-card]').waitFor()
+    const nativeGrowth = personal.locator('[data-dsh-local-growth]')
+    await verifyGrowthContents(nativeGrowth, taskStatus, recap)
+    if (process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
+      await nativeGrowth.screenshot({ path: join(root, 'local-growth-native.png') })
+    }
+    await page.keyboard.press('Escape')
+    await personal.waitFor({ state: 'hidden' })
+  }
+  await nativeDock.evaluate(window => window.hide())
+  await page.bringToFront()
+  return layout.width
 }
 
 async function ledger(page) {
@@ -216,6 +275,7 @@ try {
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
 
   let recap
+  let growthWidth
   if (withRecap) {
     stage = 'automatic recap in background mode'
     recap = await waitForAsyncPageFunction(page, async path => {
@@ -234,6 +294,8 @@ try {
       return response.ok ? (await response.json()).lastRecap : undefined
     }, statsPath)
     assert.deepEqual(restored, recap)
+    stage = 'growth summary for the restored recap'
+    growthWidth = await verifyLocalGrowth(page, '已启用', recap)
   }
   stage = 'pause and review replacement'
   const active = await openReviewSettings(board, 'active')
@@ -247,6 +309,10 @@ try {
   const paused = await openReviewSettings(board, 'paused')
   await paused.dialog.getByText('验收通过 0 · 待修改 0', { exact: true }).waitFor()
   await setReviewMode(page, paused, 'off', 3, 0, 0)
+  if (withRecap) {
+    stage = 'growth summary after review revocation'
+    await verifyLocalGrowth(page, '已关闭')
+  }
   assert.deepEqual(await ledger(page), settled)
   assert.deepEqual(rendererErrors, [])
   assert.equal(modelTurns, 1)
@@ -275,7 +341,8 @@ try {
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
-    reviewRecaps, settlementWrites: settlementWrites.length, pageErrors: 0 }))
+    reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
+    nativeGrowthSummary: withRecap, pageErrors: 0 }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

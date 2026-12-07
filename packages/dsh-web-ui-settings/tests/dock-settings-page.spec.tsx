@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DockSettingsPage, dockSettingFromUrl } from '../src/client/DockSettingsPage.tsx'
 
@@ -26,6 +26,65 @@ it('keeps one model advanced page title and makes all explanatory text expandabl
   expect(screen.queryByRole('switch', { name: 'Agent Team' })).toBeNull()
   act(() => window.dispatchEvent(new CustomEvent('dsh:dock-setting', { detail: 'agent-team' })))
   expect(screen.getByRole('switch', { name: 'Agent Team' })).toBeTruthy()
+})
+
+it('loads only scoped review totals after the user opens the local growth summary', async () => {
+  window.history.replaceState({}, '', '/?desktop-dock-setting=personal-prompt')
+  const recapTime = Date.UTC(2026, 11, 7, 3)
+  const fetch = vi.fn(async (path: string, _options?: RequestInit) => {
+    if (path === '/api/dsh-memory/review-stats') {
+      return Response.json({ ok: true, review: { mode: 'active', revision: 7, confirmed: 3, dismissed: 2 } })
+    }
+    if (path === '/api/dsh-task-board/v3/review-stats') {
+      return Response.json({ mode: 'paused', revision: 9, accepted: 4, needsWork: 1,
+        lastRecap: { completedAt: recapTime, accepted: 2, needsWork: 1 } })
+    }
+    throw new Error('unexpected request')
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<DockSettingsPage renderSlot={(() => <button>Original preferences</button>) as never} t={key => key} />)
+  const summary = screen.getByText('dockGrowthTitle', { selector: 'summary' })
+  const details = summary.closest('details')!
+  expect(details.open).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
+  fireEvent.click(summary)
+  const memory = within(await screen.findByRole('region', { name: 'dockGrowthMemory' }))
+  expect(await memory.findByText('dockGrowthActive')).toBeTruthy()
+  expect(memory.getByText('3')).toBeTruthy()
+  const task = within(await screen.findByRole('region', { name: 'dockGrowthTasks' }))
+  expect(await task.findByText('dockGrowthPaused')).toBeTruthy()
+  expect(task.getByText('4')).toBeTruthy()
+  expect(task.getByText('dockGrowthLastRecap').closest('section')?.querySelector('time')?.dateTime).toBe(new Date(recapTime).toISOString())
+  expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
+    '/api/dsh-memory/review-stats', '/api/dsh-task-board/v3/review-stats',
+  ])
+  expect(fetch.mock.calls.every(([, options]) => options?.method === undefined && options?.cache === 'no-store')).toBe(true)
+  expect(screen.getByRole('button', { name: 'Original preferences' })).toBeTruthy()
+})
+
+it('keeps disabled or unavailable review domains distinct and cancels hidden reads', async () => {
+  window.history.replaceState({}, '', '/?desktop-dock-setting=memory')
+  const signals: AbortSignal[] = []
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    signals.push(options!.signal!)
+    if (path === '/api/dsh-memory/review-stats') {
+      return Response.json({ ok: true, review: { mode: 'off', revision: 2, confirmed: 9, dismissed: 9 } })
+    }
+    return new Response(null, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<DockSettingsPage renderSlot={(() => null) as never} t={key => key} />)
+  const summary = screen.getByText('dockGrowthTitle', { selector: 'summary' })
+  fireEvent.click(summary)
+  const memory = within(await screen.findByRole('region', { name: 'dockGrowthMemory' }))
+  expect(await memory.findByText('dockGrowthOff')).toBeTruthy()
+  expect(memory.queryByText('9')).toBeNull()
+  const task = within(await screen.findByRole('region', { name: 'dockGrowthTasks' }))
+  expect(await task.findByText('dockGrowthUnavailable')).toBeTruthy()
+  fireEvent.click(summary)
+  await waitFor(() => expect(signals.every(signal => signal.aborted)).toBe(true))
+  act(() => window.dispatchEvent(new CustomEvent('dsh:dock-setting', { detail: 'models' })))
+  expect(screen.queryByText('dockGrowthTitle', { selector: 'summary' })).toBeNull()
 })
 
 it('retains model connection guidance behind an accessible disclosure while provider controls stay directly available', () => {

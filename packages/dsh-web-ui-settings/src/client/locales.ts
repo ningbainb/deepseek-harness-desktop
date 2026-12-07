@@ -5,6 +5,45 @@
 import { asideMessages } from './aside-messages.ts'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
+export const localGrowthCopy = {
+  zh: {
+    dockGrowthTitle: '本机成长概览',
+    dockGrowthMemory: '记忆复盘',
+    dockGrowthTasks: '任务复盘',
+    dockGrowthWindow: '近 30 天的本机复盘记录',
+    dockGrowthOff: '已关闭',
+    dockGrowthActive: '已启用',
+    dockGrowthPaused: '已暂停',
+    dockGrowthLoading: '正在读取',
+    dockGrowthUnavailable: '暂不可用',
+    dockGrowthConfirmed: '已确认',
+    dockGrowthDismissed: '已忽略',
+    dockGrowthAccepted: '验收通过',
+    dockGrowthNeedsWork: '待修改',
+    dockGrowthLastRecap: '最近任务复盘',
+    dockGrowthRefresh: '刷新成长概览',
+  },
+  en: {
+    dockGrowthTitle: 'Local growth summary',
+    dockGrowthMemory: 'Memory review',
+    dockGrowthTasks: 'Task review',
+    dockGrowthWindow: 'Local review records from the last 30 days',
+    dockGrowthOff: 'Off',
+    dockGrowthActive: 'Active',
+    dockGrowthPaused: 'Paused',
+    dockGrowthLoading: 'Loading',
+    dockGrowthUnavailable: 'Unavailable',
+    dockGrowthConfirmed: 'Confirmed',
+    dockGrowthDismissed: 'Dismissed',
+    dockGrowthAccepted: 'Accepted',
+    dockGrowthNeedsWork: 'Needs revision',
+    dockGrowthLastRecap: 'Latest task recap',
+    dockGrowthRefresh: 'Refresh growth summary',
+  },
+} as const
+
+export type LocalGrowthLocaleKey = keyof typeof localGrowthCopy.zh
+
 export const zh = {
   ...asideMessages.zh,
   sideAction: '旁问',
@@ -45,6 +84,7 @@ export const zh = {
   dockAiGroup: 'AI 设置', dockDesktopGroup: '桌面体验', dockPersonal: '个人偏好',
   dockModels: '模型与能力',
   dockResponsePreferences: '回复偏好',
+  ...localGrowthCopy.zh,
   dockCollaboration: '模型协作', dockAppearance: '外观与动效', dockVision: '图像理解', dockMemory: '记忆',
   'title': 'Web UI 插件',
   'description': '统一管理 dsh-web-ui 全家桶插件的启用与配置。',
@@ -148,6 +188,7 @@ export const en = {
   dockAiGroup: 'AI settings', dockDesktopGroup: 'Desktop', dockPersonal: 'Personal preferences',
   dockModels: 'Models and capabilities',
   dockResponsePreferences: 'Response preferences',
+  ...localGrowthCopy.en,
   dockCollaboration: 'Model collaboration', dockAppearance: 'Appearance and motion', dockVision: 'Image understanding', dockMemory: 'Memory',
   'dockSettingUnavailable': 'This setting is unavailable. Reload the Dock or restart the runtime.',
   'title': 'Web UI Plugins',

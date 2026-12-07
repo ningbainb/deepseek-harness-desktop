@@ -3,6 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import type { PropsRenderSlots } from './settings-sdk-adapter.ts'
 import { mirrorDockSlot } from './dock-slot-mirror.tsx'
+import { LocalGrowthSummary } from './LocalGrowthSummary.tsx'
+import { localGrowthCopy } from './locales.ts'
 import { SafePluginBoundary } from './SafePluginBoundary.tsx'
 import css from './desktop-native-settings.module.css'
 
@@ -47,6 +49,7 @@ type SettingsActions = { openSection?: OpenSection }
 
 const copy = {
   zh: {
+    ...localGrowthCopy.zh,
     'data-location': '数据目录迁移', 'agent-inbox': '审批收件箱', 'llm-antigravity': 'Antigravity CLI (Gemini)',
     'win-control': 'Windows 桌面操控', 'fast-ops': 'nbfast', 'im-hub': 'IM 远程通道中心',
     personal: '个人偏好', responses: '回复偏好', memory: '记忆', advancedModels: '高级模型策略',
@@ -54,6 +57,7 @@ const copy = {
     unavailable: '此设置暂时不可用。', promptCustomizerError: '无法打开高级提示词设置，请重试。',
   },
   en: {
+    ...localGrowthCopy.en,
     'data-location': 'Data directory migration', 'agent-inbox': 'Approval inbox', 'llm-antigravity': 'Antigravity CLI (Gemini)',
     'win-control': 'Windows Control', 'fast-ops': 'nbfast', 'im-hub': 'IM Hub',
     personal: 'Personal preferences', responses: 'Response preferences', memory: 'Memory', advancedModels: 'Advanced models',
@@ -164,6 +168,7 @@ function PersonalPreferences({ t, renderSlot }: SettingsCopy & PropsRenderSlots<
           event.currentTarget.parentElement?.querySelector<HTMLElement>(`#desktop-native-${next}-tab`)?.focus()
         }}>{t(id === 'memory' ? 'memory' : 'responses')}</button>)}
     </div>
+    <LocalGrowthSummary t={t} />
     {personalTabs.map(id => <section key={id} id={`desktop-native-${id}`} role="tabpanel" aria-labelledby={`desktop-native-${id}-tab`} hidden={id !== active}>
       {(id === active || visited.includes(id)) && <SafePluginBoundary pluginName={id}>
         {renderSlot('desktop-native.settings.personal', {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}

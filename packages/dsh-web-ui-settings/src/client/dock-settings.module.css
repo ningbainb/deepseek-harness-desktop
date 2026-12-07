@@ -109,6 +109,17 @@
 }
 .disclosure > summary:focus-visible, .modelDiscoveryHint > summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 6px; }
 .disclosure p, .modelDiscoveryHint p { margin: 8px 0 4px 13px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; }
+.growthSummary { width: 100%; max-width: 740px; min-width: 0; box-sizing: border-box; margin: 0 auto 18px; padding-bottom: 9px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.growthSummary p { margin: 4px 0 8px; }
+.growthSources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 8px; margin: 8px 0; }
+.growthSources > section { min-width: 0; padding: 10px 12px; overflow-wrap: anywhere; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.growthSources h2, .growthSources h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.growthCounts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; }
+.growthCounts > div { display: flex; gap: 5px; align-items: baseline; }
+.growthCounts dd { margin: 0; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.growthRecap { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.growthRefresh { background: transparent; color: var(--dsw-alias-brand-primary); border: 0; border-radius: 5px; padding: 4px; font: inherit; cursor: pointer; }
+.growthRefresh:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .collaborationCard { margin: 0 0 28px; padding: 12px 0; border: 0; border-radius: 0; background: transparent; }
 .collaborationCard > p { margin: 10px 0 8px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.55; }
 .collaborationCardHeader { display: flex; align-items: center; justify-content: space-between; gap: 14px; }

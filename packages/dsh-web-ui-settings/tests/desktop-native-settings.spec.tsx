@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState, type ReactNode } from 'react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installDesktopNativeSettings, openDesktopNativeSettings, useDesktopNativeSettingsNavigation } from '../src/client/desktop-native-settings.tsx'
 import { withSettingsOnboardingPriority } from '../src/client/settings-onboarding-priority.tsx'
@@ -126,6 +126,29 @@ it.each(['slot', 'factory'])('groups the official %s navigation while opening ol
   fireEvent.click(screen.getByRole('button', { name: 'Tools and permissions' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Custom extension' }))
   expect(screen.getByTestId('official-form').textContent).toBe('custom-extension')
+})
+
+it('mounts the lazy growth summary alongside the original native personal settings', () => {
+  const register = vi.fn((_options: Record<string, unknown>, _component: unknown) => () => {})
+  const dispose = installDesktopNativeSettings({
+    locale: { register: () => () => {}, bind: () => (key: string) => key },
+    slots: {
+      inject: (_name: string, install: () => () => void) => install(),
+      register, entriesOfSlot: () => [], subscribe: () => () => {},
+    },
+  } as never)
+  try {
+    const native = register.mock.calls.find(([options]) => options.id === 'desktop-personal-preferences'
+      && options.name === 'settings.section')
+    expect(native).toBeDefined()
+    const Personal = native![1] as ComponentType<{ t: (key: string) => string; renderSlot: () => ReactNode }>
+    const fetch = vi.spyOn(window, 'fetch')
+    render(<Personal t={key => key} renderSlot={() => <span>Existing personal form</span>} />)
+    expect(screen.getByText('Existing personal form')).toBeTruthy()
+    const summary = screen.getByText('dockGrowthTitle', { selector: 'summary' })
+    expect(summary.closest('details')?.open).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+  } finally { dispose() }
 })
 
 it('declares a dedicated slot per built-in settings page and mirrors its original card', () => {
