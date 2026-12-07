@@ -38,6 +38,8 @@ const observedPreference = '以后请用纯文本记录这个偏好。'
 const preferenceReply = 'The local preference fixture was received.'
 const dismissedPreference = '以后请按名称排列这里的条目。'
 const dismissedReply = 'The optional ordering preference was received.'
+const quotedPreference = '请解释“以后请用无小数序号”的意思。'
+const quotedReply = 'The quoted preference is a formatting example.'
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const timeout = 60_000
 const launchTimeout = 600_000
@@ -69,6 +71,9 @@ const model = createServer(async (request, response) => {
     }
     if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(dismissedPreference)) {
       return writeFixtureCompletion(response, completion, { role: 'assistant', content: dismissedReply }, 'stop')
+    }
+    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(quotedPreference)) {
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: quotedReply }, 'stop')
     }
     if (body.tools?.length && userText.includes(knowledgePrompt)) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
@@ -139,6 +144,7 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     }, undefined, { timeout })
     await settings.getByRole('checkbox', { name: '重启后保留自动建议', exact: true, checked: true }).waitFor({ timeout })
     await page.bringToFront()
+    await send(sessionId, quotedPreference, quotedReply)
   }
   await send(sessionId, observedPreference, preferenceReply)
   const findSuggestion = content => waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
@@ -168,6 +174,8 @@ async function verifyPassiveMemory(sessionId, relaunch) {
       return response.json()
     }, sessionId)
     assert.equal(pending.items.some(item => item.id === dismissed.id || item.item.content === dismissedPreference), false)
+    assert.equal(pending.items.some(item => item.item.content.includes('无小数序号')), false)
+    console.log('PASS Desktop quoted preference excluded from the local candidate queue')
     console.log('PASS Desktop explicit dismissal and restart recovery')
   }
   const saved = await page.evaluate(async ({ sessionId, suggestionId }) => {

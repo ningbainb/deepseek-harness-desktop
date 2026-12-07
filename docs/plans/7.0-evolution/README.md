@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 0 架构与基线 | 现有功能、NPM SDK、数据与授权、开源源码和许可证、威胁模型、架构决策、改动前性能测量 | [审计与契约](../../architecture/evolution-boundaries.md)，[决策](../../adr/0016-owner-scoped-evolution.md)，[Windows 基线](../../archive/7.0-evolution-phase-0/windows-baseline.md)，扩展测量项仍待完成 |
 | 1 成长基础设施 | SDK 事件捕获、增量账本、候选状态、授权版本、资源限额、迁移和恢复。SQLite 候选及相关游标提交可重放 | [实施计划与进度](phase-1.md) |
-| 2 Brain 与 Dream | 按授权范围积累可核对的记忆、项目知识和执行经验。Micro、Daily、Deep 增量复盘，来源缺失和删除都抑制再引入，无有效工作时零模型调用 | 待实施 |
+| 2 Brain 与 Dream | 按授权范围积累可核对的记忆、项目知识和执行经验。Micro、Daily、Deep 增量复盘，来源缺失和删除都抑制再引入，无有效工作时零模型调用 | [实施计划与进度](phase-2.md) |
 | 3 Forge 与 Eval | 重复工作识别、技能草案、官方 Skills 的渐进加载、候选评测与版本回滚。冻结独立留出集，质量、费用和延迟有反思闭环及非支配筛选 | 待实施 |
 | 4 效率 | 统一用量、按模型 Tokenizer、上下文额度、CacheMax、原始工具引用、nbfast 2.0、摘要与交接、推理和输出控制、Loop Guard | [实施计划与进度](phase-4.md)。待质量等价、原始结果完整性和前后数据验收 |
 | 5 Pilot、Router 与 Budget | 意图确认、事件与定时触发、持久工作流、受用户选择约束的模型调度、多 Agent 开销与升级条件、预算预留和结算 | 待实施。验收并发、暂停、重启、未知副作用及真实费用 |

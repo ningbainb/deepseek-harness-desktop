@@ -59,8 +59,40 @@ export function proposeTurnMemory(snapshot, passive, endIndex) {
 export function proposeMemoryFromUserQuery(text, passive) {
     if (!text)
         return undefined;
-    const lines = text.split(/[\r\n]+/u).map(line => line.trim()).filter(Boolean);
-    const observation = lines.find(line => /(?:\b(?:prefer|remember|always use|default to)\b|记住|偏好|默认|以后(?:请|用)|始终)/iu.test(line));
-    const proposed = observation ?? (passive ? undefined : lines[0]);
+    const lines = text.split(/\r\n?|\n/u);
+    const proposed = passive ? directPreference(lines) : manualObservation(lines);
     return proposed ? [...proposed].slice(0, 320).join('') : undefined;
+}
+function manualObservation(lines) {
+    const trimmed = lines.map(line => line.trim()).filter(Boolean);
+    return trimmed.find(line => /(?:\b(?:prefer|remember|always use|default to)\b|记住|偏好|默认|以后(?:请|用)|始终)/iu.test(line)) ?? trimmed[0];
+}
+const ENGLISH_PREFERENCE = /^(?:(?:please\s+)?(?:remember|prefer|always\s+use|default\s+to)|i(?:\s+would|'d)?\s+(?:prefer|always\s+use)|my\s+(?:default|preference)\s+is)\b/iu;
+const CHINESE_PREFERENCE = /^(?:(?:请(?:帮我)?)?记住|(?:以后|今后)(?:请|使用|用)|(?:我的?|我更)(?:偏好|喜欢|习惯)|(?:请)?(?:默认|始终)(?:使用|用|选择|设为|保持|是))/u;
+function directPreference(lines) {
+    let fence;
+    let quote = false;
+    for (const raw of lines) {
+        const text = raw.trim();
+        if (!fence && text.startsWith('>')) {
+            quote = true;
+            continue;
+        }
+        const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(raw);
+        if (marker) {
+            const [, delimiter, suffix] = marker;
+            if (!fence)
+                fence = delimiter;
+            else if (delimiter[0] === fence[0] && delimiter.length >= fence.length && suffix.trim() === '')
+                fence = undefined;
+            quote = false;
+            continue;
+        }
+        if (!text)
+            quote = false;
+        if (!fence && !quote && !/^(?: {4}|\t)/u.test(raw)
+            && (ENGLISH_PREFERENCE.test(text) || CHINESE_PREFERENCE.test(text)))
+            return text;
+    }
+    return undefined;
 }

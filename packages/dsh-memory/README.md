@@ -37,6 +37,8 @@ Local files have no application-level encryption. The configured model provider 
 
 The local store records a source digest when you confirm an automatic suggestion or dismiss one from the retained queue. The decision stays effective when the same turn is replayed after a restart or a memory deletion.
 
+Automatic suggestions look for direct requests and preferences. Questions about examples, Markdown quotes and fenced code are excluded from passive capture. You can still request a suggestion explicitly from the session.
+
 Session ignoring affects subsequent retrieval and lasts only for this process; recent context and ignored sessions are each limited to 64 sessions. Workspace/session targets require authorized IDs. Legacy clients retain compatible APIs; the new management UI uses version checks and explicit deletion sets.
 
 ## Attribution
