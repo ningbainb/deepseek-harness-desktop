@@ -38,6 +38,7 @@ it('loads only scoped review totals after the user opens the local growth summar
     if (path === '/api/dsh-task-board/v3/review-stats') {
       return Response.json({ mode: 'paused', revision: 9, accepted: 4, needsWork: 1,
         firstReviews: { accepted: 2, needsWork: 2 },
+        acceptedDuration: { medianMs: 3_250, samples: 4 },
         lastRecap: { completedAt: recapTime, accepted: 2, needsWork: 1 } })
     }
     throw new Error('unexpected request')
@@ -56,6 +57,7 @@ it('loads only scoped review totals after the user opens the local growth summar
   expect(await task.findByText('dockGrowthPaused')).toBeTruthy()
   expect(task.getByText('4')).toBeTruthy()
   expect(task.getByText('dockGrowthFirstPass').closest('div')?.querySelector('dd')?.textContent).toBe('2/4')
+  expect(task.getByText('dockGrowthAcceptedDuration').closest('div')?.querySelector('dd')?.textContent).toBe('3.25 s')
   expect(task.getByText('dockGrowthLastRecap').closest('section')?.querySelector('time')?.dateTime).toBe(new Date(recapTime).toISOString())
   expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
     '/api/dsh-memory/review-stats', '/api/dsh-task-board/v3/review-stats',

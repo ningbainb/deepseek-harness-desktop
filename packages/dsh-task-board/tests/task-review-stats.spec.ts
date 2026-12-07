@@ -16,10 +16,14 @@ function deferred<T>() {
 }
 
 function completedTask(id: string) {
+  return completedTaskAt(id, 3)
+}
+
+function completedTaskAt(id: string, finishedAt: number) {
   const task = createTask({ title: 'Synthetic task', description: '', prompt: 'p' }, 1, id)
   const running = startExecution(task, 2, 'run')
   running.execution.sessionId = 'session-' + id
-  return settleExecution(running.task, 'run', 'succeeded', 3, undefined)
+  return settleExecution(running.task, 'run', 'succeeded', finishedAt, undefined)
 }
 
 async function decide(store: HostTaskStoreV3, taskId: string, decision: 'accepted' | 'needs-work' | null, executionId = 'run', reviewer = owner) {
@@ -101,6 +105,45 @@ it('keeps the first authorized review across corrections and expires it independ
     const afterExpiry = await reopened.taskReviewStats(owner)
     expect(afterExpiry).toMatchObject({ stats: { accepted: 1, needsWork: 0 } })
     expect(afterExpiry).not.toHaveProperty('stats.firstReviews')
+  } finally {
+    await store.close()
+    await reopened.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('uses current accepted runs to report an owner-scoped median execution duration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-accepted-duration-'))
+  const path = join(root, 'tasks-v3.json')
+  let now = day * 40
+  const store = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const reopened = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const differentOwner = () => 'different-owner'
+  try {
+    await store.save([completedTaskAt('short', 1_002), completedTaskAt('long', 5_002), completedTaskAt('shared', 15_002)])
+    await decide(store, 'short', 'accepted')
+    expect(await store.taskReviewStats(owner)).not.toHaveProperty('stats.acceptedDuration')
+    await store.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await store.taskReviewStats(differentOwner, { mode: 'active', revision: 0 })
+    await decide(store, 'short', 'needs-work')
+    await decide(store, 'short', 'accepted')
+    await decide(store, 'long', 'accepted')
+    await decide(store, 'shared', 'accepted', 'run', differentOwner)
+    await decide(store, 'shared', 'needs-work')
+    await store.close()
+
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({ stats: { acceptedDuration: { medianMs: 3_000, samples: 2 } } })
+    expect(await reopened.taskReviewStats(differentOwner)).toMatchObject({ stats: { acceptedDuration: { medianMs: 15_000, samples: 1 } } })
+    await decide(reopened, 'short', 'needs-work')
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({ stats: { acceptedDuration: { medianMs: 5_000, samples: 1 } } })
+    await reopened.taskReviewStats(owner, { mode: 'paused', revision: 1 })
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({ stats: { mode: 'paused', acceptedDuration: { medianMs: 5_000, samples: 1 } } })
+    now += day * 31
+    expect(await reopened.taskReviewStats(owner)).not.toHaveProperty('stats.acceptedDuration')
+    now -= day * 31
+    await reopened.save([completedTaskAt('short', 1_002), completedTaskAt('long', 6_002), completedTaskAt('shared', 15_002)])
+    expect(await reopened.taskReviewStats(owner)).not.toHaveProperty('stats.acceptedDuration')
+    expect(await reopened.taskReviewStats(differentOwner, { mode: 'off', revision: 1 })).not.toHaveProperty('stats.acceptedDuration')
   } finally {
     await store.close()
     await reopened.close()

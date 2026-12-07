@@ -16,8 +16,8 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
       CHECK ((decision IS NULL) = (reviewed_at IS NULL))
     ) WITHOUT ROWID, STRICT;
   `)
-  const review = openTaskReviewStats(db)
   const readTasks = db.prepare("SELECT payload FROM ledger_rows WHERE kind = 'tasks' AND row_key IN (?, ?)")
+  const review = openTaskReviewStats(db, tasksFor)
   const readFeedback = db.prepare(`
     SELECT revision, decision, reviewed_at FROM task_run_feedback
     WHERE task_id = ? AND execution_id = ? AND principal_id = ? AND source_version = ?

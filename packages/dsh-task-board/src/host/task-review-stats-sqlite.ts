@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
+import type { TaskRecord } from '../core/tasks.ts'
 import {
   EMPTY_TASK_REVIEW_STATS, MAX_REPEATED_TASK_REVIEWS, isTaskReviewMode, type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
 } from '../core/task-review-stats.ts'
 import { transaction } from './private-sqlite.ts'
-import type { RunFeedbackSource } from './run-feedback-source.ts'
+import { resolveRunFeedbackSource, type RunFeedbackSource } from './run-feedback-source.ts'
 
 const MAX_RETAINED_REVIEWS = 128
 const DAY_MS = 86_400_000
@@ -23,7 +24,7 @@ export interface FirstReview {
   reviewedAt: number
 }
 
-export function openTaskReviewStats(db: DatabaseSync) {
+export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string) => readonly TaskRecord[]) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_review_mode_v1 (
       principal_id TEXT PRIMARY KEY, mode TEXT NOT NULL CHECK (mode IN ('off', 'active', 'paused')),
@@ -81,6 +82,12 @@ export function openTaskReviewStats(db: DatabaseSync) {
     GROUP BY s.task_id HAVING count(*) >= 2
     ORDER BY accepted DESC, max(s.reviewed_at) DESC, s.task_id LIMIT ?
   `)
+  const listAcceptedSources = db.prepare(`
+    SELECT s.task_id, s.execution_id, s.source_version
+    FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
+    WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision = 'accepted'
+    ORDER BY s.sequence DESC LIMIT ?
+  `)
   const saveMode = db.prepare('INSERT OR REPLACE INTO task_review_mode_v1 VALUES (?, ?, ?)')
   const clear = db.prepare('DELETE FROM task_review_sources_v1 WHERE principal_id = ?')
   const getMode = db.prepare('SELECT mode, revision FROM task_review_mode_v1 WHERE principal_id = ?')
@@ -118,6 +125,26 @@ export function openTaskReviewStats(db: DatabaseSync) {
     if (stats.mode === 'off') return stats
     const firstReviews = { accepted: Number(row.first_accepted), needsWork: Number(row.first_needs_work) }
     if (firstReviews.accepted + firstReviews.needsWork > 0) stats.firstReviews = firstReviews
+    if (stats.accepted > 0) {
+      const tasksById = new Map<string, readonly TaskRecord[]>()
+      const durations = listAcceptedSources.all(principalId, now - RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
+        const taskId = String(row.task_id)
+        let tasks = tasksById.get(taskId)
+        if (tasks === undefined) {
+          tasks = readTasks(taskId)
+          tasksById.set(taskId, tasks)
+        }
+        const source = resolveRunFeedbackSource(tasks, { taskId, executionId: String(row.execution_id) })
+        if (source === undefined || source.sourceVersion !== row.source_version) return []
+        const elapsed = source.finishedAt - source.startedAt
+        return Number.isSafeInteger(elapsed) ? [elapsed] : []
+      }).sort((left, right) => left - right)
+      const lower = durations[Math.floor((durations.length - 1) / 2)]
+      const upper = durations[Math.floor(durations.length / 2)]
+      if (lower !== undefined && upper !== undefined) {
+        stats.acceptedDuration = { medianMs: lower + Math.round((upper - lower) / 2), samples: durations.length }
+      }
+    }
     if (stats.accepted >= 2) {
       const repeatedTasks = listRepeatedTasks.all(principalId, now - RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
         .map(item => ({ taskId: String(item.task_id), accepted: Number(item.accepted) }))

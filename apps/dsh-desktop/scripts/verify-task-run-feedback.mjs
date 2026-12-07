@@ -135,7 +135,7 @@ async function showBoard(page) {
   return board
 }
 
-async function verifyGrowthContents(growth, taskStatus, recap, firstPass) {
+async function verifyGrowthContents(growth, taskStatus, recap, firstPass, durationText) {
   const summary = growth.locator('summary')
   if (await growth.evaluate(element => element.open)) await growth.getByRole('button', { name: '刷新成长概览' }).click()
   else await summary.press('Enter')
@@ -156,9 +156,12 @@ async function verifyGrowthContents(growth, taskStatus, recap, firstPass) {
     const metric = tasks.locator('dl > div').filter({ hasText: '首次验收通过' })
     await metric.getByText(firstPass, { exact: true }).waitFor()
   }
+  const duration = tasks.locator('dl > div').filter({ hasText: '已验收执行的中位耗时' })
+  if (durationText !== undefined) await duration.getByText(durationText, { exact: true }).waitFor()
+  else if (taskStatus === '已关闭') assert.equal(await duration.count(), 0)
 }
 
-async function verifyLocalGrowth(page, taskStatus, recap, firstPass) {
+async function verifyLocalGrowth(page, taskStatus, recap, firstPass, durationText) {
   const opened = await page.evaluate(() => window.dshDesktop.openExtensionDock())
   assert.equal(opened.opened, true)
   const { dock, settings } = await openDockSetting(app, page, 'personal-prompt')
@@ -166,7 +169,7 @@ async function verifyLocalGrowth(page, taskStatus, recap, firstPass) {
   await nativeDock.evaluate(window => window.setSize(680, 530))
   await settings.waitForFunction(() => innerWidth < 600, undefined, { polling: 100 })
   const growth = settings.locator('[data-dsh-local-growth]')
-  await verifyGrowthContents(growth, taskStatus, recap, firstPass)
+  await verifyGrowthContents(growth, taskStatus, recap, firstPass, durationText)
   const layout = await growth.evaluate(element => ({
     width: innerWidth,
     overflow: element.scrollWidth > element.clientWidth,
@@ -186,7 +189,7 @@ async function verifyLocalGrowth(page, taskStatus, recap, firstPass) {
     ])
     await personal.locator('[data-memory-card]').waitFor()
     const nativeGrowth = personal.locator('[data-dsh-local-growth]')
-    await verifyGrowthContents(nativeGrowth, taskStatus, recap, firstPass)
+    await verifyGrowthContents(nativeGrowth, taskStatus, recap, firstPass, durationText)
     if (process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
       await nativeGrowth.screenshot({ path: join(root, 'local-growth-native.png') })
     }
@@ -288,6 +291,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   const closed = await openReviewSettings(board, 'off')
   await setReviewMode(page, closed, 'active', 4, 0, 0)
   const freshExecutions = []
+  const durations = []
   for (let index = 1; index <= 2; index++) {
     await completed().click()
     await board.getByRole('dialog').getByRole('button', { name: '重新执行', exact: true }).click()
@@ -310,24 +314,36 @@ async function verifyRepeatedReviews(page, board, completed, task) {
     assert.equal(decision.startedAt, next.startedAt)
     assert.equal(decision.finishedAt, next.finishedAt ?? next.endedAt)
     freshExecutions.push(next.id)
+    durations.push(decision.finishedAt - decision.startedAt)
     await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
   }
   assert.equal(new Set(freshExecutions).size, 2)
   const active = await openReviewSettings(board, 'active')
   await active.dialog.getByText('首次验收通过 1/2', { exact: true }).waitFor()
+  const medianMs = Math.round((durations[0] + durations[1]) / 2)
+  const durationText = await page.evaluate(ms => `${(ms / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s`, medianMs)
+  await active.dialog.getByText(`已验收执行的中位耗时 ${durationText}`, { exact: true }).waitFor()
+  const stats = await page.evaluate(async path => {
+    const response = await fetch(path)
+    if (!response.ok) throw new Error('Could not read the active review summary')
+    return response.json()
+  }, statsPath)
+  assert.deepEqual(stats.acceptedDuration, { medianMs, samples: 2 })
   const candidates = active.dialog.getByRole('region', { name: '多次获验收的任务', exact: true })
   await candidates.getByText('验收通过 2', { exact: true }).waitFor()
   await verifySkillDraftArchive(page, candidates)
   await candidates.getByRole('button', { name: task.title, exact: true }).click()
   await board.getByRole('region', { name: '成果验收' }).getByText('已验收通过', { exact: true }).waitFor()
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-  await verifyLocalGrowth(page, '已启用', undefined, '1/2')
+  await verifyLocalGrowth(page, '已启用', undefined, '1/2', durationText)
   const currentBoard = await showBoard(page)
   await setReviewMode(page, await openReviewSettings(currentBoard, 'active'), 'off', 5, 0, 0)
   const revoked = await openReviewSettings(currentBoard, 'off')
   assert.equal(await revoked.dialog.getByRole('region', { name: '多次获验收的任务' }).count(), 0)
   assert.equal(await revoked.dialog.getByText(/首次验收通过/u).count(), 0)
+  assert.equal(await revoked.dialog.locator('[data-task-review-duration]').count(), 0)
   await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
   return freshExecutions.length
 }
 

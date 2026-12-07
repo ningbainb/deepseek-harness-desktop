@@ -17,6 +17,7 @@ interface TaskCounts {
 interface TaskReview extends TaskCounts {
   mode: ReviewMode
   firstPass?: string
+  acceptedMedianMs?: number
   lastRecap?: TaskCounts & { completedAt: number }
 }
 
@@ -64,13 +65,16 @@ function parseTasks(payload: unknown): TaskReview | null {
   const firstPass = mode !== 'off' && firstReviews && isCount(firstTotal) && firstTotal > 0
     ? `${firstReviews.accepted}/${firstTotal}`
     : undefined
+  const duration = record(review?.acceptedDuration)
+  const acceptedMedianMs = mode !== 'off' && isCount(duration?.medianMs) && isCount(duration.samples)
+    && duration.samples > 0 && duration.samples <= counts.accepted ? duration.medianMs : undefined
   const recap = record(review?.lastRecap)
   const completedAt = recap?.completedAt
   const recapCounts = taskCounts(recap)
   const lastRecap = isCount(completedAt) && Number.isFinite(new Date(completedAt).getTime()) && recapCounts
     ? { ...recapCounts, completedAt }
     : undefined
-  return { mode, ...counts, firstPass, lastRecap }
+  return { mode, ...counts, firstPass, acceptedMedianMs, lastRecap }
 }
 
 async function readReview<T>(
@@ -134,6 +138,8 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
         {tasks && tasks.mode !== 'off' && <ReviewCounts counts={[
           ...taskMetrics(tasks),
           ...(tasks.firstPass === undefined ? [] : [{ label: t('dockGrowthFirstPass'), value: tasks.firstPass }]),
+          ...(tasks.acceptedMedianMs === undefined ? [] : [{ label: t('dockGrowthAcceptedDuration'),
+            value: `${(tasks.acceptedMedianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s` }]),
         ]} />}
         {recap && recapTime && <section className={css.growthRecap} aria-label={t('dockGrowthLastRecap')}>
           <h3>{t('dockGrowthLastRecap')}</h3>

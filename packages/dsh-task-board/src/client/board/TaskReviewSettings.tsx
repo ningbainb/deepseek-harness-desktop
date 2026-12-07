@@ -98,6 +98,11 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                     {t('taskReview.firstPass')} {stats.firstReviews.accepted}/{stats.firstReviews.accepted + stats.firstReviews.needsWork}
                   </p>
                 )}
+                {stats.acceptedDuration && (
+                  <p className={css.detailText} data-task-review-duration>
+                    {t('taskReview.medianDuration')} {(stats.acceptedDuration.medianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s
+                  </p>
+                )}
                 {stats.lastRecap && (
                   <p className={css.detailText}>
                     {t('taskReview.lastRecap')} {formatTime(stats.lastRecap.completedAt)}

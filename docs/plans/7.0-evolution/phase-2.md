@@ -16,6 +16,7 @@
 
 - [x] 快照保留每个 ID 首次通过校验的记录。收齐 2,000 条时结束遍历。92 项记忆测试、类型检查和构建通过，其中新增的满容量用例核对了 SQLite 迁入、重开、主人隔离和旧 JSON 原始文本。
 - [x] Windows Node 24.19.0 对三份合成输入各运行七组交替配对。2,000 条有效记录的本地归一化中位耗时为 14.50 → 2.21 毫秒。2,800 条含重复及其他主体记录的旧快照为 17.15 → 2.51 毫秒，保留的 2,000 条内容和顺序一致。16 条样本的配对中位差为 +0.0023 毫秒。回执为 `memory-snapshot-normalization-2000.json`，脚本为 `measure-memory-snapshot-normalization.mjs`。
+- [x] 使用同一批摘要和原始样本重算质量门禁。两种实现均通过三类输入的门禁，并各保留在非支配集合。回执为 `memory-normalizer-holdout-v1/{manifest,evidence,comparison}.json`。
 
 ## 本机记忆复盘授权
 
