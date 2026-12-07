@@ -16,6 +16,7 @@ import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
+import { disableNativePromptPrediction } from './native-prompt-prediction-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { readSessionLogText, waitForSessionLog } from './session-log-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
@@ -65,6 +66,7 @@ const growthTurns = {
   afterRevocation: { prompt: '请记住：已撤销授权。', reply: 'Conversation after revocation.' },
 }
 const growthRequests = []
+const growthTitleRequests = new Set()
 const growthPageErrors = []
 const heldTurnStarted = Promise.withResolvers()
 const releaseHeldTurn = Promise.withResolvers()
@@ -105,12 +107,31 @@ const model = createServer(async (request, response) => {
     const latestText = typeof latestUser?.content === 'string' ? latestUser.content
       : latestUser?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
     if (verifyConversationGrowth) {
+      const contentText = ({ content }) => Array.isArray(content)
+        ? content.filter(part => part.type === 'text').map(part => part.text) : [content]
+      const userInputs = body.messages.filter(message => message.role === 'user').flatMap(contentText)
+      const instructions = body.messages.filter(message => message.role === 'system' || message.role === 'developer').flatMap(contentText)
+      const titlePrefix = 'Generate the session title from this JSON array of human messages:\n'
+      const titleInput = userInputs.find(value => typeof value === 'string' && value.startsWith(titlePrefix))
+      const titleInstruction = instructions.some(value => value?.startsWith(
+        'Create a concise title for an AI coding-assistant session from the supplied human messages.'))
+      if (!body.tools?.length && userInputs.length === 1 && titleInput && titleInstruction) {
+        const sourceMessages = JSON.parse(titleInput.slice(titlePrefix.length))
+        assert.ok(Array.isArray(sourceMessages) && sourceMessages.length > 0 && sourceMessages.every(({ seq, text }) =>
+          Number.isSafeInteger(seq) && seq >= 0 && growthRequests.some(name => growthTurns[name].prompt === text)),
+        'the title request may cite only earlier explicit fixture messages')
+        assert.equal(growthTitleRequests.has(titleInput), false, 'the provider must title each exact input once')
+        growthTitleRequests.add(titleInput)
+        return writeFixtureCompletion(response, { ...completion, id: randomUUID() },
+          { role: 'assistant', content: 'Conversation growth verification' }, 'stop')
+      }
       const [name, turn] = Object.entries(growthTurns)[growthRequests.length] ?? []
       // The SDK appends runtime reminders with a user role after the direct input.
-      const expectedPrompt = turn && body.messages.some(({ role, content }) => role === 'user'
-        && (content === turn.prompt || Array.isArray(content)
-          && content.some(part => part.type === 'text' && part.text === turn.prompt)))
-      assert.ok(expectedPrompt && body.tools?.length, `expected only the next explicit fixture turn (${name ?? 'none'})`)
+      const expectedPrompt = turn && userInputs.includes(turn.prompt)
+      const tools = body.tools?.length ?? 0
+      const prediction = instructions.some(value => value?.includes('Suggest the single most useful next message'))
+      assert.ok(expectedPrompt && tools > 0,
+        `expected only the next explicit fixture turn (${name ?? 'none'}), tools=${tools}, title=${titleInstruction}, prediction=${prediction}`)
       growthRequests.push(name)
       if (name === 'held') {
         heldTurnStarted.resolve()
@@ -343,8 +364,9 @@ async function growthControls(container) {
 
 async function showGrowthCounts(controls, state) {
   for (const [label, count] of [['用户纠正', state.corrections], ['明确记忆请求', state.memoryRequests]]) {
-    const row = controls.section.locator('dl > div').filter({ has: controls.section.getByText(label, { exact: true }) })
+    const row = controls.section.getByText(label, { exact: true }).locator('..')
     await row.getByText(String(count), { exact: true }).waitFor({ timeout })
+    assert.equal(await row.locator('dd').textContent(), String(count))
   }
   assert.equal(Date.parse(await controls.section.locator('time').getAttribute('datetime', { timeout })), state.lastObservedAt)
 }
@@ -388,6 +410,8 @@ async function readGrowthRows() {
 }
 
 async function verifyConversationGrowthConsent(launch) {
+  const prediction = await disableNativePromptPrediction(app, page)
+  assert.equal(prediction.saved.enabled, false)
   const workspace = workspaces[0]
   await openFixtureConversation(workspace)
   const { sessionId, workspaceId } = workspace
@@ -484,7 +508,8 @@ async function verifyConversationGrowthConsent(launch) {
   assert.deepEqual(modelErrors, [])
   assert.deepEqual(growthPageErrors, [])
   console.log(JSON.stringify({
-    passed: true, mode: 'source-electron', explicitTurns: growthRequests.length, localGrowthRequests: 0, paidRequests: 0,
+    passed: true, mode: 'source-electron', explicitTurns: growthRequests.length, titleRequests: growthTitleRequests.size,
+    promptPredictionDisabled: true, localGrowthRequests: 0, paidRequests: 0,
     corrections: restored.corrections, memoryRequests: restored.memoryRequests, revisions: [0, 1, 2, 3, 4],
     sqliteReferences: expected.length, exactDurableSource: true, embeddedAndNative: true, restart: true,
     staleGrantRejected: true, revokedReferences: 0, pageErrors: growthPageErrors.length,
