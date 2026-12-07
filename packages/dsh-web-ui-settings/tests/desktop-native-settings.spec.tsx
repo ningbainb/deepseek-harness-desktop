@@ -82,7 +82,7 @@ it.each(['slot', 'factory'])('groups the official %s navigation while opening ol
     useStore: SnapshotSelectorHook<{ open: boolean; activeId: string | undefined }>
     useSections: SnapshotSelectorHook<typeof rows>
     useOnboardingSteps: SnapshotSelectorHook<Array<{ id: string; order: number }>>
-    renderSlot: (key: string, owner: unknown, options: { only?: string }) => ReactNode
+    renderSlot: (key: string, owner: unknown, options?: { only?: string }) => ReactNode
     renderFactorySlot?: (key: 'settings.section.view', owner: { id: string; close(): void }) => ReactNode
   }
   const NativeShell = withSettingsOnboardingPriority<Shell>(({ actions, useStore, useSections, renderSlot, renderFactorySlot }) => {
@@ -101,18 +101,23 @@ it.each(['slot', 'factory'])('groups the official %s navigation while opening ol
     return <NativeShell actions={{ openSection: setId, select: setId }}
       useStore={selector => selector({ open: true, activeId: id })} useSections={selector => selector(rows)}
       useOnboardingSteps={selector => selector([])}
-      renderSlot={(_key, _owner, options) => <div data-testid="official-form">{options.only}</div>}
+      renderSlot={(key, _owner, options) => key === 'desktop.usage.delegated-cost'
+        ? <span>Delegation receipts</span>
+        : <div data-testid="official-form">{options?.only}</div>}
       renderFactorySlot={dispatch === 'factory' ? (_key, { id }) => <div data-testid="official-form">{id}</div> : undefined} />
   }
   render(<Fixture />)
   expect(screen.getByRole('navigation').querySelectorAll('button')).toHaveLength(6)
+  expect(screen.queryByText('Delegation receipts')).toBeNull()
   act(() => { openDesktopNativeSettings('usage') })
   expect(screen.getByRole('button', { name: 'Models and sign-in' }).getAttribute('aria-current')).toBe('true')
   expect(screen.getByRole('tab', { name: 'Usage and balance' }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByTestId('official-form').textContent).toBe('dsh-usage')
+  expect(screen.getByText('Delegation receipts')).toBeTruthy()
   fireEvent.keyDown(screen.getByRole('tab', { name: 'Usage and balance' }), { key: 'Home' })
   expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Providers' }))
   expect(screen.getByTestId('official-form').textContent).toBe('models')
+  expect(screen.queryByText('Delegation receipts')).toBeNull()
   for (const [id, group, label] of [
     ['data-location', 'General', 'Data directory migration'],
     ['agent-inbox', 'Sessions and agents', 'Approval inbox'],

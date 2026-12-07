@@ -124,6 +124,41 @@ it('upgrades an existing v1 ledger without assigning a tariff to its receipts', 
   })
 })
 
+it('summarizes all stored requests for exactly the selected controllers after restart', () => {
+  const f = fixture()
+  createVersionOneLedger(f.path)
+  const ledger = f.open()
+  const first = ledger.openTask('controller', 2, 'delegated', 3)!
+  const second = ledger.openTask('second-controller', 2, 'delegated', 2)!
+  const other = ledger.openTask('other-controller', 2, 'delegated', 1)!
+  const smallTariff = { ...tariff, currency: 'CNY', uncachedInputPerMillion: '0.000001' }
+
+  for (const [prefix, task] of [['first', first], ['second', second]] as const) {
+    expect(ledger.admit(task, { ...request(`${prefix}-usd`), tariff })).toBe('admitted')
+    ledger.settle(task, `${prefix}-usd`, 'completed', receipt)
+    expect(ledger.admit(task, { ...request(`${prefix}-cny`), tariff: smallTariff })).toBe('admitted')
+    ledger.settle(task, `${prefix}-cny`, 'completed', {
+      inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+    })
+  }
+  expect(ledger.admit(first, { ...request('interrupted'), tariff })).toBe('admitted')
+  expect(ledger.admit(other, { ...request('other'), tariff })).toBe('admitted')
+  ledger.settle(other, 'other', 'completed', receipt)
+  f.close(ledger)
+
+  const reopened = f.open()
+  expect(reopened.costSummary(new Set())).toBeUndefined()
+  expect(reopened.costSummary(new Set(['unknown-controller']))).toBeUndefined()
+  expect(reopened.costSummary(new Set(['controller', 'second-controller']))).toEqual({
+    requestCount: 6, pricedRequests: 4, unknownRequests: 2,
+    estimates: [{ currency: 'CNY', amount: '0.000000000002' }, { currency: 'USD', amount: '0.000084' }],
+  })
+  expect(reopened.latestCostSummary('controller')).toEqual({
+    taskId: 'delegated', requestCount: 3, pricedRequests: 2, unknownRequests: 1,
+    estimates: [{ currency: 'CNY', amount: '0.000000000001' }, { currency: 'USD', amount: '0.000042' }],
+  })
+})
+
 it('settles requests at their original tariffs after restart and replay', () => {
   const f = fixture()
   const ledger = f.open()

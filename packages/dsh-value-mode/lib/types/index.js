@@ -17,6 +17,8 @@ import { installSubagentRequestBudget } from "./subagent-budget.js";
 import { openSubagentBudgetLedger } from "./subagent-budget-ledger.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { resolveRequestTariff } from "./core/request-tariff.js";
+import { DELEGATED_COST_SERVICE } from "./core/delegated-cost.js";
+import { readOwnerDelegatedCost } from "./owner-delegated-cost.js";
 import { readValueModeHealth } from "./core/model-selection.js";
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters } from "./core/runtime-telemetry.js";
@@ -253,6 +255,8 @@ export function apply(ctx, initialConfig = {}) {
             }
         };
         readDelegatedCost = readCost;
+        const readOwnerCost = () => readOwnerDelegatedCost(budgetCtx, controllerIds => resolveLedger(false)?.costSummary(controllerIds));
+        budgetCtx.effect(() => budgetCtx.provide(DELEGATED_COST_SERVICE, readOwnerCost), 'value-mode owner cost estimates');
         budgetCtx.effect(() => () => {
             if (readDelegatedCost === readCost)
                 readDelegatedCost = undefined;

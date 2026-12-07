@@ -40,6 +40,8 @@ import { installSubagentRequestBudget } from './subagent-budget.ts'
 import { openSubagentBudgetLedger, type SubagentBudgetCostSummary, type SubagentBudgetLedger } from './subagent-budget-ledger.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { resolveRequestTariff } from './core/request-tariff.ts'
+import { DELEGATED_COST_SERVICE, type DelegatedCostSource } from './core/delegated-cost.ts'
+import { readOwnerDelegatedCost } from './owner-delegated-cost.ts'
 import { readValueModeHealth } from './core/model-selection.ts'
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters, type RouteParameters } from './core/runtime-telemetry.ts'
@@ -304,6 +306,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       try { return resolveLedger(false)?.latestCostSummary(sessionId) } catch { return undefined }
     }
     readDelegatedCost = readCost
+    const readOwnerCost: DelegatedCostSource = () => readOwnerDelegatedCost(budgetCtx, controllerIds =>
+      resolveLedger(false)?.costSummary(controllerIds))
+    budgetCtx.effect(() => budgetCtx.provide(DELEGATED_COST_SERVICE, readOwnerCost), 'value-mode owner cost estimates')
     budgetCtx.effect(() => () => {
       if (readDelegatedCost === readCost) readDelegatedCost = undefined
       ledger?.close()

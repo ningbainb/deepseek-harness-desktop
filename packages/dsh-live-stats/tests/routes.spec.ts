@@ -107,3 +107,37 @@ describe('Live stats balance & stats routes', () => {
     }
   })
 })
+
+it('adds scoped cost estimates without changing the legacy stats response', async () => {
+  const delegatedCost = {
+    requestCount: 3, pricedRequests: 2, unknownRequests: 1,
+    estimates: [{ currency: 'USD', amount: '0.000000000003' }],
+  }
+  const readDelegatedCost = vi.fn()
+    .mockReturnValueOnce(delegatedCost)
+    .mockReturnValueOnce(undefined)
+    .mockImplementationOnce(() => { throw new Error('private receipt storage unavailable') })
+  const server = await serve(makeLiveStatsRoutes({
+    service: new BalanceService(), ledger: new LedgerStore(), readDelegatedCost,
+  }))
+  try {
+    const url = new URL(STATS_API_PATH, 'http://127.0.0.1:' + server.port)
+    expect(await (await fetch(url)).json()).not.toHaveProperty('delegatedCost')
+    expect(readDelegatedCost).not.toHaveBeenCalled()
+    url.searchParams.set('delegatedCost', '1')
+    url.searchParams.set('controllerId', 'claimed-owner')
+    const scoped = await fetch(url)
+    expect(scoped.headers.get('cache-control')).toBe('no-store')
+    expect(await scoped.json()).toMatchObject({ ok: true, stats: {}, delegatedCost })
+    for (const _ of [0, 1]) {
+      const response = await fetch(url)
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(body).toMatchObject({ ok: true, stats: {} })
+      expect(body).not.toHaveProperty('delegatedCost')
+    }
+    expect(readDelegatedCost.mock.calls).toEqual([[], [], []])
+  } finally {
+    await server.close()
+  }
+})

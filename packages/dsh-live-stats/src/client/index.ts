@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
 import { LiveStatsSettingsCard, LiveStatsSettingsCardController, type LiveStatsSettings } from './LiveStatsSettingsCard.tsx'
 import { TpsLineDockEntry } from './TpsLine.tsx'
+import { DelegatedCostSettingsEntry } from './DelegatedCostCard.tsx'
 import { en, zh, type SettingsCardKey } from './locales.ts'
 import { BalanceController } from './balance-controller.ts'
 import { mountBalanceSidebarEntry } from './balance-sidebar.ts'
@@ -38,6 +39,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * depending on the sibling UI package.
      */
     'web-ui.plugin.item': { kind: 'list'; scope: 'root'; owner: SettingsPluginItemOwnerProps }
+    'desktop.usage.delegated-cost': { kind: 'list'; scope: 'root'; owner: Record<string, never> }
   }
 }
 
@@ -89,6 +91,12 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: () => liveStatsSettings.inject(),
   }, LiveStatsSettingsCard))
+
+  ctx.slots.inject('desktop.usage.delegated-cost', () => ctx.slots.register({
+    name: 'desktop.usage.delegated-cost',
+    id: 'live-stats-delegated-cost',
+    locale: NS,
+  }, DelegatedCostSettingsEntry))
 
   // One localized disclosure keeps cost and live estimates accessible without
   // repeating the native primary indicators. No SDK DOM or source is modified.

@@ -10,6 +10,7 @@ import { writeJson } from './host/private-json-response.ts'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { BalanceService } from './balance-service.ts'
 import type { LedgerStore } from './ledger-store.ts'
+import type { DelegatedCostEstimate, DelegatedCostSource } from './delegated-cost.ts'
 
 export const BALANCE_API_PATH = '/api/live-stats/balance'
 export const STATS_API_PATH = '/api/live-stats/stats'
@@ -17,8 +18,9 @@ export const STATS_API_PATH = '/api/live-stats/stats'
 export function makeLiveStatsRoutes(options: {
   service: BalanceService
   ledger: LedgerStore
+  readDelegatedCost?: DelegatedCostSource
 }): WebRoute[] {
-  const { service, ledger } = options
+  const { service, ledger, readDelegatedCost } = options
   return [
     {
       kind: 'exact',
@@ -54,7 +56,14 @@ export function makeLiveStatsRoutes(options: {
         }
         try {
           const summary = ledger.getSummary()
-          writeJson(res, 200, { ok: true, stats: summary })
+          let delegatedCost: DelegatedCostEstimate | undefined
+          try {
+            const url = new URL(req.url ?? '', 'http://127.0.0.1')
+            if (url.searchParams.get('delegatedCost') === '1') delegatedCost = readDelegatedCost?.()
+          } catch {
+            // A private receipt failure does not make legacy usage unavailable.
+          }
+          writeJson(res, 200, { ok: true, stats: summary, delegatedCost })
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           writeJson(res, 500, { ok: false, error: msg })

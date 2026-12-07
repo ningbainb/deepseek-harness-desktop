@@ -99,6 +99,35 @@ function readTariff(row) {
 function readTokens(value) {
     return typeof value === 'number' ? value : undefined;
 }
+function summarizeCost(rows) {
+    const totals = new Map();
+    let requestCount = 0;
+    let pricedRequests = 0;
+    for (const row of rows) {
+        requestCount++;
+        if (row.pricing_usage_valid !== 1)
+            continue;
+        const tariff = readTariff(row);
+        const inputTokens = readTokens(row.input_tokens);
+        const outputTokens = readTokens(row.output_tokens);
+        if (!tariff || inputTokens === undefined || outputTokens === undefined)
+            continue;
+        const amount = estimateRequestCost({
+            inputTokens, outputTokens, totalTokens: readTokens(row.total_tokens),
+            cacheReadTokens: readTokens(row.cache_read_tokens), cacheWriteTokens: readTokens(row.cache_write_tokens),
+            reasoningTokens: readTokens(row.reasoning_tokens),
+        }, tariff);
+        if (amount === undefined)
+            continue;
+        pricedRequests++;
+        totals.set(tariff.currency, (totals.get(tariff.currency) ?? 0n) + amount);
+    }
+    return {
+        requestCount, pricedRequests, unknownRequests: requestCount - pricedRequests,
+        estimates: [...totals].sort(([left], [right]) => left.localeCompare(right, 'en'))
+            .map(([currency, amount]) => ({ currency, amount: formatRequestCost(amount) })),
+    };
+}
 function prepareLedger(db) {
     const findTask = db.prepare('SELECT * FROM subagent_budget_tasks WHERE controller_id = ? AND task_id = ?');
     const findCurrent = db.prepare(`
@@ -148,9 +177,10 @@ function prepareLedger(db) {
     WHERE controller_id = $controllerId AND task_id = $taskId AND request_id = $requestId
       AND (outcome IS NULL OR (input_tokens IS NULL AND $input IS NOT NULL))
   `);
+    const requestCostColumns = `provider, model, tariff_json, input_tokens, output_tokens, total_tokens,
+    cache_read_tokens, cache_write_tokens, reasoning_tokens, pricing_usage_valid`;
     const latestDelegatedRequests = db.prepare(`
-    SELECT task_id, provider, model, tariff_json, input_tokens, output_tokens, total_tokens,
-           cache_read_tokens, cache_write_tokens, reasoning_tokens, pricing_usage_valid
+    SELECT task_id, ${requestCostColumns}
     FROM subagent_budget_requests
     WHERE controller_id = $controllerId AND task_id = (
       SELECT task.task_id FROM subagent_budget_tasks AS task
@@ -160,6 +190,12 @@ function prepareLedger(db) {
       )
       ORDER BY task.turn DESC, task.task_id DESC LIMIT 1
     )
+  `);
+    // Start with the selected IDs so SQLite seeks by the controller prefix of the request primary key.
+    const selectedDelegatedRequests = db.prepare(`
+    SELECT ${requestCostColumns}
+    FROM json_each(?) AS selected CROSS JOIN subagent_budget_requests AS request
+    WHERE request.controller_id = selected.value
   `);
     return {
         openTask(controllerId, turn, taskId, limit) {
@@ -226,32 +262,15 @@ function prepareLedger(db) {
             const rows = latestDelegatedRequests.all({ $controllerId: controllerId });
             if (!rows.length)
                 return undefined;
-            const totals = new Map();
-            let pricedRequests = 0;
-            for (const row of rows) {
-                if (row.pricing_usage_valid !== 1)
-                    continue;
-                const tariff = readTariff(row);
-                const inputTokens = readTokens(row.input_tokens);
-                const outputTokens = readTokens(row.output_tokens);
-                if (!tariff || inputTokens === undefined || outputTokens === undefined)
-                    continue;
-                const amount = estimateRequestCost({
-                    inputTokens, outputTokens, totalTokens: readTokens(row.total_tokens),
-                    cacheReadTokens: readTokens(row.cache_read_tokens), cacheWriteTokens: readTokens(row.cache_write_tokens),
-                    reasoningTokens: readTokens(row.reasoning_tokens),
-                }, tariff);
-                if (amount === undefined)
-                    continue;
-                pricedRequests++;
-                totals.set(tariff.currency, (totals.get(tariff.currency) ?? 0n) + amount);
-            }
-            return {
-                taskId: String(rows[0].task_id), requestCount: rows.length, pricedRequests,
-                unknownRequests: rows.length - pricedRequests,
-                estimates: [...totals].sort(([left], [right]) => left.localeCompare(right, 'en'))
-                    .map(([currency, amount]) => ({ currency, amount: formatRequestCost(amount) })),
-            };
+            return { taskId: String(rows[0].task_id), ...summarizeCost(rows) };
+        },
+        costSummary(controllerIds) {
+            if (controllerIds.size === 0)
+                return undefined;
+            const rows = selectedDelegatedRequests.iterate(JSON.stringify([...controllerIds]));
+            const summary = summarizeCost(rows);
+            if (summary.requestCount > 0)
+                return summary;
         },
         close() { db.close(); },
     };

@@ -4,6 +4,8 @@
 
 import type { UsageStatsSummary } from '../ledger-store.ts'
 import type { BalanceSelection, ModelBalanceResponse } from '../balance-service.ts'
+import type { DelegatedCostEstimate } from '../delegated-cost.ts'
+import { fetchUsageStats, type UsageStatsResponse } from './usage-stats.ts'
 
 export interface BalanceState {
   open: boolean
@@ -16,6 +18,7 @@ export interface BalanceState {
   provider: string
   source?: ModelBalanceResponse['source']
   stats?: UsageStatsSummary
+  delegatedCost?: DelegatedCostEstimate
   error?: string
   lastUpdated: number
 }
@@ -61,7 +64,7 @@ export class BalanceController {
 
   public setOpen(open: boolean): void {
     if (this.state.open === open) return
-    this.state = { ...this.state, open }
+    this.state = { ...this.state, open, delegatedCost: undefined }
     this.notify()
     if (open) {
       void this.fetchBalance()
@@ -93,18 +96,16 @@ export class BalanceController {
     this.request = request
     const generation = ++this.generation
     const timeout = setTimeout(() => request.abort(), 12_000)
-    this.state = { ...this.state, loading: true, error: undefined }
+    this.state = { ...this.state, loading: true, error: undefined, delegatedCost: undefined }
     this.notify()
 
     try {
       const params = new URLSearchParams(forceRefresh ? { force: '1' } : {})
       if (this.selection) { params.set('provider', this.selection.provider); params.set('model', this.selection.model) }
       const balanceUrl = '/api/live-stats/balance' + (params.size ? '?' + params : '')
-      const statsUrl = '/api/live-stats/stats'
-
       const [balanceRes, statsRes] = await Promise.allSettled([
         this.selection === null ? Promise.resolve(undefined) : fetch(balanceUrl, { signal: request.signal, headers: { 'Accept': 'application/json' } }),
-        fetch(statsUrl, { signal: request.signal, headers: { 'Accept': 'application/json' } }),
+        fetchUsageStats(request.signal, this.state.open),
       ])
 
       let nextState: Partial<BalanceState> = {
@@ -149,11 +150,10 @@ export class BalanceController {
       }
 
       if (statsRes.status === 'fulfilled' && statsRes.value.ok) {
-        const statsData = (await statsRes.value.json().catch(() => ({})) ?? {}) as {
-          stats?: UsageStatsSummary
-        }
+        const statsData = (await statsRes.value.json().catch(() => ({})) ?? {}) as UsageStatsResponse
         if (statsData.stats) {
           nextState.stats = statsData.stats
+          if (this.state.open) nextState.delegatedCost = statsData.delegatedCost
         }
       }
 

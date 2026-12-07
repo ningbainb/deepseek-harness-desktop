@@ -151,6 +151,7 @@ describe('Web UI settings section', () => {
     expect(dockChildren).toEqual({
       'web-ui.plugin.item': { kind: 'list', scope: 'root' },
       'desktop-dock.settings.section': { kind: 'list', scope: 'root' },
+      'desktop.usage.delegated-cost': { kind: 'list', scope: 'root' },
       'desktop-dock.plugins.row.config': { kind: 'keyed', scope: 'root' },
     })
     expect(dockChildren).not.toHaveProperty('settings.section')

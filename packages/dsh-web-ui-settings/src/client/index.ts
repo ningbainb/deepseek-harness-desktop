@@ -334,7 +334,12 @@ export function apply(ctx: ClientContext): void {
         name: 'root',
         priority: -100,
         locale: 'web-ui-plugins',
-        children: { 'web-ui.plugin.item': { kind: 'list', scope: 'root' }, 'desktop-dock.settings.section': { kind: 'list', scope: 'root' }, 'desktop-dock.plugins.row.config': { kind: 'keyed', scope: 'root' } },
+        children: {
+          'web-ui.plugin.item': { kind: 'list', scope: 'root' },
+          'desktop-dock.settings.section': { kind: 'list', scope: 'root' },
+          'desktop-dock.plugins.row.config': { kind: 'keyed', scope: 'root' },
+          'desktop.usage.delegated-cost': { kind: 'list', scope: 'root' },
+        },
         inject: () => ({ pluginOptions: createPluginOptionsDirectory(ctx.slots, createSchemaOptions(ctx)) }),
       }, DockSettingsOutlet)
       const cleanups: Array<() => void> = [disposePage]

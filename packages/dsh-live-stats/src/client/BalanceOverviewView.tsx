@@ -9,6 +9,7 @@ import { formatBalanceAmount, formatCost, formatTokens } from './format.ts'
 import { TokenHeatmap } from './TokenHeatmap.tsx'
 import { UsageTrendChart } from './UsageTrendChart.tsx'
 import { ModelBreakdownChart } from './ModelBreakdownChart.tsx'
+import { DelegatedCostCard } from './DelegatedCostCard.tsx'
 import css from './balance.module.css'
 import { zh, type SettingsCardKey } from './locales.ts'
 
@@ -51,11 +52,7 @@ function MetricCard({ label, value, valueTitle, subs }: MetricCardProps): ReactE
 export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }: BalanceOverviewViewProps): ReactElement {
   const [state, setState] = useState<BalanceState>(() => controller.getSnapshot())
 
-  useEffect(() => {
-    const unsub = controller.subscribe(setState)
-    void controller.fetchBalance()
-    return unsub
-  }, [controller])
+  useEffect(() => controller.subscribe(setState), [controller])
 
   const handleRefresh = (): void => {
     void controller.fetchBalance(true)
@@ -67,6 +64,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
   }
 
   const stats = state.stats
+  const delegatedCost = state.delegatedCost
   const isOfficialBalanceAvailable = state.totalBalance !== '--' && !state.error
   const totalDetails: MetricSub[] = [{ text: `共 ${stats?.totalTurns ?? 0} 轮对话` }]
   const coverage = stats?.usageCoverage
@@ -166,6 +164,8 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
               subs={[{ text: '仅统计有效流式样本' }]}
             />
           </div>
+
+          {delegatedCost && <DelegatedCostCard cost={delegatedCost} t={t} />}
 
           <div className={css.noticeBox}>
             <span className={css.noticeIcon} aria-hidden="true">

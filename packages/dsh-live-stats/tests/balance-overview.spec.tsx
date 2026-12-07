@@ -1,13 +1,18 @@
 /** @vitest-environment jsdom */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, within } from '@testing-library/react'
 import { BalanceOverviewView } from '../src/client/BalanceOverviewView.tsx'
+import { DelegatedCostSettingsEntry } from '../src/client/DelegatedCostCard.tsx'
 import { mountBalanceSidebarEntry, USAGE_FOOTER_SELECTOR } from '../src/client/balance-sidebar.ts'
 import type { BalanceController, BalanceState } from '../src/client/balance-controller.ts'
 import css from '../src/client/balance.module.css'
+import { zh } from '../src/client/locales.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 function stubController(state: Partial<BalanceState> = {}): BalanceController {
   const snapshot: BalanceState = {
@@ -103,6 +108,45 @@ describe('balance overview surface', () => {
     expect(text).not.toContain('可用余额')
     expect(text).toContain('预估总花费')
     expect(text).toContain('¥45.60')
+    expect(view.queryByTestId('delegated-cost-summary')).toBeNull()
+  })
+
+  it('shows exact currency amounts and unknown requests in the owned-session delegation summary', () => {
+    const view = render(<BalanceOverviewView controller={stubController({
+      stats: stubStats,
+      delegatedCost: {
+        requestCount: 4,
+        pricedRequests: 3,
+        unknownRequests: 1,
+        estimates: [{ currency: 'CNY', amount: '0.012345678901' }, { currency: 'USD', amount: '0.0001745' }],
+      },
+    })} />)
+    const summary = within(view.getByTestId('delegated-cost-summary'))
+    expect(summary.getByText('Agent 委派费用估算')).toBeTruthy()
+    expect(summary.getByText('我创建的会话 · 历史累计')).toBeTruthy()
+    expect(summary.getByText('CNY 0.012345678901')).toBeTruthy()
+    expect(summary.getByText('USD 0.0001745')).toBeTruthy()
+    expect(summary.getByText('请求总数 4 · 已估算 3 · 费用未知 1')).toBeTruthy()
+    expect(view.getByText('¥45.60')).toBeTruthy()
+  })
+
+  it('loads only the requested delegated statistics in settings and releases the request on unmount', async () => {
+    const fetcher = vi.fn(async (_url: string, _options: RequestInit) => Response.json({
+      delegatedCost: {
+        requestCount: 2,
+        pricedRequests: 1,
+        unknownRequests: 1,
+        estimates: [{ currency: 'USD', amount: '0.0001745' }],
+      },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(<DelegatedCostSettingsEntry t={key => zh[key]} />)
+    expect(await view.findByText('USD 0.0001745')).toBeTruthy()
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/live-stats/stats?delegatedCost=1'])
+    const signal = fetcher.mock.calls[0]?.[1].signal
+    expect(signal?.aborted).toBe(false)
+    view.unmount()
+    expect(signal?.aborted).toBe(true)
   })
 
   it('shows reported and estimated usage with unknown reasoning kept explicit', () => {

@@ -1379,6 +1379,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | slot | packages/dsh-git-graph/src/client/index.ts | 1 | conversation.input.left |
 | slot | packages/dsh-im-hub/src/client/index.ts | 1 | web-ui.plugin.item |
 | slot | packages/dsh-live-stats/src/client/index.ts | 1 | conversation.composer.dock |
+| slot | packages/dsh-live-stats/src/client/index.ts | 1 | desktop.usage.delegated-cost |
 | slot | packages/dsh-live-stats/src/client/index.ts | 1 | web-ui.plugin.item |
 | slot | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 1 | conversation.hero.frame |
 | slot | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 1 | conversation.input.model.options |

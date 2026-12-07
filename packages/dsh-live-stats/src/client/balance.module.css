@@ -310,6 +310,17 @@ html[data-dsh-balance-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh
   color: var(--dsw-alias-state-success-primary, #10b981);
 }
 
+.delegatedCostCard {
+  margin-bottom: 14px;
+}
+
+.delegatedCostAmounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  overflow-wrap: anywhere;
+}
+
 /* Section Header */
 .sectionHeader {
   display: flex;

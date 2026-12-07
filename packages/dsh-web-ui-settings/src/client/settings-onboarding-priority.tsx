@@ -61,19 +61,25 @@ export function withSettingsOnboardingPriority<Props extends SettingsProps>(Comp
       return <DesktopSettingsGroup key={group.id} group={group} activeId={activeId} onSelect={selectSection}
         renderSection={renderSection} />
     }
+    const includeDelegatedCosts = (id: string | undefined, section: ReactNode) =>
+      id === 'dsh-usage' && settingsOpen
+        ? <>{section}{renderNative?.('desktop.usage.delegated-cost', {})}</>
+        : section
     const renderSlot: NonNullable<typeof renderNative> = (key, owner, options) => {
       if (key === 'settings.section') {
         const only = (options as { only?: string } | undefined)?.only
-        const group = renderGroup(only, id => renderNative?.(key, owner, { ...options as object, only: id }))
+        const group = renderGroup(only, id => includeDelegatedCosts(id, renderNative?.(key, owner, { ...options as object, only: id })))
         if (group) return group
+        return includeDelegatedCosts(only, renderNative?.(key, owner, options))
       }
       return renderNative?.(key, owner, options)
     }
     const renderFactorySlot: RenderFactorySlot = (key, owner, options) => {
       if (key === 'settings.section.view') {
         const { id } = owner as { id: string }
-        const group = renderGroup(id, section => renderNativeFactory?.(key, { ...owner, id: section }, options))
+        const group = renderGroup(id, section => includeDelegatedCosts(section, renderNativeFactory?.(key, { ...owner, id: section }, options)))
         if (group) return group
+        return includeDelegatedCosts(id, renderNativeFactory?.(key, owner, options))
       }
       return renderNativeFactory?.(key, owner, options)
     }
@@ -106,7 +112,9 @@ export function installSettingsOnboardingPriority(slots: Registry, getLanguage?:
   const decorate = (source: StoredEntry) => {
     const priority = source.options.priority ?? 0
     const aliases: Record<string, string> = {}
-    const children: Record<string, SlotSpec<SlotEntryDef>> = {}
+    const children: Record<string, SlotSpec<SlotEntryDef>> = {
+      'desktop.usage.delegated-cost': { kind: 'list', scope: 'root' },
+    }
     for (const [child, spec] of Object.entries(source.children ?? {})) {
       const alias = `desktop-settings.priority.${++nextAliasId}.${child}`
       aliases[child] = alias

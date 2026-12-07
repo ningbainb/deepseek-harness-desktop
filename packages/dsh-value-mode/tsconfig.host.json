@@ -16,6 +16,7 @@
     "src/private-sqlite.ts",
     "src/subagent-budget.ts",
     "src/subagent-budget-ledger.ts",
+    "src/owner-delegated-cost.ts",
     "src/core/**/*.ts"
   ]
 }

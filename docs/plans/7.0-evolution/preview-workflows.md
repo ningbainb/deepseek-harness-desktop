@@ -6,6 +6,10 @@
 
 打开拓展坞，进入 **桌面设置 → 个人偏好**，展开 **本机成长概览**。查看自己启用的记忆和任务复盘。调整复盘设置后，可点击 **刷新成长概览** 读取当前结果。任务的首次验收通过率分母只包含有首次验收记录的执行。耗时基于当前可核对的验收通过记录。
 
+### 查看 Agent 委派费用估算
+
+打开 **用量与余额**，在 **Agent 委派费用估算** 中查看本人创建会话的本机历史回执。每种币种单独列出估算金额。缺少配置费率或可核对用量的请求计入费用未知，包括中断后未收到用量的请求。金额采用每次请求开始时的配置费率。
+
 ### 确认和管理本机记忆
 
 在 **记忆 → 待确认建议** 查看候选，选择 **确认保存** 或 **忽略**。开启 **重启后保留自动建议** 后，本机最多保留 32 条待确认的自动建议，每条保留七天。已确认的内容可以在 **已保存的记忆** 中查看。启用 **使用已保存的记忆** 后，相关内容可随当前请求发送给选定模型。
@@ -39,6 +43,10 @@
 ### Read your local growth summary
 
 Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop settings → Personal preferences). Expand **Local growth summary**. Select **Refresh growth summary** after changing a review setting. The first-review acceptance rate counts runs with an actual first decision. The duration statistic uses verifiable accepted runs.
+
+### View delegated Agent cost estimates
+
+Open **Usage and balance** and find **Estimated Agent delegation cost** for the available local receipts from sessions you created. The summary shows a separate amount for each currency. Requests without a configured rate or verifiable usage, and interrupted requests without usage, count toward unknown costs. Each estimate uses the rates configured when the request began.
 
 ### Review suggested memories
 

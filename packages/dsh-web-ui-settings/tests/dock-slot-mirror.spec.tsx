@@ -173,14 +173,21 @@ describe('Dock slot aliases using the official rc.2 SlotCore', () => {
 
   it('keeps native form drafts mounted through models to usage to models using owned aliases', () => {
     window.history.replaceState({}, '', '/?desktop-dock-setting=models')
-    const dispatch = vi.fn((key: string, _owner: unknown, options: { only?: string }) => options.only === 'models' ? <input aria-label="model draft" /> : <span>{key}</span>)
+    const dispatch = vi.fn((key: string, _owner: unknown, options?: { only?: string }) => {
+      if (key === 'desktop.usage.delegated-cost') return <span>Delegation receipts</span>
+      return options?.only === 'models' ? <input aria-label="model draft" /> : <span>{key}</span>
+    })
     render(<DockSettingsOutlet renderSlot={dispatch as never} t={((key: string) => key) as never} />)
     const draft = screen.getByLabelText('model draft')
+    expect(screen.queryByText('Delegation receipts')).toBeNull()
     fireEvent.change(draft, { target: { value: 'unsaved provider' } })
     fireEvent(window, new CustomEvent('dsh:dock-setting', { detail: 'usage' }))
+    expect(screen.getByText('Delegation receipts')).toBeTruthy()
+    expect(dispatch).toHaveBeenCalledWith('desktop-dock.settings.section', { close: expect.any(Function) }, expect.objectContaining({ only: 'dsh-usage' }))
     fireEvent(window, new CustomEvent('dsh:dock-setting', { detail: 'models' }))
+    expect(screen.queryByText('Delegation receipts')).toBeNull()
     expect(screen.getByLabelText('model draft')).toBe(draft)
     expect((draft as HTMLInputElement).value).toBe('unsaved provider')
-    expect(dispatch.mock.calls.filter(([key]) => key !== 'web-ui.plugin.item').every(([key]) => key === 'desktop-dock.settings.section')).toBe(true)
+    expect(new Set(dispatch.mock.calls.map(([key]) => key))).toEqual(new Set(['web-ui.plugin.item', 'desktop-dock.settings.section', 'desktop.usage.delegated-cost']))
   })
 })

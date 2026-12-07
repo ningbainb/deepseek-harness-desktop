@@ -12,6 +12,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     'desktop-dock.settings.section': { kind: 'list'; scope: 'root'; owner: { close(): void } }
     'desktop-dock.plugins.row.config': { kind: 'keyed'; scope: 'root'; owner: { view: 'summary' | 'page' } }
+    'desktop.usage.delegated-cost': { kind: 'list'; scope: 'root'; owner: Record<string, never> }
   }
 }
 
@@ -27,7 +28,7 @@ export function remapSlotProps<Props extends RenderFace>(props: Props, aliases: 
   return { ...props, renderSlot: remap(props.renderSlot), renderSlotChain: remap(props.renderSlotChain) }
 }
 
-export function DockSettingsOutlet(props: Omit<Parameters<typeof DockSettingsPage>[0], 'renderSlot' | '__renders'> & PropsRenderSlots<'web-ui.plugin.item' | 'desktop-dock.settings.section' | 'desktop-dock.plugins.row.config'>) {
+export function DockSettingsOutlet(props: Omit<Parameters<typeof DockSettingsPage>[0], 'renderSlot' | '__renders'> & PropsRenderSlots<'web-ui.plugin.item' | 'desktop-dock.settings.section' | 'desktop-dock.plugins.row.config' | 'desktop.usage.delegated-cost'>) {
   const mapped = remapSlotProps(props as unknown as RenderFace, DOCK_NATIVE_SLOTS)
   return <DockSettingsPage t={props.t} pluginOptions={props.pluginOptions} renderSlot={mapped.renderSlot as Parameters<typeof DockSettingsPage>[0]['renderSlot']} />
 }

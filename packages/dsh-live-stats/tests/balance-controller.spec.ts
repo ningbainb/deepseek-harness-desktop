@@ -32,6 +32,35 @@ describe('balance model selection lifecycle', () => {
     controller.dispose()
   })
 
+  it.each(['omitted', 'unavailable'])('clears delegated estimates when stats are %s', async (refresh) => {
+    const stats = { totalTokens: 123 }
+    const delegatedCost = {
+      requestCount: 3,
+      pricedRequests: 2,
+      unknownRequests: 1,
+      estimates: [{ currency: 'USD', amount: '0.0001745' }],
+    }
+    let statsResponse = json({ stats, delegatedCost })
+    const fetcher = vi.fn(async (url: string) => url.includes('/stats')
+      ? statsResponse.clone()
+      : json({ totalBalance: '12' }))
+    vi.stubGlobal('fetch', fetcher)
+    const controller = new BalanceController()
+    await controller.fetchBalance()
+    expect(fetcher.mock.calls.map(([url]) => url)).toContain('/api/live-stats/stats')
+    expect(controller.getSnapshot().delegatedCost).toBeUndefined()
+
+    controller.setOpen(true)
+    await vi.waitFor(() => expect(controller.getSnapshot().delegatedCost).toEqual(delegatedCost))
+    expect(fetcher.mock.calls.map(([url]) => url)).toContain('/api/live-stats/stats?delegatedCost=1')
+
+    statsResponse = refresh === 'omitted' ? json({ stats }) : new Response(null, { status: 503 })
+    await controller.fetchBalance(true)
+    expect(controller.getSnapshot().delegatedCost).toBeUndefined()
+    expect(controller.getSnapshot().stats).toEqual(stats)
+    controller.dispose()
+  })
+
   it('does not request the default account while the native selected model is unresolved', async () => {
     const fetcher = vi.fn(async () => json({})); vi.stubGlobal('fetch', fetcher)
     const controller = new BalanceController(); controller.setSelection(null)

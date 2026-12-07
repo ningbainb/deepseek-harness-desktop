@@ -13,7 +13,7 @@ import { desktopProfileDirectory } from '../src/desktop-profile-identity.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
-import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, openDockSetting } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
@@ -66,6 +66,13 @@ const freshStatus = {
   prompt: 'Report the configured Value Mode cost estimate for the new audit.',
   reply: 'Read Value Mode status for the new audit.',
   cost: { requestCount: 2, pricedRequests: 2, unknownRequests: 0, estimates: [{ currency: 'USD', amount: '0.0001165' }] },
+}
+const usageCostBeforeRestart = {
+  requestCount: 8, pricedRequests: 8, unknownRequests: 0, estimates: [{ currency: 'USD', amount: '0.000058' }],
+}
+const usageCostAfterRestart = { ...usageCostBeforeRestart, requestCount: 9, unknownRequests: 1 }
+const usageCostAfterFreshTurn = {
+  requestCount: 11, pricedRequests: 10, unknownRequests: 1, estimates: [{ currency: 'USD', amount: '0.0001745' }],
 }
 const limitCode = 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT'
 const tasks = [
@@ -329,6 +336,31 @@ async function assertCostStatus(page, sessionId, conversation, turn) {
   return { cost: status.latestDelegatedCost, budget: after }
 }
 
+async function assertUsageCost(page, sessionId, expected, path = '/api/live-stats/stats?delegatedCost=1') {
+  const response = await page.evaluate(async path => {
+    const reply = await fetch(path, { headers: { accept: 'application/json' } })
+    return { status: reply.status, cacheControl: reply.headers.get('cache-control'), text: await reply.text() }
+  }, path)
+  assert.equal(response.status, 200)
+  assert.equal(response.cacheControl, 'no-store', 'owner estimates must remain private to this request')
+  for (const secret of [fixtureKey, sessionId, historyMarker, parallelPrompt]) {
+    assert.ok(!response.text.includes(secret), 'usage stats must omit credentials and raw conversation details')
+  }
+  const payload = JSON.parse(response.text)
+  assert.equal(payload.ok, true)
+  assert.ok(Array.isArray(payload.stats?.recentDays), 'the existing usage series must remain available')
+  assert.deepEqual(payload.delegatedCost, expected, 'Usage Center must aggregate all owned delegated receipts with their original tariffs')
+  return payload.delegatedCost
+}
+
+async function assertDisplayedUsageCost(view) {
+  await view.locator('[data-dsh-plugin="usage"]').waitFor({ timeout: 30_000 })
+  const costSummary = view.getByTestId('delegated-cost-summary')
+  await costSummary.getByText('USD 0.0001745', { exact: true }).waitFor({ timeout: 30_000 })
+  await costSummary.getByText(/^(?:费用未知|Unknown cost) 1$/u).waitFor({ timeout: 30_000 })
+  return costSummary.innerText()
+}
+
 function readBudget(sessionId) {
   const db = new DatabaseSync(budgetFile, { readOnly: true, timeout: 2_000 })
   try {
@@ -497,6 +529,7 @@ try {
   assert.deepEqual(trace, [])
   assert.equal(workerRequests.size, 0)
   assert.ok(!(await sessionEvents(page, address)).some(event => event.type === 'tool/call'), 'the simple turn must use no tool')
+  await assertUsageCost(page, sessionId, undefined)
 
   const beforeDelegation = await rpc(page, 'session/state', { sessionId })
   await submit(page, sessionId, parallelPrompt)
@@ -541,11 +574,13 @@ try {
   ]
   const observedTurns = []
   const costEstimates = {}
+  const usageCostEstimates = {}
   const allChildIds = new Set(childSessionIds)
   let restart
   for (const { prompt, reply, code, workers } of additionalTurns) {
     if (prompt === freshPrompt) {
       costEstimates.beforeRestart = (await assertCostStatus(page, sessionId, conversation, budgetStatus)).cost
+      usageCostEstimates.beforeRestart = await assertUsageCost(page, sessionId, usageCostBeforeRestart)
       restart = await restartWithInterruptedWorker(page, sessionId)
       page = restart.page
       conversation = page.locator(conversationSelector)
@@ -553,6 +588,7 @@ try {
       await watch(conversation.getByText(budgetReply, { exact: true }).waitFor(), 'missing previous turn in the original session after restart')
       const checked = await assertCostStatus(page, sessionId, conversation, interruptedStatus)
       costEstimates.interrupted = checked.cost
+      usageCostEstimates.afterRestart = await assertUsageCost(page, sessionId, usageCostAfterRestart)
       restart.budgetAfterStatus = checked.budget
     }
     const { cursor } = await rpc(page, 'session/state', { sessionId })
@@ -635,12 +671,21 @@ try {
       assert.equal(restart.controllerRequestsAtExit, interruptedControllerRequests, 'the interrupted controller turn must not restart')
       assert.equal(workerRequests.get(interruptedTask.name), 1, 'the interrupted worker request must not replay')
       costEstimates.afterRestart = (await assertCostStatus(page, sessionId, conversation, freshStatus)).cost
+      usageCostEstimates.afterFreshTurn = await assertUsageCost(page, sessionId, usageCostAfterFreshTurn)
+      await assertUsageCost(page, sessionId, undefined, '/api/live-stats/stats')
     }
     observedTurns.push({ reply, workers: observedWorkers, lateDenial })
   }
+  const { dock, settings } = await openDockSetting(app, page, 'usage')
+  const dockUsageCost = await assertDisplayedUsageCost(settings)
+  await dock.close()
+  await page.locator('[data-dsh-usage-foot-card] button[data-dsh-part="foot-card-main"]').click({ timeout: 30_000 })
+  const modal = page.locator('[role="dialog"].dsh-desktop-settings-window').last()
+  const mainUsageCost = await assertDisplayedUsageCost(modal)
   console.log(JSON.stringify({ passed: true, simpleRequests, directChildren: 0, trace, childSessionIds,
     routedModels: { controller: 'controller', worker: 'worker' }, reports: tasks.map(task => reports.get(task.name)),
-    finalReply: expectedReply, requestLimit, observedTurns, restart: restart.report, costEstimates }))
+    finalReply: expectedReply, requestLimit, observedTurns, restart: restart.report, costEstimates, usageCostEstimates,
+    dockUsageCost, mainUsageCost }))
 } catch (error) {
   const log = await readFile(join(userData, 'logs', 'runtime.log'), 'utf8').catch(() => '')
   const relevant = log.split(/\r?\n/u).filter(line => /subagent|agent\/request|wait_agent/iu.test(line)).slice(-12)

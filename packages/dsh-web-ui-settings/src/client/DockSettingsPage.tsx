@@ -62,7 +62,7 @@ function readDockSelection(): DockSelection {
 }
 
 /** Dedicated runtime document in the Dock; all forms keep their official slot bindings. */
-export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSlots<'web-ui.plugin.item' | 'settings.section' | 'plugins.row.config'> & PropsLocale<'web-ui-plugins'> & { pluginOptions?: PluginOptionsDirectory }) {
+export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSlots<'web-ui.plugin.item' | 'settings.section' | 'plugins.row.config' | 'desktop.usage.delegated-cost'> & PropsLocale<'web-ui-plugins'> & { pluginOptions?: PluginOptionsDirectory }) {
   const [selection, setSelection] = useState(readDockSelection)
   const { selected, plugin, theme } = selection
   const [visited, setVisited] = useState<DockSetting[]>([selected])
@@ -201,6 +201,7 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
               ? renderSlot('settings.section', { close: () => {} }, { only: 'skin-center', fallback: renderSlot('web-ui.plugin.item', {}, { only: 'skins', fallback: <p role="status">{t('dockSettingUnavailable')}</p> }) })
               : renderSlot('settings.section', { close: () => {} }, { only: sectionFor(id), fallback: <p role="status">{t('dockSettingUnavailable')}</p> })}</>
           : renderSlot('web-ui.plugin.item', {}, { only: id, fallback: <p role="status">{t('dockSettingUnavailable')}</p> })}
+        {id === 'usage' && id === selected && renderSlot('desktop.usage.delegated-cost', {})}
       </SafePluginBoundary>
     </section>)}
   </main>

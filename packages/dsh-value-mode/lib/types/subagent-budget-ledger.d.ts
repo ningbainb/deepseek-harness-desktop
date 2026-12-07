@@ -35,6 +35,7 @@ export interface SubagentBudgetLedger {
     admit(task: SubagentBudgetScope, request: SubagentBudgetRequest): 'admitted' | 'exhausted' | 'replayed';
     settle(task: SubagentBudgetScope, requestId: string, outcome: SubagentBudgetOutcome, usage?: SubagentBudgetUsage): void;
     latestCostSummary(controllerId: string): SubagentBudgetCostSummary | undefined;
+    costSummary(controllerIds: ReadonlySet<string>): DelegatedCostEstimate | undefined;
     close(): void;
 }
 export declare function openSubagentBudgetLedger(path: string): SubagentBudgetLedger;

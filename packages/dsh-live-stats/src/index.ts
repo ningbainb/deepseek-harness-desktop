@@ -13,6 +13,7 @@ import { BalanceService } from './balance-service.ts'
 import { LedgerStore } from './ledger-store.ts'
 import type { RecordUsageOptions } from './ledger-store.ts'
 import { makeLiveStatsRoutes } from './routes.ts'
+import { DELEGATED_COST_SERVICE, type DelegatedCostSource } from './delegated-cost.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 
 /** Services required by the host projection plugin. */
@@ -165,7 +166,14 @@ export async function apply(
   // When webServer is mounted, register balance and stats routes
   ctx.inject(['webServer'], (hostCtx) => {
     const balanceService = new BalanceService(undefined, hostCtx)
-    const routes = makeLiveStatsRoutes({ service: balanceService, ledger: ledgerStore })
+    const routes = makeLiveStatsRoutes({
+      service: balanceService,
+      ledger: ledgerStore,
+      readDelegatedCost: () => {
+        const read = hostCtx.get(DELEGATED_COST_SERVICE, false) as DelegatedCostSource | undefined
+        return current().enabled ? read?.() : undefined
+      },
+    })
     hostCtx.effect(() => {
       const disposers = routes.map((route) => hostCtx.webServer.register(route))
       return () => {

@@ -10619,6 +10619,12 @@
     {
       "category": "slot",
       "path": "packages/dsh-live-stats/src/client/index.ts",
+      "operation": "desktop.usage.delegated-cost",
+      "count": 1
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-live-stats/src/client/index.ts",
       "operation": "web-ui.plugin.item",
       "count": 1
     },

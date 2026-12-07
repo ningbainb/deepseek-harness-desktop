@@ -21,12 +21,7 @@ export interface RequestCostUsage {
   readonly reasoningTokens?: number
 }
 
-export interface DelegatedCostEstimate {
-  readonly requestCount: number
-  readonly pricedRequests: number
-  readonly unknownRequests: number
-  readonly estimates: readonly { currency: string; amount: string }[]
-}
+export type { DelegatedCostEstimate } from './delegated-cost.ts'
 
 function isRouteId(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0

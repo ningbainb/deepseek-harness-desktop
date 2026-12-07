@@ -125,16 +125,18 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getPr
     const redirected = localPath !== url.pathname
     if (redirected) url.pathname = localPath
     const localRequest = redirected ? new Request(url, request) : request
+    const route = ctx.webServer.match(url.pathname)
+    const ownerStats = url.pathname === '/api/live-stats/stats' && route?.path === url.pathname
+      && url.searchParams.get('delegatedCost') === '1'
     // Only the authenticated Desktop pipe enters the local owner scope.
     // The LAN gateway forwards only its paired mobile endpoints.
-    if (!redirected && (url.pathname.startsWith('/api/dsh-agent-inbox/') || url.pathname.startsWith('/api/dsh-privacy-shield/')
-      || url.pathname === '/api/dsh-ssh/hosts/import-legacy')) {
-      const userScope = ctx.get('userScope')
+    if (!redirected && (ownerStats || url.pathname.startsWith('/api/dsh-agent-inbox/')
+      || url.pathname.startsWith('/api/dsh-privacy-shield/') || url.pathname === '/api/dsh-ssh/hosts/import-legacy')) {
+      const userScope = ctx.get('userScope', false)
       const access = userScope?.desktopScope()
-      if (access === undefined) return new Response(null, { status: 403 })
-      return userScope.run(access, () => ctx.webServer.fetch(localRequest))
+      if (access !== undefined) return userScope.run(access, () => ctx.webServer.fetch(localRequest))
+      if (!ownerStats) return new Response(null, { status: 403 })
     }
-    const route = ctx.webServer.match(url.pathname)
     if (route !== undefined && route.path !== '/api' && route.path !== '/plugins') return ctx.webServer.fetch(localRequest)
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return fetchDesktopConnectionApi(ctx, api, localRequest)
     if (url.pathname === '/plugins' || url.pathname.startsWith('/plugins/')) return ctx.clientModules.fetchBundle(localRequest)

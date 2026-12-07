@@ -16,15 +16,7 @@ export interface RequestCostUsage {
     readonly cacheWriteTokens?: number;
     readonly reasoningTokens?: number;
 }
-export interface DelegatedCostEstimate {
-    readonly requestCount: number;
-    readonly pricedRequests: number;
-    readonly unknownRequests: number;
-    readonly estimates: readonly {
-        currency: string;
-        amount: string;
-    }[];
-}
+export type { DelegatedCostEstimate } from './delegated-cost.ts';
 export declare function parseRequestTariff(value: unknown): ModelRequestTariff | undefined;
 export declare function resolveRequestTariff(tariffs: readonly ModelRequestTariff[] | undefined, provider: string, model: string): ModelRequestTariff | undefined;
 /** Return exact 10^-12 currency units when each billable bucket is known. */

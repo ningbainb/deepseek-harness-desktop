@@ -15,7 +15,7 @@ vi.mock('@deepseek-ai/dsh-client-store', () => ({
 import { apply } from '../src/client/index.ts'
 
 describe('live-stats client apply', () => {
-  it('registers the plugin settings card and the TPS line into the composer dock', async () => {
+  it('registers settings, delegation costs and the composer TPS line', async () => {
     const injected: string[] = []
     const registrations: Array<{ name: string; locale?: string }> = []
     const serviceInjections: string[][] = []
@@ -41,7 +41,8 @@ describe('live-stats client apply', () => {
     // The card mounts into the Web UI plugin group; the TPS line mounts into
     // the composer dock (the shipped stats-line seat, whose standard kit
     // supplies useProjection) so the live throughput row actually renders.
-    expect(injected).toEqual(['web-ui.plugin.item', 'conversation.composer.dock'])
+    expect(injected).toEqual(['web-ui.plugin.item', 'desktop.usage.delegated-cost', 'conversation.composer.dock'])
+    expect(registrations.find(spec => spec.name === 'desktop.usage.delegated-cost')?.locale).toBe('live-stats')
     expect(registrations.find(spec => spec.name === 'conversation.composer.dock')?.locale).toBe('live-stats')
     expect(serviceInjections).toContainEqual(['sessions', 'modelDirectories', 'remote.session'])
   })

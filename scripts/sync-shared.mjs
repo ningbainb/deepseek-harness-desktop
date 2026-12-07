@@ -70,6 +70,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'delegated-cost.ts',
+    source: 'shared/host/delegated-cost.ts',
+    targets: [
+      'packages/dsh-value-mode/src/core/delegated-cost.ts',
+      'packages/dsh-live-stats/src/delegated-cost.ts',
+    ],
+  },
+  {
     file: 'loopback-hostname.ts',
     source: 'shared/host/loopback-hostname.ts',
     targets: ['dsh-remote-web-ui', 'dsh-web-ui-settings'].map(pkg => `packages/${pkg}/src/loopback-hostname.ts`),
