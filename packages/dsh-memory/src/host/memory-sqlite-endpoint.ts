@@ -5,7 +5,7 @@ import type { MemoryQuery } from '../core/rank.ts'
 import type { MemoryTurnSource } from '../core/turn-queue.ts'
 import type { MemoryVersionChange, MemoryVersionReplacement, StoredMemoryVersionEvidence } from '../core/memory-versions.ts'
 import type { MemoryReviewMode } from '../core/review-stats.ts'
-import type { GrowthObservationSource } from '../core/growth-observations.ts'
+import type { GrowthCaptureReference, GrowthObservationSource } from '../core/growth-observations.ts'
 import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewDecision, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts'
 import type { GrowthReportWindow, MemoryGrowthReport } from '../core/growth-report.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
@@ -109,6 +109,12 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       if (operation === 'read-growth-observation-state') return growth.read(Number(args[0]))
       if (operation === 'set-growth-observation-mode') return growth.setMode(...args as [MemoryReviewMode, number, number])
       if (operation === 'record-growth-observation') return growth.record(...args as [GrowthObservationSource, number, number])
+      if (operation === 'admit-growth-capture') return growth.admitCapture(...args as [GrowthCaptureReference, number, number])
+      if (operation === 'list-growth-captures') return growth.listCaptures(Number(args[0]))
+      if (operation === 'growth-capture-is-current') return growth.isCaptureCurrent(...args as [GrowthCaptureReference, number, number])
+      if (operation === 'settle-growth-capture') {
+        return growth.settleCapture(...args as [GrowthCaptureReference, number, number, 'verified' | 'invalid' | 'retry'])
+      }
       if (operation === 'read-growth-memory-review-state') return growthReview.state(Number(args[0]))
       if (operation === 'set-growth-memory-review-enabled') return growthReview.setEnabled(...args as [boolean, number, number])
       if (operation === 'next-growth-memory-review-work') return growthReview.next(Number(args[0]))

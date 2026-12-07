@@ -9,6 +9,8 @@ import { createMemoryTool } from "./tools.js";
 import { makeMemoryRoutes } from "./routes.js";
 import { MemoryStore } from "./store.js";
 import { createGrowthTurnObserver } from "./host/turn-growth-observer.js";
+import { createGrowthCaptureRunner } from "./host/growth-capture-runner.js";
+import { verifyDurableGrowthCapture } from "./host/turn-growth-durable-source.js";
 import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from "./host/growth-memory-review.js";
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from "./core/growth-memory-idle.js";
 import { GROWTH_REPORT_MEMORY_SERVICE } from "./core/growth-report.js";
@@ -45,6 +47,7 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
             ? field.get() : field])));
     let workspaceRegistry;
+    let sessionPersistence;
     const userScope = ctx.userScope;
     let searchBridge;
     const sessionScopes = new Map();
@@ -62,13 +65,6 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         return config.enabled && config.suggestAfterTurns === true;
     };
     let passiveRevision = 0;
-    ctx.on('loader/volatile-update', () => {
-        if (passiveSuggestionsEnabled())
-            return;
-        passiveRevision++;
-        for (const entry of sessionsById.values())
-            delete entry.passiveTurn;
-    });
     const service = new MemoryService({
         store: new MemoryStore({ storage: 'sqlite' }),
         userScope,
@@ -96,6 +92,23 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             console.warn('memory: operation unavailable', warning);
         },
     });
+    const captureRunner = createGrowthCaptureRunner({
+        owner: () => sessionPersistence && currentConfig().enabled ? service.growthCaptureOwner() : undefined,
+        isActive: (owner, revision) => service.isGrowthCaptureGrantCurrent(owner, revision),
+        hasAccess: (owner, job) => service.hasGrowthMemorySourceAccess(owner, job.source),
+        queue: owner => service.store.growthCaptureQueue(owner, Date.now()),
+        async verify(job, isCurrent) {
+            const persistence = sessionPersistence;
+            const owner = service.growthCaptureOwner();
+            if (!persistence || owner === undefined || !isCurrent())
+                return 'retry';
+            return verifyDurableGrowthCapture(persistence, job, async () => {
+                return persistence === sessionPersistence && isCurrent()
+                    && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now()) && isCurrent();
+            });
+        },
+        settle: (owner, job, disposition) => service.store.settleGrowthCapture(owner, job, job.revision, Date.now(), disposition),
+    });
     ctx.provide('memorySync', {
         exportMemory: selection => service.exportMemory(selection),
         importMemory: (selection, payload) => service.importMemory(selection, payload),
@@ -113,12 +126,16 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             return isCurrent() ? { report: snapshot.report, isCurrent } : undefined;
         };
         const dispose = ctx.provide(GROWTH_REPORT_MEMORY_SERVICE, readGrowthReport);
-        void Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
+        void Promise.resolve().then(() => ctx.userScope.ready?.()).then(async () => {
+            if (!mounted)
+                return;
+            await service.preloadGrowthObservationGrant();
             if (mounted)
-                return service.preloadGrowthObservationGrant();
+                captureRunner.wake();
         }).catch(() => { });
         return () => {
             mounted = false;
+            captureRunner.dispose();
             dispose?.();
             passiveRevision++;
             sessionScopes.clear();
@@ -133,7 +150,22 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     });
     ctx.inject(['workspaceRegistry'], workspaceCtx => {
         workspaceRegistry = workspaceCtx.workspaceRegistry;
+        captureRunner.wake();
         return () => { workspaceRegistry = undefined; };
+    });
+    ctx.inject(['sessionPersistence'], persistenceCtx => {
+        sessionPersistence = persistenceCtx.sessionPersistence;
+        captureRunner.wake();
+        return () => { sessionPersistence = undefined; };
+    });
+    ctx.on('loader/volatile-update', () => {
+        if (currentConfig().enabled)
+            captureRunner.wake();
+        if (passiveSuggestionsEnabled())
+            return;
+        passiveRevision++;
+        for (const entry of sessionsById.values())
+            delete entry.passiveTurn;
     });
     const contextForSession = (session) => {
         const entry = sessionsById.get(String(session.id));
@@ -146,13 +178,17 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         return service.contextFor(entry.scope, { sessionId: String(session.id) });
     };
     const observeGrowthTurn = createGrowthTurnObserver({
-        hasActiveGrant: () => service.hasActiveGrowthObservationGrant(),
+        hasActiveGrant: () => currentConfig().enabled && service.hasActiveGrowthObservationGrant(),
         contextFor: contextForSession,
         getGrant: context => service.getGrowthObservationGrant(context),
         verifyGrant: (context, revision) => service.verifyGrowthObservationGrant(context, revision),
         flush: session => ctx.sessions.flush(session),
         readEvent: request => ctx.sessionQuery.readEvent(request),
         record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent),
+        durable: () => sessionPersistence === undefined ? undefined : {
+            admit: (context, reference, revision, isCurrent) => service.admitGrowthCapture(context, reference, revision, isCurrent),
+            wake: () => captureRunner.wake(),
+        },
     });
     ctx.effect(() => {
         const controller = new AbortController();

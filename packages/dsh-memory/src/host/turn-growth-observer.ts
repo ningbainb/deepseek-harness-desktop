@@ -1,13 +1,19 @@
 import type { MemorySessionLifecycle } from '../index.ts'
-import type { GrowthObservationGrant, GrowthObservationSource } from '../core/growth-observations.ts'
-import { extractDirectUserText } from '../core/query.ts'
-import { MAX_MEMORY_QUERY_LENGTH } from '../core/schema.ts'
+import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource } from '../core/growth-observations.ts'
 import type { MemoryRequestContext } from '../core/service.ts'
+import { isNormalGrowthSessionHeader, readGrowthInputEvidence } from './turn-growth-durable-source.ts'
+
+export { directGrowthMemoryRequestBody } from './turn-growth-durable-source.ts'
 
 type Session = MemorySessionLifecycle['session']
 type SessionEvent = MemorySessionLifecycle['event']
 type SessionSeq = SessionEvent['seq']
-type UserMessageEvent = Extract<SessionEvent, { type: 'user/message' }>
+type ObservedInput = NonNullable<ReturnType<typeof readGrowthInputEvidence>>
+
+interface DurableGrowthCaptureSink {
+  admit(context: MemoryRequestContext, reference: GrowthCaptureReference, revision: number, isCurrent: () => boolean): Promise<boolean>
+  wake(): void
+}
 
 interface GrowthTurnObserverOptions {
   hasActiveGrant(): boolean
@@ -17,64 +23,22 @@ interface GrowthTurnObserverOptions {
   flush(session: Session): Promise<boolean>
   readEvent: MemorySessionLifecycle['readEvent']
   record(context: MemoryRequestContext, source: GrowthObservationSource, revision: number, isCurrent: () => boolean): Promise<boolean>
-}
-
-interface ObservedInput {
-  kind: GrowthObservationSource['kind']
-  seq: SessionSeq
-  time: number
-  id: string
-  rpcId: string
+  durable?: () => DurableGrowthCaptureSink | undefined
 }
 
 interface LiveTurn {
   seq: SessionSeq
+  time: number
   turn: number
   context: MemoryRequestContext
   revision: number
   input?: ObservedInput
 }
 
-const CORRECTION = /^ {0,3}(?:纠正一下|更正一下|correction)[：:，,][ \t]*(\S.*)$/iu
-const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu
 const MAX_PENDING_CAPTURES = 32
 
 function validLocator(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
-}
-
-function normalHeader(header: Session['header']): boolean {
-  return header.origin === undefined && header.parentSession === undefined && !header.isSeeded && (header.delegationDepth ?? 0) === 0
-}
-
-function parseDirectGrowthInput(event: UserMessageEvent): { observation: ObservedInput; body: string } | undefined {
-  const { id, source, content } = event.data
-  if (source.kind !== 'user' || ('principal' in source && source.principal !== undefined)
-    || !('rpcId' in source) || typeof source.rpcId !== 'string' || !source.rpcId
-    || !id || !validLocator(event.seq) || !validLocator(event.time)) return undefined
-  const [input] = content
-  if (content.length !== 1 || input?.type !== 'text' || input.text.length > MAX_MEMORY_QUERY_LENGTH) return undefined
-  const text = extractDirectUserText(event.data).trimEnd()
-  if (/[\r\n?？]/u.test(text)) return undefined
-  const correction = CORRECTION.exec(text)
-  const body = correction?.[1] ?? MEMORY_REQUEST.exec(text)?.[1]
-  if (!body || /^[>"'“‘<`]/u.test(body) || !/[\p{L}\p{N}]/u.test(body)) return undefined
-  return {
-    body,
-    observation: {
-      kind: correction === null ? 'memory-request' : 'correction',
-      seq: event.seq, time: event.time, id, rpcId: source.rpcId,
-    },
-  }
-}
-
-function attributableInput(event: UserMessageEvent): ObservedInput | undefined {
-  return parseDirectGrowthInput(event)?.observation
-}
-
-export function directGrowthMemoryRequestBody(event: UserMessageEvent): string | undefined {
-  const input = parseDirectGrowthInput(event)
-  return input?.observation.kind === 'memory-request' ? input.body.trim() : undefined
 }
 
 export async function readExactGrowthEvent(
@@ -82,7 +46,7 @@ export async function readExactGrowthEvent(
 ): Promise<SessionEvent | undefined> {
   const request = { sessionId, seq, before: 0, after: 0 }
   const result = signal === undefined ? await readEvent(request) : await readEvent(request, signal)
-  if (result.session.id === sessionId && normalHeader(result.session)
+  if (result.session.id === sessionId && isNormalGrowthSessionHeader(result.session)
     && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target
   return undefined
 }
@@ -109,7 +73,25 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
   async function capture(session: Session, seq: SessionSeq, time: number, live: LiveTurn, input: ObservedInput) {
     const { context, revision } = live
     const isCurrent = () => stillAuthorized(session, live)
-    if (!isCurrent() || !await options.flush(session) || !isCurrent()) return
+    if (!isCurrent()) return
+    const source: GrowthObservationSource = {
+      ...(context.workspaceId === undefined ? {} : { workspaceId: context.workspaceId }),
+      sessionId: String(session.id), seq, time,
+      inputSeq: input.seq, inputTime: input.time, kind: input.kind,
+    }
+    const durable = options.durable?.()
+    if (durable) {
+      if (await durable.admit(context, {
+        source, startSeq: live.seq, startTime: live.time, turn: live.turn, inputDigest: input.digest,
+      }, revision, isCurrent)) {
+        try { if (isCurrent()) await options.flush(session) }
+        finally { durable.wake() }
+      }
+      return
+    }
+
+    // A Host that only serves the session query contract can still verify a live turn.
+    if (!await options.flush(session) || !isCurrent()) return
     if (!await options.verifyGrant(context, revision) || !isCurrent()) return
 
     const end = await readExactGrowthEvent(options.readEvent, session.id, seq, time)
@@ -117,27 +99,22 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
 
     const sourceInput = await readExactGrowthEvent(options.readEvent, session.id, input.seq, input.time)
     if (sourceInput?.type !== 'user/message' || !isCurrent()) return
-    const persisted = attributableInput(sourceInput)
-    if (persisted?.kind !== input.kind || persisted.id !== input.id || persisted.rpcId !== input.rpcId) return
-    const source: GrowthObservationSource = {
-      ...(context.workspaceId === undefined ? {} : { workspaceId: context.workspaceId }),
-      sessionId: String(session.id), seq, time,
-      inputSeq: input.seq, inputTime: input.time, kind: input.kind,
-    }
+    if (readGrowthInputEvidence(sourceInput)?.digest !== input.digest) return
     await options.record(context, source, revision, isCurrent)
   }
 
   return (session, event) => {
     if (event.type === 'turn/start') {
-      if (!validLocator(event.seq) || event.seq <= (lastStart.get(session) ?? -1)) return
+      if (!validLocator(event.seq) || !validLocator(event.time) || !validLocator(event.data.turn)
+        || event.seq <= (lastStart.get(session) ?? -1)) return
       active.delete(session)
-      if (!options.hasActiveGrant() || !normalHeader(session.header)) return
+      if (!options.hasActiveGrant() || !isNormalGrowthSessionHeader(session.header)) return
       const context = options.contextFor(session)
       if (!currentOwner(context, session)) return
       const grant = options.getGrant(context)
       if (grant?.mode !== 'active') return
       lastStart.set(session, event.seq)
-      active.set(session, { seq: event.seq, turn: event.data.turn, context, revision: grant.revision })
+      active.set(session, { seq: event.seq, time: event.time, turn: event.data.turn, context, revision: grant.revision })
       return
     }
     if (event.type !== 'user/message' && event.type !== 'turn/end') return
@@ -145,7 +122,7 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
     if (live === undefined || event.seq <= live.seq) return
     if (event.type === 'user/message') {
       if (event.data.source.kind !== 'user') return
-      const input = live.input === undefined && stillAuthorized(session, live) ? attributableInput(event) : undefined
+      const input = live.input === undefined && stillAuthorized(session, live) ? readGrowthInputEvidence(event) : undefined
       if (input === undefined) active.delete(session)
       else live.input = input
       return

@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 import type { AccessScope, PrincipalId } from '@ningbainb/dsh-user-scope'
 import { expect, it, vi } from 'vitest'
 import { MemoryService } from '../src/core/service.ts'
+import type { GrowthObservationState } from '../src/core/growth-observations.ts'
 import { MemoryValidationError } from '../src/core/schema.ts'
 import { makeMemoryRoutes } from '../src/routes.ts'
 import type { MemoryStore } from '../src/store.ts'
@@ -16,7 +17,7 @@ const active = { ...off, mode: 'active', revision: 1 } as const
 function fixture() {
   let currentScope: AccessScope | undefined = desktop
   let workspaceId = 'workspace-growth'
-  let state: typeof off | typeof active | (Omit<typeof off, 'mode' | 'revision'> & { mode: 'paused'; revision: number }) = off
+  let state: GrowthObservationState = off
   const store = {
     growthObservationState: vi.fn(async () => state),
     setGrowthObservationMode: vi.fn(async (_owner: PrincipalId, mode: string, revision: number) => {
@@ -25,6 +26,7 @@ function fixture() {
       return state
     }),
     recordGrowthObservation: vi.fn(async () => true),
+    admitGrowthCapture: vi.fn(async () => true),
   }
   const service = new MemoryService({
     store: store as unknown as MemoryStore,
@@ -101,4 +103,28 @@ it('checks the exact authorized session and workspace, and discards cached grant
   expect(await service.verifyGrowthObservationGrant(moved, 1)).toBe(false)
   expect(service.hasActiveGrowthObservationGrant()).toBe(false)
   expect(store.recordGrowthObservation).toHaveBeenCalledTimes(1)
+})
+
+it('admits only the locally authorized durable source and closes admission during consent revocation', async () => {
+  const { service, store } = fixture()
+  const settings = service.localContext()!
+  const context = service.contextFor(desktop, { sessionId: 'session-growth' })!
+  const source = { sessionId: context.sessionId!, workspaceId: context.workspaceId!, seq: 5, time: 9_900,
+    inputSeq: 2, inputTime: 9_500, kind: 'correction' } as const
+  const reference = { source, startSeq: 1, startTime: 9_400, turn: 1, inputDigest: 'a'.repeat(64) }
+  expect(await service.admitGrowthCapture(context, reference, 0, () => true)).toBe(false)
+  await service.setGrowthObservationMode(settings, 'active', 0)
+  expect(await service.admitGrowthCapture(context, { ...reference, source: { ...source, workspaceId: 'another-workspace' } }, 1, () => true))
+    .toBe(false)
+  expect(await service.admitGrowthCapture(context, reference, 1, () => true)).toBe(true)
+
+  const write = Promise.withResolvers<GrowthObservationState>()
+  store.setGrowthObservationMode.mockReturnValueOnce(write.promise)
+  const revocation = service.setGrowthObservationMode(settings, 'off', 1)
+  expect(service.growthCaptureOwner()).toBeUndefined()
+  expect(await service.admitGrowthCapture(context, reference, 1, () => true)).toBe(false)
+  write.resolve({ ...off, revision: 2 })
+  await revocation
+  expect(service.isGrowthCaptureGrantCurrent(owner, 1)).toBe(false)
+  expect(store.admitGrowthCapture).toHaveBeenCalledExactlyOnceWith(owner, reference, 1, 10_000)
 })

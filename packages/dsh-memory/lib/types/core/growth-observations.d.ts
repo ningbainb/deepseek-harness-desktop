@@ -17,6 +17,21 @@ export interface GrowthObservationSource {
     inputTime: number;
     kind: 'correction' | 'memory-request';
 }
+export interface GrowthCaptureReference {
+    source: GrowthObservationSource;
+    startSeq: number;
+    startTime: number;
+    turn: number;
+    inputDigest: string;
+}
+export interface GrowthCaptureJob extends GrowthCaptureReference {
+    revision: number;
+}
+export interface GrowthCaptureQueue {
+    jobs: GrowthCaptureJob[];
+    nextRetryAt?: number;
+}
 export declare const DEFAULT_GROWTH_OBSERVATION_STATE: Readonly<GrowthObservationState>;
 export declare function parseGrowthObservationSource(value: unknown): GrowthObservationSource | undefined;
+export declare function parseGrowthCaptureReference(value: unknown): GrowthCaptureReference | undefined;
 //# sourceMappingURL=growth-observations.d.ts.map

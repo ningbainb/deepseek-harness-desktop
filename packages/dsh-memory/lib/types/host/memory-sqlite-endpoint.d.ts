@@ -7,7 +7,7 @@ export declare function openSqliteEndpoint({ path, principal }: {
     path: string;
     principal: PrincipalId;
 }): {
-    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").TurnRetention | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/review-stats.ts").MemoryReviewStats | MemoryGrowthReport | import("../core/growth-observations.ts").GrowthObservationState | GrowthMemoryReviewWork | GrowthMemoryReviewCandidate[] | {
+    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/turn-queue.ts").TurnRetention | import("../core/review-stats.ts").MemoryReviewStats | import("../core/growth-observations.ts").GrowthObservationState | import("../core/growth-observations.ts").GrowthCaptureQueue | GrowthMemoryReviewWork | MemoryGrowthReport | GrowthMemoryReviewCandidate[] | {
         value: StoredMemoryVersionEvidence;
         revision?: undefined;
         snapshot?: undefined;

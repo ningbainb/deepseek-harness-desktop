@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { glob, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { glob, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, parse, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +15,7 @@ import { createFixtureWorkspace, createSessionInWorkspace } from './agent-worksp
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { openDockSetting, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
-import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
 import { disableNativePromptPrediction } from './native-prompt-prediction-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
@@ -25,9 +25,16 @@ import {
   inspectEvolutionPreviousDesktop, launchEvolutionPreviousDesktop, readEvolutionScopedMemories, saveEvolutionScopedMemory,
 } from './evolution-roundtrip-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { terminateChildProcessTree } from '../src/runtime-controller.mjs'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
-const temporary = await mkdtemp(join(tmpdir(), 'dsh-local-search-e2e-'))
+const verifyConversationGrowthRecovery = process.argv.includes('--verify-conversation-growth-recovery')
+const temporaryRoot = tmpdir()
+if (verifyConversationGrowthRecovery) {
+  assert.equal(process.platform, 'win32', 'This recovery fixture uses Windows native process termination')
+  assert.equal(parse(temporaryRoot).root.toLowerCase(), parse(appDir).root.toLowerCase(), 'Load the Windows test build environment first')
+}
+const temporary = await mkdtemp(join(temporaryRoot, 'dsh-local-search-e2e-'))
 const home = join(temporary, 'dsh-home')
 const userData = join(temporary, 'user-data')
 const accentedPassage = 'cafe\u0301 invoices'
@@ -63,7 +70,7 @@ const previousDesktopPath = process.argv.find(arg => arg.startsWith('--previous-
 if (previousDesktopPath !== undefined && (!previousDesktopPath || !verifyConversationMemoryReview)) {
   throw new Error('--previous-desktop=PATH requires --verify-conversation-memory-review')
 }
-const useGrowthModelFixture = verifyConversationGrowth || verifyConversationMemoryReview
+const useGrowthModelFixture = verifyConversationGrowth || verifyConversationGrowthRecovery || verifyConversationMemoryReview
 const growthPath = '/api/dsh-memory/growth-observations'
 const growthMemoryReviewPath = '/api/dsh-memory/growth-memory-review'
 const growthTurns = {
@@ -77,6 +84,9 @@ const growthTurns = {
   afterRestart: { prompt: '纠正一下：重启后的项目使用 pnpm。', reply: 'The correction after restart was received.' },
   afterRevocation: { prompt: '请记住：已撤销授权。', reply: 'Conversation after revocation.' },
 }
+const interruptedGrowthTurn = {
+  prompt: '纠正一下：重启恢复夹具使用 pnpm。', reply: 'Received the correction for interruption recovery.',
+}
 const memoryReviewTurns = {
   confirm: { content: '本工作区的例会定在周三。', reply: 'Received the weekly meeting note.' },
   dismiss: { content: '本工作区的草稿按日期编号。', reply: 'Received the draft numbering note.' },
@@ -84,6 +94,7 @@ const memoryReviewTurns = {
 }
 for (const turn of Object.values(memoryReviewTurns)) turn.prompt = `请记住：${turn.content}`
 const explicitGrowthTurns = previousDesktopPath ? { confirm: memoryReviewTurns.confirm }
+  : verifyConversationGrowthRecovery ? { interrupted: interruptedGrowthTurn }
   : verifyConversationMemoryReview ? memoryReviewTurns : growthTurns
 const growthRequests = []
 const growthTitleRequests = new Set()
@@ -430,6 +441,17 @@ async function growthControls(container) {
   return { overview, section, mode }
 }
 
+async function openNativeGrowthSettings() {
+  const { dock } = await openDockSetting(app, page, 'personal-prompt')
+  const personal = page.locator('[data-dsh-native-settings="personal"]')
+  await dock.locator('#dock-search').fill('记忆')
+  await Promise.all([
+    personal.waitFor({ timeout }),
+    dock.locator('#dock-search-results').getByRole('button', { name: '记忆', exact: true }).click({ timeout }),
+  ])
+  return personal
+}
+
 async function showGrowthCounts(controls, state) {
   for (const [label, count] of [['用户纠正', state.corrections], ['明确记忆请求', state.memoryRequests]]) {
     const row = controls.section.getByText(label, { exact: true }).locator('..')
@@ -464,11 +486,15 @@ async function runGrowthTurn(sessionId, turn, { native = false, whileRunning } =
   return { input, end }
 }
 
-async function readMemoryDatabase(read) {
+async function fixtureMemoryDatabasePath() {
   const paths = []
   for await (const path of glob('memory/*/memories.v1.sqlite', { cwd: home })) paths.push(path)
   assert.equal(paths.length, 1, 'one owner has an isolated memory database')
-  const db = new DatabaseSync(join(home, paths[0]), { readOnly: true })
+  return join(home, paths[0])
+}
+
+async function readMemoryDatabase(read) {
+  const db = new DatabaseSync(await fixtureMemoryDatabasePath(), { readOnly: true })
   try {
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
     return read(db)
@@ -944,13 +970,7 @@ async function verifyConversationGrowthConsent(launch) {
   assert.ok(durableAfterRestart.some(event => event.type === 'user/message' && event.seq === resumed.input.seq && event.time === resumed.input.time))
   assert.ok(durableAfterRestart.some(event => event.type === 'turn/end' && event.seq === resumed.end.seq && event.time === resumed.end.time))
 
-  const { dock } = await openDockSetting(app, page, 'personal-prompt')
-  const personal = page.locator('[data-dsh-native-settings="personal"]')
-  await dock.locator('#dock-search').fill('记忆')
-  await Promise.all([
-    personal.waitFor({ timeout }),
-    dock.locator('#dock-search-results').getByRole('button', { name: '记忆', exact: true }).click({ timeout }),
-  ])
+  const personal = await openNativeGrowthSettings()
   const native = await growthControls(personal)
   assert.equal(await native.mode.inputValue(), 'active')
   await showGrowthCounts(native, restored)
@@ -975,13 +995,177 @@ async function verifyConversationGrowthConsent(launch) {
   }))
 }
 
+function readGrowthCapture() {
+  return readMemoryDatabase(db => {
+    db.exec('BEGIN')
+    try {
+      const readRows = table => db.prepare(`SELECT * FROM ${table} ORDER BY session_id, event_seq`).all().map(row => ({ ...row }))
+      return {
+        observations: readRows('memory_growth_observation_v1'),
+        pending: readRows('memory_growth_capture_pending_v1'),
+        watermark: readRows('memory_growth_capture_watermark_v1'),
+      }
+    } finally {
+      db.exec('ROLLBACK')
+    }
+  })
+}
+
+async function waitForGrowthRecovery(description, check, timeoutMs = timeout) {
+  const deadline = Date.now() + timeoutMs
+  do {
+    const result = await check()
+    if (result) return result
+    await delay(100)
+  } while (Date.now() < deadline)
+  assert.fail(`Timed out waiting for ${description}`)
+}
+
+function setGrowthCaptureInterruption(databasePath, enabled) {
+  const db = new DatabaseSync(databasePath)
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
+    db.exec(enabled ? `CREATE TRIGGER fixture_abort_growth_capture BEFORE INSERT ON memory_growth_observation_v1
+      BEGIN SELECT RAISE(ABORT, 'fixture interrupted growth settlement'); END;` : 'DROP TRIGGER fixture_abort_growth_capture')
+  } finally {
+    db.close()
+  }
+}
+
+async function verifyInterruptedConversationGrowth(launch) {
+  const prediction = await disableNativePromptPrediction(app, page)
+  assert.equal(prediction.saved.enabled, false)
+  const workspace = workspaces[0]
+  await openFixtureConversation(workspace)
+  const { sessionId, workspaceId } = workspace
+  await rpc(page, 'session/rename', { sessionId, title: 'Conversation growth recovery verification' })
+  await expectGrowthState({ mode: 'off', revision: 0, corrections: 0, memoryRequests: 0 })
+  const personal = await openNativeGrowthSettings()
+  const grant = await growthControls(personal)
+  assert.equal(await grant.mode.inputValue(), 'off')
+  await grant.mode.selectOption('active', { timeout })
+  const active = await expectGrowthState({ mode: 'active', revision: 1, corrections: 0, memoryRequests: 0 })
+  await page.keyboard.press('Escape')
+  await personal.waitFor({ state: 'hidden', timeout })
+
+  const empty = { observations: [], pending: [], watermark: [] }
+  assert.deepEqual(await readGrowthCapture(), empty)
+  const databasePath = await realpath(await fixtureMemoryDatabasePath())
+  assert.match(relative(await realpath(home), databasePath), /^memory[\\/][^\\/]+[\\/]memories\.v1\.sqlite$/u,
+    'the interruption trigger is restricted to the isolated owner database')
+  setGrowthCaptureInterruption(databasePath, true)
+  const { input, end } = await runGrowthTurn(sessionId, interruptedGrowthTurn, { native: true })
+  const rejected = await waitForGrowthRecovery('the persisted retry after the injected observation failure', async () => {
+    const state = await readGrowthCapture()
+    return state.pending.some(row => row.attempts >= 1) ? state : undefined
+  })
+
+  // Compare the SDK's exact input and completed end with the durable events before killing the writer.
+  const log = await waitForSessionLog(join(home, 'sessions'), sessionId)
+  const events = (await readSessionLogText(log)).trimEnd().split(/\r?\n/u).slice(1).map(line => JSON.parse(line))
+  const persistedInput = events.find(event => event.seq === input.seq)
+  const persistedEnd = events.find(event => event.seq === end.seq)
+  assert.equal(persistedInput?.type, 'user/message')
+  assert.equal(persistedInput.time, input.time)
+  assert.equal(persistedInput.data.id, input.data.id)
+  assert.equal(persistedInput.data.source.kind, 'user')
+  assert.ok(persistedInput.data.source.rpcId)
+  assert.equal(persistedInput.data.source.rpcId, input.data.source.rpcId)
+  assert.deepEqual(persistedInput.data.content, [{ type: 'text', text: interruptedGrowthTurn.prompt }])
+  assert.equal(persistedEnd?.type, 'turn/end')
+  assert.equal(persistedEnd.time, end.time)
+  assert.equal(persistedEnd.data.turn, end.data.turn)
+  assert.equal(persistedEnd.data.reason.kind, 'completed')
+  const start = events.findLast(event => event.type === 'turn/start' && event.seq < input.seq)
+  assert.equal(start?.data.turn, end.data.turn)
+
+  const observation = {
+    session_id: sessionId, event_seq: end.seq, event_time: end.time, input_seq: input.seq, input_time: input.time,
+    workspace_id: workspaceId, grant_revision: active.revision, kind: 'correction',
+  }
+  assert.equal(rejected.pending.length, 1)
+  const { attempts, retry_at: retryAt } = rejected.pending[0]
+  assert.ok(Number.isSafeInteger(attempts) && attempts >= 1)
+  assert.ok(Number.isSafeInteger(retryAt) && retryAt > end.time)
+  const inputDigest = createHash('sha256').update(JSON.stringify([
+    persistedInput.data.id, persistedInput.data.source.rpcId, 'correction', interruptedGrowthTurn.prompt,
+  ])).digest('hex')
+  const reference = { ...observation, start_seq: start.seq, start_time: start.time, turn: end.data.turn, input_digest: inputDigest }
+  assert.deepEqual(rejected, { ...empty, pending: [{ ...reference, attempts, retry_at: retryAt }] },
+    'the failed settlement must leave the exact pending source and preserve the observation and cursor')
+  assert.deepEqual(growthRequests, ['interrupted'])
+
+  const child = app.process()
+  const interruptedPids = await ownedProcessIds(child.pid)
+  assert.ok(interruptedPids.length > 1, 'the isolated Electron process tree has descendants to interrupt')
+  assert.equal(child.exitCode, null)
+  await terminateChildProcessTree(child)
+  await waitForGrowthRecovery('all interrupted Electron processes to terminate', async () =>
+    (child.exitCode !== null || child.signalCode !== null) && await ownedProcessesStopped(interruptedPids), 15_000)
+  assert.notEqual(child.exitCode, 0)
+  app = page = settings = undefined
+  const stopped = await readGrowthCapture()
+  assert.equal(stopped.pending.length, 1)
+  const { attempts: stoppedAttempts, retry_at: stoppedRetryAt, ...stoppedReference } = stopped.pending[0]
+  assert.ok(stoppedAttempts >= attempts && stoppedRetryAt >= retryAt)
+  assert.deepEqual(stoppedReference, reference)
+  assert.deepEqual(stopped.observations, empty.observations)
+  assert.deepEqual(stopped.watermark, empty.watermark)
+  assert.equal(await realpath(await fixtureMemoryDatabasePath()), databasePath)
+  setGrowthCaptureInterruption(databasePath, false)
+
+  await launch()
+  const recoveredPid = app.process().pid
+  const recovered = await waitForGrowthRecovery('automatic settlement from the persisted input', async () => {
+    const state = await readGrowthCapture()
+    return state.pending.length === 0 && state.observations.length > 0 ? state : undefined
+  })
+  assert.deepEqual(recovered, {
+    observations: [observation], pending: [], watermark: [{ session_id: sessionId, event_seq: end.seq, event_time: end.time }],
+  })
+  const settled = { mode: 'active', revision: active.revision, corrections: 1, memoryRequests: 0, lastObservedAt: end.time }
+  assert.deepEqual(await expectGrowthState(settled), settled)
+  assert.deepEqual(growthRequests, ['interrupted'], 'automatic recovery must not request a model completion')
+
+  await closeIsolatedElectron(app, { child: app.process() })
+  app = page = settings = undefined
+  await launch()
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+    .getByText(interruptedGrowthTurn.reply, { exact: true }).waitFor({ timeout })
+  assert.deepEqual(await expectGrowthState(settled), settled)
+  assert.deepEqual(await readGrowthCapture(), recovered, 'opening the saved source again cannot add another observation')
+  const revoke = await growthControls(await openNativeGrowthSettings())
+  await revoke.mode.selectOption('off', { timeout })
+  const off = { mode: 'off', revision: active.revision + 1, corrections: 0, memoryRequests: 0 }
+  assert.deepEqual(await expectGrowthState(off), off)
+  assert.deepEqual(await readGrowthCapture(), empty)
+  assert.deepEqual(growthRequests, ['interrupted'])
+  assert.equal(growthTitleRequests.size, 0)
+  assert.deepEqual(modelErrors, [])
+  assert.deepEqual(growthPageErrors, [])
+  const evidence = {
+    passed: true, mode: 'source-electron', interruptedPids, recoveredPid, replayPid: app.process().pid,
+    interruptionExitCode: child.exitCode, interruptionSignal: child.signalCode, retryAttempts: stoppedAttempts,
+    exactDurableSource: true, recovered, explicitTurns: growthRequests.length, titleRequests: growthTitleRequests.size,
+    localGrowthRequests: 0, pageErrors: growthPageErrors.length, revoked: off,
+  }
+  const evidencePath = join(temporary, 'conversation-growth-recovery.json')
+  await writeFile(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
+  console.log('Windows conversation growth interruption recovery evidence', evidencePath)
+  console.log(JSON.stringify(evidence))
+}
+
 try {
+  const isolateProfile = previousDesktopPath !== undefined || verifyConversationGrowthRecovery
   await Promise.all([home, userData, ...workspaces.map(workspace => workspace.path)].map(path => mkdir(path)))
-  if (previousDesktopPath) {
-    for (const directory of ['profile', 'roaming', 'local', 'documents', 'scratch', 'previous-workspace']) {
+  if (isolateProfile) {
+    for (const directory of ['profile', 'roaming', 'local', 'documents', 'scratch']) {
       await mkdir(join(temporary, directory))
     }
   }
+  if (previousDesktopPath) await mkdir(join(temporary, 'previous-workspace'))
   await writeFile(join(workspaces[0].path, knowledgeFile), `# 雨燕索引\n\n## CheckoutCatalogBridge\n\n${knowledgePassage}。\n`)
   await new Promise((resolve, reject) => {
     model.once('error', reject)
@@ -989,13 +1173,13 @@ try {
   })
   await seedPrimaryRuntimePermissionForTest({ userData })
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
-  if (verifyConversationMemoryReview) {
+  if (verifyConversationMemoryReview || verifyConversationGrowthRecovery) {
     await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'quit' }))
   }
-  const workspaceIsolation = previousDesktopPath
+  const workspaceIsolation = isolateProfile
     ? `- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(join(temporary, 'documents'))}\n` : ''
   await writeFile(join(home, 'cordis.patch.yml'),
-    `- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: ${!verifyConversationMemoryReview}\n${workspaceIsolation}`)
+    `- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: ${!(verifyConversationMemoryReview || verifyConversationGrowthRecovery)}\n${workspaceIsolation}`)
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({ 'llm-pi-ai': { providers: {
     'local-search-fixture': { api: 'openai-completions', apiKeyEnv: 'DSH_LOCAL_SEARCH_FIXTURE_KEY',
       baseURL: `http://127.0.0.1:${model.address().port}/v1`, models: [{ id: 'local-search-fixture', name: 'Local Search Fixture' }] },
@@ -1004,12 +1188,19 @@ try {
   for (const key of Object.keys(env)) {
     if (/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(key)) delete env[key]
   }
-  if (previousDesktopPath) {
+  if (isolateProfile) {
     for (const key of Object.keys(env)) if (/(?:^|_)(?:ALL|HTTPS?|FTP)_PROXY$/iu.test(key)) delete env[key]
     Object.assign(env, {
       USERPROFILE: join(temporary, 'profile'), HOME: join(temporary, 'profile'),
       APPDATA: join(temporary, 'roaming'), LOCALAPPDATA: join(temporary, 'local'),
       TEMP: join(temporary, 'scratch'), TMP: join(temporary, 'scratch'), NO_PROXY: '127.0.0.1,localhost',
+    })
+  }
+  if (verifyConversationGrowthRecovery) {
+    const profile = env.USERPROFILE
+    const drive = parse(profile).root.slice(0, 2)
+    Object.assign(env, {
+      HOMEDRIVE: drive, HOMEPATH: profile.slice(drive.length), TMPDIR: env.TEMP, DSH_TELEMETRY_MODE: 'DISABLED',
     })
   }
   const launchEnvironment = {
@@ -1026,7 +1217,7 @@ try {
     app = await electron.launch({
       executablePath: electronPath, args: [sourceEntry], cwd: appDir, timeout: launchTimeout, env: launchEnvironment,
     })
-    if (roundTrip) {
+    if (roundTrip || verifyConversationGrowthRecovery) {
       const proof = await app.evaluate(({ app }) => ({
         version: app.getVersion(), packaged: app.isPackaged, appPath: app.getAppPath(), executablePath: process.execPath,
         userData: app.getPath('userData'), home: process.env.DSH_HOME,
@@ -1036,10 +1227,13 @@ try {
       assert.equal(resolve(proof.userData).toLowerCase(), resolve(userData).toLowerCase())
       const appLocation = relative(appDir, proof.appPath)
       assert.ok(appLocation === '' || appLocation === 'src', 'the active Electron entry must resolve to the current source tree')
-      roundTrip.launches.push({
-        stage: 'current-source', ...proof, sourceEntry,
-        sourceEntrySha256: createHash('sha256').update(await readFile(sourceEntry)).digest('hex'),
-      })
+      if (roundTrip) {
+        roundTrip.launches.push({
+          stage: 'current-source', ...proof, sourceEntry,
+          sourceEntrySha256: createHash('sha256').update(await readFile(sourceEntry)).digest('hex'),
+        })
+      }
+      if (verifyConversationGrowthRecovery) assert.equal(await app.evaluate(() => process.pid), app.process().pid)
     }
     if (verifyConversationMemoryReview) {
       await setMemoryReviewDeviceState(reviewDevice?.idleState ?? 'active', reviewDevice?.onBattery ?? false)
@@ -1053,7 +1247,8 @@ try {
   }
   if (roundTrip) await seedPreviousDesktop(roundTrip)
   await launch()
-  if (verifyConversationMemoryReview) await verifyIdleConversationMemoryReview(launch, roundTrip)
+  if (verifyConversationGrowthRecovery) await verifyInterruptedConversationGrowth(launch)
+  else if (verifyConversationMemoryReview) await verifyIdleConversationMemoryReview(launch, roundTrip)
   else if (verifyConversationGrowth) await verifyConversationGrowthConsent(launch)
   else await verifySearchAndMemory(launch)
 } catch (error) {

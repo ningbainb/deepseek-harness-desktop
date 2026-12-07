@@ -339,6 +339,7 @@
         "confirmed-memory-source-links-follow-the-authorized-record-version",
         "owner-consented-memory-review-counts-can-pause-and-revoke",
           "separately-authorized-conversation-growth-stores-exact-local-session-evidence",
+          "recovers-authorized-conversation-growth-once-from-durable-session-events-after-exit",
           "idle-memory-review-publishes-scoped-reference-only-proposals-under-a-separate-grant",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",

@@ -432,6 +432,11 @@ const CORE_SUITES = [
     args: ['--verify-conversation-growth'],
     durationHint: 110,
   }, {
+    name: 'Authorized Conversation Growth Recovery',
+    script: 'scripts/verify-local-search.mjs',
+    args: ['--verify-conversation-growth-recovery'],
+    durationHint: 140,
+  }, {
     name: 'Authorized Idle Conversation Memory Review',
     script: 'scripts/verify-local-search.mjs',
     args: ['--verify-conversation-memory-review'],

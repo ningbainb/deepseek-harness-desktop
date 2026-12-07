@@ -9,7 +9,7 @@ import { type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSel
 import type { MemoryActivity } from './activity.ts';
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts';
-import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts';
+import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts';
 import type { GrowthMemoryReviewState } from './growth-memory-review.ts';
 import { type GrowthReportSnapshot, type GrowthReportWindow, type MemoryGrowthReport } from './growth-report.ts';
 import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts';
@@ -121,6 +121,7 @@ export declare class MemoryService {
     private readonly ignored;
     private growthReportConsentGeneration;
     private pendingGrowthReportConsentChanges;
+    private pendingGrowthCaptureConsentChanges;
     private growthGrant?;
     private loadingGrowthGrant?;
     constructor(options: MemoryServiceOptions);
@@ -184,9 +185,12 @@ export declare class MemoryService {
     readGrowthObservationState(context: MemoryRequestContext): Promise<GrowthObservationState>;
     setGrowthObservationMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<GrowthObservationState>;
     hasActiveGrowthObservationGrant(): boolean;
+    growthCaptureOwner(): PrincipalId | undefined;
+    isGrowthCaptureGrantCurrent(owner: PrincipalId, revision: number): boolean;
     getGrowthObservationGrant(context: MemoryRequestContext): GrowthObservationGrant | undefined;
     verifyGrowthObservationGrant(context: MemoryRequestContext, revision: number): Promise<boolean>;
     recordGrowthObservation(context: MemoryRequestContext, source: GrowthObservationSource, revision: number, isCurrent: () => boolean): Promise<boolean>;
+    admitGrowthCapture(context: MemoryRequestContext, reference: GrowthCaptureReference, revision: number, isCurrent: () => boolean): Promise<boolean>;
     readGrowthMemoryReviewState(context: MemoryRequestContext): Promise<GrowthMemoryReviewState>;
     setGrowthMemoryReviewEnabled(context: MemoryRequestContext, enabled: boolean, revision: number): Promise<GrowthMemoryReviewState>;
     hasGrowthMemorySourceAccess(owner: PrincipalId, source: GrowthObservationSource): boolean;

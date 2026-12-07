@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { GrowthObservationGrant } from '../src/core/growth-observations.ts'
+import type { GrowthCaptureReference, GrowthObservationGrant } from '../src/core/growth-observations.ts'
 import type { MemoryRequestContext } from '../src/core/service.ts'
 import { createGrowthTurnObserver } from '../src/host/turn-growth-observer.ts'
 import type { MemorySessionLifecycle } from '../src/index.ts'
@@ -28,7 +28,10 @@ function userInput(text: string, source: object = { kind: 'user', rpcId: 'native
 
 const withoutWork = () => new Promise<void>(resolve => setImmediate(resolve))
 
-function fixture(input = userInput(explicitCorrection), header?: Partial<Session['header']>) {
+function fixture(input = userInput(explicitCorrection), header?: Partial<Session['header']>, durable?: {
+  admit(context: MemoryRequestContext, reference: GrowthCaptureReference, revision: number, isCurrent: () => boolean): Promise<boolean>
+  wake(): void
+}) {
   const session = {
     id: target.sessionId, header: { id: target.sessionId, isSeeded: false, ...header },
   } as Session
@@ -59,6 +62,7 @@ function fixture(input = userInput(explicitCorrection), header?: Partial<Session
     flush,
     readEvent,
     record,
+    durable: () => durable,
   })
   const deliver = (...events: SessionEvent[]) => {
     for (const event of events) observe(session, event)
@@ -67,6 +71,30 @@ function fixture(input = userInput(explicitCorrection), header?: Partial<Session
 }
 
 describe('local conversation growth evidence', () => {
+  it('commits a reference before flushing the source and leaves verification to the durable drain', async () => {
+    const admit = vi.fn(async () => true)
+    const wake = vi.fn()
+    const run = fixture(undefined, undefined, { admit, wake })
+    const checkpoint = Promise.withResolvers<boolean>()
+    run.flush.mockReturnValue(checkpoint.promise)
+    run.deliver(start, run.input, finish)
+    await vi.waitFor(() => expect(run.flush).toHaveBeenCalledOnce())
+    expect(admit).toHaveBeenCalledExactlyOnceWith(target, {
+      source: {
+        sessionId: target.sessionId, workspaceId: target.workspaceId, kind: 'correction',
+        seq: finish.seq, time: finish.time, inputSeq: run.input.seq, inputTime: run.input.time,
+      },
+      startSeq: start.seq, startTime: start.time, turn: start.data.turn, inputDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    }, 4, expect.any(Function))
+    expect(admit.mock.invocationCallOrder[0]).toBeLessThan(run.flush.mock.invocationCallOrder[0]!)
+    expect(JSON.stringify(admit.mock.calls)).not.toContain(explicitCorrection)
+    expect(wake).not.toHaveBeenCalled()
+    checkpoint.resolve(false)
+    await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())
+    expect(run.readEvent).not.toHaveBeenCalled()
+    expect(run.record).not.toHaveBeenCalled()
+  })
+
   it.each([
     [explicitCorrection, 'correction'],
     [explicitMemory, 'memory-request'],

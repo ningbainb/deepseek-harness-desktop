@@ -86,6 +86,7 @@ export class MemoryService {
     ignored = new Map();
     growthReportConsentGeneration = 0;
     pendingGrowthReportConsentChanges = 0;
+    pendingGrowthCaptureConsentChanges = 0;
     growthGrant;
     loadingGrowthGrant;
     constructor(options) {
@@ -777,13 +778,27 @@ export class MemoryService {
             throw new MemoryValidationError('invalid conversation growth settings');
         }
         const owner = context.scope.principalId;
-        const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()));
-        this.rememberGrowthGrant(owner, state);
-        this.requireGrowthObservationSettings(context);
-        return state;
+        this.pendingGrowthCaptureConsentChanges++;
+        try {
+            const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()));
+            this.rememberGrowthGrant(owner, state);
+            this.requireGrowthObservationSettings(context);
+            return state;
+        }
+        finally {
+            this.pendingGrowthCaptureConsentChanges--;
+        }
     }
     hasActiveGrowthObservationGrant() {
         return this.growthGrant?.mode === 'active';
+    }
+    growthCaptureOwner() {
+        const owner = this.desktopScope()?.principalId;
+        const grant = this.growthGrant;
+        return this.pendingGrowthCaptureConsentChanges === 0 && grant?.mode === 'active' && grant.owner === owner ? owner : undefined;
+    }
+    isGrowthCaptureGrantCurrent(owner, revision) {
+        return this.growthCaptureOwner() === owner && this.growthGrant?.revision === revision;
     }
     getGrowthObservationGrant(context) {
         const grant = this.growthGrant;
@@ -808,6 +823,15 @@ export class MemoryService {
             || this.getGrowthObservationGrant(context)?.revision !== revision)
             return false;
         return this.store.recordGrowthObservation(context.scope.principalId, source, revision, this.now());
+    }
+    async admitGrowthCapture(context, reference, revision, isCurrent) {
+        const owner = context.scope.principalId;
+        const { source } = reference;
+        if (!isCurrent() || context.scope.deviceId !== undefined || !this.isGrowthCaptureGrantCurrent(owner, revision)
+            || source.sessionId !== context.sessionId || source.workspaceId !== context.workspaceId
+            || this.getGrowthObservationGrant(context)?.revision !== revision)
+            return false;
+        return this.store.admitGrowthCapture(owner, reference, revision, this.now());
     }
     async readGrowthMemoryReviewState(context) {
         this.requireGrowthObservationSettings(context);

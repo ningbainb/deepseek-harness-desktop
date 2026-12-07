@@ -5,6 +5,7 @@ import { carrierKeyOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AccessScope, UserScopeService } from '@ningbainb/dsh-user-scope'
 import z from '@deepseek-ai/schemastery'
@@ -31,6 +32,8 @@ import { makeMemoryRoutes } from './routes.ts'
 import { MemoryStore } from './store.ts'
 import type { MemorySyncService } from './core/memory-sync.ts'
 import { createGrowthTurnObserver } from './host/turn-growth-observer.ts'
+import { createGrowthCaptureRunner } from './host/growth-capture-runner.ts'
+import { verifyDurableGrowthCapture } from './host/turn-growth-durable-source.ts'
 import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from './host/growth-memory-review.ts'
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from './core/growth-memory-idle.ts'
 import { GROWTH_REPORT_MEMORY_SERVICE, type GrowthReportMemorySource } from './core/growth-report.ts'
@@ -110,6 +113,7 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
         ? field.get() : field]),
   ))
   let workspaceRegistry: WorkspaceRegistryLike | undefined
+  let sessionPersistence: SessionPersistence | undefined
   const userScope = ctx.userScope as unknown as HostUserScope
   let searchBridge: MemorySearchBridge | undefined
   const sessionScopes = new Map<ScopeKey, SessionEntry>()
@@ -123,11 +127,6 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
     return config.enabled && config.suggestAfterTurns === true
   }
   let passiveRevision = 0
-  ctx.on('loader/volatile-update', () => {
-    if (passiveSuggestionsEnabled()) return
-    passiveRevision++
-    for (const entry of sessionsById.values()) delete entry.passiveTurn
-  })
 
   const service = new MemoryService({
     store: new MemoryStore({ storage: 'sqlite' }),
@@ -153,6 +152,22 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       console.warn('memory: operation unavailable', warning)
     },
   })
+  const captureRunner = createGrowthCaptureRunner({
+    owner: () => sessionPersistence && currentConfig().enabled ? service.growthCaptureOwner() : undefined,
+    isActive: (owner, revision) => service.isGrowthCaptureGrantCurrent(owner, revision),
+    hasAccess: (owner, job) => service.hasGrowthMemorySourceAccess(owner, job.source),
+    queue: owner => service.store.growthCaptureQueue(owner, Date.now()),
+    async verify(job, isCurrent) {
+      const persistence = sessionPersistence
+      const owner = service.growthCaptureOwner()
+      if (!persistence || owner === undefined || !isCurrent()) return 'retry'
+      return verifyDurableGrowthCapture(persistence, job, async () => {
+        return persistence === sessionPersistence && isCurrent()
+          && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now()) && isCurrent()
+      })
+    },
+    settle: (owner, job, disposition) => service.store.settleGrowthCapture(owner, job, job.revision, Date.now(), disposition),
+  })
   ctx.provide('memorySync', {
     exportMemory: selection => service.exportMemory(selection),
     importMemory: (selection, payload) => service.importMemory(selection, payload),
@@ -168,11 +183,14 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       return isCurrent() ? { report: snapshot.report, isCurrent } : undefined
     }
     const dispose = ctx.provide(GROWTH_REPORT_MEMORY_SERVICE, readGrowthReport)
-    void Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
-      if (mounted) return service.preloadGrowthObservationGrant()
+    void Promise.resolve().then(() => ctx.userScope.ready?.()).then(async () => {
+      if (!mounted) return
+      await service.preloadGrowthObservationGrant()
+      if (mounted) captureRunner.wake()
     }).catch(() => {})
     return () => {
       mounted = false
+      captureRunner.dispose()
       dispose?.()
       passiveRevision++
       sessionScopes.clear()
@@ -189,7 +207,20 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
 
   ctx.inject(['workspaceRegistry'], workspaceCtx => {
     workspaceRegistry = workspaceCtx.workspaceRegistry as unknown as WorkspaceRegistry
+    captureRunner.wake()
     return () => { workspaceRegistry = undefined }
+  })
+
+  ctx.inject(['sessionPersistence'], persistenceCtx => {
+    sessionPersistence = persistenceCtx.sessionPersistence
+    captureRunner.wake()
+    return () => { sessionPersistence = undefined }
+  })
+  ctx.on('loader/volatile-update', () => {
+    if (currentConfig().enabled) captureRunner.wake()
+    if (passiveSuggestionsEnabled()) return
+    passiveRevision++
+    for (const entry of sessionsById.values()) delete entry.passiveTurn
   })
 
   const contextForSession = (session: Session): MemoryRequestContext | undefined => {
@@ -202,13 +233,17 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
   }
 
   const observeGrowthTurn = createGrowthTurnObserver({
-    hasActiveGrant: () => service.hasActiveGrowthObservationGrant(),
+    hasActiveGrant: () => currentConfig().enabled && service.hasActiveGrowthObservationGrant(),
     contextFor: contextForSession,
     getGrant: context => service.getGrowthObservationGrant(context),
     verifyGrant: (context, revision) => service.verifyGrowthObservationGrant(context, revision),
     flush: session => ctx.sessions.flush(session),
     readEvent: request => ctx.sessionQuery.readEvent(request),
     record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent),
+    durable: () => sessionPersistence === undefined ? undefined : {
+      admit: (context, reference, revision, isCurrent) => service.admitGrowthCapture(context, reference, revision, isCurrent),
+      wake: () => captureRunner.wake(),
+    },
   })
 
   ctx.effect(() => {

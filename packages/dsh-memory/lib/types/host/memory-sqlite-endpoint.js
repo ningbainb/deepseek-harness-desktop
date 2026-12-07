@@ -114,6 +114,15 @@ export function openSqliteEndpoint({ path, principal }) {
                 return growth.setMode(...args);
             if (operation === 'record-growth-observation')
                 return growth.record(...args);
+            if (operation === 'admit-growth-capture')
+                return growth.admitCapture(...args);
+            if (operation === 'list-growth-captures')
+                return growth.listCaptures(Number(args[0]));
+            if (operation === 'growth-capture-is-current')
+                return growth.isCaptureCurrent(...args);
+            if (operation === 'settle-growth-capture') {
+                return growth.settleCapture(...args);
+            }
             if (operation === 'read-growth-memory-review-state')
                 return growthReview.state(Number(args[0]));
             if (operation === 'set-growth-memory-review-enabled')

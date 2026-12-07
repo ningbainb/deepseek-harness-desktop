@@ -4,7 +4,7 @@ Authoritative Desktop version: 6.2.3.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `d5cea7867cd3cc7c8897929375da556e942d9221c6809ac5ea0a980acd874513`.
+Lockfile SHA-256: `c7cf79e245e6d70831040a60a1b5f88e70663a9ba6e6715997400807dba0824f`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -14,7 +14,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 504 |
+| public-stable | 508 |
 | public-experimental | 230 |
 | compatibility-patch | 110 |
 | private-high-risk | 1 |
@@ -442,10 +442,13 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-memory/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-memory/src/core/query.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-memory/src/core/query.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
+| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
+| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
+| packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
@@ -460,6 +463,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-memory/tests/lock-acquisition.spec.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
 | packages/dsh-memory/tests/tiered-recall.spec.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
 | packages/dsh-memory/tests/tiered-recall.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-memory/tests/turn-growth-durable-source.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | packages/dsh-memory/tests/turn-suggestion.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-mode-switcher/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |

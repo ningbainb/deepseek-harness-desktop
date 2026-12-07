@@ -10,7 +10,7 @@ import { describeMemoryVersionChange, readLegacyMemoryReplacements, updateLegacy
 import { SqliteWorkerClient } from "./sqlite-worker.js";
 import { parseTurnSource } from "./core/turn-queue.js";
 import { DEFAULT_MEMORY_REVIEW_STATS } from "./core/review-stats.js";
-import { DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthObservationSource, } from "./core/growth-observations.js";
+import { DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthCaptureReference, parseGrowthObservationSource, } from "./core/growth-observations.js";
 import { DEFAULT_GROWTH_MEMORY_REVIEW_STATE, } from "./core/growth-memory-review.js";
 export const MEMORY_DIR_MODE = 0o700;
 export const MEMORY_FILE_MODE = 0o600;
@@ -158,6 +158,21 @@ export class MemoryStore {
         if (!reference)
             return false;
         return await this.turnQueueCall(principalId, 'record-growth-observation', reference, revision, now) === true;
+    }
+    async admitGrowthCapture(principalId, reference, revision, now) {
+        const item = parseGrowthCaptureReference(reference);
+        if (!item)
+            return false;
+        return await this.existingTurnQueueCall(principalId, 'admit-growth-capture', item, revision, now) === true;
+    }
+    async growthCaptureQueue(principalId, now) {
+        return await this.existingTurnQueueCall(principalId, 'list-growth-captures', now) ?? { jobs: [] };
+    }
+    async isGrowthCaptureCurrent(principalId, reference, revision, now) {
+        return await this.existingTurnQueueCall(principalId, 'growth-capture-is-current', reference, revision, now) === true;
+    }
+    async settleGrowthCapture(principalId, reference, revision, now, disposition) {
+        return await this.existingTurnQueueCall(principalId, 'settle-growth-capture', reference, revision, now, disposition) === true;
     }
     async growthMemoryReviewState(principalId, now) {
         return await this.existingTurnQueueCall(principalId, 'read-growth-memory-review-state', now)

@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "6.2.3",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "d5cea7867cd3cc7c8897929375da556e942d9221c6809ac5ea0a980acd874513",
+  "lockfileSha256": "c7cf79e245e6d70831040a60a1b5f88e70663a9ba6e6715997400807dba0824f",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -3820,6 +3820,24 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-memory/src/host/turn-growth-durable-source.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-memory/src/host/turn-growth-durable-source.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session-persistence",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
       "path": "packages/dsh-memory/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
@@ -3850,6 +3868,15 @@
       "path": "packages/dsh-memory/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-memory/src/index.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session-persistence",
       "typeOnly": true,
       "count": 1,
       "classification": "public-stable",
@@ -3977,6 +4004,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
       "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-memory/tests/turn-growth-durable-source.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session",
+      "typeOnly": false,
       "count": 1,
       "classification": "public-stable",
       "controlled": false

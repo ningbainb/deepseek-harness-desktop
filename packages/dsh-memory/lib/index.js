@@ -1,4 +1,4 @@
-import { A as MEMORY_SENSITIVE_MESSAGE, B as isSafeMemoryId, C as MAX_MEMORY_INJECTION_LENGTH, D as MAX_MEMORY_TAG_LENGTH, E as MAX_MEMORY_TAGS, F as containsSensitiveMemoryContent, H as toPublicMemoryItem, I as createMemoryItem, L as emptyMemorySnapshot, M as MemoryValidationError, N as assertMemoryItem, O as MAX_PENDING_MEMORY_SUGGESTIONS, P as assertMemorySnapshot, R as isMemoryScope, S as MAX_MEMORY_INJECTION_ITEMS, T as MAX_MEMORY_QUERY_LENGTH, V as normalizeMemorySnapshot, _ as memoryScopeMatches, b as MAX_MEMORY_CONTENT_LENGTH, c as MAX_MEMORY_L0_INJECTION_LENGTH, d as findRecallRecord, f as matchesRecallScope, g as MEMORY_PROMPT_SECTION_TEMPLATE, h as summarizeRecall, i as isMemoryReviewMode, j as MEMORY_SETTINGS_NAMESPACE, k as MEMORY_SCHEMA_VERSION, l as MAX_MEMORY_L0_SUMMARY_LENGTH, m as renderMemoryRecall, n as parseGrowthObservationSource, o as parseTurnSource, p as rankIndexedMemories, r as DEFAULT_MEMORY_REVIEW_STATS, s as memoryIndexGeneration, t as DEFAULT_GROWTH_OBSERVATION_STATE, u as MAX_MEMORY_L1_SUMMARY_LENGTH, v as rankMemories, w as MAX_MEMORY_ITEMS, x as MAX_MEMORY_ID_LENGTH, y as renderMemoryItems, z as isMemorySource } from "./growth-observations-DA-T28G1.js";
+import { A as MEMORY_SCHEMA_VERSION, B as isMemorySource, C as MAX_MEMORY_INJECTION_ITEMS, D as MAX_MEMORY_TAGS, E as MAX_MEMORY_QUERY_LENGTH, F as assertMemorySnapshot, H as normalizeMemorySnapshot, I as containsSensitiveMemoryContent, L as createMemoryItem, M as MEMORY_SETTINGS_NAMESPACE, N as MemoryValidationError, O as MAX_MEMORY_TAG_LENGTH, P as assertMemoryItem, R as emptyMemorySnapshot, S as MAX_MEMORY_ID_LENGTH, T as MAX_MEMORY_ITEMS, U as toPublicMemoryItem, V as isSafeMemoryId, _ as MEMORY_PROMPT_SECTION_TEMPLATE, a as isMemoryReviewMode, b as renderMemoryItems, c as memoryIndexGeneration, d as MAX_MEMORY_L1_SUMMARY_LENGTH, f as findRecallRecord, g as summarizeRecall, h as renderMemoryRecall, i as DEFAULT_MEMORY_REVIEW_STATS, j as MEMORY_SENSITIVE_MESSAGE, k as MAX_PENDING_MEMORY_SUGGESTIONS, l as MAX_MEMORY_L0_INJECTION_LENGTH, m as rankIndexedMemories, n as parseGrowthCaptureReference, p as matchesRecallScope, r as parseGrowthObservationSource, s as parseTurnSource, t as DEFAULT_GROWTH_OBSERVATION_STATE, u as MAX_MEMORY_L0_SUMMARY_LENGTH, v as memoryScopeMatches, w as MAX_MEMORY_INJECTION_LENGTH, x as MAX_MEMORY_CONTENT_LENGTH, y as rankMemories, z as isMemoryScope } from "./growth-observations-D13Gzd80.js";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
 import z from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
@@ -8,6 +8,7 @@ import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { Worker } from "node:worker_threads";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { SessionId } from "@deepseek-ai/dsh-session";
 //#region src/core/config.ts
 const DEFAULT_MEMORY_CONFIG = {
 	version: 1,
@@ -342,6 +343,20 @@ var MemoryStore = class {
 		const reference = parseGrowthObservationSource(source);
 		if (!reference) return false;
 		return await this.turnQueueCall(principalId, "record-growth-observation", reference, revision, now) === true;
+	}
+	async admitGrowthCapture(principalId, reference, revision, now) {
+		const item = parseGrowthCaptureReference(reference);
+		if (!item) return false;
+		return await this.existingTurnQueueCall(principalId, "admit-growth-capture", item, revision, now) === true;
+	}
+	async growthCaptureQueue(principalId, now) {
+		return await this.existingTurnQueueCall(principalId, "list-growth-captures", now) ?? { jobs: [] };
+	}
+	async isGrowthCaptureCurrent(principalId, reference, revision, now) {
+		return await this.existingTurnQueueCall(principalId, "growth-capture-is-current", reference, revision, now) === true;
+	}
+	async settleGrowthCapture(principalId, reference, revision, now, disposition) {
+		return await this.existingTurnQueueCall(principalId, "settle-growth-capture", reference, revision, now, disposition) === true;
 	}
 	async growthMemoryReviewState(principalId, now) {
 		return await this.existingTurnQueueCall(principalId, "read-growth-memory-review-state", now) ?? { ...DEFAULT_GROWTH_MEMORY_REVIEW_STATE };
@@ -774,6 +789,7 @@ var MemoryService = class {
 	ignored = /* @__PURE__ */ new Map();
 	growthReportConsentGeneration = 0;
 	pendingGrowthReportConsentChanges = 0;
+	pendingGrowthCaptureConsentChanges = 0;
 	growthGrant;
 	loadingGrowthGrant;
 	constructor(options) {
@@ -1457,13 +1473,26 @@ var MemoryService = class {
 		this.requireGrowthObservationSettings(context);
 		if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) throw new MemoryValidationError("invalid conversation growth settings");
 		const owner = context.scope.principalId;
-		const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()));
-		this.rememberGrowthGrant(owner, state);
-		this.requireGrowthObservationSettings(context);
-		return state;
+		this.pendingGrowthCaptureConsentChanges++;
+		try {
+			const state = await this.changeGrowthReportConsent(() => this.store.setGrowthObservationMode(owner, mode, revision, this.now()));
+			this.rememberGrowthGrant(owner, state);
+			this.requireGrowthObservationSettings(context);
+			return state;
+		} finally {
+			this.pendingGrowthCaptureConsentChanges--;
+		}
 	}
 	hasActiveGrowthObservationGrant() {
 		return this.growthGrant?.mode === "active";
+	}
+	growthCaptureOwner() {
+		const owner = this.desktopScope()?.principalId;
+		const grant = this.growthGrant;
+		return this.pendingGrowthCaptureConsentChanges === 0 && grant?.mode === "active" && grant.owner === owner ? owner : void 0;
+	}
+	isGrowthCaptureGrantCurrent(owner, revision) {
+		return this.growthCaptureOwner() === owner && this.growthGrant?.revision === revision;
 	}
 	getGrowthObservationGrant(context) {
 		const grant = this.growthGrant;
@@ -1485,6 +1514,12 @@ var MemoryService = class {
 	async recordGrowthObservation(context, source, revision, isCurrent) {
 		if (!isCurrent() || source.sessionId !== context.sessionId || source.workspaceId !== context.workspaceId || this.getGrowthObservationGrant(context)?.revision !== revision) return false;
 		return this.store.recordGrowthObservation(context.scope.principalId, source, revision, this.now());
+	}
+	async admitGrowthCapture(context, reference, revision, isCurrent) {
+		const owner = context.scope.principalId;
+		const { source } = reference;
+		if (!isCurrent() || context.scope.deviceId !== void 0 || !this.isGrowthCaptureGrantCurrent(owner, revision) || source.sessionId !== context.sessionId || source.workspaceId !== context.workspaceId || this.getGrowthObservationGrant(context)?.revision !== revision) return false;
+		return this.store.admitGrowthCapture(owner, reference, revision, this.now());
 	}
 	async readGrowthMemoryReviewState(context) {
 		this.requireGrowthObservationSettings(context);
@@ -2841,19 +2876,20 @@ function makeMemoryRoutes(options) {
 	];
 }
 //#endregion
-//#region src/host/turn-growth-observer.ts
+//#region src/host/turn-growth-durable-source.ts
 const CORRECTION = /^ {0,3}(?:纠正一下|更正一下|correction)[：:，,][ \t]*(\S.*)$/iu;
 const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu;
-const MAX_PENDING_CAPTURES = 32;
-function validLocator(value) {
+function validLocator$1(value) {
 	return Number.isSafeInteger(value) && value >= 0;
 }
-function normalHeader(header) {
+function isNormalGrowthSessionHeader(header) {
 	return header.origin === void 0 && header.parentSession === void 0 && !header.isSeeded && (header.delegationDepth ?? 0) === 0;
 }
 function parseDirectGrowthInput(event) {
-	const { id, source, content } = event.data;
-	if (source.kind !== "user" || "principal" in source && source.principal !== void 0 || !("rpcId" in source) || typeof source.rpcId !== "string" || !source.rpcId || !id || !validLocator(event.seq) || !validLocator(event.time)) return void 0;
+	if (event.type !== "user/message") return void 0;
+	const { id, source } = event.data;
+	if (source.kind !== "user" || "principal" in source && source.principal !== void 0 || !("rpcId" in source) || typeof source.rpcId !== "string" || !source.rpcId || !id || !validLocator$1(event.seq) || !validLocator$1(event.time)) return void 0;
+	const { content } = event.data;
 	const [input] = content;
 	if (content.length !== 1 || input?.type !== "text" || input.text.length > 4e3) return void 0;
 	const text = extractDirectUserText(event.data).trimEnd();
@@ -2862,22 +2898,78 @@ function parseDirectGrowthInput(event) {
 	const body = correction?.[1] ?? MEMORY_REQUEST.exec(text)?.[1];
 	if (!body || /^[>"'“‘<`]/u.test(body) || !/[\p{L}\p{N}]/u.test(body)) return void 0;
 	return {
+		kind: correction === null ? "memory-request" : "correction",
+		id,
+		rpcId: source.rpcId,
 		body,
-		observation: {
-			kind: correction === null ? "memory-request" : "correction",
-			seq: event.seq,
-			time: event.time,
-			id,
-			rpcId: source.rpcId
-		}
+		rawInput: input.text
 	};
-}
-function attributableInput(event) {
-	return parseDirectGrowthInput(event)?.observation;
 }
 function directGrowthMemoryRequestBody(event) {
 	const input = parseDirectGrowthInput(event);
-	return input?.observation.kind === "memory-request" ? input.body.trim() : void 0;
+	return input?.kind === "memory-request" ? input.body.trim() : void 0;
+}
+function readGrowthInputEvidence(event) {
+	const input = parseDirectGrowthInput(event);
+	if (input === void 0) return void 0;
+	const { kind, id, rpcId, rawInput } = input;
+	const digest = createHash("sha256").update(JSON.stringify([
+		id,
+		rpcId,
+		kind,
+		rawInput
+	]), "utf8").digest("hex");
+	return {
+		kind,
+		seq: event.seq,
+		time: event.time,
+		digest
+	};
+}
+/** Verify the original durable source at exact positions. The backend owns physical log validation. */
+async function verifyDurableGrowthCapture(persistence, reference, isCurrent) {
+	const capture = parseGrowthCaptureReference(reference);
+	if (capture === void 0) return "invalid";
+	const { source, startSeq, startTime, turn, inputDigest } = capture;
+	try {
+		if (!await isCurrent()) return "invalid";
+		const handle = await persistence.open(SessionId(source.sessionId), "read");
+		try {
+			if (handle.id !== source.sessionId || handle.header.id !== source.sessionId || handle.access !== "read" || handle.inheritedEventCount !== 0 || !isNormalGrowthSessionHeader(handle.header)) return "invalid";
+			async function readPosition(seq, time) {
+				if (!await isCurrent()) return "invalid";
+				const { events } = await handle.read(seq, 1);
+				if (events.length === 0) return "retry";
+				const [event] = events;
+				if (events.length !== 1 || event?.seq !== seq || event.time !== time) return "invalid";
+				return event;
+			}
+			const start = await readPosition(startSeq, startTime);
+			if (typeof start === "string") return start;
+			if (start.type !== "turn/start" || start.data.turn !== turn) return "invalid";
+			const input = await readPosition(source.inputSeq, source.inputTime);
+			if (typeof input === "string") return input;
+			if (input.type !== "user/message") return "invalid";
+			const end = await readPosition(source.seq, source.time);
+			if (typeof end === "string") return end;
+			if (end.type !== "turn/end" || end.data.turn !== turn || end.data.reason.kind !== "completed") return "invalid";
+			if (!await isCurrent()) return "invalid";
+			const observed = readGrowthInputEvidence(input);
+			if (observed?.kind !== source.kind || observed.digest !== inputDigest) return "invalid";
+		} finally {
+			await handle.close();
+		}
+		return await isCurrent() ? "verified" : "invalid";
+	} catch (error) {
+		if (error instanceof Error && (error.name === "SessionPersistenceCorruptionError" || error.name === "SessionFormatUnsupportedError")) return "invalid";
+		return "retry";
+	}
+}
+//#endregion
+//#region src/host/turn-growth-observer.ts
+const MAX_PENDING_CAPTURES = 32;
+function validLocator(value) {
+	return Number.isSafeInteger(value) && value >= 0;
 }
 async function readExactGrowthEvent(readEvent, sessionId, seq, time, signal) {
 	const request = {
@@ -2887,7 +2979,7 @@ async function readExactGrowthEvent(readEvent, sessionId, seq, time, signal) {
 		after: 0
 	};
 	const result = signal === void 0 ? await readEvent(request) : await readEvent(request, signal);
-	if (result.session.id === sessionId && normalHeader(result.session) && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target;
+	if (result.session.id === sessionId && isNormalGrowthSessionHeader(result.session) && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target;
 }
 function currentOwner(context, session) {
 	return context?.scope.source === "desktop" && context.scope.deviceId === void 0 && context.sessionId === String(session.id);
@@ -2907,14 +2999,7 @@ function createGrowthTurnObserver(options) {
 	async function capture(session, seq, time, live, input) {
 		const { context, revision } = live;
 		const isCurrent = () => stillAuthorized(session, live);
-		if (!isCurrent() || !await options.flush(session) || !isCurrent()) return;
-		if (!await options.verifyGrant(context, revision) || !isCurrent()) return;
-		const end = await readExactGrowthEvent(options.readEvent, session.id, seq, time);
-		if (end?.type !== "turn/end" || end.data.turn !== live.turn || end.data.reason.kind !== "completed" || !isCurrent()) return;
-		const sourceInput = await readExactGrowthEvent(options.readEvent, session.id, input.seq, input.time);
-		if (sourceInput?.type !== "user/message" || !isCurrent()) return;
-		const persisted = attributableInput(sourceInput);
-		if (persisted?.kind !== input.kind || persisted.id !== input.id || persisted.rpcId !== input.rpcId) return;
+		if (!isCurrent()) return;
 		const source = {
 			...context.workspaceId === void 0 ? {} : { workspaceId: context.workspaceId },
 			sessionId: String(session.id),
@@ -2924,13 +3009,35 @@ function createGrowthTurnObserver(options) {
 			inputTime: input.time,
 			kind: input.kind
 		};
+		const durable = options.durable?.();
+		if (durable) {
+			if (await durable.admit(context, {
+				source,
+				startSeq: live.seq,
+				startTime: live.time,
+				turn: live.turn,
+				inputDigest: input.digest
+			}, revision, isCurrent)) try {
+				if (isCurrent()) await options.flush(session);
+			} finally {
+				durable.wake();
+			}
+			return;
+		}
+		if (!await options.flush(session) || !isCurrent()) return;
+		if (!await options.verifyGrant(context, revision) || !isCurrent()) return;
+		const end = await readExactGrowthEvent(options.readEvent, session.id, seq, time);
+		if (end?.type !== "turn/end" || end.data.turn !== live.turn || end.data.reason.kind !== "completed" || !isCurrent()) return;
+		const sourceInput = await readExactGrowthEvent(options.readEvent, session.id, input.seq, input.time);
+		if (sourceInput?.type !== "user/message" || !isCurrent()) return;
+		if (readGrowthInputEvidence(sourceInput)?.digest !== input.digest) return;
 		await options.record(context, source, revision, isCurrent);
 	}
 	return (session, event) => {
 		if (event.type === "turn/start") {
-			if (!validLocator(event.seq) || event.seq <= (lastStart.get(session) ?? -1)) return;
+			if (!validLocator(event.seq) || !validLocator(event.time) || !validLocator(event.data.turn) || event.seq <= (lastStart.get(session) ?? -1)) return;
 			active.delete(session);
-			if (!options.hasActiveGrant() || !normalHeader(session.header)) return;
+			if (!options.hasActiveGrant() || !isNormalGrowthSessionHeader(session.header)) return;
 			const context = options.contextFor(session);
 			if (!currentOwner(context, session)) return;
 			const grant = options.getGrant(context);
@@ -2938,6 +3045,7 @@ function createGrowthTurnObserver(options) {
 			lastStart.set(session, event.seq);
 			active.set(session, {
 				seq: event.seq,
+				time: event.time,
 				turn: event.data.turn,
 				context,
 				revision: grant.revision
@@ -2949,7 +3057,7 @@ function createGrowthTurnObserver(options) {
 		if (live === void 0 || event.seq <= live.seq) return;
 		if (event.type === "user/message") {
 			if (event.data.source.kind !== "user") return;
-			const input = live.input === void 0 && stillAuthorized(session, live) ? attributableInput(event) : void 0;
+			const input = live.input === void 0 && stillAuthorized(session, live) ? readGrowthInputEvidence(event) : void 0;
 			if (input === void 0) active.delete(session);
 			else live.input = input;
 			return;
@@ -2964,6 +3072,75 @@ function createGrowthTurnObserver(options) {
 			if (pending.get(session) === next) pending.delete(session);
 		});
 		pending.set(session, next);
+	};
+}
+//#endregion
+//#region src/host/growth-capture-runner.ts
+const STORE_RETRY_MS = 5e3;
+/** Resume only admitted references, one at a time, and sleep when the inbox is empty. */
+function createGrowthCaptureRunner(options) {
+	let timer;
+	let timing = Infinity;
+	let running = false;
+	let requested = false;
+	let disposed = false;
+	function schedule(at) {
+		if (disposed || at >= timing) return;
+		clearTimeout(timer);
+		timing = at;
+		timer = setTimeout(() => {
+			timing = Infinity;
+			timer = void 0;
+			run();
+		}, Math.min(2147483647, Math.max(0, at - Date.now())));
+		timer.unref?.();
+	}
+	async function dispatch() {
+		const owner = options.owner();
+		if (owner === void 0) return void 0;
+		const { jobs, nextRetryAt } = await options.queue(owner);
+		if (disposed || options.owner() !== owner) return void 0;
+		const [job] = jobs;
+		if (!job) return nextRetryAt;
+		const active = () => !disposed && options.owner() === owner && options.isActive(owner, job.revision);
+		if (!active()) return void 0;
+		const authorized = () => active() && options.hasAccess(owner, job);
+		let result = authorized() ? await options.verify(job, authorized) : "invalid";
+		if (!active()) return void 0;
+		if (!authorized()) result = "invalid";
+		try {
+			if (!await options.settle(owner, job, result)) return Date.now() + STORE_RETRY_MS;
+		} catch (error) {
+			if (!active()) return void 0;
+			if (result === "retry") throw error;
+			if (!await options.settle(owner, job, "retry")) return Date.now() + STORE_RETRY_MS;
+		}
+		return Date.now();
+	}
+	async function run() {
+		running = true;
+		let next;
+		try {
+			next = await dispatch();
+		} catch {
+			if (options.owner() !== void 0) next = Date.now() + STORE_RETRY_MS;
+		} finally {
+			running = false;
+			if (requested) {
+				requested = false;
+				schedule(Date.now());
+			} else if (next !== void 0) schedule(next);
+		}
+	}
+	return {
+		wake() {
+			if (running) requested = true;
+			else schedule(Date.now());
+		},
+		dispose() {
+			disposed = true;
+			clearTimeout(timer);
+		}
 	};
 }
 //#endregion
@@ -3082,6 +3259,7 @@ function copyScope(scope) {
 function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 	const source = () => normalizeMemoryConfig(Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key, typeof field === "object" && field !== null && "get" in field && typeof field.get === "function" ? field.get() : field])));
 	let workspaceRegistry;
+	let sessionPersistence;
 	const userScope = ctx.userScope;
 	let searchBridge;
 	const sessionScopes = /* @__PURE__ */ new Map();
@@ -3101,11 +3279,6 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		return config.enabled && config.suggestAfterTurns === true;
 	};
 	let passiveRevision = 0;
-	ctx.on("loader/volatile-update", () => {
-		if (passiveSuggestionsEnabled()) return;
-		passiveRevision++;
-		for (const entry of sessionsById.values()) delete entry.passiveTurn;
-	});
 	const service = new MemoryService({
 		store: new MemoryStore({ storage: "sqlite" }),
 		userScope,
@@ -3133,6 +3306,21 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			console.warn("memory: operation unavailable", warning);
 		}
 	});
+	const captureRunner = createGrowthCaptureRunner({
+		owner: () => sessionPersistence && currentConfig().enabled ? service.growthCaptureOwner() : void 0,
+		isActive: (owner, revision) => service.isGrowthCaptureGrantCurrent(owner, revision),
+		hasAccess: (owner, job) => service.hasGrowthMemorySourceAccess(owner, job.source),
+		queue: (owner) => service.store.growthCaptureQueue(owner, Date.now()),
+		async verify(job, isCurrent) {
+			const persistence = sessionPersistence;
+			const owner = service.growthCaptureOwner();
+			if (!persistence || owner === void 0 || !isCurrent()) return "retry";
+			return verifyDurableGrowthCapture(persistence, job, async () => {
+				return persistence === sessionPersistence && isCurrent() && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now()) && isCurrent();
+			});
+		},
+		settle: (owner, job, disposition) => service.store.settleGrowthCapture(owner, job, job.revision, Date.now(), disposition)
+	});
 	ctx.provide("memorySync", {
 		exportMemory: (selection) => service.exportMemory(selection),
 		importMemory: (selection, payload) => service.importMemory(selection, payload)
@@ -3151,11 +3339,14 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			} : void 0;
 		};
 		const dispose = ctx.provide(GROWTH_REPORT_MEMORY_SERVICE, readGrowthReport);
-		Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
-			if (mounted) return service.preloadGrowthObservationGrant();
+		Promise.resolve().then(() => ctx.userScope.ready?.()).then(async () => {
+			if (!mounted) return;
+			await service.preloadGrowthObservationGrant();
+			if (mounted) captureRunner.wake();
 		}).catch(() => {});
 		return () => {
 			mounted = false;
+			captureRunner.dispose();
 			dispose?.();
 			passiveRevision++;
 			sessionScopes.clear();
@@ -3173,9 +3364,23 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 	});
 	ctx.inject(["workspaceRegistry"], (workspaceCtx) => {
 		workspaceRegistry = workspaceCtx.workspaceRegistry;
+		captureRunner.wake();
 		return () => {
 			workspaceRegistry = void 0;
 		};
+	});
+	ctx.inject(["sessionPersistence"], (persistenceCtx) => {
+		sessionPersistence = persistenceCtx.sessionPersistence;
+		captureRunner.wake();
+		return () => {
+			sessionPersistence = void 0;
+		};
+	});
+	ctx.on("loader/volatile-update", () => {
+		if (currentConfig().enabled) captureRunner.wake();
+		if (passiveSuggestionsEnabled()) return;
+		passiveRevision++;
+		for (const entry of sessionsById.values()) delete entry.passiveTurn;
 	});
 	const contextForSession = (session) => {
 		const entry = sessionsById.get(String(session.id));
@@ -3185,13 +3390,17 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		return service.contextFor(entry.scope, { sessionId: String(session.id) });
 	};
 	const observeGrowthTurn = createGrowthTurnObserver({
-		hasActiveGrant: () => service.hasActiveGrowthObservationGrant(),
+		hasActiveGrant: () => currentConfig().enabled && service.hasActiveGrowthObservationGrant(),
 		contextFor: contextForSession,
 		getGrant: (context) => service.getGrowthObservationGrant(context),
 		verifyGrant: (context, revision) => service.verifyGrowthObservationGrant(context, revision),
 		flush: (session) => ctx.sessions.flush(session),
 		readEvent: (request) => ctx.sessionQuery.readEvent(request),
-		record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent)
+		record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent),
+		durable: () => sessionPersistence === void 0 ? void 0 : {
+			admit: (context, reference, revision, isCurrent) => service.admitGrowthCapture(context, reference, revision, isCurrent),
+			wake: () => captureRunner.wake()
+		}
 	});
 	ctx.effect(() => {
 		const controller = new AbortController();

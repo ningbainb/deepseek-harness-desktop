@@ -25,8 +25,8 @@ import { SqliteWorkerClient } from './sqlite-worker.ts'
 import { parseTurnSource, type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts'
 import { DEFAULT_MEMORY_REVIEW_STATS, type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts'
 import {
-  DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthObservationSource,
-  type GrowthObservationSource, type GrowthObservationState,
+  DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthCaptureReference, parseGrowthObservationSource,
+  type GrowthCaptureQueue, type GrowthCaptureReference, type GrowthObservationSource, type GrowthObservationState,
 } from './core/growth-observations.ts'
 import {
   DEFAULT_GROWTH_MEMORY_REVIEW_STATE,
@@ -230,6 +230,26 @@ export class MemoryStore {
     const reference = parseGrowthObservationSource(source)
     if (!reference) return false
     return await this.turnQueueCall<boolean>(principalId, 'record-growth-observation', reference, revision, now) === true
+  }
+
+  async admitGrowthCapture(principalId: PrincipalId, reference: GrowthCaptureReference, revision: number, now: number): Promise<boolean> {
+    const item = parseGrowthCaptureReference(reference)
+    if (!item) return false
+    return await this.existingTurnQueueCall<boolean>(principalId, 'admit-growth-capture', item, revision, now) === true
+  }
+
+  async growthCaptureQueue(principalId: PrincipalId, now: number): Promise<GrowthCaptureQueue> {
+    return await this.existingTurnQueueCall<GrowthCaptureQueue>(principalId, 'list-growth-captures', now) ?? { jobs: [] }
+  }
+
+  async isGrowthCaptureCurrent(principalId: PrincipalId, reference: GrowthCaptureReference, revision: number, now: number): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'growth-capture-is-current', reference, revision, now) === true
+  }
+
+  async settleGrowthCapture(principalId: PrincipalId, reference: GrowthCaptureReference, revision: number, now: number,
+    disposition: 'verified' | 'invalid' | 'retry',
+  ): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'settle-growth-capture', reference, revision, now, disposition) === true
   }
 
   async growthMemoryReviewState(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewState> {

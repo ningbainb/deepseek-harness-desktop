@@ -15,3 +15,13 @@ export function parseGrowthObservationSource(value) {
         return undefined;
     return { workspaceId, sessionId, seq, time, inputSeq, inputTime, kind };
 }
+export function parseGrowthCaptureReference(value) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+        return undefined;
+    const { source, startSeq, startTime, turn, inputDigest } = value;
+    const item = parseGrowthObservationSource(source);
+    if (!item || !isPosition(startSeq) || startSeq >= item.inputSeq || !isPosition(startTime) || startTime > item.inputTime
+        || !isPosition(turn) || typeof inputDigest !== 'string' || !/^[0-9a-f]{64}$/u.test(inputDigest))
+        return undefined;
+    return { source: item, startSeq, startTime, turn, inputDigest };
+}
