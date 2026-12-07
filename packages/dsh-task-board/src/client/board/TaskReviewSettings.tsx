@@ -56,10 +56,14 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     draftRequest.current = undefined
   }, [])
 
-  function cancelDraftRequest(): void {
-    draftRequest.current?.controller.abort()
+  function clearDraftRequest(): void {
     draftRequest.current = undefined
     setLoadingDraft(undefined)
+  }
+
+  function cancelDraftRequest(): void {
+    draftRequest.current?.controller.abort()
+    clearDraftRequest()
   }
 
   function startDraftRequest(taskId: string, kind: DraftRequest['kind']): AbortController {
@@ -146,11 +150,12 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
       if (request.signal.aborted) return
       if (candidate?.taskId !== task.id || candidate.name !== version.name || candidate.version !== version.version
         || candidate.latestVersion !== version.version || candidate.digest !== version.digest) throw new Error('Candidate version changed')
+      clearDraftRequest()
       openDraft(task, candidate)
     } catch {
       if (!request.signal.aborted) setError('taskReview.candidateReadFailed')
     } finally {
-      if (draftRequest.current?.controller === request) cancelDraftRequest()
+      if (draftRequest.current?.controller === request) clearDraftRequest()
     }
   }
 
@@ -183,11 +188,12 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
         setError('taskReview.distillationConflict')
         return
       }
+      clearDraftRequest()
       openDraft(task, { ...draft, version: baseVersion, generation: { sourceProof, sources: result.sources, reviewRevision: revision } })
     } catch {
       if (!signal.aborted) setError('taskReview.distillationUnavailable')
     } finally {
-      if (draftRequest.current?.controller === request) cancelDraftRequest()
+      if (draftRequest.current?.controller === request) clearDraftRequest()
     }
   }
 

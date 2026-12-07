@@ -81,6 +81,7 @@ it('loads a draft only on explicit approval and saves edited fields with the pro
   const [path, request] = fetch.mock.calls[1]!
   expect(path).toBe(distillationPath)
   expect(request?.method).toBe('POST')
+  expect(request?.signal?.aborted).toBe(false)
   expect(JSON.parse(String(request?.body))).toEqual({ taskId: 'task', revision: 3, locale: 'en', approved: true })
   expect(fetch).toHaveBeenCalledTimes(2)
   expect(field('name')?.value).toBe(draft.name)
@@ -129,13 +130,15 @@ it.each([
   [403, /unavailable/i],
   [503, /unavailable/i],
 ] as const)('explains a generation failure (%s) and preserves existing edits', async (status, explanation) => {
-  await openReview(async path => path === opportunitiesPath
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) => path === opportunitiesPath
     ? Response.json(reviewStats())
     : new Response(null, { status }))
+  await openReview(fetch)
   await click('Create skill draft')
   field('instructions')!.value = 'Unsaved instructions'
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
   await click(generateLabel)
+  expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(false)
   expect(document.querySelector('[role="alert"]')?.textContent).toMatch(explanation)
   expect(field('instructions')?.value).toBe('Unsaved instructions')
   expect(confirm).not.toHaveBeenCalled()
