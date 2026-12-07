@@ -3,7 +3,7 @@ import z from '@deepseek-ai/schemastery';
 import { DEFAULT_MEMORY_CONFIG, normalizeMemoryConfig, } from "./core/config.js";
 import { MemoryService, } from "./core/service.js";
 import { MEMORY_PROMPT_SECTION_TEMPLATE, } from "./core/rank.js";
-import { extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from "./core/query.js";
+import { extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, observeMemoryPreference, proposeTurnMemory } from "./core/query.js";
 import { MAX_MEMORY_QUERY_LENGTH } from "./core/schema.js";
 import { createMemoryTool } from "./tools.js";
 import { makeMemoryRoutes } from "./routes.js";
@@ -164,8 +164,9 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         if (event.type === 'turn/start') {
             entry.liveQuery = '';
             delete entry.historicalQuery;
-            if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled())
-                entry.passiveTurn = { revision: passiveRevision, text: '' };
+            if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled()) {
+                entry.passiveTurn = { revision: passiveRevision, remaining: MAX_MEMORY_QUERY_LENGTH };
+            }
             else
                 delete entry.passiveTurn;
         }
@@ -175,9 +176,8 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             if (input) {
                 entry.liveQuery = [entry.liveQuery, input.trimStart()].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
                 const passive = entry.passiveTurn;
-                if (passive && passive.text.length < MAX_MEMORY_QUERY_LENGTH) {
-                    passive.text = [passive.text, input].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
-                }
+                if (passive)
+                    observeMemoryPreference(passive, input);
             }
         }
         if (event.type !== 'turn/end')
@@ -212,7 +212,7 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         };
         if (entry.liveQuery !== undefined) {
             if (passive?.revision === revision)
-                suggest(proposeMemoryFromUserQuery(passive.text, true));
+                suggest(passive.candidate);
         }
         else {
             void ctx.sessionQuery.observeSession(session.id, { projectionMode: 'none' }).then(observation => {

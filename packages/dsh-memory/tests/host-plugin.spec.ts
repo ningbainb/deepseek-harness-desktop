@@ -34,7 +34,7 @@ describe('memory host plugin', () => {
 
   it.each([
     'same turn', 'paused and resumed', 'switched owner', 'earlier close', 'inherited close', 'interrupted close',
-    'live turn', 'live indented code', 'live revoked and renewed',
+    'live turn', 'live indented code', 'live revoked and renewed', 'live after a separate quoted message',
   ] as const)(
     'admits a passive suggestion only for authorized evidence (%s)', async scenario => {
       const config: MemoryConfig = { version: 1, enabled: true, suggestAfterTurns: true }
@@ -42,16 +42,17 @@ describe('memory host plugin', () => {
       const owner = { principalId: 'principal-host', source: 'desktop' }
       let currentScope = owner
       const listeners = new Map<string, (...args: any[]) => unknown>()
-      const finish = { type: 'turn/end', seq: 2, time: 30, data: { turn: 1,
-        reason: { kind: scenario === 'interrupted close' ? 'interrupted' : 'completed' },
-      } }
       const preference = 'Remember to use a local fixture.'
       const input = scenario === 'live indented code' ? '    ' + preference : preference
+      const messages = scenario === 'live after a separate quoted message' ? ['> Remember this quoted sample.', input] : [input]
+      const finish = { type: 'turn/end', seq: messages.length + 1, time: 50, data: { turn: 1,
+        reason: { kind: scenario === 'interrupted close' ? 'interrupted' : 'completed' },
+      } }
       const events = [
         { type: 'turn/start', seq: 0, time: 10, data: { turn: 1 } },
-        { type: 'user/message', seq: 1, time: 20, data: {
-          source: { kind: 'user' }, content: [{ type: 'text', text: input }],
-        } },
+        ...messages.map((text, index) => ({ type: 'user/message', seq: index + 1, time: 20 + index, data: {
+          source: { kind: 'user' }, content: [{ type: 'text', text }],
+        } })),
         finish,
       ]
       const dispose = vi.fn()
@@ -86,7 +87,7 @@ describe('memory host plugin', () => {
         apply(ctx, config)
         const deliver = listeners.get('session/event')!
         const live = scenario.startsWith('live ')
-        if (live) for (const event of events.slice(0, 2)) deliver(session, event)
+        if (live) for (const event of events.slice(0, -1)) deliver(session, event)
         const close = () => deliver(session, scenario === 'earlier close' ? { ...finish, seq: 5 } : finish)
         if (!live) close()
         if (scenario === 'paused and resumed' || scenario === 'live revoked and renewed') {
@@ -99,7 +100,7 @@ describe('memory host plugin', () => {
         if (live) close()
         pending.resolve(snapshot)
         await new Promise<void>(resolve => setImmediate(resolve))
-        if (scenario === 'same turn' || scenario === 'live turn') {
+        if (scenario === 'same turn' || scenario === 'live turn' || scenario === 'live after a separate quoted message') {
           expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: owner, sessionId: session.id }),
             preference, { seq: finish.seq, time: finish.time }, expect.any(Function), expect.any(Function))
           const checkpoint = publish.mock.calls[0][4]!

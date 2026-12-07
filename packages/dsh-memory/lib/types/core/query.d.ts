@@ -14,5 +14,11 @@ export declare function proposeTurnMemory(snapshot: {
     header: SessionHeader;
     events: readonly SessionEvent[];
 }, passive: boolean, endIndex?: number): string | undefined;
+export interface PassiveMemoryObservation {
+    remaining: number;
+    candidate?: string;
+}
+/** Each direct message has its own Markdown quoting and code boundaries. */
+export declare function observeMemoryPreference(observation: PassiveMemoryObservation, input: string): void;
 export declare function proposeMemoryFromUserQuery(text: string, passive: boolean): string | undefined;
 //# sourceMappingURL=query.d.ts.map

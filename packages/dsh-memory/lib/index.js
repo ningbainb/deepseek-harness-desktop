@@ -1585,19 +1585,24 @@ function extractPendingUserQuery(header, messages) {
 	if (header.origin === "subagent") return "";
 	return messages.map((message) => extractDirectUserText(message).trim()).filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
 }
-function extractTurnQuery(session, endExclusive, preserveIndentation = false) {
-	if (session.header.origin === "subagent") return "";
+function* turnUserInputs(session, endExclusive) {
+	if (session.header.origin === "subagent") return;
 	const events = session.events;
 	let start = endExclusive - 1;
 	while (start >= 0 && events[start]?.type !== "turn/start") start--;
-	if (start < 0) return "";
-	let query = "";
-	for (let index = start + 1; index < endExclusive && query.length < 4e3; index++) {
+	if (start < 0) return;
+	for (let index = start + 1; index < endExclusive; index++) {
 		const event = events[index];
 		if (event.type !== "user/message") continue;
-		const input = extractDirectUserText(event.data);
-		const text = preserveIndentation ? input.trimEnd() : input.trim();
-		if (text) query = [query, text].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
+		const input = extractDirectUserText(event.data).trimEnd();
+		if (input) yield input;
+	}
+}
+function extractTurnQuery(session, endExclusive) {
+	let query = "";
+	for (const input of turnUserInputs(session, endExclusive)) {
+		query = [query, input.trimStart()].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
+		if (query.length >= 4e3) break;
 	}
 	return query;
 }
@@ -1610,7 +1615,21 @@ function proposeTurnMemory(snapshot, passive, endIndex) {
 	if (snapshot.header.origin === "subagent") return void 0;
 	const end = endIndex ?? snapshot.events.findLastIndex((event) => event.type === "turn/end");
 	if (snapshot.events[end]?.type !== "turn/end") return void 0;
-	return proposeMemoryFromUserQuery(extractTurnQuery(snapshot, end + 1, passive), passive);
+	if (!passive) return proposeMemoryFromUserQuery(extractTurnQuery(snapshot, end + 1), false);
+	const observation = { remaining: MAX_MEMORY_QUERY_LENGTH };
+	for (const input of turnUserInputs(snapshot, end + 1)) {
+		observeMemoryPreference(observation, input);
+		if (observation.candidate !== void 0 || observation.remaining === 0) break;
+	}
+	return observation.candidate;
+}
+/** Each direct message has its own Markdown quoting and code boundaries. */
+function observeMemoryPreference(observation, input) {
+	if (observation.candidate !== void 0 || observation.remaining === 0) return;
+	const text = input.slice(0, observation.remaining);
+	observation.remaining -= text.length;
+	const candidate = proposeMemoryFromUserQuery(text, true);
+	if (candidate !== void 0) observation.candidate = candidate;
 }
 function proposeMemoryFromUserQuery(text, passive) {
 	if (!text) return void 0;
@@ -1624,11 +1643,36 @@ function manualObservation(lines) {
 }
 const ENGLISH_PREFERENCE = /^(?:(?:please\s+)?(?:remember|prefer|always\s+use|default\s+to)|i(?:\s+would|'d)?\s+(?:prefer|always\s+use)|my\s+(?:default|preference)\s+is)\b/iu;
 const CHINESE_PREFERENCE = /^(?:(?:请(?:帮我)?)?记住|(?:以后|今后)(?:请|使用|用)|(?:我的?|我更)(?:偏好|喜欢|习惯)|(?:请)?(?:默认|始终)(?:使用|用|选择|设为|保持|是))/u;
+const HTML_BLOCK_OPEN = /^ {0,3}<(pre|code|blockquote)(?=[\t />]|$)/iu;
+const HTML_BLOCK_TAG = /<(\/?)(pre|code|blockquote)(?=[\t />])[^>]*>/giu;
 function directPreference(lines) {
 	let fence;
+	let htmlBlock;
 	let quote = false;
 	for (const raw of lines) {
 		const text = raw.trim();
+		if (htmlBlock === void 0 && !fence) {
+			const opened = HTML_BLOCK_OPEN.exec(raw)?.[1];
+			if (opened) {
+				htmlBlock = {
+					tag: opened.toLowerCase(),
+					depth: 0
+				};
+				quote = false;
+			}
+		}
+		if (htmlBlock) {
+			for (const [, closing, tag] of raw.matchAll(HTML_BLOCK_TAG)) {
+				if (tag.toLowerCase() !== htmlBlock.tag) continue;
+				htmlBlock.depth += closing ? -1 : 1;
+				if (closing && htmlBlock.depth <= 0) {
+					htmlBlock = void 0;
+					break;
+				}
+			}
+			if (htmlBlock && htmlBlock.depth === 0) htmlBlock.depth = 1;
+			continue;
+		}
 		if (!fence && text.startsWith(">")) {
 			quote = true;
 			continue;
@@ -2513,7 +2557,7 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			delete entry.historicalQuery;
 			if (session.header.origin !== "subagent" && passiveSuggestionsEnabled()) entry.passiveTurn = {
 				revision: passiveRevision,
-				text: ""
+				remaining: MAX_MEMORY_QUERY_LENGTH
 			};
 			else delete entry.passiveTurn;
 		}
@@ -2522,7 +2566,7 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			if (input) {
 				entry.liveQuery = [entry.liveQuery, input.trimStart()].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
 				const passive = entry.passiveTurn;
-				if (passive && passive.text.length < 4e3) passive.text = [passive.text, input].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
+				if (passive) observeMemoryPreference(passive, input);
 			}
 		}
 		if (event.type !== "turn/end") return;
@@ -2551,7 +2595,7 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			}, () => activeContext() !== void 0, () => ctx.sessions.flush(session)).catch(() => {});
 		};
 		if (entry.liveQuery !== void 0) {
-			if (passive?.revision === revision) suggest(proposeMemoryFromUserQuery(passive.text, true));
+			if (passive?.revision === revision) suggest(passive.candidate);
 		} else ctx.sessionQuery.observeSession(session.id, { projectionMode: "none" }).then((observation) => {
 			try {
 				if (activeContext() === void 0 || observation.header.id !== session.id || event.seq < observation.inheritedEventCount) return;
@@ -2661,4 +2705,4 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 	}
 }
 //#endregion
-export { Config, DEFAULT_MEMORY_CONFIG, MAX_MEMORY_CONTENT_LENGTH, MAX_MEMORY_ID_LENGTH, MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_INJECTION_LENGTH, MAX_MEMORY_ITEMS, MAX_MEMORY_L0_INJECTION_LENGTH, MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH, MAX_MEMORY_QUERY_LENGTH, MAX_MEMORY_TAGS, MAX_MEMORY_TAG_LENGTH, MAX_PENDING_MEMORY_SUGGESTIONS, MEMORY_API_PREFIX, MEMORY_PROMPT_SECTION_TEMPLATE, MEMORY_SCHEMA_VERSION, MEMORY_SENSITIVE_MESSAGE, MEMORY_SETTINGS_NAMESPACE, MemoryAccessError, MemoryNotFoundError, MemoryService, MemoryStore, MemoryStoreError, MemoryValidationError, apply, assertMemoryConfig, assertMemoryItem, assertMemorySnapshot, containsSensitiveMemoryContent, createMemoryItem, createMemoryTool, emptyMemorySnapshot, extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, inject, isMemoryScope, isMemorySource, isSafeMemoryId, makeMemoryRoutes, memoryScopeMatches, name, normalizeMemoryConfig, normalizeMemorySnapshot, proposeMemoryFromUserQuery, proposeTurnMemory, rankMemories, renderMemoryItems, toPublicMemoryItem };
+export { Config, DEFAULT_MEMORY_CONFIG, MAX_MEMORY_CONTENT_LENGTH, MAX_MEMORY_ID_LENGTH, MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_INJECTION_LENGTH, MAX_MEMORY_ITEMS, MAX_MEMORY_L0_INJECTION_LENGTH, MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH, MAX_MEMORY_QUERY_LENGTH, MAX_MEMORY_TAGS, MAX_MEMORY_TAG_LENGTH, MAX_PENDING_MEMORY_SUGGESTIONS, MEMORY_API_PREFIX, MEMORY_PROMPT_SECTION_TEMPLATE, MEMORY_SCHEMA_VERSION, MEMORY_SENSITIVE_MESSAGE, MEMORY_SETTINGS_NAMESPACE, MemoryAccessError, MemoryNotFoundError, MemoryService, MemoryStore, MemoryStoreError, MemoryValidationError, apply, assertMemoryConfig, assertMemoryItem, assertMemorySnapshot, containsSensitiveMemoryContent, createMemoryItem, createMemoryTool, emptyMemorySnapshot, extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, inject, isMemoryScope, isMemorySource, isSafeMemoryId, makeMemoryRoutes, memoryScopeMatches, name, normalizeMemoryConfig, normalizeMemorySnapshot, observeMemoryPreference, proposeMemoryFromUserQuery, proposeTurnMemory, rankMemories, renderMemoryItems, toPublicMemoryItem };

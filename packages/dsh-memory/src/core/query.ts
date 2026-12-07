@@ -25,21 +25,27 @@ export function extractPendingUserQuery(header: SessionHeader, messages: readonl
   return messages.map(message => extractDirectUserText(message).trim()).filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
 }
 
-function extractTurnQuery(
-  session: { header: SessionHeader; events: readonly SessionEvent[] }, endExclusive: number, preserveIndentation = false,
-): string {
-  if (session.header.origin === 'subagent') return ''
+function* turnUserInputs(
+  session: { header: SessionHeader; events: readonly SessionEvent[] }, endExclusive: number,
+): IterableIterator<string> {
+  if (session.header.origin === 'subagent') return
   const events = session.events
   let start = endExclusive - 1
   while (start >= 0 && events[start]?.type !== 'turn/start') start--
-  if (start < 0) return ''
-  let query = ''
-  for (let index = start + 1; index < endExclusive && query.length < MAX_MEMORY_QUERY_LENGTH; index++) {
+  if (start < 0) return
+  for (let index = start + 1; index < endExclusive; index++) {
     const event = events[index]
     if (event.type !== 'user/message') continue
-    const input = extractDirectUserText(event.data)
-    const text = preserveIndentation ? input.trimEnd() : input.trim()
-    if (text) query = [query, text].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
+    const input = extractDirectUserText(event.data).trimEnd()
+    if (input) yield input
+  }
+}
+
+function extractTurnQuery(session: { header: SessionHeader; events: readonly SessionEvent[] }, endExclusive: number): string {
+  let query = ''
+  for (const input of turnUserInputs(session, endExclusive)) {
+    query = [query, input.trimStart()].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
+    if (query.length >= MAX_MEMORY_QUERY_LENGTH) break
   }
   return query
 }
@@ -56,8 +62,27 @@ export function proposeTurnMemory(
   if (snapshot.header.origin === 'subagent') return undefined
   const end = endIndex ?? snapshot.events.findLastIndex(event => event.type === 'turn/end')
   if (snapshot.events[end]?.type !== 'turn/end') return undefined
-  const text = extractTurnQuery(snapshot, end + 1, passive)
-  return proposeMemoryFromUserQuery(text, passive)
+  if (!passive) return proposeMemoryFromUserQuery(extractTurnQuery(snapshot, end + 1), false)
+  const observation: PassiveMemoryObservation = { remaining: MAX_MEMORY_QUERY_LENGTH }
+  for (const input of turnUserInputs(snapshot, end + 1)) {
+    observeMemoryPreference(observation, input)
+    if (observation.candidate !== undefined || observation.remaining === 0) break
+  }
+  return observation.candidate
+}
+
+export interface PassiveMemoryObservation {
+  remaining: number
+  candidate?: string
+}
+
+/** Each direct message has its own Markdown quoting and code boundaries. */
+export function observeMemoryPreference(observation: PassiveMemoryObservation, input: string): void {
+  if (observation.candidate !== undefined || observation.remaining === 0) return
+  const text = input.slice(0, observation.remaining)
+  observation.remaining -= text.length
+  const candidate = proposeMemoryFromUserQuery(text, true)
+  if (candidate !== undefined) observation.candidate = candidate
 }
 
 export function proposeMemoryFromUserQuery(text: string, passive: boolean): string | undefined {
@@ -74,12 +99,34 @@ function manualObservation(lines: readonly string[]): string | undefined {
 
 const ENGLISH_PREFERENCE = /^(?:(?:please\s+)?(?:remember|prefer|always\s+use|default\s+to)|i(?:\s+would|'d)?\s+(?:prefer|always\s+use)|my\s+(?:default|preference)\s+is)\b/iu
 const CHINESE_PREFERENCE = /^(?:(?:请(?:帮我)?)?记住|(?:以后|今后)(?:请|使用|用)|(?:我的?|我更)(?:偏好|喜欢|习惯)|(?:请)?(?:默认|始终)(?:使用|用|选择|设为|保持|是))/u
+const HTML_BLOCK_OPEN = /^ {0,3}<(pre|code|blockquote)(?=[\t />]|$)/iu
+const HTML_BLOCK_TAG = /<(\/?)(pre|code|blockquote)(?=[\t />])[^>]*>/giu
 
 function directPreference(lines: readonly string[]): string | undefined {
   let fence: string | undefined
+  let htmlBlock: { tag: string; depth: number } | undefined
   let quote = false
   for (const raw of lines) {
     const text = raw.trim()
+    if (htmlBlock === undefined && !fence) {
+      const opened = HTML_BLOCK_OPEN.exec(raw)?.[1]
+      if (opened) {
+        htmlBlock = { tag: opened.toLowerCase(), depth: 0 }
+        quote = false
+      }
+    }
+    if (htmlBlock) {
+      for (const [, closing, tag] of raw.matchAll(HTML_BLOCK_TAG)) {
+        if (tag.toLowerCase() !== htmlBlock.tag) continue
+        htmlBlock.depth += closing ? -1 : 1
+        if (closing && htmlBlock.depth <= 0) {
+          htmlBlock = undefined
+          break
+        }
+      }
+      if (htmlBlock && htmlBlock.depth === 0) htmlBlock.depth = 1
+      continue
+    }
     if (!fence && text.startsWith('>')) {
       quote = true
       continue

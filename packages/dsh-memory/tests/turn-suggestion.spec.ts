@@ -57,3 +57,24 @@ test.each(['    ', '\t', ' \t'])('preserves a leading Markdown code indent when 
   expect(proposeTurnMemory({ header, events }, true)).toBeUndefined()
   expect(proposeTurnMemory({ header, events }, false)).toBe('Please remember this formatting example.')
 })
+
+test.each([
+  '<pre>\nRemember to keep this sample.\n</pre>',
+  '<CODE class="example">\nRemember to keep this sample.\n</CODE>',
+  '<blockquote><blockquote>\nRemember to keep this sample.\n</blockquote>\nRemember to keep the outer quotation.\n</blockquote>',
+])('omits HTML literals and resumes after their closing tag (%j)', literal => {
+  expect(proposeMemoryFromUserQuery(literal, true)).toBeUndefined()
+  expect(proposeMemoryFromUserQuery(literal + '\nMy preference is a thin border.', true)).toBe('My preference is a thin border.')
+})
+
+test('a pending quote or fence in one user message does not mark the next message as a literal', () => {
+  const header = {} as SessionHeader
+  for (const sample of ['> Remember the old fixture.', '```text\nRemember the old fixture.']) {
+    const events = [
+      { type: 'turn/start' } as SessionEvent,
+      user(sample), user('I prefer numbered subsections.'),
+      { type: 'turn/end' } as SessionEvent,
+    ]
+    expect(proposeTurnMemory({ header, events }, true)).toBe('I prefer numbered subsections.')
+  }
+})

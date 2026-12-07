@@ -24,7 +24,7 @@ import {
 import {
   MEMORY_PROMPT_SECTION_TEMPLATE,
 } from './core/rank.ts'
-import { extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from './core/query.ts'
+import { extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, observeMemoryPreference, proposeTurnMemory, type PassiveMemoryObservation } from './core/query.ts'
 import { MAX_MEMORY_QUERY_LENGTH } from './core/schema.ts'
 import { createMemoryTool } from './tools.ts'
 import { makeMemoryRoutes } from './routes.ts'
@@ -73,7 +73,7 @@ interface SessionEntry {
   session: Session
   scope: AccessScope
   liveQuery?: string
-  passiveTurn?: { revision: number; text: string }
+  passiveTurn?: PassiveMemoryObservation & { revision: number }
   historicalQuery?: string
   pendingQuery?: string
   pendingTurn?: number
@@ -205,7 +205,9 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
     if (event.type === 'turn/start') {
       entry.liveQuery = ''
       delete entry.historicalQuery
-      if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled()) entry.passiveTurn = { revision: passiveRevision, text: '' }
+      if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled()) {
+        entry.passiveTurn = { revision: passiveRevision, remaining: MAX_MEMORY_QUERY_LENGTH }
+      }
       else delete entry.passiveTurn
     }
     if (event.type === 'user/message' && session.header.origin !== 'subagent'
@@ -214,9 +216,7 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       if (input) {
         entry.liveQuery = [entry.liveQuery, input.trimStart()].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
         const passive = entry.passiveTurn
-        if (passive && passive.text.length < MAX_MEMORY_QUERY_LENGTH) {
-          passive.text = [passive.text, input].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
-        }
+        if (passive) observeMemoryPreference(passive, input)
       }
     }
     if (event.type !== 'turn/end') return
@@ -243,7 +243,7 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
         () => activeContext() !== undefined, () => ctx.sessions.flush(session)).catch(() => {})
     }
     if (entry.liveQuery !== undefined) {
-      if (passive?.revision === revision) suggest(proposeMemoryFromUserQuery(passive.text, true))
+      if (passive?.revision === revision) suggest(passive.candidate)
     } else {
       void ctx.sessionQuery.observeSession(session.id, { projectionMode: 'none' }).then(observation => {
         try {

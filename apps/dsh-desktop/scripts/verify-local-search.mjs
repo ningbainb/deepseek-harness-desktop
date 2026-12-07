@@ -42,8 +42,10 @@ const dismissedPreference = '以后请按名称排列这里的条目。'
 const dismissedReply = 'The optional ordering preference was received.'
 const quotedPreference = '请解释“以后请用无小数序号”的意思。'
 const quotedReply = 'The quoted preference is a formatting example.'
-const indentedSample = '    以后请用四格缩进样例编号。'
-const indentedReply = 'The leading spaces in the formatting sample were preserved.'
+const literalSamples = [
+  { prompt: '    以后请用四格缩进样例编号。', marker: '四格缩进样例编号', reply: 'The indented sample was received.' },
+  { prompt: '<blockquote>\n以后请用日志示例编号。\n</blockquote>', marker: '日志示例编号', reply: 'The HTML quotation was received.' },
+]
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const timeout = 60_000
 const launchTimeout = 600_000
@@ -79,10 +81,12 @@ const model = createServer(async (request, response) => {
     if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(quotedPreference)) {
       return writeFixtureCompletion(response, completion, { role: 'assistant', content: quotedReply }, 'stop')
     }
-    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(indentedSample.trim())) {
-      const text = typeof latestUser.content === 'string' ? latestUser.content : latestUser.content.find(part => part.type === 'text')?.text
-      assert.equal(text, indentedSample, 'the native Host preserves leading Markdown code indentation')
-      return writeFixtureCompletion(response, completion, { role: 'assistant', content: indentedReply }, 'stop')
+    const latestText = typeof latestUser?.content === 'string' ? latestUser.content
+      : latestUser?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
+    const literal = body.tools?.length && literalSamples.find(sample => latestText?.includes(sample.marker))
+    if (literal) {
+      assert.equal(latestText, literal.prompt, 'the native Host preserves the underlying formatting example')
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: literal.reply }, 'stop')
     }
     if (body.tools?.length && userText.includes(knowledgePrompt)) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
@@ -141,6 +145,15 @@ async function send(sessionId, prompt, answer) {
   await conversation.getByText(answer, { exact: true }).waitFor({ timeout })
 }
 
+async function sendLiteralExample(sessionId, sample) {
+  const submitted = await rpc(page, 'session/prompt', {
+    sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: sample.prompt }],
+  })
+  assert.equal(submitted.accepted, true)
+  await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+    .getByText(sample.reply, { exact: true }).waitFor({ timeout })
+}
+
 async function verifyPassiveMemory(sessionId, relaunch) {
   const waitForReviewMode = mode => waitForAsyncPageFunction(page, async mode => {
     const response = await fetch('/api/dsh-memory/review-stats')
@@ -164,12 +177,7 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     assert.deepEqual(await waitForReviewMode('active'), { mode: 'active', revision: 1, confirmed: 0, dismissed: 0 })
     await page.bringToFront()
     await send(sessionId, quotedPreference, quotedReply)
-    const submitted = await rpc(page, 'session/prompt', {
-      sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: indentedSample }],
-    })
-    assert.equal(submitted.accepted, true)
-    await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
-      .getByText(indentedReply, { exact: true }).waitFor({ timeout })
+    for (const sample of literalSamples) await sendLiteralExample(sessionId, sample)
   }
   await send(sessionId, observedPreference, preferenceReply)
   const findSuggestion = content => waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
@@ -200,9 +208,9 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     }, sessionId)
     assert.equal(pending.items.some(item => item.id === dismissed.id || item.item.content === dismissedPreference), false)
     assert.equal(pending.items.some(item => item.item.content.includes('无小数序号')), false)
-    assert.equal(pending.items.some(item => item.item.content.includes(indentedSample.trim())), false)
+    for (const sample of literalSamples) assert.equal(pending.items.some(item => item.item.content.includes(sample.marker)), false)
     console.log('PASS Desktop quoted preference excluded from the local candidate queue')
-    console.log('PASS Desktop SDK indented code excluded from the local candidate queue')
+    console.log('PASS Desktop SDK indented code and HTML quotation excluded from the local candidate queue')
     console.log('PASS Desktop explicit dismissal and restart recovery')
   }
   const saved = await page.evaluate(async ({ sessionId, suggestionId }) => {
