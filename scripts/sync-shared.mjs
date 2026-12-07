@@ -125,7 +125,10 @@ const MANIFEST = [
   },
   {
     file: 'private-sqlite.ts', source: 'shared/host/private-sqlite.ts',
-    targets: ['dsh-memory', 'dsh-task-board', 'dsh-chat-artifacts'].map(pkg => `packages/${pkg}/src/host/private-sqlite.ts`),
+    targets: [
+      ...['dsh-memory', 'dsh-task-board', 'dsh-chat-artifacts'].map(pkg => `packages/${pkg}/src/host/private-sqlite.ts`),
+      'packages/dsh-value-mode/src/private-sqlite.ts',
+    ],
   },
   {
     file: 'desktop-credential-storage.ts',

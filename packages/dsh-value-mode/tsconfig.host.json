@@ -13,7 +13,9 @@
     "src/dsh-home.ts",
     "src/sync.ts",
     "src/preset-schema.ts",
+    "src/private-sqlite.ts",
     "src/subagent-budget.ts",
+    "src/subagent-budget-ledger.ts",
     "src/core/**/*.ts"
   ]
 }

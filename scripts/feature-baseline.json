@@ -1543,6 +1543,8 @@
         "guides-independent-delegations-to-fresh-worker-sessions-with-bounded-task-context",
         "shares-a-live-controller-turn-request-limit-across-concurrent-local-subagents-and-retries",
         "preserves-exhausted-delegation-allowance-across-worker-notifications-and-resets-on-a-new-user-turn",
+        "restores-the-original-local-subagent-allowance-and-exact-relay-binding-after-host-restart",
+        "commits-subagent-request-reservations-and-sdk-usage-receipts-with-unknown-usage-preserved",
         "value-mode-settings-display-the-shared-subagent-request-limit-with-an-explicit-zero",
         "unsupported-saved-effort-follows-target-adapter-default",
         "model-picker-empty-state-when-bai-requires-sign-in",

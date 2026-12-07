@@ -54,7 +54,8 @@ describe('route settlement telemetry through official SDK events',()=>{
   })
   it('removes an undispatched worker from the call totals and closes its route attempt', async () => {
     const { ctx, agent, payload, request } = fixture('subagent')
-    const stop = ctx.provide('agents', { get: () => agent } as never)
+    const stopAgents = ctx.provide('agents', { get: () => agent } as never)
+    const stopSessions = ctx.provide('sessions', { flush: async () => {} } as never)
     try {
       const before = valueModeState.getSessionMetrics(agent.id).executorCalls
       const beforeGlobal = valueModeState.getGlobalMetrics().executorCalls
@@ -72,7 +73,10 @@ describe('route settlement telemetry through official SDK events',()=>{
       expect(emitValueModeRuntimeTelemetry).toHaveBeenLastCalledWith(expect.objectContaining({
         params: expect.objectContaining({ role: 'subagent', result: 'cancelled' }),
       }))
-    } finally { await stop() }
+    } finally {
+      await stopSessions()
+      await stopAgents()
+    }
   })
   it.each([['main', 'expertTokens'], ['subagent', 'executorTokens']] as const)(
     'records final usage for a settled %s attempt without counting a call twice',

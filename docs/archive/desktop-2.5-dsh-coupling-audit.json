@@ -9670,6 +9670,12 @@
     },
     {
       "category": "profile-home",
+      "path": "packages/dsh-value-mode/src/index.ts",
+      "operation": "DSH_PROFILE",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "packages/dsh-web-ui-settings/src/client/generated/community.ts",
       "operation": "DSH_HOME",
       "count": 4

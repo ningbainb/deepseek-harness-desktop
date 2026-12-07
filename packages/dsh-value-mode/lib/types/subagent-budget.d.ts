@@ -1,10 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { SubagentBudgetLedger } from './subagent-budget-ledger.ts';
 export declare const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = "VALUE_MODE_SUBAGENT_REQUEST_LIMIT";
-/** Share a live user task's model-request allowance across its local delegated work. */
-export declare function installSubagentRequestBudget(ctx: Context, limitForController: (agent: Agent) => number | undefined, onBlocked?: (attempt: {
+export declare const VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE = "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE";
+type Session = Agent['session'];
+type ResolveBudgetLedger = (create: boolean) => SubagentBudgetLedger | undefined;
+/** Share a user's task allowance across local delegated work and Host restarts. */
+export declare function installSubagentRequestBudget(ctx: Context, limitForController: (agent: Agent) => number | undefined, resolveLedger: ResolveBudgetLedger, onBlocked?: (attempt: {
     agent: Agent;
     turn: number;
     step: number;
-}) => void): void;
+}) => void, flushController?: (session: Session) => Promise<void>): void;
+export {};
 //# sourceMappingURL=subagent-budget.d.ts.map

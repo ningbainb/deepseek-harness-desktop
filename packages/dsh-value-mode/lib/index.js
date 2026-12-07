@@ -1,9 +1,11 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import z from "@deepseek-ai/schemastery";
@@ -587,52 +589,100 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 //#endregion
 //#region src/subagent-budget.ts
 const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = "VALUE_MODE_SUBAGENT_REQUEST_LIMIT";
+const VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE = "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE";
 const SPAWN_TOOLS = /* @__PURE__ */ new Set([
 	"subagent",
 	"subagent_fork",
 	"spawn_teammate",
 	"spawn_teammate_role"
 ]);
-function limitMessage(limit) {
-	return `Value Mode's shared subagent model request limit (${limit}) has been reached for this user task.`;
+const unavailableBudget = Symbol("unavailable budget");
+const unavailableFailure = {
+	code: VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE,
+	message: "Value Mode could not verify the shared allowance for this delegated request."
+};
+function exhaustedFailure(limit) {
+	return {
+		code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
+		message: `Value Mode's shared subagent model request limit (${limit}) has been reached for this user task.`
+	};
+}
+function finishOutcome(reason, aborted) {
+	if (aborted || reason.kind === "aborted") return "cancelled";
+	if (reason.kind === "error") return "failed";
+	return reason.kind === "max-tokens" ? "truncated" : "completed";
+}
+function hasReportedUsage(usage) {
+	return [
+		usage.inputTokens,
+		usage.outputTokens,
+		usage.totalTokens,
+		usage.cacheReadTokens,
+		usage.cacheWriteTokens,
+		usage.reasoningTokens
+	].some((counter) => typeof counter === "number" && counter > 0);
 }
 function relayParent(agent, message) {
 	const { origin, parentSession } = agent.session.header;
 	const source = message.source;
 	if (origin === "subagent" && parentSession !== void 0 && parentSession !== agent.id && source.kind === "agent-message" && source.form === "relay" && source.senderSessionId === parentSession) return parentSession;
 }
-/** Share a live user task's model-request allowance across its local delegated work. */
-function installSubagentRequestBudget(ctx, limitForController, onBlocked) {
+/** Share a user's task allowance across local delegated work and Host restarts. */
+function installSubagentRequestBudget(ctx, limitForController, resolveLedger, onBlocked, flushController) {
 	const turns = /* @__PURE__ */ new WeakMap();
 	const latestControllerBudgets = /* @__PURE__ */ new WeakMap();
 	const queued = /* @__PURE__ */ new WeakMap();
 	const toolOrigin = new AsyncLocalStorage();
+	ctx.effect(() => () => toolOrigin.disable());
 	function currentBudget(agent) {
 		const turn = turns.get(agent.session);
 		if (!turn?.signal?.aborted) return turn?.budget;
 	}
-	ctx.on("agent/pre-step", async ({ agent, turn, messages, signal }, next) => {
+	function restoreControllerBudget(agent, turn) {
+		const saved = latestControllerBudgets.get(agent.session);
+		if (saved === unavailableBudget || saved === null) return saved ?? void 0;
+		try {
+			const current = resolveLedger(false)?.currentTask(agent.id);
+			if (current !== void 0) return current.turn < turn ? current : unavailableBudget;
+			if (saved !== void 0) return unavailableBudget;
+		} catch {
+			if (saved !== void 0 || limitForController(agent) !== void 0) return unavailableBudget;
+		}
+	}
+	ctx.on("agent/pre-step", async ({ agent, turn, step, messages, signal }, next) => {
 		const session = agent.session;
 		const active = turns.get(session);
 		if (active?.number === turn) {
+			if (active.step !== step) active.nextAttempt = 0;
+			active.step = step;
 			active.signal = signal;
 			return next();
 		}
 		if (session.header.origin === "subagent" || signal.aborted) return next();
 		const decision = await next();
 		if (decision.kind !== "enter" || signal.aborted) return decision;
-		let budget = latestControllerBudgets.get(session);
-		if (messages.some((message) => message.source.kind === "user" && decision.messages.some((admitted) => admitted.id === message.id && admitted.source.kind === "user"))) {
+		const input = messages.find((message) => message.source.kind === "user" && decision.messages.some((admitted) => admitted.id === message.id && admitted.source.kind === "user"));
+		let budget;
+		if (input === void 0) budget = restoreControllerBudget(agent, turn);
+		else {
 			const limit = limitForController(agent);
-			budget = limit === void 0 ? void 0 : {
-				limit,
-				used: 0
-			};
-			if (budget === void 0) latestControllerBudgets.delete(session);
-			else latestControllerBudgets.set(session, budget);
+			try {
+				const ledger = resolveLedger(limit !== void 0);
+				if (ledger && (limit !== void 0 || ledger.currentTask(agent.id) !== void 0)) {
+					await flushController?.(session);
+					if (signal.aborted) return decision;
+					budget = ledger.openTask(agent.id, turn, input.id, limit);
+				}
+				if (limit !== void 0 && budget === void 0) budget = unavailableBudget;
+			} catch {
+				if (limit !== void 0) budget = unavailableBudget;
+			}
+			latestControllerBudgets.set(session, budget ?? null);
 		}
 		turns.set(session, {
 			number: turn,
+			step,
+			nextAttempt: 0,
 			budget,
 			signal
 		});
@@ -648,25 +698,51 @@ function installSubagentRequestBudget(ctx, limitForController, onBlocked) {
 		const parent = ctx.agents.get(parentId);
 		if (parent === void 0) return;
 		const origin = toolOrigin.getStore();
-		const budget = origin?.agent === parent ? origin.budget : currentBudget(parent);
-		if (budget === void 0) return;
+		let budget = origin?.agent === parent ? origin.budget : currentBudget(parent);
+		if (budget !== void 0 && budget !== unavailableBudget) try {
+			const ledger = resolveLedger(false);
+			if (!ledger) budget = unavailableBudget;
+			else {
+				ledger.bindRelay(agent.id, message.id, parentId, budget);
+				budget = ledger.readRelay(agent.id, message.id, parentId) ?? unavailableBudget;
+			}
+		} catch {
+			budget = unavailableBudget;
+		}
 		let pending = queued.get(agent.session);
 		if (pending === void 0) {
 			pending = /* @__PURE__ */ new Map();
 			queued.set(agent.session, pending);
 		}
-		pending.set(message.id, budget);
+		pending.set(message.id, budget ?? null);
 	});
+	function restoreRelayBudget(agent, message) {
+		const parentId = relayParent(agent, message);
+		if (parentId === void 0) return void 0;
+		const parent = ctx.agents.get(parentId);
+		const managed = parent !== void 0 && currentBudget(parent) !== void 0;
+		try {
+			const ledger = resolveLedger(false);
+			const bound = ledger?.readRelay(agent.id, message.id, parentId);
+			if (bound !== void 0) return bound;
+			if (managed || ledger?.currentTask(parentId) !== void 0) return unavailableBudget;
+		} catch {
+			if (managed || limitForController(agent) !== void 0) return unavailableBudget;
+		}
+	}
 	ctx.on("agent/inbox/claimed", ({ agent, message, turn }) => {
 		const session = agent.session;
 		const pending = queued.get(session);
-		if (pending === void 0) return;
-		const budget = pending.get(message.id);
-		pending.delete(message.id);
-		if (pending.size === 0) queued.delete(session);
-		if (budget !== void 0 && turns.get(session)?.number !== turn) turns.set(session, {
+		const cached = pending?.get(message.id);
+		if (pending?.delete(message.id) && pending.size === 0) queued.delete(session);
+		if (turns.get(session)?.number === turn) return;
+		const budget = cached === void 0 ? restoreRelayBudget(agent, message) : cached ?? void 0;
+		if (budget !== void 0) turns.set(session, {
 			number: turn,
-			budget
+			step: 0,
+			nextAttempt: 0,
+			budget,
+			relayId: message.id
 		});
 	});
 	ctx.on("agent/inbox/discarded", ({ agent, message }) => {
@@ -686,45 +762,339 @@ function installSubagentRequestBudget(ctx, limitForController, onBlocked) {
 	ctx.on("tools/pre-execute", async ({ agent, name, signal }, next) => {
 		if (agent === void 0 || signal.aborted || !SPAWN_TOOLS.has(name)) return next();
 		const budget = currentBudget(agent);
-		if (budget === void 0 || budget.used < budget.limit) return next();
+		if (budget === void 0) return next();
+		let failure = unavailableFailure;
+		if (budget !== unavailableBudget) try {
+			const ledger = resolveLedger(false);
+			if (ledger) {
+				if (ledger.remaining(budget) > 0) return next();
+				failure = exhaustedFailure(budget.limit);
+			}
+		} catch {}
 		return {
 			kind: "deny",
-			reason: `${VALUE_MODE_SUBAGENT_REQUEST_LIMIT}: ${limitMessage(budget.limit)}`,
+			reason: `${failure.code}: ${failure.message}`,
 			info: {
-				name: "ValueModeSubagentRequestLimit",
-				code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT
+				name: "ValueModeSubagentBudget",
+				code: failure.code
 			}
 		};
 	}, { prepend: true });
 	ctx.on("llm/stream", async function* (request, next) {
 		const { sessionId, signal, purpose } = request;
-		if (sessionId !== void 0 && purpose === void 0 && signal !== void 0 && !signal.aborted) {
-			const agent = ctx.agents.get(sessionId);
-			const turn = agent?.session.header.origin === "subagent" ? turns.get(agent.session) : void 0;
-			const budget = turn?.signal === signal ? turn.budget : void 0;
-			if (budget !== void 0) {
-				if (budget.used >= budget.limit) {
-					yield {
-						type: "finish",
-						reason: {
-							kind: "error",
-							failure: {
-								code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
-								message: limitMessage(budget.limit)
-							}
-						}
-					};
-					return;
+		const agent = sessionId === void 0 ? void 0 : ctx.agents.get(sessionId);
+		const turn = agent?.session.header.origin === "subagent" ? turns.get(agent.session) : void 0;
+		if (purpose !== void 0 || signal === void 0 || signal.aborted || turn?.signal !== signal || turn.budget === void 0 || turn.relayId === void 0 || sessionId === void 0) {
+			yield* next();
+			return;
+		}
+		const budget = turn.budget;
+		const id = createHash("sha256").update(JSON.stringify([
+			sessionId,
+			turn.relayId,
+			turn.number,
+			turn.step,
+			turn.nextAttempt++
+		])).digest("hex");
+		let ledger;
+		let failure = unavailableFailure;
+		if (budget !== unavailableBudget) try {
+			ledger = resolveLedger(false);
+			const admission = ledger?.admit(budget, {
+				id,
+				childId: sessionId,
+				workerTurn: turn.number,
+				step: turn.step,
+				provider: request.provider,
+				model: request.model
+			});
+			if (admission === "admitted") failure = void 0;
+			else if (admission === "exhausted") failure = exhaustedFailure(budget.limit);
+		} catch {}
+		if (failure !== void 0 || ledger === void 0 || budget === unavailableBudget) {
+			yield {
+				type: "finish",
+				reason: {
+					kind: "error",
+					failure: failure ?? unavailableFailure
 				}
-				budget.used++;
+			};
+			return;
+		}
+		const admittedLedger = ledger;
+		const admittedBudget = budget;
+		let usage;
+		let settled = false;
+		function settle(outcome) {
+			if (settled) return;
+			settled = true;
+			try {
+				admittedLedger.settle(admittedBudget, id, outcome, usage);
+			} catch {
+				ctx.logger?.warn?.("Value Mode could not settle a delegated model request. Its admission remains counted.");
 			}
 		}
-		yield* next();
+		let unfinished = "cancelled";
+		try {
+			for await (const chunk of next()) {
+				if (chunk.type === "usage" && hasReportedUsage(chunk.usage)) usage = { ...chunk.usage };
+				if (chunk.type === "finish") settle(finishOutcome(chunk.reason, signal.aborted));
+				yield chunk;
+			}
+			unfinished = "failed";
+		} catch (error) {
+			unfinished = "failed";
+			throw error;
+		} finally {
+			settle(signal.aborted ? "cancelled" : unfinished);
+		}
 	}, { global: true });
 	ctx.on("agent/request-error", async (attempt, next) => {
-		if (attempt.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT") return next();
+		if (attempt.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" && attempt.failure.code !== "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return next();
 		onBlocked?.(attempt);
 	}, { prepend: true });
+}
+//#endregion
+//#region src/private-sqlite.ts
+const require = createRequire(import.meta.url);
+function missing(error) {
+	return error?.code === "ENOENT";
+}
+function verifyDatabaseFiles(path) {
+	let existing = false;
+	for (const suffix of [
+		"",
+		"-journal",
+		"-wal",
+		"-shm"
+	]) try {
+		const stat = lstatSync(path + suffix);
+		if (!stat.isFile() || stat.nlink !== 1) throw new Error("Invalid local database file");
+		if (!suffix) existing = true;
+	} catch (error) {
+		if (!missing(error)) throw error;
+	}
+	return existing;
+}
+function openPrivateSqlite(path) {
+	const directory = dirname(path);
+	mkdirSync(directory, {
+		recursive: true,
+		mode: 448
+	});
+	if (!lstatSync(directory).isDirectory()) throw new Error("Invalid local database directory");
+	const file = join(realpathSync(directory), basename(path));
+	if (!verifyDatabaseFiles(file)) {
+		try {
+			closeSync(openSync(file, "wx", 384));
+		} catch (error) {
+			if (error?.code !== "EEXIST") throw error;
+		}
+		verifyDatabaseFiles(file);
+	}
+	if (process.platform !== "win32") chmodSync(file, 384);
+	const { DatabaseSync: Database } = require("node:sqlite");
+	const db = new Database(file);
+	try {
+		if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok") throw new Error("Invalid local database");
+		db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 3000; PRAGMA cache_size = -1024");
+		return db;
+	} catch (error) {
+		db.close();
+		throw error;
+	}
+}
+function transaction(db, operation) {
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		const result = operation();
+		db.exec("COMMIT");
+		return result;
+	} catch (error) {
+		db.exec("ROLLBACK");
+		throw error;
+	}
+}
+//#endregion
+//#region src/subagent-budget-ledger.ts
+function openSubagentBudgetLedger(path) {
+	const db = openPrivateSqlite(path);
+	try {
+		transaction(db, () => {
+			const version = db.prepare("PRAGMA user_version").get()?.user_version;
+			if (version === 1) return;
+			if (version !== 0) throw new Error("Unsupported Value Mode budget database");
+			db.exec(`
+        CREATE TABLE subagent_budget_tasks (
+          controller_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          turn INTEGER NOT NULL CHECK (turn >= 0),
+          request_limit INTEGER CHECK (request_limit >= 0),
+          PRIMARY KEY (controller_id, task_id)
+        ) WITHOUT ROWID, STRICT;
+        CREATE TABLE subagent_budget_current (
+          controller_id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          FOREIGN KEY (controller_id, task_id) REFERENCES subagent_budget_tasks(controller_id, task_id)
+        ) WITHOUT ROWID, STRICT;
+        CREATE TABLE subagent_budget_relays (
+          child_id TEXT NOT NULL,
+          relay_id TEXT NOT NULL,
+          parent_id TEXT NOT NULL,
+          controller_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          PRIMARY KEY (child_id, relay_id),
+          FOREIGN KEY (controller_id, task_id) REFERENCES subagent_budget_tasks(controller_id, task_id)
+        ) WITHOUT ROWID, STRICT;
+        CREATE TABLE subagent_budget_requests (
+          controller_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          request_id TEXT NOT NULL,
+          child_id TEXT NOT NULL,
+          worker_turn INTEGER NOT NULL CHECK (worker_turn >= 0),
+          step INTEGER NOT NULL CHECK (step >= 0),
+          provider TEXT NOT NULL,
+          model TEXT NOT NULL,
+          outcome TEXT CHECK (outcome IN ('completed', 'truncated', 'failed', 'cancelled')),
+          input_tokens INTEGER,
+          output_tokens INTEGER,
+          total_tokens INTEGER,
+          cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER,
+          reasoning_tokens INTEGER,
+          PRIMARY KEY (controller_id, task_id, request_id),
+          UNIQUE (request_id),
+          FOREIGN KEY (controller_id, task_id) REFERENCES subagent_budget_tasks(controller_id, task_id)
+        ) WITHOUT ROWID, STRICT;
+        PRAGMA user_version = 1;
+      `);
+		});
+		return prepareLedger(db);
+	} catch (error) {
+		db.close();
+		throw error;
+	}
+}
+function scopeFrom(row) {
+	if (typeof row?.request_limit !== "number") return void 0;
+	return {
+		controllerId: String(row.controller_id),
+		taskId: String(row.task_id),
+		turn: Number(row.turn),
+		limit: row.request_limit
+	};
+}
+function tokenCount(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+function prepareLedger(db) {
+	const findTask = db.prepare("SELECT * FROM subagent_budget_tasks WHERE controller_id = ? AND task_id = ?");
+	const findCurrent = db.prepare(`
+    SELECT task.* FROM subagent_budget_current AS current
+    JOIN subagent_budget_tasks AS task USING (controller_id, task_id)
+    WHERE current.controller_id = ?
+  `);
+	const insertTask = db.prepare(`
+    INSERT INTO subagent_budget_tasks (controller_id, task_id, turn, request_limit) VALUES (?, ?, ?, ?)
+  `);
+	const setCurrent = db.prepare(`
+    INSERT INTO subagent_budget_current (controller_id, task_id) VALUES (?, ?)
+    ON CONFLICT(controller_id) DO UPDATE SET task_id = excluded.task_id
+  `);
+	const insertRelay = db.prepare(`
+    INSERT INTO subagent_budget_relays (child_id, relay_id, parent_id, controller_id, task_id)
+    SELECT ?, ?, ?, controller_id, task_id FROM subagent_budget_tasks
+    WHERE controller_id = ? AND task_id = ? AND turn = ? AND request_limit = ?
+    ON CONFLICT(child_id, relay_id) DO NOTHING
+  `);
+	const findRelay = db.prepare(`
+    SELECT task.* FROM subagent_budget_relays AS relay
+    JOIN subagent_budget_tasks AS task USING (controller_id, task_id)
+    WHERE relay.child_id = ? AND relay.relay_id = ? AND relay.parent_id = ?
+  `);
+	const findCapacity = db.prepare(`
+    SELECT task.request_limit - (
+      SELECT count(*) FROM subagent_budget_requests AS request
+      WHERE request.controller_id = task.controller_id AND request.task_id = task.task_id
+    ) AS remaining
+    FROM subagent_budget_tasks AS task
+    WHERE task.controller_id = ? AND task.task_id = ? AND task.turn = ? AND task.request_limit = ?
+  `);
+	const hasRequest = db.prepare(`
+    SELECT 1 FROM subagent_budget_requests WHERE request_id = ?
+  `);
+	const insertRequest = db.prepare(`
+    INSERT INTO subagent_budget_requests (controller_id, task_id, request_id, child_id, worker_turn, step, provider, model)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+	const settleRequest = db.prepare(`
+    UPDATE subagent_budget_requests
+    SET outcome = coalesce(outcome, $outcome), input_tokens = $input, output_tokens = $output,
+        total_tokens = $total, cache_read_tokens = $cacheRead, cache_write_tokens = $cacheWrite,
+        reasoning_tokens = $reasoning
+    WHERE controller_id = $controllerId AND task_id = $taskId AND request_id = $requestId
+      AND (outcome IS NULL OR (input_tokens IS NULL AND $input IS NOT NULL))
+  `);
+	return {
+		openTask(controllerId, turn, taskId, limit) {
+			return transaction(db, () => {
+				const existing = findTask.get(controllerId, taskId);
+				if (existing) return scopeFrom(existing);
+				if (limit !== void 0 && !isSubagentRequestLimit(limit)) throw new RangeError("Invalid Value Mode budget limit");
+				insertTask.run(controllerId, taskId, turn, limit ?? null);
+				const current = findCurrent.get(controllerId);
+				if (!current || turn > Number(current.turn)) setCurrent.run(controllerId, taskId);
+				return limit === void 0 ? void 0 : {
+					controllerId,
+					taskId,
+					turn,
+					limit
+				};
+			});
+		},
+		currentTask(controllerId) {
+			return scopeFrom(findCurrent.get(controllerId));
+		},
+		bindRelay(childId, relayId, parentId, task) {
+			insertRelay.run(childId, relayId, parentId, task.controllerId, task.taskId, task.turn, task.limit);
+		},
+		readRelay(childId, relayId, parentId) {
+			return scopeFrom(findRelay.get(childId, relayId, parentId));
+		},
+		remaining(task) {
+			return Number(findCapacity.get(task.controllerId, task.taskId, task.turn, task.limit)?.remaining ?? 0);
+		},
+		admit(task, request) {
+			return transaction(db, () => {
+				const capacity = findCapacity.get(task.controllerId, task.taskId, task.turn, task.limit);
+				if (!capacity) return "exhausted";
+				if (hasRequest.get(request.id)) return "replayed";
+				if (Number(capacity.remaining) <= 0) return "exhausted";
+				insertRequest.run(task.controllerId, task.taskId, request.id, request.childId, request.workerTurn, request.step, request.provider, request.model);
+				return "admitted";
+			});
+		},
+		settle(task, requestId, outcome, usage) {
+			const input = tokenCount(usage?.inputTokens);
+			const output = tokenCount(usage?.outputTokens);
+			const knownUsage = input === null || output === null ? void 0 : usage;
+			settleRequest.run({
+				$controllerId: task.controllerId,
+				$taskId: task.taskId,
+				$requestId: requestId,
+				$outcome: outcome,
+				$input: knownUsage ? input : null,
+				$output: knownUsage ? output : null,
+				$total: tokenCount(knownUsage?.totalTokens),
+				$cacheRead: tokenCount(knownUsage?.cacheReadTokens),
+				$cacheWrite: tokenCount(knownUsage?.cacheWriteTokens),
+				$reasoning: tokenCount(knownUsage?.reasoningTokens)
+			});
+		},
+		close() {
+			db.close();
+		}
+	};
 }
 //#endregion
 //#region src/core/session-controls.ts
@@ -1619,11 +1989,27 @@ function apply(ctx, initialConfig = {}) {
 		if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) return void 0;
 		return route;
 	}
-	ctx.inject(["agents"], (budgetCtx) => {
+	ctx.inject(["agents", "sessions"], (budgetCtx) => {
+		let ledger;
+		const resolveLedger = (create) => {
+			if (ledger !== void 0) return ledger;
+			const profile = process.env.DSH_PROFILE ?? "web";
+			if (profile === "" || profile === "." || profile === ".." || /[\\/:]/u.test(profile)) throw new Error("Value Mode budget requires a local profile name.");
+			const path = join(dshHome(), "profiles", profile, "state", "value-mode", "subagent-budget.sqlite");
+			if (!create) try {
+				lstatSync(path);
+			} catch (error) {
+				if (error?.code === "ENOENT") return void 0;
+				throw error;
+			}
+			ledger = openSubagentBudgetLedger(path);
+			return ledger;
+		};
+		budgetCtx.effect(() => () => ledger?.close(), "value-mode subagent budget ledger");
 		installSubagentRequestBudget(budgetCtx, (agent) => {
 			const config = effectiveConfigFor(agent);
 			return routeFor(agent, config) === void 0 ? void 0 : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
-		}, (payload) => {
+		}, resolveLedger, (payload) => {
 			const key = requestKey(payload);
 			const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
 			if (key === void 0 || attempt?.params.role !== "subagent") return;
@@ -1638,6 +2024,8 @@ function apply(ctx, initialConfig = {}) {
 					error_type: "cancelled"
 				}
 			});
+		}, async (session) => {
+			await budgetCtx.sessions.flush(session);
 		});
 	});
 	function selectModelForStep(agent) {

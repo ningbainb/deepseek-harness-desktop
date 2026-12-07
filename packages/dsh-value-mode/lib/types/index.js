@@ -6,7 +6,7 @@
  * top-level controller and the configured executor model for delegated child
  * agents.
  */
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isEffectivelyActive, isCompleteModelRoute, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig, } from "./core/config.js";
@@ -14,6 +14,7 @@ import { buildSystemPromptGuidance, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_
 import { createConsultExpertTool } from "./core/expert.js";
 import { valueModeState } from "./core/state.js";
 import { installSubagentRequestBudget } from "./subagent-budget.js";
+import { openSubagentBudgetLedger } from "./subagent-budget-ledger.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { readValueModeHealth } from "./core/model-selection.js";
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
@@ -217,11 +218,34 @@ export function apply(ctx, initialConfig = {}) {
             return undefined;
         return route;
     }
-    ctx.inject(['agents'], budgetCtx => {
+    ctx.inject(['agents', 'sessions'], budgetCtx => {
+        let ledger;
+        const resolveLedger = (create) => {
+            if (ledger !== undefined)
+                return ledger;
+            const profile = process.env.DSH_PROFILE ?? 'web';
+            if (profile === '' || profile === '.' || profile === '..' || /[\\/:]/u.test(profile)) {
+                throw new Error('Value Mode budget requires a local profile name.');
+            }
+            const path = join(dshHome(), 'profiles', profile, 'state', 'value-mode', 'subagent-budget.sqlite');
+            if (!create) {
+                try {
+                    lstatSync(path);
+                }
+                catch (error) {
+                    if (error?.code === 'ENOENT')
+                        return undefined;
+                    throw error;
+                }
+            }
+            ledger = openSubagentBudgetLedger(path);
+            return ledger;
+        };
+        budgetCtx.effect(() => () => ledger?.close(), 'value-mode subagent budget ledger');
         installSubagentRequestBudget(budgetCtx, agent => {
             const config = effectiveConfigFor(agent);
             return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
-        }, payload => {
+        }, resolveLedger, payload => {
             const key = requestKey(payload);
             const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
             if (key === undefined || attempt?.params.role !== 'subagent')
@@ -230,7 +254,7 @@ export function apply(ctx, initialConfig = {}) {
             valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
             emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
                 params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } });
-        });
+        }, async (session) => { await budgetCtx.sessions.flush(session); });
     });
     function selectModelForStep(agent) {
         const applied = appliedModels.get(agent);

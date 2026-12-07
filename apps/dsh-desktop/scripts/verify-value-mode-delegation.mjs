@@ -4,14 +4,17 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { stringify } from 'yaml'
+import { desktopProfileDirectory } from '../src/desktop-profile-identity.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
-import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
@@ -20,6 +23,7 @@ const appDir = join(import.meta.dirname, '..')
 const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-value-mode-delegation-')))
 const [home, userData, userHome, appData, localAppData, workspace] =
   ['dsh-home', 'user-data', 'user-home', 'app-data', 'local-app-data', 'workspace'].map(path => join(root, path))
+const budgetFile = join(desktopProfileDirectory(home), 'state', 'value-mode', 'subagent-budget.sqlite')
 const provider = 'value-delegation-fixture'
 const fixtureKey = 'synthetic-value-delegation-key'
 const historyMarker = 'Earlier-parent-only-note-29c7'
@@ -29,9 +33,12 @@ const parallelPrompt = 'Audit the north and south ledgers independently, then re
 const expectedReply = 'Verified total: 19 (north-ledger: 7, south-ledger: 12).'
 const budgetPrompt = 'Recheck both ledgers with parallel workers and report whether they finish within the request limit.'
 const budgetReply = 'Both parallel workers stopped at the request limit. The follow-up delegation was rejected.'
+const interruptedPrompt = 'Start a worker to verify the south ledger during the restart check.'
 const freshPrompt = 'Start a new worker to verify the north ledger once more.'
 const freshReply = 'Fresh turn verified follow-up-ledger: 7 (north-proof-417).'
 const requestLimit = 4
+const restartedRequestLimit = 2
+const fixtureUsage = { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 }
 const limitCode = 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT'
 const tasks = [
   { name: 'north-ledger', file: 'north.txt', quantity: 7, evidence: 'north-proof-417' },
@@ -55,6 +62,12 @@ const afterLimitTask = {
   description: 'Check whether another worker can verify the north ledger',
   prompt: 'After the parallel attempts, verify the quantity and evidence in north.txt. Scope and permission: read-only.',
 }
+const interruptedTask = {
+  ...independent,
+  name: 'interrupted-ledger',
+  description: 'Check the south ledger before the restart',
+  prompt: 'For the restart audit, check only south.txt. Scope and permission: read-only.',
+}
 const freshTask = {
   ...held,
   name: 'follow-up-ledger',
@@ -64,19 +77,24 @@ const freshTask = {
 const controllerTurns = [
   { name: 'parallel', prompt: parallelPrompt, tasks },
   { name: 'limited', prompt: budgetPrompt, tasks: budgetTasks },
+  { name: 'interrupted', prompt: interruptedPrompt, tasks: [interruptedTask] },
   { name: 'fresh', prompt: freshPrompt, tasks: [freshTask] },
 ]
-const workerTasks = [...tasks, ...budgetTasks, afterLimitTask, freshTask]
+const workerTasks = [...tasks, ...budgetTasks, afterLimitTask, interruptedTask, freshTask]
 const heldStarted = Promise.withResolvers()
 const releaseHeld = Promise.withResolvers()
 const independentReceived = Promise.withResolvers()
 const bothSecondRequests = Promise.withResolvers()
+const interruptedStreamStarted = Promise.withResolvers()
+const interruptedStreamClosed = Promise.withResolvers()
+const interruptedControllerWaiting = Promise.withResolvers()
 const fixtureFailure = Promise.withResolvers()
 const trace = []
 const reports = new Map()
 const workerRequests = new Map()
 const waits = new Map()
 let simpleRequests = 0
+let interruptedControllerRequests = 0
 
 function contentText(content) {
   return typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('\n')
@@ -100,8 +118,9 @@ const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, 'Bearer ' + fixtureKey)
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString())
     const completion = { id: randomUUID(), model: body.model }
-    const reply = content => writeFixtureCompletion(response, completion, { role: 'assistant', content }, 'stop')
-    const call = toolCalls => writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: toolCalls }, 'tool_calls')
+    const usage = body.model === 'worker' ? fixtureUsage : undefined
+    const reply = content => writeFixtureCompletion(response, completion, { role: 'assistant', content }, 'stop', usage)
+    const call = toolCalls => writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: toolCalls }, 'tool_calls', usage)
     const users = body.messages.filter(message => message.role === 'user').map(message => contentText(message.content))
     const tools = body.tools?.map(entry => entry.function?.name) ?? []
     const toolResult = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
@@ -121,6 +140,18 @@ const server = createServer(async (request, response) => {
         `${task.name} received parent conversation history`)
       assert.ok(tasks.every(other => other.file === task.file || !users.some(text => text.includes(other.file))),
         `${task.name} received its sibling's task`)
+      if (task === interruptedTask) {
+        assert.equal(requestNumber, 1, 'the interrupted worker must make exactly one request across both Hosts')
+        response.once('close', interruptedStreamClosed.resolve)
+        response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+        const chunk = {
+          ...completion, object: 'chat.completion.chunk', created: 0,
+          choices: [{ index: 0, delta: { role: 'assistant', content: 'Inspecting the south ledger.' }, finish_reason: null }],
+        }
+        response.write(`data: ${JSON.stringify(chunk)}\n\n`)
+        interruptedStreamStarted.resolve(response)
+        return
+      }
       const readId = 'read-' + task.name
       const result = toolResult(readId)
       const read = id => {
@@ -160,6 +191,10 @@ const server = createServer(async (request, response) => {
       simpleRequests++
       return reply(simpleReply)
     }
+    const interruptedTurn = turn.prompt === interruptedPrompt
+    const interruptedNotice = interruptedTurn && users.some(text => text.includes(failedNotice(interruptedTask))
+      || text.includes(`Background subagent ${interruptedTask.name} was stopped before it finished.`))
+    if (interruptedTurn && !interruptedNotice) interruptedControllerRequests++
 
     const receipts = turn.tasks.map(item => toolResult('start-' + item.name))
     if (receipts.every(receipt => receipt === undefined)) {
@@ -173,6 +208,7 @@ const server = createServer(async (request, response) => {
     const hasFailed = item => users.some(text => text.includes(failedNotice(item)))
     const received = turn.tasks.filter(item => {
       if (budgetTurn) return hasFailed(item)
+      if (interruptedTurn) return interruptedNotice
       const report = reports.get(item.name)
       return report && users.some(text => text.includes(`Background subagent ${item.name} finished`) && text.includes(report.text))
     })
@@ -183,6 +219,8 @@ const server = createServer(async (request, response) => {
         if (!followUp) return call([startWorker(afterLimitTask)])
         assert.ok(contentText(followUp.content).includes(limitCode), 'the controller must see the stable late-spawn denial code')
         return reply(budgetReply)
+      } else if (interruptedTurn) {
+        return reply('The interrupted worker stopped before completing its audit.')
       } else if (turn.prompt === freshPrompt) {
         return reply(`Fresh turn verified ${reports.get(freshTask.name).text}.`)
       } else {
@@ -195,6 +233,7 @@ const server = createServer(async (request, response) => {
     const waitCount = (waits.get(turn.name) ?? 0) + 1
     waits.set(turn.name, waitCount)
     assert.ok(waitCount <= turn.tasks.length, 'controller did not receive its settlement notices')
+    if (interruptedTurn) interruptedControllerWaiting.resolve()
     return call([toolCall(`wait-${turn.name}-${waitCount}`, 'wait_agent', { timeout_ms: 20_000 })])
   } catch (error) {
     fixtureFailure.resolve(error)
@@ -224,7 +263,139 @@ async function submit(page, sessionId, text) {
   assert.equal(accepted.accepted, true)
 }
 
+function readBudget(sessionId) {
+  const db = new DatabaseSync(budgetFile, { readOnly: true, timeout: 2_000 })
+  try {
+    db.exec('BEGIN')
+    const rows = sql => db.prepare(sql).all(sessionId).map(row => ({ ...row }))
+    const current = db.prepare('SELECT task_id FROM subagent_budget_current WHERE controller_id = ?').get(sessionId)?.task_id
+    const tasks = rows(`SELECT task_id AS taskId, turn, request_limit AS requestLimit
+      FROM subagent_budget_tasks WHERE controller_id = ? ORDER BY turn, task_id`)
+    const relays = rows(`SELECT task_id AS taskId, child_id AS childId, relay_id AS relayId, parent_id AS parentId
+      FROM subagent_budget_relays WHERE controller_id = ? ORDER BY task_id, child_id, relay_id`)
+    const requests = rows(`SELECT task_id AS taskId, request_id AS requestId, child_id AS childId,
+        worker_turn AS workerTurn, step, provider, model, outcome, input_tokens AS inputTokens,
+        output_tokens AS outputTokens, total_tokens AS totalTokens, cache_read_tokens AS cacheReadTokens,
+        cache_write_tokens AS cacheWriteTokens, reasoning_tokens AS reasoningTokens
+      FROM subagent_budget_requests WHERE controller_id = ? ORDER BY task_id, child_id, worker_turn, step, request_id`)
+    return { current, tasks, relays, requests }
+  } finally {
+    db.close()
+  }
+}
+
+function budgetGroup(snapshot, sessionId, { turn, limit, workers }) {
+  const tasks = snapshot.tasks.filter(row => row.turn === turn)
+  assert.equal(tasks.length, 1, `durable task groups for controller turn ${turn}`)
+  const [{ taskId, requestLimit }] = tasks
+  assert.equal(requestLimit, limit, `original request limit for controller turn ${turn}`)
+  const relays = snapshot.relays.filter(row => row.taskId === taskId)
+  assert.deepEqual(relays.map(row => row.childId).sort(), workers.map(worker => worker.childSessionId).sort())
+  assert.ok(relays.every(row => row.parentId === sessionId && row.relayId.length > 0), 'SDK relay ownership must persist')
+
+  const requests = snapshot.requests.filter(row => row.taskId === taskId)
+  assert.equal(requests.length, workers.reduce((sum, worker) => sum + worker.providerRequests, 0),
+    `durable admissions for controller turn ${turn}`)
+  assert.equal(new Set(requests.map(row => row.requestId)).size, requests.length, 'every admission needs its own request identity')
+  for (const { childSessionId, providerRequests } of workers) {
+    const childRequests = requests.filter(row => row.childId === childSessionId)
+    assert.equal(childRequests.length, providerRequests, `durable admissions for worker ${childSessionId}`)
+    for (const row of childRequests) {
+      assert.ok(row.requestId.length > 0)
+      assert.deepEqual([row.provider, row.model], [provider, 'worker'])
+    }
+  }
+  return { taskId, requests }
+}
+
+function assertCompletedReceipts(requests) {
+  for (const { outcome, inputTokens, outputTokens, totalTokens } of requests) {
+    assert.equal(outcome, 'completed')
+    assert.deepEqual([inputTokens, outputTokens, totalTokens],
+      [fixtureUsage.prompt_tokens, fixtureUsage.completion_tokens, fixtureUsage.total_tokens])
+  }
+}
+
+function writeRequestLimit(limit) {
+  return writeFile(join(home, 'cordis.patch.yml'), stringify([{
+    id: 'ui-value-mode', config: {
+      enabled: true, expert: { provider, model: 'controller' }, executor: { provider, model: 'worker' },
+      maxSubagentRequestsPerTurn: limit,
+    },
+  }]))
+}
+
 let app
+async function launch() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:DSH_|ELECTRON_|DEEPSEEK|OPENAI|ANTHROPIC|CLAUDE|CODEX|OPENCODE|XDG_|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_OPTIONS$|NODE_PATH$|(?:ALL|HTTPS?|NO)_PROXY$)/iu.test(key)
+      && !/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/iu.test(key)))
+  app = await electron.launch({
+    executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: 120_000,
+    env: { ...env, HOME: userHome, USERPROFILE: userHome, APPDATA: appData, LOCALAPPDATA: localAppData,
+      DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(root, 'agents'),
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+      DSH_DELEGATION_FIXTURE_KEY: fixtureKey },
+  })
+  const page = await app.firstWindow()
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+  await dismissFirstRunModelChooserWhenShown(page)
+  return page
+}
+
+async function stopForRestart() {
+  const owned = await ownedProcessIds(app.process().pid)
+  await closeIsolatedElectron(app)
+  app = undefined
+  const deadline = Date.now() + 30_000
+  while (!await ownedProcessesStopped(owned)) {
+    assert.ok(Date.now() < deadline, 'the first Electron and Host process tree must exit before relaunch')
+    await delay(200)
+  }
+}
+
+async function restartWithInterruptedWorker(page, sessionId) {
+  const { cursor } = await rpc(page, 'session/state', { sessionId })
+  await submit(page, sessionId, interruptedPrompt)
+  const [stream] = await watch(Promise.all([interruptedStreamStarted.promise, interruptedControllerWaiting.promise]),
+    'the controller and worker did not reach the live interrupted request')
+  const events = (await sessionEvents(page, { kind: 'session', sessionId })).filter(event => event.seq > cursor)
+  const turn = events.find(event => event.type === 'turn/start')?.data.turn
+  const childSessionId = events.find(event => event.type === 'subagent/catalog' && event.data.name === interruptedTask.name)?.data.childId
+  assert.ok(childSessionId && childSessionId !== sessionId, 'the interrupted worker needs a real SDK child session')
+
+  const live = readBudget(sessionId)
+  const { taskId, requests: [pending] } = budgetGroup(live, sessionId, {
+    turn, limit: requestLimit, workers: [{ childSessionId, providerRequests: 1 }],
+  })
+  assert.equal(live.current, taskId)
+  assert.equal(live.requests.length, [...workerRequests.values()].reduce((total, count) => total + count, 0))
+  assert.deepEqual([pending.outcome, pending.inputTokens, pending.outputTokens, pending.totalTokens,
+    pending.cacheReadTokens, pending.cacheWriteTokens, pending.reasoningTokens], Array(7).fill(null),
+    'an in-flight admission must have no finalized receipt or token usage')
+  assert.ok(!stream.destroyed && !stream.writableEnded, 'the provider stream must still be held open before Host shutdown')
+
+  await stopForRestart()
+  await watch(interruptedStreamClosed.promise, 'the first Host did not close the held provider stream')
+  const stopped = readBudget(sessionId)
+  const outcome = stopped.requests.find(row => row.requestId === pending.requestId)?.outcome
+  assert.ok(outcome === null || outcome === 'cancelled', `unexpected outcome after shutdown: ${outcome}`)
+  assert.deepEqual(stopped, {
+    ...live, requests: live.requests.map(row => row.requestId === pending.requestId ? { ...row, outcome } : row),
+  }, 'shutdown must preserve the admitted request and its unknown usage, including all earlier receipts')
+
+  const controllerRequestsAtExit = interruptedControllerRequests
+  await writeRequestLimit(restartedRequestLimit)
+  const restartedPage = await launch()
+  await navigateNativeBrowserSession(await app.browserWindow(restartedPage), sessionId)
+  const snapshot = readBudget(sessionId)
+  assert.deepEqual(snapshot, stopped, 'a new Host must retain the exact original groups, caps, relay links and receipts')
+  return { page: restartedPage, snapshot, controllerRequestsAtExit,
+    report: { sessionId, childSessionId, outcome, retainedAdmissions: snapshot.requests.length,
+      knownReceipts: snapshot.requests.filter(row => row.outcome === 'completed').length,
+      restartedRequestLimit } }
+}
+
 try {
   await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
   await Promise.all([
@@ -240,31 +411,15 @@ try {
     'llm-pi-ai': { providers: { [provider]: { ...route, api: 'openai-completions', displayName: 'Value Delegation Fixture',
       models: [{ id: 'controller', name: 'Fixture Controller' }, { id: 'worker', name: 'Fixture Worker' }] } } },
   }))
-  await writeFile(join(home, 'cordis.patch.yml'), stringify([{
-    id: 'ui-value-mode', config: {
-      enabled: true, expert: { provider, model: 'controller' }, executor: { provider, model: 'worker' },
-      maxSubagentRequestsPerTurn: requestLimit,
-    },
-  }]))
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(?:DSH_|ELECTRON_|DEEPSEEK|OPENAI|ANTHROPIC|CLAUDE|CODEX|OPENCODE|XDG_|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_OPTIONS$|NODE_PATH$)/iu.test(key)
-      && !/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/iu.test(key)))
-  app = await electron.launch({
-    executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: 120_000,
-    env: { ...env, HOME: userHome, USERPROFILE: userHome, APPDATA: appData, LOCALAPPDATA: localAppData,
-      DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(root, 'agents'),
-      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
-      DSH_DELEGATION_FIXTURE_KEY: fixtureKey },
-  })
-  const page = await app.firstWindow()
-  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
-  await dismissFirstRunModelChooserWhenShown(page)
+  await writeRequestLimit(requestLimit)
+  let page = await launch()
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId, agentPreset } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'value-mode' })
   assert.equal(agentPreset, 'value-mode')
   await rpc(page, 'session/selectModel', { sessionId, provider, model: 'controller' })
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
-  const conversation = page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+  const conversationSelector = `[data-conversation-content][data-conversation-session="${sessionId}"]`
+  let conversation = page.locator(conversationSelector)
   const address = { kind: 'session', sessionId }
   const before = await rpc(page, 'session/state', { sessionId })
   await submit(page, sessionId, simplePrompt)
@@ -304,6 +459,13 @@ try {
     assert.ok(child.some(event => event.type === 'turn/end' && event.data.reason.kind === 'completed'))
   }
   assert.equal(new Set(childSessionIds).size, tasks.length)
+  const parallelTurn = parent.find(event => event.seq > beforeDelegation.cursor && event.type === 'turn/start')?.data.turn
+  const parallelBudget = readBudget(sessionId)
+  const parallelGroup = budgetGroup(parallelBudget, sessionId, { turn: parallelTurn, limit: requestLimit,
+    workers: childSessionIds.map(childSessionId => ({ childSessionId, providerRequests: 2 })) })
+  assert.equal(parallelBudget.current, parallelGroup.taskId)
+  assert.deepEqual(parallelBudget.requests, parallelGroup.requests, 'the parallel turn must only charge its worker provider requests')
+  assertCompletedReceipts(parallelGroup.requests)
   const additionalTurns = [
     { prompt: budgetPrompt, reply: budgetReply, code: limitCode,
       workers: budgetTasks.map(task => ({ task, requests: 2, reads: 2 })) },
@@ -311,7 +473,15 @@ try {
   ]
   const observedTurns = []
   const allChildIds = new Set(childSessionIds)
+  let restart
   for (const { prompt, reply, code, workers } of additionalTurns) {
+    if (prompt === freshPrompt) {
+      restart = await restartWithInterruptedWorker(page, sessionId)
+      page = restart.page
+      conversation = page.locator(conversationSelector)
+      allChildIds.add(restart.report.childSessionId)
+      await watch(conversation.getByText(budgetReply, { exact: true }).waitFor(), 'missing previous turn in the original session after restart')
+    }
     const { cursor } = await rpc(page, 'session/state', { sessionId })
     await submit(page, sessionId, prompt)
     await watch(conversation.getByText(reply, { exact: true }).waitFor(), `missing controller reply: ${reply}`)
@@ -375,11 +545,27 @@ try {
         && contentText(event.data.message.content) === reports.get(task.name).text))
       observedWorkers.push({ name: task.name, childSessionId, providerRequests, reads: results.length, terminal })
     }
+    const budget = readBudget(sessionId)
+    const group = budgetGroup(budget, sessionId, { turn: starts[0].data.turn,
+      limit: restart ? restartedRequestLimit : requestLimit, workers: observedWorkers })
+    assert.equal(budget.current, group.taskId)
+    assertCompletedReceipts(group.requests)
+    if (restart) {
+      const { current, ...previous } = restart.snapshot
+      assert.notEqual(group.taskId, current, 'the post-restart human turn must start a distinct budget group')
+      assert.deepEqual({
+        tasks: budget.tasks.filter(row => row.taskId !== group.taskId),
+        relays: budget.relays.filter(row => row.taskId !== group.taskId),
+        requests: budget.requests.filter(row => row.taskId !== group.taskId),
+      }, previous, 'the fresh delegation must leave all earlier budget data intact')
+      assert.equal(restart.controllerRequestsAtExit, interruptedControllerRequests, 'the interrupted controller turn must not restart')
+      assert.equal(workerRequests.get(interruptedTask.name), 1, 'the interrupted worker request must not replay')
+    }
     observedTurns.push({ reply, workers: observedWorkers, lateDenial })
   }
   console.log(JSON.stringify({ passed: true, simpleRequests, directChildren: 0, trace, childSessionIds,
     routedModels: { controller: 'controller', worker: 'worker' }, reports: tasks.map(task => reports.get(task.name)),
-    finalReply: expectedReply, requestLimit, observedTurns }))
+    finalReply: expectedReply, requestLimit, observedTurns, restart: restart.report }))
 } catch (error) {
   const log = await readFile(join(userData, 'logs', 'runtime.log'), 'utf8').catch(() => '')
   const relevant = log.split(/\r?\n/u).filter(line => /subagent|agent\/request|wait_agent/iu.test(line)).slice(-12)

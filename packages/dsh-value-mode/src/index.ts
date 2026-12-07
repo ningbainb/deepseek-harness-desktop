@@ -7,7 +7,7 @@
  * agents.
  */
 
-import { mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -37,6 +37,7 @@ import {
 import { createConsultExpertTool } from './core/expert.ts'
 import { valueModeState } from './core/state.ts'
 import { installSubagentRequestBudget } from './subagent-budget.ts'
+import { openSubagentBudgetLedger, type SubagentBudgetLedger } from './subagent-budget-ledger.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { readValueModeHealth } from './core/model-selection.ts'
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
@@ -278,11 +279,29 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     return route
   }
 
-  ctx.inject(['agents'], budgetCtx => {
+  ctx.inject(['agents', 'sessions'], budgetCtx => {
+    let ledger: SubagentBudgetLedger | undefined
+    const resolveLedger = (create: boolean): SubagentBudgetLedger | undefined => {
+      if (ledger !== undefined) return ledger
+      const profile = process.env.DSH_PROFILE ?? 'web'
+      if (profile === '' || profile === '.' || profile === '..' || /[\\/:]/u.test(profile)) {
+        throw new Error('Value Mode budget requires a local profile name.')
+      }
+      const path = join(dshHome(), 'profiles', profile, 'state', 'value-mode', 'subagent-budget.sqlite')
+      if (!create) {
+        try { lstatSync(path) } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+          throw error
+        }
+      }
+      ledger = openSubagentBudgetLedger(path)
+      return ledger
+    }
+    budgetCtx.effect(() => () => ledger?.close(), 'value-mode subagent budget ledger')
     installSubagentRequestBudget(budgetCtx, agent => {
       const config = effectiveConfigFor(agent)
       return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn
-    }, payload => {
+    }, resolveLedger, payload => {
       const key = requestKey(payload)
       const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
       if (key === undefined || attempt?.params.role !== 'subagent') return
@@ -290,7 +309,7 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       valueModeState.discardUndispatchedSubagentCall(attempt.sessionId)
       emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
         params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } })
-    })
+    }, async session => { await budgetCtx.sessions.flush(session) })
   })
 
   function selectModelForStep(agent: Agent): void {

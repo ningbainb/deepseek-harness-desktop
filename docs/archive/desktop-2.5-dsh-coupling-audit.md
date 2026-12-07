@@ -1221,6 +1221,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | packages/dsh-task-board/src/index.ts | 3 | DSH_PROFILE |
 | profile-home | packages/dsh-task-board/tests/cli.spec.ts | 2 | DSH_HOME |
 | profile-home | packages/dsh-value-mode/src/dsh-home.ts | 3 | DSH_HOME |
+| profile-home | packages/dsh-value-mode/src/index.ts | 1 | DSH_PROFILE |
 | profile-home | packages/dsh-web-ui-settings/src/client/generated/community.ts | 4 | DSH_HOME |
 | profile-home | packages/dsh-win-control/src/host/private-settings-file.ts | 2 | DSH_HOME |
 | profile-home | packages/dsh-win-control/src/host/toolchain.ts | 10 | profileDir |

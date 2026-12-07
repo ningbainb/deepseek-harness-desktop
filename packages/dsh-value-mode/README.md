@@ -16,6 +16,7 @@ Value Mode (性价比模式) V2 plugin for DeepSeek Harness (DSH): uses an exper
   - **Powerful (更强)**: Delegate parallel subtasks proactively while the controller owns review and risk decisions.
 - Normal mode keeps `subagent` and `subagent_fork` at depth 1. When Agent Team is enabled, the official Team Profile switches delegation to `spawn_teammate` and the shared task board. Worker agents complete bounded tasks and do not delegate again or call the expert.
 - Local SDK subagents share a work allowance of 16 model requests by default, including retries. Automatic worker notices retain the current allowance. Change the shared limit under Advanced Cost Guardrails for the next user turn. A limit of 0 stops delegated model requests.
+- The active profile keeps request admissions, relay attribution and reported SDK token usage through a Host restart. An interrupted admission stays charged to its original task, with unknown usage when the meter is missing.
 - Workflow execution uses the official `0.2.0-rc.2` PTC Runtime with its sandbox, cancellation and cleanup contracts.
 - `consult_expert` and `ManualExpertToggle` remain compatibility exports, but are no longer used as the primary route or registered as duplicate visible buttons.
 - V2 Session-Scoped Overrides: Supports tuning strategy or expert controller for the active session without mutating global defaults.

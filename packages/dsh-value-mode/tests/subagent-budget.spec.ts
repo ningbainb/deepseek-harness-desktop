@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -6,16 +10,25 @@ import {
   type GenerateOptions, type LlmFailure, type StreamChunk, type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { ToolDispatchExecution, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { installSubagentRequestBudget, VALUE_MODE_SUBAGENT_REQUEST_LIMIT } from '../src/subagent-budget.ts'
+import { installSubagentRequestBudget, VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE, VALUE_MODE_SUBAGENT_REQUEST_LIMIT } from '../src/subagent-budget.ts'
+import { openSubagentBudgetLedger } from '../src/subagent-budget-ledger.ts'
 
 const stopped = { type: 'finish', reason: { kind: 'stop' } } as const
 const providerFailure = { code: 'RATE_LIMITED', message: 'Retry later' }
 const denied = [{ type: 'finish', reason: { kind: 'error', failure: { code: 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT' } } }]
-const contexts: Context[] = []
+const cleanups: Array<() => Promise<void>> = []
+const directories: string[] = []
 
 afterEach(async () => {
-  await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+  await Promise.all(cleanups.splice(0).map(close => close()))
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
 })
+
+function ledgerPath(): string {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-value-mode-budget-'))
+  directories.push(directory)
+  return join(directory, 'subagent-budget.sqlite')
+}
 
 function message(source: object = { kind: 'user' }) {
   return createUserMessage({ source: source as UserMessage['source'], content: [{ type: 'text', text: 'Check the result' }] })
@@ -25,9 +38,16 @@ function relay(sender: Agent) {
   return message({ kind: 'agent-message', form: 'relay', senderSessionId: sender.id })
 }
 
-function fixture(limit = 1) {
+function fixture(limit = 1, path = ledgerPath()) {
   const ctx = new Context()
-  contexts.push(ctx)
+  const ledger = openSubagentBudgetLedger(path)
+  let closed = false
+  const close = async () => {
+    if (closed) return
+    closed = true
+    try { await ctx.fiber.dispose() } finally { ledger.close() }
+  }
+  cleanups.push(close)
   const runtime = new LlmRuntime(ctx)
   const agents = new Map<Agent['id'], Agent>()
   ctx.provide('agents', { get: (id: Agent['id']) => agents.get(id) } as Context['agents'])
@@ -43,7 +63,8 @@ function fixture(limit = 1) {
   }
   runtime.registerAdapter(['fixture'], new FixtureAdapter())
   const limits = new Map<Agent, number>()
-  installSubagentRequestBudget(ctx, agent => limits.get(agent))
+  let ledgerAvailable = true
+  installSubagentRequestBudget(ctx, agent => limits.get(agent), () => ledgerAvailable ? ledger : undefined)
 
   function makeAgent(id: string, options: { parent?: Agent; subagent?: boolean; valueMode?: boolean } = {}) {
     const { parent, subagent, valueMode } = options
@@ -108,10 +129,80 @@ function fixture(limit = 1) {
   }
 
   return { ctx, makeAgent, step, insert, claim, end, startWorker, stream, requestError, tool, runTool, limits, reachedProvider,
+    path, close, disconnectLedger: () => { ledgerAvailable = false },
     respondWith: (chunks: StreamChunk[]) => { response = chunks } }
 }
 
 describe('Value Mode delegated model request budget', () => {
+  it('restores exact pending relay attribution and provider usage after a Host restart and a newer user turn', async () => {
+    const before = fixture()
+    const root = before.makeAgent('root', { valueMode: true })
+    const worker = before.makeAgent('worker', { parent: root, subagent: true })
+    const waiting = before.makeAgent('waiting', { parent: root, subagent: true })
+    const firstInput = message()
+    await before.step(root, 1, [firstInput])
+    const signal = await before.startWorker(worker, 1, relay(root))
+    const usage = { inputTokens: 11, outputTokens: 6, totalTokens: 17 }
+    before.respondWith([{ type: 'usage', usage }, stopped])
+    expect(await before.stream(worker, signal)).toEqual([{ type: 'usage', usage }, stopped])
+    const pending = relay(root)
+    before.insert(waiting, pending)
+    before.end(root, 1)
+    await before.close()
+
+    const after = fixture(4, before.path)
+    const parent = after.makeAgent('root', { valueMode: true })
+    const restored = after.makeAgent('waiting', { parent, subagent: true })
+    const notice = message({ kind: 'subagent-settled', form: 'notice', senderSessionId: worker.id, summary: 'Work finished' })
+    const resumedSignal = await after.step(parent, 2, [notice])
+    expect(await after.tool(parent, 'subagent', resumedSignal)).toMatchObject({ kind: 'deny', info: { code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT } })
+    after.end(parent, 2)
+    await after.step(parent, 3, [message()])
+    after.claim(restored, 1, { ...pending })
+    const childSignal = await after.step(restored, 1, [pending])
+    expect(await after.stream(restored, childSignal)).toMatchObject(denied)
+    expect(after.reachedProvider).toEqual([])
+
+    after.end(restored, 1)
+    expect(await after.stream(restored, await after.startWorker(restored, 2, message()))).toEqual([stopped])
+    after.end(restored, 2)
+    expect(await after.stream(restored, await after.startWorker(restored, 3, relay(parent)))).toEqual([stopped])
+    const sqlite = new DatabaseSync(before.path, { readOnly: true })
+    try {
+      const saved = sqlite.prepare(`SELECT outcome, input_tokens, output_tokens, total_tokens
+        FROM subagent_budget_requests WHERE controller_id = ? AND task_id = ?`).all(root.id, firstInput.id)
+      expect(saved).toEqual([{ outcome: 'completed', input_tokens: 11, output_tokens: 6, total_tokens: 17 }])
+    } finally { sqlite.close() }
+  })
+
+  it('rejects an exact restored relay that has no confirmed binding to an existing allowance', async () => {
+    const f = fixture()
+    const root = f.makeAgent('root', { valueMode: true })
+    const child = f.makeAgent('child', { parent: root, subagent: true })
+    await f.step(root, 1, [message()])
+    const unbound = relay(root)
+    f.claim(child, 1, unbound)
+    const signal = await f.step(child, 1, [unbound])
+    expect(await f.stream(child, signal)).toMatchObject([
+      { type: 'finish', reason: { kind: 'error', failure: { code: VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE } } },
+    ])
+    expect(f.reachedProvider).toEqual([])
+  })
+
+  it('stops delegated work when the allowance ledger is unavailable and preserves direct controller work', async () => {
+    const f = fixture()
+    f.disconnectLedger()
+    const root = f.makeAgent('root', { valueMode: true })
+    const child = f.makeAgent('child', { parent: root, subagent: true })
+    const signal = await f.step(root, 1, [message()])
+    expect(await f.tool(root, 'subagent', signal)).toMatchObject({ kind: 'deny', info: { code: VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE } })
+    expect(await f.stream(child, await f.startWorker(child, 1, relay(root)))).toMatchObject([
+      { type: 'finish', reason: { kind: 'error', failure: { code: VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE } } },
+    ])
+    expect(await f.stream(root, signal)).toEqual([stopped])
+    expect(f.reachedProvider).toEqual([root.id])
+  })
+
   it('shares one allowance across concurrent siblings and descendant work', async () => {
     const f = fixture(2)
     const root = f.makeAgent('root', { valueMode: true })
