@@ -1235,6 +1235,15 @@ async function waitForTrialUsage(page, expected) {
 async function executeObservedBoardTask(page, board, observedTitle, expectedInstructions) {
   stage = 'trial evidence from Task Board execution ' + observedTitle
   const observedPrompt = `/${trialName} Check the authorized worksheet for ${observedTitle}.`
+  const writes = []
+  const recordWrite = (request, status) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dsh-task-board/v3') {
+      writes.push({ status, revision: request.postDataJSON()?.revision })
+    }
+  }
+  const onResponse = response => recordWrite(response.request(), response.status())
+  const onRequestFailed = request => recordWrite(request, request.failure()?.errorText)
+  page.on('response', onResponse).on('requestfailed', onRequestFailed)
   await board.getByRole('button', { name: /新建任务/u }).click()
   const create = board.getByRole('dialog', { name: '新建任务' })
   await create.getByRole('textbox', { name: '标题', exact: true }).fill(observedTitle)
@@ -1243,10 +1252,24 @@ async function executeObservedBoardTask(page, board, observedTitle, expectedInst
   await board.getByRole('button', { name: new RegExp(observedTitle, 'u') }).click()
   const offset = trialCalls.length
   const completed = board.locator('button[data-status="done"]').filter({ hasText: observedTitle })
+  const detail = board.getByRole('dialog')
   trialPrompt = observedPrompt
   let execution
   try {
-    await board.getByRole('dialog').getByRole('button', { name: '执行', exact: true }).click()
+    await detail.getByRole('button', { name: '执行', exact: true }).click().catch(async error => {
+      const notices = await detail.locator('[data-persistence]').evaluateAll(elements => elements.map(element => ({
+        state: element.getAttribute('data-persistence'), text: element.textContent,
+      }))).catch(() => [])
+      const ledger = await page.evaluate(async title => {
+        const reply = await fetch('/api/dsh-task-board/v3', { cache: 'no-store' })
+        if (!reply.ok) return { status: reply.status }
+        const doc = await reply.json()
+        const task = doc.tasks.find(row => row.title === title)
+        return { revision: doc.revision, task: task?.status ?? null, executions: task?.executions.length ?? 0 }
+      }, observedTitle).catch(() => undefined)
+      console.error('Task execution fixture state', JSON.stringify({ notices, ledger, writes }))
+      throw error
+    })
     await completed.waitFor({ timeout: 45_000 })
     execution = await waitForAsyncPageFunction(page, async title => {
       const reply = await fetch('/api/dsh-task-board/v3')
@@ -1258,7 +1281,10 @@ async function executeObservedBoardTask(page, board, observedTitle, expectedInst
       return run?.result === 'succeeded' && doc.evidences.some(row => row.evidenceId === evidenceId) ? run : undefined
     }, observedTitle)
     assert.deepEqual(trialCalls.slice(offset), [expectedInstructions])
-  } finally { trialPrompt = undefined }
+  } finally {
+    trialPrompt = undefined
+    page.off('response', onResponse).off('requestfailed', onRequestFailed)
+  }
   const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 48 })
   const inputs = history.records.filter(({ event }) => event.type === 'user/message' && event.data.source.kind === 'user')
   assert.ok(inputs.some(({ event }) => event.data.source.rpcId === execution.id && JSON.stringify(event.data.content).includes(observedPrompt)))
