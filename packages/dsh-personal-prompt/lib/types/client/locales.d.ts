@@ -27,6 +27,7 @@ export declare const zh: {
     readonly 'settings.reload': "重新加载";
     readonly 'settings.delete': "删除";
     readonly 'settings.discard': "放弃修改";
+    readonly 'settings.confirmDiscard': "放弃未保存的偏好修改？";
     readonly 'settings.enable': "启用";
     readonly 'settings.disable': "停用";
     readonly 'settings.readonly': "当前设置不可写；远程/只读模式不会保存 Prompt。";

@@ -167,15 +167,26 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
     return [...visibleProfiles, profileFromDraft(editor) as PromptProfile]
   }, [editor, visibleProfiles])
 
-  const selectProfile = (id: string): void => {
+  const focusEditor = (): void => {
     setEditorOpen(true)
+    requestEditorFocus(current => current + 1)
+  }
+
+  const confirmEditorReplacement = (): boolean => !editorDirty || window.confirm(t('settings.confirmDiscard'))
+
+  const selectProfile = (id: string): void => {
+    if (saving) return
+    if (editorDirty && selectedId === id) {
+      focusEditor()
+      return
+    }
     const profile = visibleProfiles.find(item => item.id === id)
-    if (profile === undefined) return
+    if (profile === undefined || !confirmEditorReplacement()) return
+    focusEditor()
     setSelectedId(id)
     setEditor(toDraft(profile))
     setEditorDirty(false)
     setError(null)
-    requestEditorFocus(current => current + 1)
   }
 
   const editEditor = (patch: Partial<PromptProfileDraft>): void => {
@@ -220,14 +231,14 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
   }
 
   const create = (): void => {
-    setEditorOpen(true)
+    if (saving || !confirmEditorReplacement()) return
+    focusEditor()
     const next = newProfile()
     setSelectedId(next.id)
     setEditor(next)
     setEditorDirty(true)
     setError(null)
     setSaved(false)
-    requestEditorFocus(current => current + 1)
   }
 
   const remove = (): void => {
@@ -266,6 +277,7 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
   const preview = draftConfig.enabled && activeProfile?.enabled === true ? renderPromptProfile(activeProfile) : ''
   const dirty = editorDirty || configDirty
   const readOnlySession = editor?.scope === 'session'
+  const editorDisabled = readOnlySession || saving
 
   return (
     <section className={styles.card} data-personal-prompt-card="true" data-dock-dirty={dirty} data-dock-owner="personal-prompt">
@@ -283,7 +295,7 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
 
       <div className={styles.toolbar}>
         <label className={styles.toggle}>
-          <input type="checkbox" checked={draftConfig.enabled} disabled={!settingsSnapshot.writable} onChange={event => { setDraftConfig(current => ({ ...current, enabled: event.target.checked })); setConfigDirty(true); setSaved(false) }} />
+          <input type="checkbox" checked={draftConfig.enabled} disabled={!settingsSnapshot.writable || saving} onChange={event => { setDraftConfig(current => ({ ...current, enabled: event.target.checked })); setConfigDirty(true); setSaved(false) }} />
           {t('settings.enabled')}
         </label>
         <span className={styles.muted}>{t('settings.ownerNotice')}</span>
@@ -297,7 +309,7 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
         {listedProfiles.length === 0 && <p className={styles.empty}>{t('settings.noProfiles')}</p>}
         <div className={styles.profileList} role="list">
           {listedProfiles.map(profile => (
-            <button type="button" role="listitem" key={profile.id} className={`${styles.profileButton} ${profile.id === selectedId ? styles.profileSelected : ''}`} onClick={() => selectProfile(profile.id)}>
+            <button type="button" role="listitem" key={profile.id} className={`${styles.profileButton} ${profile.id === selectedId ? styles.profileSelected : ''}`} disabled={saving} onClick={() => selectProfile(profile.id)}>
               <span className={styles.profileMain}><span className={styles.profileName}>{profile.name || t('settings.untitled')}</span><span className={styles.profileMeta}>{profile.scope === 'global' ? t('settings.global') : profile.scope === 'workspace' ? `${t('settings.workspace')} · ${workspaceItems.find(item => workspaceIdOf(item) === profile.workspaceId)?.title ?? profile.workspaceId}` : t('settings.session')}</span></span>
               <span className={styles.profileState}>{profile.enabled ? t('settings.enable') : t('settings.disable')}</span>
             </button>
@@ -307,12 +319,12 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
 
       {editor !== undefined && editor.scope !== 'session' && editorOpen && (
         <section className={styles.editor} aria-label={t('settings.title')}>
-          <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.profileName')}</span><input value={editor.name} maxLength={128} disabled={readOnlySession} placeholder={t('settings.profileNamePlaceholder')} onChange={event => editEditor({ name: event.target.value })} /></label>
-          <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.scope')}</span><select value={editor.scope} disabled={readOnlySession} onChange={event => { const scope = event.target.value as PromptProfileScope; editEditor({ scope, workspaceId: scope === 'workspace' ? editor.workspaceId : '', sessionId: scope === 'session' ? editor.sessionId : '' }) }}><option value="global">{t('settings.global')}</option><option value="workspace">{t('settings.workspace')}</option><option value="session" disabled>{t('settings.session')}</option></select></label>
-          {editor.scope === 'workspace' && <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.workspaceId')}</span><input list="personal-prompt-workspaces" value={editor.workspaceId} maxLength={128} disabled={readOnlySession} placeholder={t('settings.workspaceIdPlaceholder')} onChange={event => editEditor({ workspaceId: event.target.value })} /><datalist id="personal-prompt-workspaces">{workspaceItems.map(item => { const id = workspaceIdOf(item); return id === undefined ? null : <option key={id} value={id}>{item.title ?? item.path ?? id}</option> })}</datalist></label>}
+          <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.profileName')}</span><input value={editor.name} maxLength={128} disabled={editorDisabled} placeholder={t('settings.profileNamePlaceholder')} onChange={event => editEditor({ name: event.target.value })} /></label>
+          <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.scope')}</span><select value={editor.scope} disabled={editorDisabled} onChange={event => { const scope = event.target.value as PromptProfileScope; editEditor({ scope, workspaceId: scope === 'workspace' ? editor.workspaceId : '', sessionId: scope === 'session' ? editor.sessionId : '' }) }}><option value="global">{t('settings.global')}</option><option value="workspace">{t('settings.workspace')}</option><option value="session" disabled>{t('settings.session')}</option></select></label>
+          {editor.scope === 'workspace' && <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.workspaceId')}</span><input list="personal-prompt-workspaces" value={editor.workspaceId} maxLength={128} disabled={editorDisabled} placeholder={t('settings.workspaceIdPlaceholder')} onChange={event => editEditor({ workspaceId: event.target.value })} /><datalist id="personal-prompt-workspaces">{workspaceItems.map(item => { const id = workspaceIdOf(item); return id === undefined ? null : <option key={id} value={id}>{item.title ?? item.path ?? id}</option> })}</datalist></label>}
           {readOnlySession && <p className={styles.notice}>{t('settings.sessionReadonly')}</p>}
-          <label className={styles.toggle}><input type="checkbox" checked={editor.enabled} disabled={readOnlySession} onChange={event => editEditor({ enabled: event.target.checked })} />{editor.enabled ? t('settings.enable') : t('settings.disable')}</label>
-          <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.content')}</span><textarea ref={contentRef} value={editor.content} maxLength={MAX_PROMPT_CONTENT_LENGTH} disabled={readOnlySession} placeholder={t('settings.contentPlaceholder')} onChange={event => editEditor({ content: event.target.value })} /><span className={styles.counter}>{editor.content.length} / {MAX_PROMPT_CONTENT_LENGTH}</span></label>
+          <label className={styles.toggle}><input type="checkbox" checked={editor.enabled} disabled={editorDisabled} onChange={event => editEditor({ enabled: event.target.checked })} />{editor.enabled ? t('settings.enable') : t('settings.disable')}</label>
+          <label className={styles.field}><span className={styles.fieldLabel}>{t('settings.content')}</span><textarea ref={contentRef} value={editor.content} maxLength={MAX_PROMPT_CONTENT_LENGTH} disabled={editorDisabled} placeholder={t('settings.contentPlaceholder')} onChange={event => editEditor({ content: event.target.value })} /><span className={styles.counter}>{editor.content.length} / {MAX_PROMPT_CONTENT_LENGTH}</span></label>
           <details className={styles.details} data-preference-preview="true"><summary>{t('settings.preview')}</summary>{preview ? <pre className={styles.preview}>{preview}</pre> : <p className={styles.muted}>{t('settings.previewEmpty')}</p>}</details>
         </section>
       )}
@@ -330,7 +342,7 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
       <footer className={styles.actions} data-dock-save-bar={dock || undefined}>
         {editorOpen && editor !== undefined && <button type="button" className={styles.danger} disabled={!settingsSnapshot.writable || saving} onClick={remove}>{t('settings.delete')}</button>}
         {dirty && <button type="button" className={styles.button} disabled={saving} onClick={reload}>{t('settings.discard')}</button>}
-        <button type="button" className={styles.button} disabled={saving} onClick={reload}>{t('settings.reload')}</button>
+        <button type="button" className={styles.button} disabled={saving} onClick={() => { if (!dirty || window.confirm(t('settings.confirmDiscard'))) reload() }}>{t('settings.reload')}</button>
         <button type="button" className={styles.primary} data-dock-save="true" disabled={!dirty || saving || !settingsSnapshot.writable} onClick={save}>{saving ? t('settings.saving') : t('settings.save')}</button>
       </footer>
     </section>

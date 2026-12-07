@@ -1467,6 +1467,7 @@
         "on-demand-preview-and-priority",
         "single-save-action",
         "focus-new-preference-editor",
+        "preference-editor-preserves-unsaved-changes-until-replacement-is-confirmed",
         "on-demand-local-growth-summary-of-owned-memory-and-task-reviews"
       ]
     },

@@ -87,9 +87,12 @@ async function closeSettings(settings) {
 }
 
 async function savePrompt(prompt) {
-  await prompt.getByRole('button', { name: '新建偏好', exact: true }).click()
+  const create = prompt.getByRole('button', { name: '新建偏好', exact: true })
+  const content = prompt.locator('textarea[placeholder="写下你希望模型长期遵循的工作偏好…"]')
+  const savedText = 'Prefer concise Chinese explanations.'
+  await create.click()
   await prompt.locator('input[placeholder="例如：简洁代码审查"]').fill('Packaged Prompt')
-  await prompt.locator('textarea[placeholder="写下你希望模型长期遵循的工作偏好…"]').fill('Prefer concise Chinese explanations.')
+  await content.fill(savedText)
   const enabled = prompt.locator('input[type="checkbox"]').first()
   if (!await enabled.isChecked()) await enabled.click()
   await prompt.getByRole('button', { name: '保存', exact: true }).last().click()
@@ -99,10 +102,29 @@ async function savePrompt(prompt) {
   assert.equal(await preview.isVisible(), false, 'technical preview starts collapsed')
   await prompt.locator('[data-preference-preview] > summary').click()
   await preview.waitFor({ state: 'visible', timeout: 15_000 })
+  const previewWrapped = /<user_preferences>[\s\S]*Prefer concise Chinese explanations\.[\s\S]*<\/user_preferences>/u.test(await preview.textContent() || '')
+  const profile = prompt.getByRole('listitem').filter({ hasText: 'Packaged Prompt' })
+  const reload = prompt.getByRole('button', { name: '重新加载', exact: true })
+  const discardMessage = '放弃未保存的偏好修改？'
+  await content.fill('Unsaved preference change.')
+  await profile.click()
+  assert.equal(await content.inputValue(), 'Unsaved preference change.', 'reselecting a profile must preserve its draft')
+  await respondToDiscardPrompt(reload, false, discardMessage)
+  assert.equal(await content.inputValue(), 'Unsaved preference change.', 'cancelling Reload must preserve the profile draft')
+  await respondToDiscardPrompt(create, false, discardMessage)
+  assert.equal(await content.inputValue(), 'Unsaved preference change.', 'cancelling New must preserve the profile draft')
+  await respondToDiscardPrompt(create, true, discardMessage)
+  assert.equal(await content.inputValue(), '', 'confirming New opens a blank profile')
+  await content.fill('Unsaved new preference.')
+  await respondToDiscardPrompt(profile, false, discardMessage)
+  assert.equal(await content.inputValue(), 'Unsaved new preference.')
+  await respondToDiscardPrompt(profile, true, discardMessage)
+  assert.equal(await content.inputValue(), savedText)
   return {
     profileListed: true,
     enabled: await enabled.isChecked(),
-    previewWrapped: /<user_preferences>[\s\S]*Prefer concise Chinese explanations\.[\s\S]*<\/user_preferences>/u.test(await preview.textContent() || ''),
+    previewWrapped,
+    draftSwitching: true,
   }
 }
 
@@ -134,7 +156,7 @@ async function saveMemory(memory) {
   return { enabled: await enabled.isChecked(), itemVisible: true, countOne: true, draftSwitching: true }
 }
 
-async function respondToDiscardPrompt(control, accept) {
+async function respondToDiscardPrompt(control, accept, message = '放弃未保存的记忆修改？') {
   const dialogs = []
   const page = control.page()
   const respond = async dialog => {
@@ -147,7 +169,7 @@ async function respondToDiscardPrompt(control, accept) {
   } finally {
     page.off('dialog', respond)
   }
-  assert.deepEqual(dialogs, [['confirm', '放弃未保存的记忆修改？']])
+  assert.deepEqual(dialogs, [['confirm', message]])
 }
 
 async function taskLedger(page, write = false) {
