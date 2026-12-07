@@ -14,11 +14,24 @@ const SOURCES = ['project-dsh', 'custom', 'user-dsh']
 const RANKS = [100, 300, 400]
 const BODY_MARKER = 'fixture body intentionally absent from skill summaries'
 const REPETITIONS = 7
+const CATALOG_PATHS = new Set(['path', 'container', 'shadowedBy'])
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const sameTree = (root, target) => {
   const child = relative(root, target)
   return child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child)
+}
+
+function catalogEvidence(root, catalog) {
+  return JSON.stringify(catalog, (key, value) => {
+    if (CATALOG_PATHS.has(key) && typeof value === 'string' && isAbsolute(value) && sameTree(root, value)) {
+      return relative(root, value).split(sep).join('/')
+    }
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.keys(value).sort().map(field => [field, value[field]]))
+    }
+    return value
+  })
 }
 
 async function createCorpus(outputDir, workload) {
@@ -59,19 +72,21 @@ async function createCorpus(outputDir, workload) {
     ...workload, bodyMarker: BODY_MARKER,
     files: files.map(file => [relative(root, file.path).split(sep).join('/'), file.digest]),
   }
-  return { workload, roots, records, diagnostics, files, inputSha256: sha256(JSON.stringify(fingerprint)) }
+  const expected = { skills: records, diagnostics }
+  return { workload, root, roots, expected, files, inputSha256: sha256(JSON.stringify(fingerprint)),
+    expectedSourceSha256: sha256(catalogEvidence(root, expected)) }
 }
 
 async function measure(module, corpus, repetition) {
   const start = performance.now()
   const result = await module.discoverSkills({ roots: corpus.roots })
   const latencyMs = performance.now() - start
-  const quality = isDeepStrictEqual(result, { skills: corpus.records, diagnostics: corpus.diagnostics })
+  const quality = isDeepStrictEqual(result, corpus.expected)
   const ownership = result.skills.every(skill => corpus.roots.some(root => root.source === skill.source
     && sameTree(root.path, skill.path) && sameTree(root.path, skill.container)))
     && result.diagnostics.every(diagnostic => corpus.roots.some(root => sameTree(root.path, diagnostic.path)))
-  const serialized = JSON.stringify(result)
-  const privacy = !serialized.includes(BODY_MARKER)
+  const sourceEvidence = catalogEvidence(corpus.root, result)
+  const privacy = !sourceEvidence.includes(BODY_MARKER)
   let integrity = true
   for (const file of corpus.files) {
     if (sha256(await readFile(file.path)) !== file.digest) {
@@ -79,7 +94,7 @@ async function measure(module, corpus, repetition) {
       break
     }
   }
-  return { caseId: corpus.workload.id, repetition, inputSha256: corpus.inputSha256, sourceSha256: sha256(serialized),
+  return { caseId: corpus.workload.id, repetition, inputSha256: corpus.inputSha256, sourceSha256: sha256(sourceEvidence), sourceEvidence,
     gates: { quality, ownership, privacy, integrity }, metrics: { latencyMs } }
 }
 
@@ -91,8 +106,9 @@ const outputDir = resolve(outputDirectory)
 await mkdir(outputDir)
 const corpora = await Promise.all(WORKLOADS.map(workload => createCorpus(outputDir, workload)))
 const manifest = JSON.stringify({
-  schemaVersion: 1, id: 'skill-catalog-holdout-v1', metrics: ['latencyMs'],
-  cases: corpora.map(corpus => ({ id: corpus.workload.id, inputSha256: corpus.inputSha256, repetitions: REPETITIONS })),
+  schemaVersion: 1, id: 'skill-catalog-holdout-v2', metrics: ['latencyMs'],
+  cases: corpora.map(corpus => ({ id: corpus.workload.id, inputSha256: corpus.inputSha256,
+    expectedSourceSha256: corpus.expectedSourceSha256, repetitions: REPETITIONS })),
 }, null, 2) + '\n'
 await writeFile(join(outputDir, 'manifest.json'), manifest, { flag: 'wx' })
 

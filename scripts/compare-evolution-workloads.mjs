@@ -11,6 +11,7 @@ const SHA256 = /^[a-f0-9]{64}$/u
 const isId = value => typeof value === 'string' && ID.test(value)
 const isDigest = value => typeof value === 'string' && SHA256.test(value)
 const isMeasure = value => typeof value === 'number' && Number.isFinite(value) && value >= 0
+const sha256 = value => createHash('sha256').update(value).digest('hex')
 
 function indexedRows(rows, label) {
   if (!Array.isArray(rows) || !rows.length) throw new Error(`Missing ${label}`)
@@ -35,6 +36,10 @@ function summarizeVariant(variant, cases, metrics) {
     const workload = cases.get(sample?.caseId)
     if (!workload || sample.inputSha256 !== workload.inputSha256) throw new Error(`Wrong fixture digest for ${variant.id}`)
     if (!isDigest(sample.sourceSha256)) throw new Error(`Missing source evidence digest for ${variant.id}`)
+    if (workload.expectedSourceSha256 !== undefined
+      && (typeof sample.sourceEvidence !== 'string' || sha256(sample.sourceEvidence) !== sample.sourceSha256)) {
+      throw new Error(`Wrong source evidence digest for ${variant.id}/${workload.id}`)
+    }
     const { repetition } = sample
     const repeats = observed.get(workload.id)
     if (!Number.isSafeInteger(repetition) || repetition < 0 || repetition >= workload.repetitions || repeats.has(repetition)) {
@@ -50,7 +55,9 @@ function summarizeVariant(variant, cases, metrics) {
     const samples = [...repeats.values()]
     const missingRepetitions = Array.from({ length: workload.repetitions }, (_, repetition) => repetition)
       .filter(repetition => !repeats.has(repetition))
-    const failedGates = HARD_GATES.filter(gate => samples.some(sample => sample.gates?.[gate] !== true))
+    const expectedSource = workload.expectedSourceSha256
+    const failedGates = HARD_GATES.filter(gate => samples.some(sample => sample.gates?.[gate] !== true
+      || (gate === 'quality' && expectedSource !== undefined && sample.sourceSha256 !== expectedSource)))
     const medians = Object.create(null)
     const missingMetrics = []
     for (const metric of metrics) {
@@ -63,7 +70,11 @@ function summarizeVariant(variant, cases, metrics) {
       medians[metric] = value
       vector.push(value)
     }
-    summaries.push({ id: workload.id, medians: { ...medians }, failedGates, missingMetrics, missingRepetitions })
+    summaries.push({ id: workload.id, medians: { ...medians }, failedGates, missingMetrics, missingRepetitions,
+      ...(expectedSource === undefined ? {} : {
+        matchesFrozenOutput: missingRepetitions.length === 0 && samples.every(sample => sample.sourceSha256 === expectedSource),
+      }),
+    })
   }
   const eligible = summaries.every(entry => !entry.failedGates.length && !entry.missingMetrics.length && !entry.missingRepetitions.length)
   return { result: { id: variant.id, eligible, cases: summaries }, vector }
@@ -74,7 +85,7 @@ function dominates(left, right) {
 }
 
 export function compareEvolutionWorkloads(manifestText, evidence) {
-  const manifestSha256 = createHash('sha256').update(manifestText).digest('hex')
+  const manifestSha256 = sha256(manifestText)
   const manifest = JSON.parse(manifestText)
   if (manifest?.schemaVersion !== 1 || !isId(manifest.id) || evidence?.schemaVersion !== 1) {
     throw new Error('Unsupported workload manifest or evidence schema')
@@ -82,7 +93,8 @@ export function compareEvolutionWorkloads(manifestText, evidence) {
   if (evidence.manifestSha256 !== manifestSha256) throw new Error('Wrong manifest digest in workload evidence')
   const cases = indexedRows(manifest.cases, 'case')
   for (const workload of cases.values()) {
-    if (!isDigest(workload.inputSha256) || !Number.isSafeInteger(workload.repetitions)
+    if (!isDigest(workload.inputSha256) || (workload.expectedSourceSha256 !== undefined && !isDigest(workload.expectedSourceSha256))
+      || !Number.isSafeInteger(workload.repetitions)
       || workload.repetitions < 2 || workload.repetitions > 256) {
       throw new Error(`Invalid fixture digest or repetitions for ${workload.id}`)
     }

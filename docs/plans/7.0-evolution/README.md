@@ -42,3 +42,5 @@
 第五个隔离快照 `6ecbe8af7b4577a753084c8cd192959a070f329b` 完成全部 65 项 Windows 源码核心套件，64 项通过，总耗时 3,222.4 秒。SSH 套件通过。唯一失败项为原生界面 Beta 套件，两次分别记录到指针离开上下文浮层触发器和流式帧耗时 P95 为 41.6 毫秒。整轮结束后用同一提交、同一 Electron 和原 35 毫秒门槛单独复测，该套件通过。流式帧 P95 为 16.6 毫秒，收到 85 次文本更新。整轮结果保留失败状态，全量及独立回执分别为 `windows-source-core-6ecbe8af.json` 和 `beta-usability-6ecbe8af-isolated/result.json`，首次诊断保存在 `beta-usability-6ecbe8af-integrated-attempts/`。
 
 第六个隔离快照 `b0d74b3065d1699a2db2fa4e802b6b77b449194c` 的 65 项 Windows 源码核心套件全部首次通过，总耗时 3,171.6 秒。使用 Electron 44.7.0 和离线冻结锁文件，校验 81 份生成的运行文件。流式输出套件、SSH、长会话、自动复盘和反复验收均通过。回执为 `windows-source-core-b0d74b3.json`，运行文件记录为 `source-b0d74b3-generated-runtime.json`。之后的定向验证记录在各阶段。 [本机成长预览操作说明](preview-workflows.md)
+
+第七个源码快照 `6043d8a0c1de84e5205f76c26116475a6076d94d` 运行全部 65 项 Windows 核心套件，64 项通过，用时 3,089.1 秒。任务看板重复验收套件在重跑后等待验收状态时超时。同一源码隔离复测中，两次重跑的任务、验收来源和版本回执均核对一致。首次失败原因仍待确认。完整回执为 `windows-source-core-6043d8a0.json`，定向复测为 `task-review-6043d8a0-isolated-diagnostic.log`，受影响的运行文件记录在 `source-6043d8a0-candidate-runtime-files.json`。

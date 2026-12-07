@@ -78,3 +78,36 @@ test('rejects changed fixtures, changed manifests and duplicate evidence rows', 
   duplicate.samples.push(duplicate.samples[0])
   assert.throws(() => compareEvolutionWorkloads(manifest, evidence(baseline, duplicate)), /duplicate repetition/u)
 })
+
+test('recomputes source evidence and excludes outputs that differ from the frozen reference', () => {
+  const digest = text => createHash('sha256').update(text).digest('hex')
+  const expected = JSON.stringify({ skills: ['checked-report'], diagnostics: [] })
+  const altered = JSON.stringify({ skills: ['different-report'], diagnostics: [] })
+  const frozen = JSON.parse(manifest)
+  frozen.cases[0].expectedSourceSha256 = digest(expected)
+  const sealedManifest = JSON.stringify(frozen)
+  const measure = (id, sourceEvidence) => {
+    const result = variant(id, 5, 200)
+    for (const sample of result.samples) {
+      sample.sourceEvidence = sourceEvidence
+      sample.sourceSha256 = digest(sourceEvidence)
+    }
+    return result
+  }
+  const verified = measure('baseline', expected)
+  const incorrectlyPassed = measure('incorrect', altered)
+  const withVariants = (...variants) => ({ ...evidence(...variants), manifestSha256: digest(sealedManifest) })
+
+  const tampered = measure('tampered', expected)
+  tampered.samples[0].sourceEvidence = altered
+  assert.throws(() => compareEvolutionWorkloads(sealedManifest, withVariants(verified, tampered)), /source evidence digest/u)
+  const missing = measure('missing', expected)
+  delete missing.samples[0].sourceEvidence
+  assert.throws(() => compareEvolutionWorkloads(sealedManifest, withVariants(verified, missing)), /source evidence digest/u)
+
+  const result = compareEvolutionWorkloads(sealedManifest, withVariants(verified, incorrectlyPassed))
+  assert.deepEqual(result.frontier, ['baseline'])
+  assert.equal(result.variants[0].cases[0].matchesFrozenOutput, true)
+  assert.equal(result.variants[1].cases[0].matchesFrozenOutput, false)
+  assert.deepEqual(result.variants[1].cases[0].failedGates, ['quality'])
+})
