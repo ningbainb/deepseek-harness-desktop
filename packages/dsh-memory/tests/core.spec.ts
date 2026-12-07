@@ -12,6 +12,7 @@ import {
   type MemoryItem,
 } from '../src/index.ts'
 import { extractCurrentUserQuery, extractPendingUserQuery } from '../src/core/query.ts'
+import { MAX_MEMORY_ITEMS } from '../src/core/schema.ts'
 
 const principalA = 'principal-a' as PrincipalId
 const principalB = 'principal-b' as PrincipalId
@@ -66,6 +67,23 @@ describe('memory schema, rank and prompt boundaries', () => {
     const foreign = memory('foreign fact', { id: 'foreign', principalId: principalB })
     const value = normalizeMemorySnapshot({ version: 1, items: [own, foreign, { bad: true }] }, principalA)
     expect(value.items.map(item => item.content)).toEqual(['own fact'])
+  })
+
+  it('retains the first valid copy of each memory and stops reading when the snapshot is full', () => {
+    const expected = Array.from({ length: MAX_MEMORY_ITEMS }, (_, index) =>
+      memory(`fixture preference ${index}`, { id: `fixture-${index}` }))
+    const [first, ...rest] = expected
+    const stored = [
+      { ...first, principalId: principalB },
+      first,
+      { ...first, content: 'duplicate preference' },
+      ...rest,
+    ]
+    Object.defineProperty(stored, stored.length, { get() {
+      throw new Error('record read past the normalized memory limit')
+    } })
+
+    expect(normalizeMemorySnapshot({ version: 1, items: stored }, principalA).items).toEqual(expected)
   })
 
   it('prioritizes session, workspace, then global with deterministic tie breaks', () => {

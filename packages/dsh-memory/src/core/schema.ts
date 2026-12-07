@@ -197,10 +197,13 @@ export function normalizeMemorySnapshot(value: unknown, expectedPrincipalId?: Pr
     throw new MemoryValidationError('unsupported or invalid memory snapshot')
   }
   const items: MemoryItem[] = []
+  const ids = new Set<string>()
   for (const candidate of value.items) {
     const item = parseItem(candidate, false, expectedPrincipalId)
-    if (item === undefined || items.some(existing => existing.id === item.id) || items.length >= MAX_MEMORY_ITEMS) continue
+    if (item === undefined || ids.has(item.id)) continue
+    ids.add(item.id)
     items.push(item)
+    if (items.length === MAX_MEMORY_ITEMS) break
   }
   return { version: MEMORY_SCHEMA_VERSION, items }
 }

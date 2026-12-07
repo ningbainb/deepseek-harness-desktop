@@ -4,6 +4,7 @@ import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { MemoryStore, MemoryStoreError, createMemoryItem } from '../src/index.ts'
+import { MAX_MEMORY_ITEMS } from '../src/core/schema.ts'
 
 const principalA = 'principal-store-a' as PrincipalId
 const principalB = 'principal-store-b' as PrincipalId
@@ -61,6 +62,33 @@ describe('memory store', () => {
     } finally {
       await writer.close()
       await sibling.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves a full snapshot, its original JSON and owner isolation through SQLite migration and reopen', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-full-sqlite-'))
+    const legacy = new MemoryStore({ rootDir: root })
+    const writer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const reopened = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const items = Array.from({ length: MAX_MEMORY_ITEMS }, (_, index) =>
+      item(`full-fixture-${index}`, `Workspace preference ${index}`))
+    const expected = { version: 1 as const, items }
+    const [first, ...rest] = items
+    const before = JSON.stringify({ version: 1, items: [first, { ...first, content: 'duplicate' }, ...rest] })
+    try {
+      await legacy.save(principalA, expected)
+      const filename = legacy.filenameForPrincipal(principalA)
+      await writeFile(filename, before, 'utf8')
+      expect(await writer.load(principalA)).toEqual(expected)
+      await writer.close()
+
+      expect(await reopened.load(principalA)).toEqual(expected)
+      expect((await reopened.load(principalB)).items).toEqual([])
+      expect(await readFile(filename, 'utf8')).toBe(before)
+    } finally {
+      await writer.close()
+      await reopened.close()
       await rm(root, { recursive: true, force: true })
     }
   })

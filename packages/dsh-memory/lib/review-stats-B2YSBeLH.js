@@ -111,10 +111,13 @@ function normalizeMemorySnapshot(value, expectedPrincipalId) {
 	if (value === void 0) return emptyMemorySnapshot();
 	if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.items)) throw new MemoryValidationError("unsupported or invalid memory snapshot");
 	const items = [];
+	const ids = /* @__PURE__ */ new Set();
 	for (const candidate of value.items) {
 		const item = parseItem(candidate, false, expectedPrincipalId);
-		if (item === void 0 || items.some((existing) => existing.id === item.id) || items.length >= 2e3) continue;
+		if (item === void 0 || ids.has(item.id)) continue;
+		ids.add(item.id);
 		items.push(item);
+		if (items.length === 2e3) break;
 	}
 	return {
 		version: 1,

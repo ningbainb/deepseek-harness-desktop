@@ -341,6 +341,7 @@
         "memory-list-refresh-invalidates-positive-and-empty-recall-after-external-edit",
         "memory-read-failures-invalidate-cached-prompt-recall",
         "memory-sqlite-migration-preserves-legacy-owner-snapshots-with-utf8-bom",
+        "full-memory-snapshots-preserve-the-first-valid-record-and-owner-isolation-on-migration",
         "memory-deletion-receipts-commit-with-the-owner-snapshot-and-suppress-stale-backup-imports",
         "memory-suggestion-confirms-only-once-across-overlapping-windows",
         "checked-in-memory-runtime-artifacts-match-package-source",
