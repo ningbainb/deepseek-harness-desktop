@@ -277,10 +277,12 @@ export class HostDurableScheduler {
   }
 
   private async reviewWhileIdle(runner: HostScheduledTaskRunner): Promise<void> {
-    if (this.disposed || this.dispatches.size !== 0 || runner.canReviewLocally === undefined) return
-    await this.options.reviewWhenIdle?.(() => {
-      if (this.disposed || this.dispatches.size !== 0) return false
-      return runner.canReviewLocally?.() ?? false
+    const available = () => !this.disposed && this.dispatches.size === 0
+    if (!available() || runner.canReviewLocally === undefined) return
+    await this.options.reviewWhenIdle?.(async () => {
+      if (!available()) return false
+      const allowed = await runner.canReviewLocally?.()
+      return allowed === true && available()
     })
   }
 

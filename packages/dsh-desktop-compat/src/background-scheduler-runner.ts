@@ -9,7 +9,9 @@
  */
 
 import { createHash } from 'node:crypto'
+import { cpus, type CpuInfo } from 'node:os'
 import { relative } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { installModelSelection, type Agent, type AgentRegistry, type AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
 import { freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -70,7 +72,7 @@ export interface DesktopTaskBoardHostScheduleRunner {
   readonly evidence: Record<string, unknown>
   readonly taskOwnership: DesktopScheduledTaskOwnership
   canOwnTask(input: DesktopScheduledTaskEligibilityInput): boolean | Promise<boolean>
-  canReviewLocally(): boolean
+  canReviewLocally(): Promise<boolean>
   run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult>
 }
 
@@ -92,10 +94,42 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
   now?: () => number
   createSessionId?: (executionKey: string) => string
   availableMemory?: () => number
+  sampleCpuBusyRatio?: () => Promise<number | undefined>
 }
 
 // Headroom for the shared SQLite worker's 192 MiB old and 24 MiB young heaps.
 const MIN_LOCAL_REVIEW_MEMORY = 256 * 1024 * 1024
+
+const LOCAL_REVIEW_CPU_SAMPLE_MS = 250
+const MAX_LOCAL_REVIEW_CPU_BUSY_RATIO = 0.75
+
+function busyCpuTicks(times: CpuInfo['times']): number {
+  return times.user + times.nice + times.sys + times.irq
+}
+
+export async function sampleMachineCpuBusyRatio(
+  readCpus: () => ReadonlyArray<Pick<CpuInfo, 'times'>> = cpus,
+  betweenSamples: () => Promise<void> = () => sleep(LOCAL_REVIEW_CPU_SAMPLE_MS),
+): Promise<number | undefined> {
+  const before = readCpus()
+  if (before.length === 0) return undefined
+  await betweenSamples()
+  const after = readCpus()
+  if (after.length !== before.length) return undefined
+  let busy = 0
+  let idle = 0
+  for (let index = 0; index < before.length; index += 1) {
+    const previous = before[index]!.times
+    const current = after[index]!.times
+    const busyDelta = busyCpuTicks(current) - busyCpuTicks(previous)
+    const idleDelta = current.idle - previous.idle
+    if (!Number.isFinite(busyDelta) || !Number.isFinite(idleDelta) || busyDelta < 0 || idleDelta < 0) return undefined
+    busy += busyDelta
+    idle += idleDelta
+  }
+  const total = busy + idle
+  return total > 0 ? busy / total : undefined
+}
 
 const PROVIDER_EVIDENCE = Object.freeze({
   providerId: 'dsh-cli-provider-v1',
@@ -353,6 +387,12 @@ export function createDesktopTaskBoardHostScheduleRunner(
 ): DesktopTaskBoardHostScheduleRunner {
   const now = options.now ?? Date.now
   const availableMemory = options.availableMemory ?? (() => process.availableMemory())
+  const sampleCpuBusyRatio = options.sampleCpuBusyRatio ?? sampleMachineCpuBusyRatio
+  const canReviewWithoutForegroundPressure = () => {
+    const freeBytes = availableMemory()
+    if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false
+    return options.agents.list().every(agent => agent.status === 'idle' && agent.inbox.nextStep.length === 0 && agent.inbox.nextTurn.length === 0)
+  }
   const createSessionId = options.createSessionId ?? defaultSessionId
   const taskOwnership = options.personalWorkspace === undefined ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
     ...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
@@ -364,10 +404,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
     evidence: PROVIDER_EVIDENCE,
     taskOwnership,
     canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, taskOwnership, options),
-    canReviewLocally: () => {
-      const freeBytes = availableMemory()
-      if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false
-      return options.agents.list().every(agent => agent.status === 'idle' && agent.inbox.nextStep.length === 0 && agent.inbox.nextTurn.length === 0)
+    async canReviewLocally() {
+      if (!canReviewWithoutForegroundPressure()) return false
+      const busyRatio = await sampleCpuBusyRatio().catch(() => undefined)
+      return busyRatio !== undefined && busyRatio >= 0 && busyRatio <= MAX_LOCAL_REVIEW_CPU_BUSY_RATIO
+        && canReviewWithoutForegroundPressure()
     },
     async run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult> {
       const project = input.project

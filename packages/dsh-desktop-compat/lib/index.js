@@ -2,13 +2,14 @@ import { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, manageQueuedT
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath } from "./workspace-file-open-policy.js";
 import { createRequire } from "node:module";
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
+import { cpus, homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, freezeMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { FileLockError, withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
@@ -54,6 +55,31 @@ function canHostSchedulerOwnTask(ownership, task, project) {
 * job or accept a renderer-supplied path.
 */
 const MIN_LOCAL_REVIEW_MEMORY = 256 * 1024 * 1024;
+const LOCAL_REVIEW_CPU_SAMPLE_MS = 250;
+const MAX_LOCAL_REVIEW_CPU_BUSY_RATIO = .75;
+function busyCpuTicks(times) {
+	return times.user + times.nice + times.sys + times.irq;
+}
+async function sampleMachineCpuBusyRatio(readCpus = cpus, betweenSamples = () => setTimeout$1(LOCAL_REVIEW_CPU_SAMPLE_MS)) {
+	const before = readCpus();
+	if (before.length === 0) return void 0;
+	await betweenSamples();
+	const after = readCpus();
+	if (after.length !== before.length) return void 0;
+	let busy = 0;
+	let idle = 0;
+	for (let index = 0; index < before.length; index += 1) {
+		const previous = before[index].times;
+		const current = after[index].times;
+		const busyDelta = busyCpuTicks(current) - busyCpuTicks(previous);
+		const idleDelta = current.idle - previous.idle;
+		if (!Number.isFinite(busyDelta) || !Number.isFinite(idleDelta) || busyDelta < 0 || idleDelta < 0) return void 0;
+		busy += busyDelta;
+		idle += idleDelta;
+	}
+	const total = busy + idle;
+	return total > 0 ? busy / total : void 0;
+}
 const PROVIDER_EVIDENCE = Object.freeze({
 	providerId: "dsh-cli-provider-v1",
 	supportStatus: "known-good",
@@ -252,6 +278,12 @@ async function resolveScheduledWorkspace(input, options) {
 function createDesktopTaskBoardHostScheduleRunner(options) {
 	const now = options.now ?? Date.now;
 	const availableMemory = options.availableMemory ?? (() => process.availableMemory());
+	const sampleCpuBusyRatio = options.sampleCpuBusyRatio ?? sampleMachineCpuBusyRatio;
+	const canReviewWithoutForegroundPressure = () => {
+		const freeBytes = availableMemory();
+		if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false;
+		return options.agents.list().every((agent) => agent.status === "idle" && agent.inbox.nextStep.length === 0 && agent.inbox.nextTurn.length === 0);
+	};
 	const createSessionId = options.createSessionId ?? defaultSessionId;
 	const taskOwnership = options.personalWorkspace === void 0 ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
 		...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
@@ -262,10 +294,10 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		evidence: PROVIDER_EVIDENCE,
 		taskOwnership,
 		canOwnTask: (input) => canDesktopRunnerOwnTask(input, taskOwnership, options),
-		canReviewLocally: () => {
-			const freeBytes = availableMemory();
-			if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false;
-			return options.agents.list().every((agent) => agent.status === "idle" && agent.inbox.nextStep.length === 0 && agent.inbox.nextTurn.length === 0);
+		async canReviewLocally() {
+			if (!canReviewWithoutForegroundPressure()) return false;
+			const busyRatio = await sampleCpuBusyRatio().catch(() => void 0);
+			return busyRatio !== void 0 && busyRatio >= 0 && busyRatio <= MAX_LOCAL_REVIEW_CPU_BUSY_RATIO && canReviewWithoutForegroundPressure();
 		},
 		async run(input) {
 			const project = input.project;

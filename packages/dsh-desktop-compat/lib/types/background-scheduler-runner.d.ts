@@ -7,6 +7,7 @@
  * Task Board.  It deliberately does not manufacture an Electron-side shell
  * job or accept a renderer-supplied path.
  */
+import { type CpuInfo } from 'node:os';
 import { type AgentRegistry } from '@deepseek-ai/dsh-agent';
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model';
 import { type SessionStore } from '@deepseek-ai/dsh-session';
@@ -55,7 +56,7 @@ export interface DesktopTaskBoardHostScheduleRunner {
     readonly evidence: Record<string, unknown>;
     readonly taskOwnership: DesktopScheduledTaskOwnership;
     canOwnTask(input: DesktopScheduledTaskEligibilityInput): boolean | Promise<boolean>;
-    canReviewLocally(): boolean;
+    canReviewLocally(): Promise<boolean>;
     run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult>;
 }
 export interface DesktopTaskBoardHostScheduleRunnerOptions {
@@ -82,7 +83,9 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
     now?: () => number;
     createSessionId?: (executionKey: string) => string;
     availableMemory?: () => number;
+    sampleCpuBusyRatio?: () => Promise<number | undefined>;
 }
+export declare function sampleMachineCpuBusyRatio(readCpus?: () => ReadonlyArray<Pick<CpuInfo, 'times'>>, betweenSamples?: () => Promise<void>): Promise<number | undefined>;
 /**
  * Desktop's runner owns only project-backed shared-workspace tasks. The
  * Task Board publishes this shape to browsers and combines it with the live

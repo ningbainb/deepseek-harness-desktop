@@ -3,7 +3,7 @@ import { AgentModel, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { createScheduledSessionFixture, replayScheduledSessionFixture, type SessionEvent } from './session-sdk-fixture.ts'
 
-import { createDesktopTaskBoardHostScheduleRunner } from '../src/background-scheduler-runner.ts'
+import { createDesktopTaskBoardHostScheduleRunner, sampleMachineCpuBusyRatio } from '../src/background-scheduler-runner.ts'
 import { createQueueRecoveryScheduler } from '../src/recovery.ts'
 
 const input = {
@@ -33,6 +33,7 @@ function fixture({
   queuedSteps = [] as UserMessage[],
   agentStatus = 'idle',
   availableMemory = undefined as (() => number) | undefined,
+  sampleCpuBusyRatio = async (): Promise<number | undefined> => 0.1,
   recoverOnResume = false,
   finishExistingTurn = false,
   skipUserMessage = false,
@@ -128,6 +129,7 @@ function fixture({
     personalWorkspace,
     preparePersonalPrompt,
     availableMemory,
+    sampleCpuBusyRatio,
     now: () => 500,
     createSessionId: () => 'task-board-session-1',
   })
@@ -135,15 +137,44 @@ function fixture({
 }
 
 describe('Desktop Task Board Host scheduler runner', () => {
-  it('allows local recap only with memory headroom and idle, empty agent queues', () => {
+  it('allows local recap only with memory headroom and idle, empty agent queues', async () => {
     const enough = () => 512 * 1024 * 1024
-    expect(fixture({ availableMemory: enough }).runner.canReviewLocally()).toBe(true)
-    expect(fixture({ availableMemory: () => 32 * 1024 * 1024 }).runner.canReviewLocally()).toBe(false)
-    expect(fixture({ availableMemory: () => NaN }).runner.canReviewLocally()).toBe(false)
-    expect(fixture({ availableMemory: enough, agentStatus: 'running' }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: enough }).runner.canReviewLocally()).toBe(true)
+    expect(await fixture({ availableMemory: () => 32 * 1024 * 1024 }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: () => NaN }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: enough, agentStatus: 'running' }).runner.canReviewLocally()).toBe(false)
     const queued = createUserMessage({ content: [{ type: 'text', text: 'Queued fixture' }], source: { kind: 'user' } })
-    expect(fixture({ availableMemory: enough, queuedMessages: [queued] }).runner.canReviewLocally()).toBe(false)
-    expect(fixture({ availableMemory: enough, queuedSteps: [queued] }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: enough, queuedMessages: [queued] }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: enough, queuedSteps: [queued] }).runner.canReviewLocally()).toBe(false)
+  })
+
+  it('defers local recap at high measured CPU use and rechecks foreground activity when the sample finishes', async () => {
+    const enough = () => 512 * 1024 * 1024
+    expect(await fixture({ availableMemory: enough, sampleCpuBusyRatio: async () => 0.91 }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: enough, sampleCpuBusyRatio: async () => undefined }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ availableMemory: enough, sampleCpuBusyRatio: async () => 0.15 }).runner.canReviewLocally()).toBe(true)
+    const queuedSteps: UserMessage[] = []
+    const { runner } = fixture({
+      availableMemory: enough, queuedSteps,
+      sampleCpuBusyRatio: async () => {
+        queuedSteps.push(createUserMessage({ content: [{ type: 'text', text: 'Foreground input' }], source: { kind: 'user' } }))
+        return 0.15
+      },
+    })
+    expect(await runner.canReviewLocally()).toBe(false)
+  })
+
+  it('measures fresh busy time and rejects missing, reset and stalled system counters', async () => {
+    const cpu = (user: number, idle: number) => ({ times: { user, idle, nice: 0, sys: 0, irq: 0 } })
+    const before = [cpu(300, 1000), cpu(400, 1600)]
+    const after = [cpu(325, 1075), cpu(475, 1625)]
+    const between = async () => {}
+    let ticks = [before, after]
+    expect(await sampleMachineCpuBusyRatio(() => ticks.shift() ?? [], between)).toBe(0.5)
+    for (const next of [[], before, [cpu(5, 9), after[1]!]]) {
+      ticks = [before, next]
+      expect(await sampleMachineCpuBusyRatio(() => ticks.shift() ?? [], between)).toBeUndefined()
+    }
   })
 
   it('publishes and applies the same task-scoped ownership boundary before Host admission', async () => {

@@ -138,6 +138,37 @@ describe('HostDurableScheduler', () => {
     }
   })
 
+  it('rejects an idle admission that finishes after the Host scheduler is disposed', async () => {
+    const now = () => at(10, 0, 30)
+    const store = await makeStore([], now)
+    let begin!: () => void
+    let complete!: (allowed: boolean) => void
+    const started = new Promise<void>(resolve => { begin = resolve })
+    const capacity = new Promise<boolean>(resolve => { complete = resolve })
+    const results: boolean[] = []
+    const scheduler = new HostDurableScheduler({
+      store, ownerId: 'recap-disposal-host', now,
+      runner: { ...runner([]), canReviewLocally: () => {
+        begin()
+        return capacity
+      } },
+      reviewWhenIdle: async allowed => { results.push(await allowed()) },
+    })
+    const ticking = scheduler.tick()
+    try {
+      await started
+      const shutdown = scheduler.dispose()
+      complete(true)
+      await Promise.all([ticking, shutdown])
+      expect(results).toEqual([false])
+    } finally {
+      complete(false)
+      await ticking
+      await scheduler.dispose()
+      await store.close()
+    }
+  })
+
   it('accepts a complete Project literal in the public ownership check', () => {
     expect(canHostSchedulerOwnTask(
       { requiresProject: true, requiresPrompt: true, supportedIsolationModes: ['shared-workspace'] },
