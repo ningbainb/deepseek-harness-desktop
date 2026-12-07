@@ -4,7 +4,7 @@ Authoritative Desktop version: 6.2.3.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `96864e34f8b897906a3d8f7c9b0c147620e892b038bef88e2734c3a07b9f9d7b`.
+Lockfile SHA-256: `8c358f53b42cdb15a8cf14b2af98522017e9f806a8ee89162081141b38925140`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -1002,6 +1002,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-skin-caption.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-skin-center.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-star-prompt.mjs | 1 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-task-run-feedback.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-terminal.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-update-shutdown.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-utility-kit.mjs | 1 | DSH_HOME |

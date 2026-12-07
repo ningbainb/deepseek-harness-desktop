@@ -19,10 +19,12 @@ import type {} from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import type { SessionId } from '@ningbainb/dsh-user-scope'
 import { HostTaskFileStore, resolveTaskBoardStatePath } from './host/file-store.ts'
 import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
+import { makeTaskBoardRunFeedbackRoute } from './host/run-feedback-route.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
@@ -148,6 +150,16 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       for (const dispose of disposers) dispose()
     }
   }, 'task-board: v3 Host file store')
+  ctx.inject(['userScope'], feedbackCtx => {
+    return feedbackCtx.webServer.register(makeTaskBoardRunFeedbackRoute(v3Store, sessionId => {
+      if (!fieldValue(config?.enabled, true)) return undefined
+      const userScope = feedbackCtx.userScope
+      const scope = userScope.currentScope() ?? userScope.desktopScope()
+      if (scope?.source !== 'desktop' || !userScope.canAccess(scope, { kind: 'session', sessionId: sessionId as SessionId }).allowed) return undefined
+      const ownsRun = userScope.snapshot().sessions.some(session => session.sessionId === sessionId && session.createdByPrincipalId === scope.principalId)
+      return ownsRun ? scope.principalId : undefined
+    }))
+  })
   // This optional dependency is intentionally not part of the base `inject`
   // list: the browser-only runtime does not provide it. When a Desktop Runtime
   // Provider exposes a host-job adapter, the scheduler starts and the fixed

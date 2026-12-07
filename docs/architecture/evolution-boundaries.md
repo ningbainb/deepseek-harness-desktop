@@ -10,7 +10,7 @@
 | `dsh-user-scope` | 桌面主体、配对设备、会话所有权、工作区和资源授权 | 采集与写入前检查权限，异步任务携带可撤销的授权版本，恢复时重新检查 |
 | `dsh-memory` | 一主体一 SQLite，检索投影，记忆建议、用户确认、导入导出、版本检查 | 增加删除回执和候选来源。已授权的真实确认才能改变有效资产 |
 | `dsh-local-search`、`dsh-personal-prompt` | FTS5、可选 vec0、范围过滤、`SystemPrompt.section` 与 `variable` | 复用现有索引与显式披露，追踪上下文分配和证据生命周期 |
-| `dsh-task-board`、`dsh-desktop-compat`、`dsh-agent-inbox` | 持久任务与执行记录、租约、恢复协调和用户审批 | 复用触发、审批、领取和结果入口。执行完成与隐式模型陈述分别有独立的成功证据 |
+| `dsh-task-board`、`dsh-desktop-compat`、`dsh-agent-inbox` | 持久任务与执行记录、租约、恢复协调和用户审批 | 复用触发、审批、领取和结果入口。任务成果验收绑定本地主体、会话和执行版本，用户决定单独存放在原任务账本 |
 | `dsh-value-mode`、`dsh-model-preferences`、`dsh-live-stats` | 策略及目录选择、结算投影、本地计量及价格目录 | 路由和预算遵循用户选定的 provider/model/effort，未知费用保持未知，回放按同一调用主键去重 |
 | `nbfast` | 渐进工具披露、AST、结果引用、完整回读、并行搜索结果分页、版本检查 | 按质量和稳定性约束扩展，保留来源、结果和失败诊断 |
 | `dsh-utility-kit`、`dsh-remote-web-ui`、`dsh-privacy-shield` | 现有技能草拟支撑、设备配对与撤销、隐私政策及管理 UI | 使用已有工作台入口，并以强隔离和单独授权实施后台学习、发布和设备读写 |

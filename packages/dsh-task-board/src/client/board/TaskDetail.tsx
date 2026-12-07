@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import type { Evidence } from '../../core/runs.ts'
 import { isValidCron } from '../../core/schedule.ts'
+import { reviewableExecution } from '../../core/run-feedback.ts'
 import { MANUAL_STATUSES, type ExecutionRecord, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
@@ -15,6 +16,7 @@ import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { formatScheduleTime, formatTime } from './TaskCard.tsx'
 import { EvidencePanel } from './EvidencePanel.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
+import { RunFeedback } from './RunFeedback.tsx'
 import type { PersistenceStatus } from '../../core/persistence.ts'
 
 /** Execution outcome → locale key. */
@@ -183,6 +185,8 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
   useEffect(() => { setLatest(task) }, [task])
   const current = latest
   const latestRun = current.runs?.at(-1)
+  const lastExecution = current.executions.at(-1)
+  const reviewable = lastExecution === undefined ? undefined : reviewableExecution(lastExecution)
 
   return (
     <div className={css.modalBackdrop} onMouseDown={event => { if (event.target === event.currentTarget) controller.closeTask() }}>
@@ -252,6 +256,15 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
               </ul>
             )}
           </section>
+
+          {lastExecution !== undefined && reviewable !== undefined && persistence === 'saved' && (
+            <RunFeedback
+              key={JSON.stringify([current.id, lastExecution.id, reviewable])}
+              taskId={current.id}
+              executionId={lastExecution.id}
+              {...reviewable}
+            />
+          )}
 
           <section className={css.detailSection}>
             <h4>{t('board.status')}</h4>

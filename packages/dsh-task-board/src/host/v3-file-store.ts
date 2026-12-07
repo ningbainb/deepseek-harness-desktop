@@ -15,7 +15,9 @@ import {
 } from '../core/store-v3.ts'
 import { parseLedgerDocumentV2 } from '../core/store.ts'
 import type { Evidence, Project } from '../core/runs.ts'
+import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
 import type { TaskRecord } from '../core/tasks.ts'
+import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
 
 export const TASK_BOARD_V3_STATE_RELATIVE_PATH = join('state', 'task-board', 'tasks-v3.json')
@@ -220,6 +222,44 @@ export class HostTaskStoreV3 {
   async snapshot(): Promise<TaskStoreV3Snapshot> {
     const document = await this.load()
     return { projects: document.projects, tasks: document.tasks, evidences: document.evidences }
+  }
+
+  /** A separate local decision, bound to the session of one settled execution. */
+  async runFeedback(
+    key: RunFeedbackKey,
+    reviewOwner: (sessionId: string) => string | undefined,
+    change?: RunFeedbackChange,
+  ): Promise<RunFeedbackResult> {
+    const database = this.database
+    let result: RunFeedbackResult = { status: 'unavailable' }
+    if (database === undefined) return result
+    await this.enqueue(async () => {
+      const current = await this.currentDocument()
+      const source = resolveRunFeedbackSource(current.tasks, key)
+      if (source === undefined || change !== undefined && source.sourceVersion !== change.sourceVersion) return
+      const owner = reviewOwner(source.sessionId)
+      if (owner === undefined) return
+      if (this.databaseRevision === undefined) {
+        const receipt = emptyRunFeedback(source)
+        if (change === undefined || change.decision === null || change.revision !== 0) {
+          result = { status: change === undefined || change.revision === 0 ? 'ok' : 'conflict', receipt }
+          return
+        }
+        // An explicit decision is a real write. Publish the legacy ledger first
+        // and keep its original JSON as the existing migration path does.
+        const next = createLedgerDocumentV3({
+          ...current, revision: current.revision + 1, updatedAt: this.now(),
+          migration: migrationForWrite(current.migration),
+        })
+        await this.publish(next)
+        this.document = next
+        this.notify(next)
+        if (reviewOwner(source.sessionId) !== owner) return
+      }
+      const resolved = await database.call<RunFeedbackResult>('run-feedback', source, owner, change, this.now())
+      if (reviewOwner(source.sessionId) === owner) result = resolved
+    })
+    return result
   }
 
   /** Mutation-driven cross-window synchronization; no polling is required. */

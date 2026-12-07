@@ -1,14 +1,16 @@
 import { ledgerDocumentV3Hash, parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
+import type { RunFeedbackChange } from '../core/run-feedback.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
+import type { RunFeedbackSource } from './run-feedback-source.ts'
+import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
 
 export function openSqliteEndpoint({ path }: { path: string }) {
   const db = openPrivateSqlite(path)
   try {
-    transaction(db, () => {
+    const feedback = transaction(db, () => {
       const current = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-      if (current === 1) return
-      if (current !== 0) throw new Error('Unsupported task ledger database')
-      db.exec(`
+      if (current !== 0 && current !== 1) throw new Error('Unsupported task ledger database')
+      if (current === 0) db.exec(`
         CREATE TABLE ledger (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, fields TEXT NOT NULL) STRICT;
         CREATE TABLE ledger_rows (
           kind TEXT NOT NULL, row_key TEXT NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL,
@@ -17,9 +19,13 @@ export function openSqliteEndpoint({ path }: { path: string }) {
         CREATE INDEX ledger_order ON ledger_rows(kind, position);
         PRAGMA user_version = 1;
       `)
+      return openRunFeedbackSqlite(db)
     })
+    return makeLedgerEndpoint(db, feedback)
   } catch (error) { db.close(); throw error }
+}
 
+function makeLedgerEndpoint(db: ReturnType<typeof openPrivateSqlite>, feedback: ReturnType<typeof openRunFeedbackSqlite>) {
   const readMetadata = db.prepare('SELECT revision, fields FROM ledger WHERE id = 1')
   const ordered = db.prepare('SELECT payload FROM ledger_rows WHERE kind = ? ORDER BY position')
   const rowKeys = db.prepare('SELECT row_key FROM ledger_rows WHERE kind = ?')
@@ -42,7 +48,7 @@ export function openSqliteEndpoint({ path }: { path: string }) {
     return document
   }
 
-  function syncRows<T>(kind: string, values: T[], keyFor: (value: T) => string): void {
+  function syncRows<T>(kind: string, values: T[], keyFor: (value: T) => string, changed?: Set<string>): void {
     const known = new Set(rowKeys.all(kind).map(row => String(row.row_key)))
     const occurrences = new Map<string, number>()
     values.forEach((value, position) => {
@@ -51,14 +57,22 @@ export function openSqliteEndpoint({ path }: { path: string }) {
       occurrences.set(id, occurrence + 1)
       // Old ledgers can contain duplicate raw IDs. Preserve them as distinct records.
       const key = JSON.stringify([id, occurrence])
-      put.run(kind, key, position, JSON.stringify(value))
+      const { changes } = put.run(kind, key, position, JSON.stringify(value))
+      if (changes !== 0) changed?.add(id)
       known.delete(key)
     })
-    for (const obsolete of known) deleteRow.run(kind, obsolete)
+    for (const obsolete of known) {
+      deleteRow.run(kind, obsolete)
+      changed?.add((JSON.parse(obsolete) as [string, number])[0])
+    }
   }
 
   return {
     dispatch(operation: string, args: readonly unknown[]) {
+      if (operation === 'run-feedback') {
+        const [source, principalId, change, now] = args as [RunFeedbackSource, string, RunFeedbackChange | undefined, number]
+        return feedback.resolve(source, principalId, change, now)
+      }
       if (operation === 'revision') {
         const current = readMetadata.get()
         return current && Number(current.revision)
@@ -79,13 +93,15 @@ export function openSqliteEndpoint({ path }: { path: string }) {
         if (actual !== expected) throw Object.assign(new Error('Task ledger revision changed'), { code: 'task-ledger-conflict' })
         const { projects, tasks, evidences, revision, ...fields } = input
         syncRows('projects', projects, row => row.id)
-        syncRows('tasks', tasks, row => row.id)
+        const changedTasks = new Set<string>()
+        syncRows('tasks', tasks, row => row.id, changedTasks)
         syncRows('evidences', evidences, row => row.evidenceId)
         db.prepare('INSERT OR REPLACE INTO ledger VALUES (1, ?, ?)').run(revision, JSON.stringify(fields))
         const verified = read()
         if (!verified || ledgerDocumentV3Hash(verified) !== ledgerDocumentV3Hash(input)) {
           throw new Error('Task ledger database verification failed')
         }
+        for (const taskId of changedTasks) feedback.prune(taskId)
       })
     },
     close() { db.close() },

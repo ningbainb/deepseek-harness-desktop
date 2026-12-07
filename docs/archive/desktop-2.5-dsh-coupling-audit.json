@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "6.2.3",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "96864e34f8b897906a3d8f7c9b0c147620e892b038bef88e2734c3a07b9f9d7b",
+  "lockfileSha256": "8c358f53b42cdb15a8cf14b2af98522017e9f806a8ee89162081141b38925140",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -8288,6 +8288,12 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-star-prompt.mjs",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
       "operation": "DSH_HOME",
       "count": 1
     },

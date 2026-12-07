@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { glob, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import electronPath from 'electron'
+import { _electron as electron } from 'playwright'
+import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
+import { dismissKnownStartupNotices } from './dismiss-onboarding-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
+import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
+
+const root = await realpath(await mkdtemp(join(await realpath(tmpdir()), 'dsh-task-run-feedback-')))
+const appDir = join(import.meta.dirname, '..')
+const home = join(root, 'dsh-home')
+const userData = join(root, 'user-data')
+const userHome = join(root, 'user-home')
+const appData = join(root, 'app-data')
+const localAppData = join(root, 'local-app-data')
+const workspace = join(root, 'workspace')
+const title = 'Synthetic result review'
+const prompt = 'Return the synthetic result for the result-review fixture.'
+const provider = 'task-review-fixture'
+const key = 'synthetic-task-review-key'
+const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
+const rendererErrors = []
+let modelTurns = 0
+let stage = 'setup'
+let app
+let fixtureError
+const server = createServer(async (request, response) => {
+  if (request.method !== 'POST' || request.url !== '/v1/chat/completions') return response.writeHead(404).end()
+  try {
+    assert.equal(request.headers.authorization, 'Bearer ' + key)
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    if (body.tools?.length && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))) modelTurns++
+    writeFixtureCompletion(response, { id: randomUUID(), model: provider },
+      { role: 'assistant', content: 'Synthetic result ready for review.' }, 'stop')
+  } catch (error) {
+    fixtureError = error
+    response.writeHead(400).end()
+  }
+})
+
+async function launch() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    !/^(?:DSH_|ELECTRON_|DEEPSEEK|OPENAI|ANTHROPIC|CLAUDE|CODEX|OPENCODE|XDG_|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_OPTIONS$|NODE_PATH$)/iu.test(name)
+    && !/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/iu.test(name)))
+  app = await electron.launch({
+    executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: 120_000,
+    env: { ...env, HOME: userHome, USERPROFILE: userHome, APPDATA: appData, LOCALAPPDATA: localAppData,
+      DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(root, 'agents'),
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+      DSH_TASK_REVIEW_FIXTURE_KEY: key },
+  })
+  assert.equal(await realpath(await app.evaluate(() => process.getBuiltinModule('node:os').homedir())), userHome)
+  await useChineseFixtureLocale(app)
+  const page = await app.firstWindow()
+  page.on('pageerror', error => rendererErrors.push(error.message))
+  page.setDefaultTimeout(30_000)
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+  await dismissFirstRunModelChooserWhenShown(page)
+  await dismissKnownStartupNotices(page)
+  return page
+}
+
+async function showBoard(page) {
+  const dock = await openDockTools(app, page)
+  await dock.locator('#task-board-tool').click()
+  const board = page.locator('[data-dsh-taskboard-board]')
+  await board.waitFor()
+  return board
+}
+
+async function ledger(page) {
+  const result = await page.evaluate(async () => {
+    const response = await fetch('/api/dsh-task-board/v3')
+    return { status: response.status, value: response.ok ? await response.json() : null }
+  })
+  assert.equal(result.status, 200)
+  return result.value
+}
+
+async function postDecision(page, review, button, state, decision, revision) {
+  const [response] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === feedbackPath && item.request().method() === 'POST'),
+    review.getByRole('button', { name: button, exact: true }).click(),
+  ])
+  assert.equal(response.status(), 200)
+  const receipt = await response.json()
+  assert.equal(receipt.decision, decision)
+  assert.equal(receipt.revision, revision)
+  await review.getByRole('status').getByText(state, { exact: true }).waitFor()
+  return receipt
+}
+
+try {
+  await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+  await writeFile(join(home, 'settings.yaml'), JSON.stringify({
+    'agent-default-model': { provider, model: provider },
+    'llm-deepseek': { baseURL: 'http://127.0.0.1:9/unused', apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY' },
+    'llm-pi-ai': { providers: { [provider]: {
+      baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', api: 'openai-completions',
+      apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY', displayName: 'Task Review Fixture', models: [{ id: provider, name: 'Task Review Fixture' }],
+    } } },
+  }))
+  stage = 'create and execute'
+  let page = await launch()
+  const workspaceId = await createFixtureWorkspace(page, workspace)
+  const { sessionId } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'standard' })
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  let board = await showBoard(page)
+  await board.getByRole('button', { name: /新建任务/u }).click()
+  const create = board.getByRole('dialog', { name: '新建任务' })
+  await create.getByRole('textbox', { name: '标题', exact: true }).fill(title)
+  await create.getByRole('textbox', { name: '执行 Prompt', exact: true }).fill(prompt)
+  await create.getByRole('button', { name: '创建', exact: true }).click()
+  await board.getByRole('button', { name: new RegExp(title, 'u') }).click()
+  await board.getByRole('dialog').getByRole('button', { name: '执行', exact: true }).click()
+  const completed = () => board.locator('button[data-status="done"]').filter({ hasText: title })
+  await completed().waitFor({ timeout: 45_000 })
+  assert.equal(fixtureError, undefined)
+  assert.equal(modelTurns, 1)
+  const settled = await waitForAsyncPageFunction(page, async taskTitle => {
+    const response = await fetch('/api/dsh-task-board/v3')
+    if (!response.ok) throw new Error('Task Board read failed with ' + response.status)
+    const document = await response.json()
+    const evidenceId = document.tasks.find(task => task.title === taskTitle)?.runs?.at(-1)?.evidenceId
+    // The card moves to Done before the existing Evidence attachment commits.
+    return evidenceId && document.evidences.some(entry => entry.evidenceId === evidenceId) ? document : null
+  }, title)
+  const run = settled.tasks.find(task => task.title === title)?.executions.at(-1)
+  assert.equal(run?.result, 'succeeded')
+  assert.equal(typeof run.sessionId, 'string')
+
+  stage = 'explicit acceptance'
+  await completed().click()
+  let review = board.getByRole('region', { name: '成果验收' })
+  await review.getByText('待验收', { exact: true }).waitFor()
+  const accepted = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
+  assert.equal(accepted.sessionId, run.sessionId)
+  assert.equal(accepted.finishedAt, run.finishedAt)
+  assert.deepEqual(await ledger(page), settled)
+  await closeIsolatedElectron(app)
+  app = undefined
+
+  stage = 'restart, changes requested and clear'
+  page = await launch()
+  board = await showBoard(page)
+  await completed().click()
+  review = board.getByRole('region', { name: '成果验收' })
+  await review.getByText('已验收通过', { exact: true }).waitFor()
+  await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 2)
+  await postDecision(page, review, '撤销验收', '待验收', null, 3)
+  assert.deepEqual(await ledger(page), settled)
+  assert.deepEqual(rendererErrors, [])
+  assert.equal(modelTurns, 1)
+  await closeIsolatedElectron(app)
+  app = undefined
+
+  const rows = []
+  for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
+    const db = new DatabaseSync(join(home, path), { readOnly: true })
+    try { rows.push(...db.prepare('SELECT revision, decision, reviewed_at FROM task_run_feedback').all()) }
+    finally { db.close() }
+  }
+  assert.deepEqual(rows.map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
+  console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
+    paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3], pageErrors: 0 }))
+} catch (error) {
+  console.error('Task result review fixture stage: ' + stage)
+  throw error
+} finally {
+  try { await closeIsolatedElectron(app) }
+  finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+    if (process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') console.error('Task result review artifacts: ' + root)
+    else await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}

@@ -535,7 +535,8 @@
         "folder-watch-native-state-refresh-follows-atomic-restores-without-idle-polling",
         "webpage-watch-late-results-preserve-newer-baselines",
         "webpage-watch-approval-compares-cordis-provider-identity",
-        "full-evidence-audit-keeps-successful-review-receipts"
+        "full-evidence-audit-keeps-successful-review-receipts",
+        "owner-scoped-task-run-receipts-require-explicit-review"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",
