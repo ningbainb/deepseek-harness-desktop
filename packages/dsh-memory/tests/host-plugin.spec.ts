@@ -58,7 +58,7 @@ describe('memory host plugin', () => {
       const pending = Promise.withResolvers<typeof snapshot>()
       const readSession = vi.fn(() => pending.promise)
       const observeSession = vi.fn(() => pending.promise)
-      const publish = vi.spyOn(MemoryService.prototype, 'suggest')
+      const publish = vi.spyOn(MemoryService.prototype, 'suggestFromTurn').mockResolvedValue(undefined)
       const ctx: any = {
         userScope: {
           currentScope: () => currentScope, availabilityState: () => 'ready', localPrincipal: () => ({ id: owner.principalId }),
@@ -87,9 +87,8 @@ describe('memory host plugin', () => {
         pending.resolve(snapshot)
         await new Promise<void>(resolve => setImmediate(resolve))
         if (scenario === 'same turn') {
-          expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: owner }), {
-            scope: 'session', sessionId: session.id, content: 'Remember to use a local fixture.',
-          })
+          expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: owner, sessionId: session.id }),
+            'Remember to use a local fixture.', { seq: finish.seq, time: finish.time }, expect.any(Function))
         } else expect(publish).not.toHaveBeenCalled()
         expect(observeSession).toHaveBeenCalledWith(session.id, expect.objectContaining({ projectionMode: 'none' }))
         expect(readSession).not.toHaveBeenCalled()

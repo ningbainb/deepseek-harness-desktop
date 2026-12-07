@@ -8,6 +8,7 @@ import {
   emptyMemorySnapshot,
   isSafeMemoryId,
   MEMORY_SCHEMA_VERSION,
+  MemoryValidationError,
   normalizeMemorySnapshot,
   type MemoryItem,
   type MemorySnapshot,
@@ -42,24 +43,27 @@ interface StoredMemory {
   snapshot: MemorySnapshot
   revision?: number
   deletedDigests?: string[]
+  confirmedTurnDigests?: string[]
 }
 
 interface MemoryUpdateOptions {
   checkDeletedIds?: readonly string[]
   recordDeletions?: boolean
+  confirmTurn?: string
 }
 
 function digestMemoryId(id: string): string {
   return createHash('sha256').update(id).digest('hex')
 }
 
-function legacyDeletionDigests(value: unknown): string[] {
-  if (!value || typeof value !== 'object' || !('deletedDigests' in value)) return []
-  const digests = value.deletedDigests
+function legacyReceiptDigests(value: unknown, field: 'deletedDigests' | 'confirmedTurnDigests'): string[] {
+  if (!value || typeof value !== 'object') return []
+  const digests = (value as Record<string, unknown>)[field]
+  if (digests === undefined) return []
   if (!Array.isArray(digests) || !digests.every(digest => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
-    throw new Error('Invalid memory deletion receipts')
+    throw new Error('Invalid memory receipts')
   }
-  return digests
+  return [...new Set(digests)]
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -112,16 +116,22 @@ export class MemoryStore {
   }
 
   async recall(query: MemoryRecallQuery): Promise<MemoryRecallMatch[]> {
-    return this.readProjected(query.principalId, 'recall', [query], snapshot => summarizeRecall(snapshot.items, query,
+    return this.readProjected(query.principalId, 'recall', [query], ({ snapshot }) => summarizeRecall(snapshot.items, query,
       query.indexed !== undefined && memoryIndexGeneration(snapshot).revision === query.indexed.revision))
   }
 
   async readRecall(query: MemoryQuery, id: string, updatedAt: number): Promise<MemoryItem | undefined> {
     return this.readProjected(query.principalId, 'read-record', [query, id, updatedAt],
-      snapshot => findRecallRecord(snapshot.items, query, id, updatedAt))
+      ({ snapshot }) => findRecallRecord(snapshot.items, query, id, updatedAt))
   }
 
-  private async readProjected<T>(principalId: PrincipalId, operation: string, args: readonly unknown[], project: (snapshot: MemorySnapshot) => T): Promise<T> {
+  async hasConfirmedTurn(principalId: PrincipalId, key: string): Promise<boolean> {
+    const digest = digestMemoryId(key)
+    return this.readProjected(principalId, 'has-confirmed-turn', [digest],
+      ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true)
+  }
+
+  private async readProjected<T>(principalId: PrincipalId, operation: string, args: readonly unknown[], project: (stored: StoredMemory) => T): Promise<T> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
     await this.ensureOwnerDirectory(principalId)
@@ -134,7 +144,7 @@ export class MemoryStore {
         } catch { throw new MemoryStoreError('unable to read memory database', 'io', filename) }
       }
       // The first read of a legacy owner still uses the existing locked migration.
-      return project((await this.loadUnlocked(filename, principalId)).snapshot)
+      return project(await this.loadUnlocked(filename, principalId))
     })
   }
 
@@ -176,17 +186,21 @@ export class MemoryStore {
     }
     let snapshot: MemorySnapshot
     let deletedDigests: string[]
+    let confirmedTurnDigests: string[]
     try {
       snapshot = normalizeMemorySnapshot(value, principalId)
-      deletedDigests = legacyDeletionDigests(value)
+      deletedDigests = legacyReceiptDigests(value, 'deletedDigests')
+      confirmedTurnDigests = legacyReceiptDigests(value, 'confirmedTurnDigests')
     } catch (error) {
       const unsupported = isFutureMemoryVersion(value)
       const code = unsupported ? 'unsupported-version' : 'corrupt'
       if (!unsupported) await this.backupCorruptFile(filename, raw)
       throw new MemoryStoreError(code === 'unsupported-version' ? 'memory snapshot version is unsupported' : 'memory snapshot is corrupt', code, filename)
     }
-    const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests) : undefined
-    return { snapshot, revision, deletedDigests }
+    const revision = database
+      ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests, confirmedTurnDigests)
+      : undefined
+    return { snapshot, revision, deletedDigests, confirmedTurnDigests }
   }
 
   async save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot> {
@@ -211,7 +225,7 @@ export class MemoryStore {
   async update(
     principalId: PrincipalId,
     update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
-    { checkDeletedIds = [], recordDeletions = false }: MemoryUpdateOptions = {},
+    { checkDeletedIds = [], recordDeletions = false, confirmTurn }: MemoryUpdateOptions = {},
   ): Promise<MemorySnapshot> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
@@ -225,27 +239,39 @@ export class MemoryStore {
       const next = await update(current.snapshot, deletedIds)
       if (next === null) return current.snapshot
       assertMemorySnapshot(next, principalId)
-      await this.commit(principalId, filename, current, next, previousIds)
+      await this.commit(principalId, filename, current, next, previousIds, confirmTurn)
       return normalizeMemorySnapshot(next, principalId)
     })
   }
 
   private async commit(
-    principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[],
+    principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[], confirmTurn?: string,
   ): Promise<void> {
     let deleted: string[] = []
     if (previousIds.length) {
       const retained = new Set(next.items.map(item => item.id))
       deleted = previousIds.filter(id => !retained.has(id)).map(digestMemoryId)
     }
+    const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)]
     const db = this.sqlite(principalId)
-    if (db) await this.writeDatabase(db, filename, current.revision, next, deleted)
-    else await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])])
+    if (db) {
+      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed)
+    } else {
+      const known = current.confirmedTurnDigests ?? []
+      if (confirmed.some(digest => known.includes(digest))) throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
+      await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])], [...known, ...confirmed])
+    }
   }
 
-  private async writeDatabase(database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot, deletedDigests: readonly string[]): Promise<number> {
-    try { return await database.call('write', expected, snapshot, deletedDigests) }
-    catch { throw new MemoryStoreError('unable to write memory database', 'io', filename) }
+  private async writeDatabase(
+    database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot,
+    deletedDigests: readonly string[], confirmedTurnDigests: readonly string[],
+  ): Promise<number> {
+    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests) }
+    catch (error) {
+      if (errorCode(error) === 'turn-already-confirmed') throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
+      throw new MemoryStoreError('unable to write memory database', 'io', filename)
+    }
   }
 
   private async withLock<T>(filename: string, operation: () => Promise<T>): Promise<T> {
@@ -321,9 +347,15 @@ export class MemoryStore {
     }
   }
 
-  private async writeJson(filename: string, snapshot: MemorySnapshot, deletedDigests: readonly string[]): Promise<void> {
+  private async writeJson(
+    filename: string, snapshot: MemorySnapshot, deletedDigests: readonly string[], confirmedTurnDigests: readonly string[],
+  ): Promise<void> {
     try {
-      const document = deletedDigests.length ? { ...snapshot, deletedDigests } : snapshot
+      const document = {
+        ...snapshot,
+        ...(deletedDigests.length ? { deletedDigests } : {}),
+        ...(confirmedTurnDigests.length ? { confirmedTurnDigests } : {}),
+      }
       await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
         mode: MEMORY_FILE_MODE,
         dirMode: MEMORY_DIR_MODE,

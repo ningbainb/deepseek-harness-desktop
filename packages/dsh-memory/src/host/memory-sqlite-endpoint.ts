@@ -17,15 +17,26 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       // Leave the v1 snapshot readable by the previous Desktop build.
       db.exec(`CREATE TABLE IF NOT EXISTS memory_deletion_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
+        digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
       ) STRICT, WITHOUT ROWID;`)
     })
   } catch (error) { db.close(); throw error }
 
   const read = db.prepare('SELECT revision, payload FROM memory_snapshot WHERE id = 1')
+  const readRevision = db.prepare('SELECT revision FROM memory_snapshot WHERE id = 1')
   const readDeleted = db.prepare('SELECT digest FROM memory_deletion_v1 WHERE digest IN (SELECT value FROM json_each(?))')
   const recordDeletion = db.prepare('INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)')
+  const confirmation = db.prepare('SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?')
+  const recordConfirmation = db.prepare('INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)')
   return {
     dispatch(operation: string, args: readonly unknown[]) {
+      if (operation === 'has-confirmed-turn') {
+        if (!readRevision.get()) return undefined
+        const [digest] = args as [string]
+        return { value: confirmation.get(digest) !== undefined }
+      }
       if (operation === 'read' || operation === 'recall' || operation === 'read-record') {
         const row = read.get()
         if (!row) return undefined
@@ -44,14 +55,21 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
         return { revision: Number(row.revision), snapshot, deletedDigests }
       }
       if (operation !== 'write') throw new Error('Invalid memory database operation')
-      const [expected, snapshot, deletedDigests] = args as [number | undefined, MemorySnapshot, readonly string[]]
+      const [expected, snapshot, deletedDigests, confirmedTurnDigests] = args as [
+        number | undefined, MemorySnapshot, readonly string[], readonly string[],
+      ]
       assertMemorySnapshot(snapshot, principal)
       return transaction(db, () => {
-        const stored = db.prepare('SELECT revision FROM memory_snapshot WHERE id = 1').get()?.revision
+        const stored = readRevision.get()?.revision
         const actual = stored === undefined ? undefined : Number(stored)
         if (actual !== expected) throw Object.assign(new Error('Memory was updated'), { code: 'write-conflict' })
         const revision = (actual ?? 0) + 1
         for (const digest of deletedDigests) recordDeletion.run(digest)
+        for (const digest of confirmedTurnDigests) {
+          if (recordConfirmation.run(digest).changes === 0) {
+            throw Object.assign(new Error('Turn suggestion already confirmed'), { code: 'turn-already-confirmed' })
+          }
+        }
         db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, JSON.stringify(snapshot))
         return revision
       })

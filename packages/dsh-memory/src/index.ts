@@ -213,7 +213,8 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       if (!content) return
       const active = activeContext()
       if (active === undefined) return
-      try { service.suggest(active, { scope: 'session', sessionId: String(session.id), content }) } catch { /* Pending suggestion admission failed. */ }
+      void service.suggestFromTurn(active, content, { seq: event.seq, time: event.time },
+        () => activeContext() !== undefined).catch(() => {})
     }
     if (entry.liveQuery !== undefined) {
       suggest(proposeMemoryFromUserQuery(entry.liveQuery, true))

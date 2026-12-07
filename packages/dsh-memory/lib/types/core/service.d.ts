@@ -147,6 +147,7 @@ export declare class MemoryService {
     list(context: MemoryRequestContext): Promise<MemoryReadResult<MemoryItem[]>>;
     search(context: MemoryRequestContext, query: string): Promise<MemoryReadResult<RankedMemory[]>>;
     save(context: MemoryRequestContext, draft: MemoryDraft, source?: MemorySource): Promise<MemoryItem>;
+    private saveMemory;
     remove(context: MemoryRequestContext, id: string, expectedUpdatedAt?: number): Promise<boolean>;
     clear(context: MemoryRequestContext): Promise<void>;
     /** Management can inspect all authorized scopes; model retrieval always stays scoped. */
@@ -162,6 +163,12 @@ export declare class MemoryService {
     importMemory(selection: MemorySyncSelection, payload: unknown): Promise<MemorySyncImportResult>;
     private syncSelection;
     suggest(context: MemoryRequestContext, draft: MemoryDraft): PendingMemorySuggestion;
+    /** Only the Host supplies turn evidence after observing a direct user message. */
+    suggestFromTurn(context: MemoryRequestContext, content: string, evidence: {
+        seq: number;
+        time: number;
+    }, canPublish: () => boolean): Promise<PendingMemorySuggestion | undefined>;
+    private addSuggestion;
     listPending(context: MemoryRequestContext): PendingMemorySuggestion[];
     confirm(context: MemoryRequestContext, id: string, replacement?: {
         id: string;

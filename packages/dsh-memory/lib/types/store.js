@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
-import { assertMemorySnapshot, emptyMemorySnapshot, isSafeMemoryId, MEMORY_SCHEMA_VERSION, normalizeMemorySnapshot, } from "./core/schema.js";
+import { assertMemorySnapshot, emptyMemorySnapshot, isSafeMemoryId, MEMORY_SCHEMA_VERSION, MemoryValidationError, normalizeMemorySnapshot, } from "./core/schema.js";
 import { findRecallRecord, summarizeRecall } from "./core/recall.js";
 import { memoryIndexGeneration } from "./memory-index-generation.js";
 import { SqliteWorkerClient } from "./sqlite-worker.js";
@@ -22,14 +22,16 @@ export class MemoryStoreError extends Error {
 function digestMemoryId(id) {
     return createHash('sha256').update(id).digest('hex');
 }
-function legacyDeletionDigests(value) {
-    if (!value || typeof value !== 'object' || !('deletedDigests' in value))
+function legacyReceiptDigests(value, field) {
+    if (!value || typeof value !== 'object')
         return [];
-    const digests = value.deletedDigests;
+    const digests = value[field];
+    if (digests === undefined)
+        return [];
     if (!Array.isArray(digests) || !digests.every(digest => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
-        throw new Error('Invalid memory deletion receipts');
+        throw new Error('Invalid memory receipts');
     }
-    return digests;
+    return [...new Set(digests)];
 }
 function errorCode(error) {
     if (typeof error !== 'object' || error === null)
@@ -77,10 +79,14 @@ export class MemoryStore {
         return this.withLock(filename, async () => (await this.loadUnlocked(filename, principalId)).snapshot);
     }
     async recall(query) {
-        return this.readProjected(query.principalId, 'recall', [query], snapshot => summarizeRecall(snapshot.items, query, query.indexed !== undefined && memoryIndexGeneration(snapshot).revision === query.indexed.revision));
+        return this.readProjected(query.principalId, 'recall', [query], ({ snapshot }) => summarizeRecall(snapshot.items, query, query.indexed !== undefined && memoryIndexGeneration(snapshot).revision === query.indexed.revision));
     }
     async readRecall(query, id, updatedAt) {
-        return this.readProjected(query.principalId, 'read-record', [query, id, updatedAt], snapshot => findRecallRecord(snapshot.items, query, id, updatedAt));
+        return this.readProjected(query.principalId, 'read-record', [query, id, updatedAt], ({ snapshot }) => findRecallRecord(snapshot.items, query, id, updatedAt));
+    }
+    async hasConfirmedTurn(principalId, key) {
+        const digest = digestMemoryId(key);
+        return this.readProjected(principalId, 'has-confirmed-turn', [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
     }
     async readProjected(principalId, operation, args, project) {
         const filename = this.filenameForPrincipal(principalId);
@@ -99,7 +105,7 @@ export class MemoryStore {
                 }
             }
             // The first read of a legacy owner still uses the existing locked migration.
-            return project((await this.loadUnlocked(filename, principalId)).snapshot);
+            return project(await this.loadUnlocked(filename, principalId));
         });
     }
     async close() {
@@ -146,9 +152,11 @@ export class MemoryStore {
         }
         let snapshot;
         let deletedDigests;
+        let confirmedTurnDigests;
         try {
             snapshot = normalizeMemorySnapshot(value, principalId);
-            deletedDigests = legacyDeletionDigests(value);
+            deletedDigests = legacyReceiptDigests(value, 'deletedDigests');
+            confirmedTurnDigests = legacyReceiptDigests(value, 'confirmedTurnDigests');
         }
         catch (error) {
             const unsupported = isFutureMemoryVersion(value);
@@ -157,8 +165,10 @@ export class MemoryStore {
                 await this.backupCorruptFile(filename, raw);
             throw new MemoryStoreError(code === 'unsupported-version' ? 'memory snapshot version is unsupported' : 'memory snapshot is corrupt', code, filename);
         }
-        const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests) : undefined;
-        return { snapshot, revision, deletedDigests };
+        const revision = database
+            ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests, confirmedTurnDigests)
+            : undefined;
+        return { snapshot, revision, deletedDigests, confirmedTurnDigests };
     }
     async save(principalId, snapshot) {
         const filename = this.filenameForPrincipal(principalId);
@@ -179,7 +189,7 @@ export class MemoryStore {
         });
     }
     /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false } = {}) {
+    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn } = {}) {
         const filename = this.filenameForPrincipal(principalId);
         await this.ensureRoot();
         await this.ensureOwnerDirectory(principalId);
@@ -193,27 +203,35 @@ export class MemoryStore {
             if (next === null)
                 return current.snapshot;
             assertMemorySnapshot(next, principalId);
-            await this.commit(principalId, filename, current, next, previousIds);
+            await this.commit(principalId, filename, current, next, previousIds, confirmTurn);
             return normalizeMemorySnapshot(next, principalId);
         });
     }
-    async commit(principalId, filename, current, next, previousIds) {
+    async commit(principalId, filename, current, next, previousIds, confirmTurn) {
         let deleted = [];
         if (previousIds.length) {
             const retained = new Set(next.items.map(item => item.id));
             deleted = previousIds.filter(id => !retained.has(id)).map(digestMemoryId);
         }
+        const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)];
         const db = this.sqlite(principalId);
-        if (db)
-            await this.writeDatabase(db, filename, current.revision, next, deleted);
-        else
-            await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])]);
-    }
-    async writeDatabase(database, filename, expected, snapshot, deletedDigests) {
-        try {
-            return await database.call('write', expected, snapshot, deletedDigests);
+        if (db) {
+            await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed);
         }
-        catch {
+        else {
+            const known = current.confirmedTurnDigests ?? [];
+            if (confirmed.some(digest => known.includes(digest)))
+                throw new MemoryValidationError('turn suggestion already confirmed', 'conflict');
+            await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])], [...known, ...confirmed]);
+        }
+    }
+    async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests) {
+        try {
+            return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests);
+        }
+        catch (error) {
+            if (errorCode(error) === 'turn-already-confirmed')
+                throw new MemoryValidationError('turn suggestion already confirmed', 'conflict');
             throw new MemoryStoreError('unable to write memory database', 'io', filename);
         }
     }
@@ -298,9 +316,13 @@ export class MemoryStore {
             // A backup is best effort; the original invalid document remains untouched.
         }
     }
-    async writeJson(filename, snapshot, deletedDigests) {
+    async writeJson(filename, snapshot, deletedDigests, confirmedTurnDigests) {
         try {
-            const document = deletedDigests.length ? { ...snapshot, deletedDigests } : snapshot;
+            const document = {
+                ...snapshot,
+                ...(deletedDigests.length ? { deletedDigests } : {}),
+                ...(confirmedTurnDigests.length ? { confirmedTurnDigests } : {}),
+            };
             await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
                 mode: MEMORY_FILE_MODE,
                 dirMode: MEMORY_DIR_MODE,

@@ -270,4 +270,74 @@ describe('tiered memory recall', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it.each([
+    ['sqlite', 'sqlite'], ['json', 'json'], ['json', 'sqlite'],
+  ] as const)('suppresses a confirmed turn after replacing and deleting its memory (%s to %s)', async (storage, reopenedStorage) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-turn-confirmation-'))
+    const store = new MemoryStore({ rootDir: root, storage })
+    const reopenedStore = new MemoryStore({ rootDir: root, storage: reopenedStorage })
+    const service = new MemoryService({ userScope: authority(), store, now: () => 10 })
+    const reopened = new MemoryService({ userScope: authority(), store: reopenedStore, now: () => 20 })
+    const sessionId = sessions[0].id
+    const evidence = { seq: 12, time: 50 }
+    const draft = { scope: 'session', sessionId, content: 'An earlier accepted preference' } as const
+    try {
+      const context = service.contextForCurrentSession(sessionId)!
+      const existing = await service.save(context, draft)
+      const suggestion = await service.suggestFromTurn(context, 'Use a smaller fixture from this turn.', evidence, () => true)
+      expect(suggestion?.item).toMatchObject({ scope: 'session', sessionId, source: 'confirmed-suggestion' })
+      const replacement = await service.confirm(context, suggestion!.id, { id: existing.id, updatedAt: existing.updatedAt })
+      expect(replacement.id).toBe(existing.id)
+      expect(await service.remove(context, replacement.id, replacement.updatedAt)).toBe(true)
+      await store.close()
+
+      const filename = store.filenameForPrincipal(ownerA)
+      if (storage === 'sqlite') {
+        const db = new DatabaseSync(join(dirname(filename), 'memories.v1.sqlite'), { readOnly: true })
+        try {
+          expect(db.prepare('SELECT * FROM memory_turn_confirmation_v1').all())
+            .toEqual([{ digest: expect.stringMatching(/^[a-f0-9]{64}$/u) }])
+        } finally { db.close() }
+      } else {
+        const document = JSON.parse(await readFile(filename, 'utf8'))
+        expect(document).toMatchObject({ items: [], confirmedTurnDigests: [expect.stringMatching(/^[a-f0-9]{64}$/u)] })
+        expect(JSON.stringify(document)).not.toContain('Use a smaller fixture')
+      }
+
+      const live = reopened.contextForCurrentSession(sessionId)!
+      expect(await reopened.suggestFromTurn(live, 'Use a smaller fixture from this turn.', evidence, () => true)).toBeUndefined()
+      expect(reopened.listPending(live)).toEqual([])
+      expect((await reopenedStore.load(ownerA)).items).toEqual([])
+      expect(await reopened.suggestFromTurn(live, 'Use a smaller fixture from this turn.', { ...evidence, seq: 13 }, () => true))
+        .toMatchObject({ item: { sessionId } })
+    } finally {
+      await store.close()
+      await reopenedStore.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('commits one approval for the same evidence across simultaneous memory services', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-concurrent-turn-'))
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const sibling = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const first = new MemoryService({ userScope: authority(), store, now: () => 10 })
+    const second = new MemoryService({ userScope: authority(), store: sibling, now: () => 20 })
+    const firstContext = first.contextForCurrentSession(sessions[0].id)!
+    const secondContext = second.contextForCurrentSession(sessions[0].id)!
+    const evidence = { seq: 12, time: 50 }
+    try {
+      const left = await first.suggestFromTurn(firstContext, 'Use a local fixture.', evidence, () => true)
+      const right = await second.suggestFromTurn(secondContext, 'Use a tiny fixture.', evidence, () => true)
+      const outcomes = await Promise.allSettled([first.confirm(firstContext, left!.id), second.confirm(secondContext, right!.id)])
+      expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1)
+      expect(outcomes.find(outcome => outcome.status === 'rejected')).toMatchObject({ reason: { code: 'conflict' } })
+      expect((await store.load(ownerA)).items).toHaveLength(1)
+    } finally {
+      await store.close()
+      await sibling.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

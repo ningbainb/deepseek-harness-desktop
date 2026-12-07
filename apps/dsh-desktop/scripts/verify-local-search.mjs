@@ -34,6 +34,8 @@ const knowledgeAnswer = 'The workspace knowledge note was found.'
 const knowledgeFile = 'fixture-handbook.md'
 const knowledgeCallId = 'local_knowledge_search'
 const knowledgeReadId = 'local_knowledge_read'
+const observedPreference = '以后请用纯文本记录这个偏好。'
+const preferenceReply = 'The local preference fixture was received.'
 const timeout = 60_000
 const launchTimeout = 600_000
 const modelErrors = []
@@ -58,6 +60,10 @@ const model = createServer(async (request, response) => {
     const body = JSON.parse(Buffer.concat(parts).toString('utf8'))
     const userText = body.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content)).join('\n')
     const completion = { id: 'local-search-fixture-response', model: 'local-search-fixture' }
+    const latestUser = body.messages.findLast(message => message.role === 'user')
+    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(observedPreference)) {
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: preferenceReply }, 'stop')
+    }
     if (body.tools?.length && userText.includes(knowledgePrompt)) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
       const search = toolMessage(knowledgeCallId)
@@ -115,6 +121,37 @@ async function send(sessionId, prompt, answer) {
   await conversation.getByText(answer, { exact: true }).waitFor({ timeout })
 }
 
+async function verifyPassiveMemory(sessionId) {
+  await send(sessionId, observedPreference, preferenceReply)
+  const suggestion = await waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
+    const response = await fetch('/api/dsh-memory/pending?' + new URLSearchParams({ sessionId }))
+    const body = await response.json()
+    if (!response.ok || !body.ok) throw new Error('Pending memory is unavailable')
+    return body.items.find(entry => entry.item.sessionId === sessionId && entry.item.content === content)
+  }, { sessionId, content: observedPreference }, { timeout, polling: 250 })
+  const saved = await page.evaluate(async ({ sessionId, suggestionId }) => {
+    const query = new URLSearchParams({ sessionId })
+    const list = async () => {
+      const response = await fetch('/api/dsh-memory/items?' + query)
+      if (!response.ok) throw new Error('Memory list is unavailable')
+      return response.json()
+    }
+    const before = await list()
+    const response = await fetch('/api/dsh-memory/pending/' + encodeURIComponent(suggestionId) + '?' + query, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operation: 'confirm' }),
+    })
+    const confirmation = await response.json()
+    const after = await list()
+    return { before, confirmation, after }
+  }, { sessionId, suggestionId: suggestion.id })
+  assert.equal(saved.before.ok, true)
+  assert.equal(saved.before.items.some(item => item.content === observedPreference), false)
+  assert.equal(saved.confirmation.ok, true)
+  assert.deepEqual(saved.after.items.filter(item => item.content === observedPreference), [saved.confirmation.item])
+  assert.equal(saved.confirmation.item.sessionId, sessionId)
+  assert.equal(saved.confirmation.item.source, 'confirmed-suggestion')
+}
+
 try {
   await Promise.all([home, userData, ...workspaces.map(workspace => workspace.path)].map(path => mkdir(path)))
   await writeFile(join(workspaces[0].path, knowledgeFile), `# 雨燕索引\n\n## CheckoutCatalogBridge\n\n${knowledgePassage}。\n`)
@@ -124,7 +161,8 @@ try {
   })
   await seedPrimaryRuntimePermissionForTest({ userData })
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
-  await writeFile(join(home, 'cordis.patch.yml'), '- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n')
+  await writeFile(join(home, 'cordis.patch.yml'),
+    '- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: true\n')
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({ 'llm-pi-ai': { providers: {
     'local-search-fixture': { api: 'openai-completions', apiKeyEnv: 'DSH_LOCAL_SEARCH_FIXTURE_KEY',
       baseURL: `http://127.0.0.1:${model.address().port}/v1`, models: [{ id: 'local-search-fixture', name: 'Local Search Fixture' }] },
@@ -230,6 +268,7 @@ try {
   await page.locator(`[data-row-key="session:${primary.sessionId}"]`).click({ timeout })
   await send(primary.sessionId, knowledgePrompt, knowledgeAnswer)
   assert.equal(knowledgeFound, true)
+  await verifyPassiveMemory(primary.sessionId)
   assert.deepEqual(modelErrors, [])
 
   settings = (await openDockSetting(app, page, 'memory')).settings
@@ -255,7 +294,7 @@ try {
   await submit.click({ timeout })
   await history.getByText(primary.name + '路标', { exact: false }).waitFor({ timeout })
 
-  console.log('PASS local search mixed CJK and code history, workspace scope, request authorization, Markdown retrieval and Dock search filters')
+  console.log('PASS local search, workspace scope, request authorization, Markdown retrieval, Dock search filters and confirmed local turn memory')
 } catch (error) {
   await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})
   await settings?.screenshot({ path: join(temporary, 'dock-failure.png'), timeout: 5_000 }).catch(() => {})

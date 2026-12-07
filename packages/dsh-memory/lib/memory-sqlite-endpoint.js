@@ -74,6 +74,9 @@ function openSqliteEndpoint({ path, principal }) {
 			else if (current !== 1) throw new Error("Unsupported memory database");
 			db.exec(`CREATE TABLE IF NOT EXISTS memory_deletion_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
+        digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
       ) STRICT, WITHOUT ROWID;`);
 		});
 	} catch (error) {
@@ -81,10 +84,18 @@ function openSqliteEndpoint({ path, principal }) {
 		throw error;
 	}
 	const read = db.prepare("SELECT revision, payload FROM memory_snapshot WHERE id = 1");
+	const readRevision = db.prepare("SELECT revision FROM memory_snapshot WHERE id = 1");
 	const readDeleted = db.prepare("SELECT digest FROM memory_deletion_v1 WHERE digest IN (SELECT value FROM json_each(?))");
 	const recordDeletion = db.prepare("INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)");
+	const confirmation = db.prepare("SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?");
+	const recordConfirmation = db.prepare("INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)");
 	return {
 		dispatch(operation, args) {
+			if (operation === "has-confirmed-turn") {
+				if (!readRevision.get()) return void 0;
+				const [digest] = args;
+				return { value: confirmation.get(digest) !== void 0 };
+			}
 			if (operation === "read" || operation === "recall" || operation === "read-record") {
 				const row = read.get();
 				if (!row) return void 0;
@@ -107,14 +118,15 @@ function openSqliteEndpoint({ path, principal }) {
 				};
 			}
 			if (operation !== "write") throw new Error("Invalid memory database operation");
-			const [expected, snapshot, deletedDigests] = args;
+			const [expected, snapshot, deletedDigests, confirmedTurnDigests] = args;
 			assertMemorySnapshot(snapshot, principal);
 			return transaction(db, () => {
-				const stored = db.prepare("SELECT revision FROM memory_snapshot WHERE id = 1").get()?.revision;
+				const stored = readRevision.get()?.revision;
 				const actual = stored === void 0 ? void 0 : Number(stored);
 				if (actual !== expected) throw Object.assign(/* @__PURE__ */ new Error("Memory was updated"), { code: "write-conflict" });
 				const revision = (actual ?? 0) + 1;
 				for (const digest of deletedDigests) recordDeletion.run(digest);
+				for (const digest of confirmedTurnDigests) if (recordConfirmation.run(digest).changes === 0) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion already confirmed"), { code: "turn-already-confirmed" });
 				db.prepare("INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)").run(revision, JSON.stringify(snapshot));
 				return revision;
 			});

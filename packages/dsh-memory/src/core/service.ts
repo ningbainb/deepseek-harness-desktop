@@ -127,6 +127,8 @@ export interface PendingMemorySuggestion {
   readonly createdAt: number
 }
 
+type PendingMemoryItem = MemoryItem & { turnReceipt?: string }
+
 function safeId(value: string | undefined): string | undefined {
   return value !== undefined && isSafeMemoryId(value) ? value : undefined
 }
@@ -191,7 +193,7 @@ export class MemoryService {
   private readonly loadedAt = new Map<PrincipalId, number>()
   private readonly generations = new Map<PrincipalId, number>()
   private readonly recalls = new Map<string, { owner: PrincipalId; loadedAt: number; matches: MemoryRecallMatch[] }>()
-  private readonly pending = new Map<PrincipalId, Map<string, MemoryItem>>()
+  private readonly pending = new Map<PrincipalId, Map<string, PendingMemoryItem>>()
   private readonly confirming = new WeakSet<MemoryItem>()
   // Process-local UI state contains identifiers/reasons, never query or prompt text.
   private readonly activity = new Map<string, { context: MemoryRequestContext; status: MemoryActivity['status']; preparedAt: number; matches: ActivityMatch[] }>()
@@ -605,6 +607,10 @@ export class MemoryService {
   }
 
   async save(context: MemoryRequestContext, draft: MemoryDraft, source: MemorySource = 'explicit'): Promise<MemoryItem> {
+    return this.saveMemory(context, draft, source)
+  }
+
+  private async saveMemory(context: MemoryRequestContext, draft: MemoryDraft, source: MemorySource, turnReceipt?: string): Promise<MemoryItem> {
     const target = this.targetContext(context, draft)
     if (target === undefined) throw new MemoryAccessError('invalid-target')
     const now = this.now()
@@ -625,7 +631,7 @@ export class MemoryService {
       if (index < 0) items.push(item)
       else items[index] = { ...item, createdAt: items[index]!.createdAt, updatedAt: Math.max(now, items[index]!.updatedAt + 1) }
       return normalizeMemorySnapshot({ version: 1, items }, target.scope.principalId)
-    }, { checkDeletedIds: [item.id] })
+    }, { checkDeletedIds: [item.id], confirmTurn: turnReceipt })
     this.publish(target.scope.principalId, snapshot)
     return snapshot.items.find(candidate => candidate.id === item.id) ?? item
   }
@@ -773,14 +779,32 @@ export class MemoryService {
   }
 
   suggest(context: MemoryRequestContext, draft: MemoryDraft): PendingMemorySuggestion {
+    return this.addSuggestion(context, draft)
+  }
+
+  /** Only the Host supplies turn evidence after observing a direct user message. */
+  async suggestFromTurn(
+    context: MemoryRequestContext, content: string, evidence: { seq: number; time: number }, canPublish: () => boolean,
+  ): Promise<PendingMemorySuggestion | undefined> {
+    const sessionId = context.sessionId
+    if (sessionId === undefined || !Number.isSafeInteger(evidence.seq) || evidence.seq < 0
+      || !Number.isSafeInteger(evidence.time) || evidence.time < 0
+      || !canPublish() || !this.authorizedContext(context)) return undefined
+    const key = JSON.stringify([sessionId, evidence.seq, evidence.time])
+    if (await this.store.hasConfirmedTurn(context.scope.principalId, key)) return undefined
+    if (!canPublish() || !this.authorizedContext(context)) return undefined
+    return this.addSuggestion(context, { scope: 'session', sessionId, content }, key)
+  }
+
+  private addSuggestion(context: MemoryRequestContext, draft: MemoryDraft, turnReceipt?: string): PendingMemorySuggestion {
     const target = this.targetContext(context, draft)
     if (target === undefined) throw new MemoryAccessError('invalid-target')
-    const current = this.pending.get(target.scope.principalId) ?? new Map<string, MemoryItem>()
+    const current = this.pending.get(target.scope.principalId) ?? new Map<string, PendingMemoryItem>()
     const repeated = [...current.values()].find(item => sameTarget(item, draft) && normalizedContent(item.content) === normalizedContent(draft.content))
     if (repeated) return { id: repeated.id, item: toPublicMemoryItem(repeated), createdAt: repeated.createdAt }
     if (current.size >= MAX_PENDING_MEMORY_SUGGESTIONS) throw new MemoryValidationError('too many pending suggestions', 'capacity')
     const item = createMemoryItem(draftInput(target.scope.principalId, { ...draft, id: undefined }, 'confirmed-suggestion', this.now()))
-    current.set(item.id, item)
+    current.set(item.id, turnReceipt === undefined ? item : { ...item, turnReceipt })
     this.pending.set(target.scope.principalId, current)
     return { id: item.id, item: toPublicMemoryItem(item), createdAt: item.createdAt }
   }
@@ -804,7 +828,7 @@ export class MemoryService {
     if (pending === undefined) throw new MemoryNotFoundError()
     this.confirming.add(pending)
     try {
-      const saved = await this.save(context, {
+      const saved = await this.saveMemory(context, {
         id: replacement?.id ?? pending.id,
         ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
         scope: pending.scope,
@@ -814,7 +838,7 @@ export class MemoryService {
         tags: pending.tags,
         pinned: pending.pinned,
         ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
-      }, 'confirmed-suggestion')
+      }, 'confirmed-suggestion', pending.turnReceipt)
       this.pending.get(context.scope.principalId)?.delete(id)
       return saved
     } finally {
@@ -828,7 +852,7 @@ export class MemoryService {
     return this.pendingDecision(owner, id) !== undefined && this.pending.get(owner)!.delete(id)
   }
 
-  private pendingDecision(owner: PrincipalId, id: string): MemoryItem | undefined {
+  private pendingDecision(owner: PrincipalId, id: string): PendingMemoryItem | undefined {
     const item = this.pending.get(owner)?.get(id)
     if (item && this.confirming.has(item)) throw new MemoryValidationError('memory suggestion confirmation in progress', 'conflict')
     return item

@@ -17,6 +17,7 @@ export interface MemoryStoreOptions {
 interface MemoryUpdateOptions {
     checkDeletedIds?: readonly string[];
     recordDeletions?: boolean;
+    confirmTurn?: string;
 }
 /** One private database per principal with an independently readable legacy JSON source. */
 export declare class MemoryStore {
@@ -29,13 +30,14 @@ export declare class MemoryStore {
     load(principalId: PrincipalId): Promise<MemorySnapshot>;
     recall(query: MemoryRecallQuery): Promise<MemoryRecallMatch[]>;
     readRecall(query: MemoryQuery, id: string, updatedAt: number): Promise<MemoryItem | undefined>;
+    hasConfirmedTurn(principalId: PrincipalId, key: string): Promise<boolean>;
     private readProjected;
     close(): Promise<void>;
     private sqlite;
     private loadUnlocked;
     save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot>;
     /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-    update(principalId: PrincipalId, update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>, { checkDeletedIds, recordDeletions }?: MemoryUpdateOptions): Promise<MemorySnapshot>;
+    update(principalId: PrincipalId, update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>, { checkDeletedIds, recordDeletions, confirmTurn }?: MemoryUpdateOptions): Promise<MemorySnapshot>;
     private commit;
     private writeDatabase;
     private withLock;

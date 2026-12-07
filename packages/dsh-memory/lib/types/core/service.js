@@ -546,6 +546,9 @@ export class MemoryService {
             : this.denied('store-unavailable');
     }
     async save(context, draft, source = 'explicit') {
+        return this.saveMemory(context, draft, source);
+    }
+    async saveMemory(context, draft, source, turnReceipt) {
         const target = this.targetContext(context, draft);
         if (target === undefined)
             throw new MemoryAccessError('invalid-target');
@@ -576,7 +579,7 @@ export class MemoryService {
             else
                 items[index] = { ...item, createdAt: items[index].createdAt, updatedAt: Math.max(now, items[index].updatedAt + 1) };
             return normalizeMemorySnapshot({ version: 1, items }, target.scope.principalId);
-        }, { checkDeletedIds: [item.id] });
+        }, { checkDeletedIds: [item.id], confirmTurn: turnReceipt });
         this.publish(target.scope.principalId, snapshot);
         return snapshot.items.find(candidate => candidate.id === item.id) ?? item;
     }
@@ -743,6 +746,23 @@ export class MemoryService {
         throw new MemoryAccessError();
     }
     suggest(context, draft) {
+        return this.addSuggestion(context, draft);
+    }
+    /** Only the Host supplies turn evidence after observing a direct user message. */
+    async suggestFromTurn(context, content, evidence, canPublish) {
+        const sessionId = context.sessionId;
+        if (sessionId === undefined || !Number.isSafeInteger(evidence.seq) || evidence.seq < 0
+            || !Number.isSafeInteger(evidence.time) || evidence.time < 0
+            || !canPublish() || !this.authorizedContext(context))
+            return undefined;
+        const key = JSON.stringify([sessionId, evidence.seq, evidence.time]);
+        if (await this.store.hasConfirmedTurn(context.scope.principalId, key))
+            return undefined;
+        if (!canPublish() || !this.authorizedContext(context))
+            return undefined;
+        return this.addSuggestion(context, { scope: 'session', sessionId, content }, key);
+    }
+    addSuggestion(context, draft, turnReceipt) {
         const target = this.targetContext(context, draft);
         if (target === undefined)
             throw new MemoryAccessError('invalid-target');
@@ -753,7 +773,7 @@ export class MemoryService {
         if (current.size >= MAX_PENDING_MEMORY_SUGGESTIONS)
             throw new MemoryValidationError('too many pending suggestions', 'capacity');
         const item = createMemoryItem(draftInput(target.scope.principalId, { ...draft, id: undefined }, 'confirmed-suggestion', this.now()));
-        current.set(item.id, item);
+        current.set(item.id, turnReceipt === undefined ? item : { ...item, turnReceipt });
         this.pending.set(target.scope.principalId, current);
         return { id: item.id, item: toPublicMemoryItem(item), createdAt: item.createdAt };
     }
@@ -779,7 +799,7 @@ export class MemoryService {
             throw new MemoryNotFoundError();
         this.confirming.add(pending);
         try {
-            const saved = await this.save(context, {
+            const saved = await this.saveMemory(context, {
                 id: replacement?.id ?? pending.id,
                 ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
                 scope: pending.scope,
@@ -789,7 +809,7 @@ export class MemoryService {
                 tags: pending.tags,
                 pinned: pending.pinned,
                 ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
-            }, 'confirmed-suggestion');
+            }, 'confirmed-suggestion', pending.turnReceipt);
             this.pending.get(context.scope.principalId)?.delete(id);
             return saved;
         }
