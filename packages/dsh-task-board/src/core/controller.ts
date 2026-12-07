@@ -195,6 +195,7 @@ export class BoardController {
   private readonly now: () => number
   private readonly uuid: () => string
   private evidences: Evidence[] = []
+  private readonly sharedEvidenceDrafts = new Map<string, { taskId: string; evidence: Evidence }>()
   private savedTasks: TaskRecord[] = []
   /** Last acknowledged local candidate, excluding Host fields merged into it. */
   private draftBase: TaskRecord[] | undefined
@@ -525,14 +526,26 @@ export class BoardController {
     this.activeExecutionIds.delete(event.executionId)
     const task = this.tasks.find(candidate => candidate.id === event.taskId)
     if (task === undefined) return
-    const settled = settleTaskRun(task, event, this.now())
-    if (settled === task) return
-    this.tasks = this.tasks.map(candidate => candidate.id === event.taskId ? settled : candidate)
+    const settlement = this.stageTaskSettlement(task, event)
+    if (settlement === undefined) return
     this.persistAndNotify()
-    if (this.shouldPersistSharedEvidence(settled, event.executionId)) {
-      void this.persistSharedEvidence(settled, event)
+    if (settlement.separateEvidence !== undefined) void this.persistSharedEvidence(task.id, settlement.separateEvidence)
+    this.notifyExecutionSettled(settlement.task, event)
+  }
+
+  private stageTaskSettlement(task: TaskRecord, event: SettledExecutionEvent): { task: TaskRecord; separateEvidence?: Evidence } | undefined {
+    let settled = settleTaskRun(task, event, this.now())
+    if (settled === task) return undefined
+    let evidence: Evidence | undefined
+    try { evidence = this.collectSharedEvidence(settled, event) }
+    catch (error) { console.error('[dsh-task-board] shared execution evidence could not be collected', error) }
+    const sameLedger = this.deps.store.saveWithEvidence !== undefined && Object.is(this.deps.store, this.deps.evidenceStore)
+    if (evidence !== undefined && sameLedger) {
+      this.sharedEvidenceDrafts.set(evidence.evidenceId, { taskId: settled.id, evidence })
+      settled = linkSharedEvidence(settled, evidence)
     }
-    this.notifyExecutionSettled(settled, event)
+    this.tasks = this.tasks.map(candidate => candidate.id === event.taskId ? settled : candidate)
+    return { task: settled, ...(evidence !== undefined && !sameLedger ? { separateEvidence: evidence } : {}) }
   }
 
   // --- internals ---------------------------------------------------------------
@@ -625,10 +638,9 @@ export class BoardController {
         const task = this.tasks.find(candidate => candidate.id === taskId)
         if (task === undefined) continue
         if (task.status !== 'running') continue
-        const next = settleTaskRun(task, event, this.now())
-        if (next === task) continue
-        this.tasks = this.tasks.map(candidate => candidate.id === taskId ? next : candidate)
-        if (this.shouldPersistSharedEvidence(next, event.executionId)) void this.persistSharedEvidence(next, event)
+        const settlement = this.stageTaskSettlement(task, event)
+        if (settlement === undefined) continue
+        if (settlement.separateEvidence !== undefined) void this.persistSharedEvidence(task.id, settlement.separateEvidence)
         this.notifyExecutionSettled(task, event)
         changed = true
       }
@@ -665,6 +677,7 @@ export class BoardController {
       if (version !== this.writeVersion || this.disposed) return false
       this.persistence = 'saved'
       this.draftBase = undefined
+      this.sharedEvidenceDrafts.clear()
       this.applyExternalSnapshot(tasks)
       return true
     }, () => {
@@ -693,7 +706,10 @@ export class BoardController {
       if (!ok) onFailure?.()
       if (version === this.writeVersion && !this.disposed) {
         this.persistence = ok ? 'saved' : error instanceof TaskDraftConflictError || (error instanceof Error && error.name === 'TaskLedgerV3ConflictError') ? 'conflict' : 'error'
-        if (ok && tasks !== undefined) this.tasks = tasks
+        if (ok && tasks !== undefined) {
+          this.tasks = tasks
+          this.sharedEvidenceDrafts.clear()
+        }
         this.notify()
       }
       return ok
@@ -704,6 +720,14 @@ export class BoardController {
         // A prior local write may have been acknowledged while this edit was
         // queued. Advance its ancestor too, including an intentional undo.
         const tasks = rebaseTaskDraft(this.draftBase ?? base, this.removeRejectedAdmissions(candidate), this.savedTasks)
+        const evidence = this.evidenceForSave(tasks)
+        if (evidence.length !== 0 && this.deps.store.saveWithEvidence !== undefined) {
+          return this.deps.store.saveWithEvidence(tasks, evidence).then(saved => {
+            this.rememberEvidence(saved)
+            for (const item of evidence) this.sharedEvidenceDrafts.delete(item.evidenceId)
+            return settle(true, tasks)
+          }, error => settle(false, undefined, error))
+        }
         const result = this.deps.store.saveChecked !== undefined
           ? this.deps.store.saveChecked(tasks)
           : this.deps.store.save(tasks)
@@ -893,45 +917,57 @@ export class BoardController {
     if (changed) this.persistAndNotify()
   }
 
+  private evidenceForSave(tasks: readonly TaskRecord[]): Evidence[] {
+    const toSave: Evidence[] = []
+    for (const { taskId, evidence } of this.sharedEvidenceDrafts.values()) {
+      const task = tasks.find(candidate => candidate.id === taskId)
+      if (task?.executions.some(execution => (execution.runId ?? execution.id) === evidence.runId
+        && execution.sessionId === evidence.sessionId
+        && execution.result !== undefined
+        && (execution.result === 'succeeded' ? 'awaiting-review' : execution.result) === evidence.resultStatus
+        && (execution.finishedAt ?? execution.endedAt) === evidence.finishedAt)) toSave.push(evidence)
+    }
+    return toSave
+  }
+
+  private rememberEvidence(evidence: readonly Evidence[]): void {
+    const replacing = new Set(evidence.map(item => item.evidenceId))
+    this.evidences = [...this.evidences.filter(item => !replacing.has(item.evidenceId)), ...evidence]
+  }
+
   /** Shared-workspace runs have no Git diff, but still receive bounded Evidence. */
-  private shouldPersistSharedEvidence(task: TaskRecord, executionId: string): boolean {
-    const run = task.runs?.find(candidate => candidate.runId === executionId)
-    if (run?.evidenceId !== undefined) return false
-    if (run?.worktreeId !== undefined) return false
+  private collectSharedEvidence(task: TaskRecord, event: SettledExecutionEvent): Evidence | undefined {
+    if (this.deps.evidenceStore === undefined) return undefined
+    const execution = task.executions.find(candidate => candidate.id === event.executionId)
+    if (execution === undefined) return undefined
+    const runId = execution.runId ?? execution.id
+    const run = task.runs?.find(candidate => candidate.runId === runId)
+    if (run?.evidenceId !== undefined || run?.worktreeId !== undefined) return undefined
     // A real worktree driver writes its own Git-backed Evidence before the
     // controller attaches the completed run.  Skip the compact event here so
     // it cannot be overwritten by an unavailable shared-workspace summary.
-    if (task.isolationMode === 'git-worktree' && this.deps.worktreeExecution !== undefined && run?.fallbackReason === undefined) return false
-    return this.deps.evidenceStore !== undefined
-  }
-
-  private async persistSharedEvidence(task: TaskRecord, event: Extract<ExecutionEvent, { kind: 'settled' }>): Promise<void> {
-    const store = this.deps.evidenceStore
-    if (store === undefined) return
-    const execution = task.executions.find(candidate => candidate.id === event.executionId)
-    if (execution === undefined) return
-    const runId = execution.runId ?? execution.id
-    const run = task.runs?.find(candidate => candidate.runId === runId)
-    if (run?.evidenceId !== undefined) return
-    const finishedAt = this.now()
-    const evidence = collectEvidence({
+    if (task.isolationMode === 'git-worktree' && this.deps.worktreeExecution !== undefined && run?.fallbackReason === undefined) return undefined
+    return collectEvidence({
       evidenceId: `ev-${runId}`,
       runId,
       ...(execution.sessionId === undefined ? {} : { sessionId: execution.sessionId }),
       ...(task.projectId === undefined ? {} : { projectId: task.projectId }),
       workspaceId: execution.workspaceId ?? run?.workspaceId ?? 'shared',
       startedAt: execution.startedAt,
-      finishedAt,
+      finishedAt: execution.finishedAt ?? execution.endedAt ?? this.now(),
       resultStatus: event.outcome === 'succeeded' ? 'awaiting-review' : event.outcome,
       status: { clean: true, dirty: false },
       runtimeProviderEvidence: run?.runtimeProviderEvidence ?? { note: 'shared-workspace execution' },
     })
+  }
+
+  private async persistSharedEvidence(taskId: string, evidence: Evidence): Promise<void> {
+    const store = this.deps.evidenceStore
+    if (store === undefined) return
     try {
       await store.put(evidence)
-      this.evidences = [...this.evidences.filter(candidate => candidate.evidenceId !== evidence.evidenceId), evidence]
-      this.tasks = this.tasks.map(candidate => candidate.id === task.id
-        ? { ...candidate, runs: (candidate.runs ?? []).map(candidateRun => candidateRun.runId === runId ? { ...candidateRun, evidenceId: evidence.evidenceId } : candidateRun) }
-        : candidate)
+      this.rememberEvidence([evidence])
+      this.tasks = this.tasks.map(candidate => candidate.id === taskId ? linkSharedEvidence(candidate, evidence) : candidate)
       this.persistAndNotify()
     } catch (error) {
       console.error('[dsh-task-board] shared execution evidence write failed', error)
@@ -960,6 +996,13 @@ export class BoardController {
 
   private notify(): void {
     for (const fn of [...this.listeners]) fn()
+  }
+}
+
+function linkSharedEvidence(task: TaskRecord, evidence: Evidence): TaskRecord {
+  return {
+    ...task,
+    runs: (task.runs ?? []).map(run => run.runId === evidence.runId ? { ...run, evidenceId: evidence.evidenceId } : run),
   }
 }
 

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BoardController } from '../src/core/controller.ts'
-import type { ExecutionService } from '../src/core/execution.ts'
+import type { ExecutionAdmission, ExecutionEvent, ExecutionService } from '../src/core/execution.ts'
 import { LocalStorageTaskStore, type TaskStore } from '../src/core/store.ts'
-import { createTask, startExecution, type TaskRecord } from '../src/core/tasks.ts'
+import { createTask, startExecution, type ExecutionRecord, type TaskRecord } from '../src/core/tasks.ts'
 import { RemoteTaskStoreV3 } from '../src/client/v3-host-store.ts'
 import { createLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../src/core/store-v3.ts'
 
@@ -280,6 +280,79 @@ describe('task persistence recovery', () => {
     expect(writes[1].tasks[0]).toMatchObject({ title, description: 'Host description', status: 'running', executions: [{ id: 'host-run' }] })
     expect(controller.getSnapshot().tasks[0]).toMatchObject({ title, description: 'Host description', status: 'running', executions: [{ id: 'host-run' }] })
     controller.dispose()
+  })
+
+  it.each([
+    { path: 'live', failSettlement: false },
+    { path: 'live', failSettlement: true },
+    { path: 'reopened', failSettlement: false },
+  ])('publishes shared $path settlement and Evidence as one Host revision (write failure: $failSettlement)', async ({ path, failSettlement }) => {
+    let rejectSettlement = failSettlement
+    let task = initial()
+    if (path === 'reopened') {
+      const { task: running, execution } = startExecution(task, NOW, 'shared-run')
+      execution.sessionId = 'local-session'
+      execution.workspaceId = 'local-workspace'
+      task = { ...running, runs: [{
+        runId: execution.id, sessionId: execution.sessionId, workspaceId: execution.workspaceId,
+        startedAt: execution.startedAt, resultStatus: 'running', runtimeProviderEvidence: {},
+      }] }
+    }
+    let ledger = createLedgerDocumentV3({ tasks: [task], revision: 1, updatedAt: NOW })
+    const attempts: TaskLedgerDocumentV3[] = []
+    const fetchImpl: typeof fetch = async (_input, request) => {
+      if (request?.method !== 'PUT') return Response.json(ledger)
+      const document = JSON.parse(String(request.body)) as TaskLedgerDocumentV3
+      expect(document.revision).toBe(ledger.revision)
+      if (document.tasks[0]?.executions.at(-1)?.result === 'succeeded' || document.evidences.length !== 0) {
+        attempts.push(document)
+        if (rejectSettlement) return new Response(null, { status: 503 })
+      }
+      ledger = { ...document, revision: document.revision + 1 }
+      return Response.json(ledger)
+    }
+    const store = new RemoteTaskStoreV3(fetchImpl)
+    const run = vi.fn(async (task: TaskRecord, execution: ExecutionRecord, emit: (event: ExecutionEvent) => Promise<ExecutionAdmission> | undefined) => {
+      expect(await emit({
+        kind: 'started', taskId: task.id, executionId: execution.id,
+        sessionId: 'local-session', workspaceId: 'local-workspace', turnBoundary: { seq: 2 },
+      })).toBe(true)
+      emit({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'succeeded', error: undefined })
+    })
+    const reconcile = (): ExecutionEvent | undefined => path === 'reopened' ? {
+      kind: 'settled', taskId: task.id, executionId: 'shared-run', outcome: 'succeeded', error: undefined,
+    } : undefined
+    const controller = new BoardController({
+      store, evidenceStore: store, exec: { run, reconcile } as unknown as ExecutionService,
+      sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open: () => {} },
+      now: () => NOW + 1, uuid: () => 'shared-run',
+    })
+    try {
+      await controller.start()
+      if (path === 'live') expect(await controller.runTask('task-a')).toBe(true)
+      else await flush()
+      expect(await controller.waitForPersistence()).toBe(!failSettlement)
+      expect(attempts).toHaveLength(1)
+      expect(attempts[0]).toMatchObject({
+        tasks: [{ status: 'done', executions: [{ result: 'succeeded' }], runs: [{ evidenceId: 'ev-shared-run', resultStatus: 'awaiting-review' }] }],
+        evidences: [{ evidenceId: 'ev-shared-run', runId: 'shared-run', sessionId: 'local-session' }],
+      })
+      if (failSettlement) {
+        expect(ledger).toMatchObject({ tasks: [{ status: 'running' }], evidences: [] })
+        expect(controller.getLatestEvidence('task-a')).toBeUndefined()
+        rejectSettlement = false
+        ledger = { ...ledger, revision: ledger.revision + 1, tasks: [{ ...ledger.tasks[0]!, description: 'Updated elsewhere' }] }
+        expect(await controller.retryPersistence()).toBe(true)
+        expect(ledger.tasks[0]?.description).toBe('Updated elsewhere')
+        expect(attempts).toHaveLength(2)
+      }
+      expect(ledger.tasks[0]?.runs?.[0]?.evidenceId).toBe('ev-shared-run')
+      expect(ledger.evidences).toHaveLength(1)
+      expect(controller.getLatestEvidence('task-a')?.evidenceId).toBe('ev-shared-run')
+      expect(run).toHaveBeenCalledTimes(path === 'live' ? 1 : 0)
+    } finally {
+      controller.dispose()
+    }
   })
 
   it('waits for all queued writes before applying an SSE reload', async () => {

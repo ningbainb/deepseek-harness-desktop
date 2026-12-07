@@ -47,10 +47,25 @@ export class RemoteTaskStoreV3 implements TaskStore, EvidenceStore {
   }
 
   async save(tasks: readonly TaskRecord[]): Promise<void> {
+    await this.publishTasks(tasks, [])
+  }
+
+  async saveWithEvidence(tasks: readonly TaskRecord[], evidence: readonly Evidence[]): Promise<readonly Evidence[]> {
+    const ids = new Set(evidence.map(item => item.evidenceId))
+    const saved = await this.publishTasks(tasks, evidence)
+    const receipts = saved.evidences.filter(item => ids.has(item.evidenceId))
+    if (new Set(receipts.map(item => item.evidenceId)).size !== ids.size) {
+      throw new Error('task-board v3 acknowledgement omitted execution Evidence')
+    }
+    return receipts
+  }
+
+  private publishTasks(tasks: readonly TaskRecord[], evidence: readonly Evidence[]): Promise<TaskLedgerDocumentV3> {
     const readGeneration = this.readGeneration
     const hadDocument = this.document !== undefined
     const snapshot = structuredClone(tasks) as TaskRecord[]
-    const operation = async (): Promise<void> => {
+    const additions = structuredClone(evidence)
+    const operation = async (): Promise<TaskLedgerDocumentV3> => {
       if (this.reloadRequired) throw new TaskLedgerV3ConflictError(this.document)
       // A queued GET can change the task ancestor, not just the revision. An
       // older caller must rebase instead of silently borrowing that revision.
@@ -60,10 +75,18 @@ export class RemoteTaskStoreV3 implements TaskStore, EvidenceStore {
         throw new TaskLedgerV3ConflictError(this.document)
       }
       const current = this.document ?? await this.fetchDocument()
-      this.document = await this.putDocument({ ...current, tasks: snapshot })
+      let evidences = current.evidences
+      if (additions.length !== 0) {
+        // An earlier write may have committed before the acknowledgement
+        // arrived, and another tab may already have reviewed that Evidence.
+        const ids = new Set(current.evidences.map(item => item.evidenceId))
+        evidences = [...current.evidences, ...additions.filter(item => !ids.has(item.evidenceId))]
+      }
+      this.document = await this.putDocument({ ...current, tasks: snapshot, evidences })
+      return this.document
     }
     const next = this.queue.then(operation, operation)
-    this.queue = next.catch(() => {})
+    this.queue = next.then(() => {}, () => {})
     return next
   }
 

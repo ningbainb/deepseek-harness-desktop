@@ -9,7 +9,7 @@
  * in-memory, localStorage, remote Host, and atomic Host-file implementations.
  */
 import { isValidCron, isValidTimeZone } from './schedule.ts'
-import { isIsolationMode, normalizeRuntimeProviderEvidence, normalizeTaskRun } from './runs.ts'
+import { isIsolationMode, normalizeRuntimeProviderEvidence, normalizeTaskRun, type Evidence } from './runs.ts'
 import type { ExecutionRecord, ScheduleLease, ScheduleRule, TaskRecord, TaskStatus, TurnBoundary } from './tasks.ts'
 import { isTaskStatus } from './tasks.ts'
 
@@ -21,6 +21,8 @@ export interface TaskStore {
   loadChecked?(): TaskRecord[] | Promise<TaskRecord[]>
   /** Persist the whole ledger (replaces the stored document). */
   save(tasks: readonly TaskRecord[]): void | Promise<void>
+  /** Publish tasks and new derived Evidence together when they share a Host ledger. */
+  saveWithEvidence?(tasks: readonly TaskRecord[], evidence: readonly Evidence[]): Promise<readonly Evidence[]>
   /** Optional checked write for legacy backends whose save contract cannot throw. */
   saveChecked?(tasks: readonly TaskRecord[]): void | Promise<void>
   /** Drop the persisted ledger (leaves the in-memory state alone). */

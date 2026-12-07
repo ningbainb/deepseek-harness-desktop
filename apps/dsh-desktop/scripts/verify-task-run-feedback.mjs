@@ -142,6 +142,16 @@ try {
   }))
   stage = 'create and execute'
   let page = await launch()
+  const settlementWrites = []
+  page.on('request', request => {
+    if (request.method() !== 'PUT' || new URL(request.url()).pathname !== '/api/dsh-task-board/v3') return
+    const document = request.postDataJSON()
+    const task = document?.tasks?.find(candidate => candidate.title === title)
+    const execution = task?.executions.at(-1)
+    if (execution?.result !== 'succeeded') return
+    const run = task.runs?.find(candidate => candidate.runId === (execution.runId ?? execution.id))
+    settlementWrites.push({ linked: run?.evidenceId, saved: document.evidences?.find(entry => entry.runId === run?.runId)?.evidenceId })
+  })
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'standard' })
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
@@ -168,6 +178,9 @@ try {
   const run = settled.tasks.find(task => task.title === title)?.executions.at(-1)
   assert.equal(run?.result, 'succeeded')
   assert.equal(typeof run.sessionId, 'string')
+  const evidenceId = settled.tasks.find(task => task.title === title)?.runs?.at(-1)?.evidenceId
+  assert.equal(typeof evidenceId, 'string')
+  assert.deepEqual(settlementWrites, [{ linked: evidenceId, saved: evidenceId }])
 
   stage = 'explicit acceptance'
   await completed().click()
@@ -223,9 +236,10 @@ try {
   assert.deepEqual(rows.map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
   assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
+  assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
-    reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, pageErrors: 0 }))
+    reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, settlementWrites: settlementWrites.length, pageErrors: 0 }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

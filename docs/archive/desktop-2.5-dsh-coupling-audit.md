@@ -1272,7 +1272,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 6 | start |
 | runtime-lifecycle | packages/dsh-task-board/src/client/index.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/board-persistence.spec.tsx | 1 | start |
-| runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 3 | start |
+| runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 4 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-use-cases.spec.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 10 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 6 | start |

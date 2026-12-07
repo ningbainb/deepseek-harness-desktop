@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { RemoteTaskStoreV3, TaskLedgerV3ConflictError } from '../src/client/v3-host-store.ts'
+import { collectEvidence } from '../src/core/evidence.ts'
 import { createLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../src/core/store-v3.ts'
 import { createTask } from '../src/core/tasks.ts'
 
@@ -76,5 +77,21 @@ describe('RemoteTaskStoreV3 Host coordination', () => {
     expect(puts).toBe(1)
     expect(listener).toHaveBeenCalledOnce()
     unsubscribe()
+  })
+
+  it('retains the Host review when a settlement is retried after a lost acknowledgement', async () => {
+    const evidence = collectEvidence({
+      evidenceId: 'ev-run', runId: 'run', workspaceId: 'workspace', startedAt: 1, finishedAt: 2, resultStatus: 'awaiting-review',
+    })
+    const reviewed = { ...evidence, resultStatus: 'accepted' as const }
+    let saved = { ...document(4), evidences: [reviewed] }
+    const store = new RemoteTaskStoreV3(async (_input, request) => {
+      if (request?.method === 'PUT') saved = { ...JSON.parse(String(request.body)), revision: 5 }
+      return Response.json(saved)
+    })
+    await store.load()
+    expect(await store.saveWithEvidence([{ ...task, title: 'Other edit' }], [evidence])).toEqual([reviewed])
+    expect(saved.evidences).toEqual([reviewed])
+    expect(saved.tasks[0]?.title).toBe('Other edit')
   })
 })

@@ -32,3 +32,5 @@
 ## Windows 核心回归
 
 隔离快照 `4bf691ad23928b87e8caa477b494764a042e3190` 的 62 项源码核心套件全部通过，共 4,775.6 秒。验收回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/window-source-core-4bf691ad.json`。随后提交的记忆队列、用量、技能和来源变更分别使用各阶段记录的定向源码验收。最后的发布验收以整合分支和原生工作流为准。
+
+第二个隔离快照 `bb02a0e1a901ff89b4620abb754c979c008c4708` 的 63 项核心套件于本轮启动，加入了任务看板真实执行、成果验收和重启验证。运行回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/windows-source-core-bb02a0e1.json`。

@@ -9915,7 +9915,7 @@
       "category": "runtime-lifecycle",
       "path": "packages/dsh-task-board/tests/controller-persistence.spec.ts",
       "operation": "start",
-      "count": 3
+      "count": 4
     },
     {
       "category": "runtime-lifecycle",
