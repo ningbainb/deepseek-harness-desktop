@@ -55,6 +55,7 @@ export interface DesktopTaskBoardHostScheduleRunner {
     readonly evidence: Record<string, unknown>;
     readonly taskOwnership: DesktopScheduledTaskOwnership;
     canOwnTask(input: DesktopScheduledTaskEligibilityInput): boolean | Promise<boolean>;
+    canReviewLocally(): boolean;
     run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult>;
 }
 export interface DesktopTaskBoardHostScheduleRunnerOptions {
@@ -80,6 +81,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
     }, prompt: string) => string | undefined;
     now?: () => number;
     createSessionId?: (executionKey: string) => string;
+    availableMemory?: () => number;
 }
 /**
  * Desktop's runner owns only project-backed shared-workspace tasks. The

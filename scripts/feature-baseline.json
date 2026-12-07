@@ -538,7 +538,8 @@
         "full-evidence-audit-keeps-successful-review-receipts",
         "owner-scoped-task-run-receipts-require-explicit-review",
         "local-task-review-captures-versioned-outcomes-only-during-consent",
-        "shared-task-settlement-publishes-its-evidence-in-one-host-revision"
+        "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
+        "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",

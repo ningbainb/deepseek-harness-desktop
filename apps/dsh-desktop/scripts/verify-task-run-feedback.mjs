@@ -32,6 +32,7 @@ const provider = 'task-review-fixture'
 const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
 const statsPath = '/api/dsh-task-board/v3/review-stats'
+const withRecap = process.argv.includes('--local-recap')
 const rendererErrors = []
 let modelTurns = 0
 let stage = 'setup'
@@ -77,9 +78,15 @@ async function launch() {
 
 async function showBoard(page) {
   const dock = await openDockTools(app, page)
-  await dock.locator('#task-board-tool').click()
   const board = page.locator('[data-dsh-taskboard-board]')
-  await board.waitFor()
+  await Promise.all([
+    board.waitFor(),
+    // The Dock hides when navigation succeeds. The native pointer call can
+    // lose its acknowledgement as the window hides, after opening the board.
+    dock.locator('#task-board-tool').click({ timeout: 8_000 }).catch(async error => {
+      if (error.name !== 'TimeoutError' || !await board.isVisible()) throw error
+    }),
+  ])
   return board
 }
 
@@ -114,13 +121,15 @@ async function openReviewSettings(board, expectedMode) {
   return { dialog, mode }
 }
 
-async function setReviewMode(page, control, mode, revision, accepted, needsWork) {
+async function setReviewMode(page, control, mode, revision, accepted, needsWork, expectedRecap) {
   const [response] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname === statsPath && item.request().method() === 'POST'),
     control.mode.selectOption(mode),
   ])
   assert.equal(response.status(), 200)
-  assert.deepEqual(await response.json(), { mode, revision, accepted, needsWork })
+  const { lastRecap, ...settings } = await response.json()
+  assert.deepEqual(settings, { mode, revision, accepted, needsWork })
+  assert.deepEqual(lastRecap, expectedRecap)
   if (mode !== 'off') {
     await control.dialog.getByText(`验收通过 ${accepted} · 待修改 ${needsWork}`, { exact: true }).waitFor()
   }
@@ -130,6 +139,7 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork)
 try {
   await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
   await seedPrimaryRuntimePermissionForTest({ userData })
+  if (withRecap) await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'minimize-to-tray' }))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({
@@ -195,6 +205,7 @@ try {
 
   stage = 'restart and task review opt-in'
   page = await launch()
+  if (withRecap) await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
   board = await showBoard(page)
   const disabled = await openReviewSettings(board, 'off')
   await setReviewMode(page, disabled, 'active', 1, 0, 0)
@@ -204,10 +215,31 @@ try {
   await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 2)
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
 
+  let recap
+  if (withRecap) {
+    stage = 'automatic recap in background mode'
+    recap = await waitForAsyncPageFunction(page, async path => {
+      const result = await fetch(path)
+      return result.ok ? (await result.json()).lastRecap : undefined
+    }, statsPath, { timeout: 95_000, polling: 2_000 })
+    assert.equal(recap.accepted, 0)
+    assert.equal(recap.needsWork, 1)
+    stage = 'automatic recap persistence after restart'
+    await closeIsolatedElectron(app)
+    app = undefined
+    page = await launch()
+    board = await showBoard(page)
+    const restored = await page.evaluate(async path => {
+      const response = await fetch(path)
+      return response.ok ? (await response.json()).lastRecap : undefined
+    }, statsPath)
+    assert.deepEqual(restored, recap)
+  }
   stage = 'pause and review replacement'
   const active = await openReviewSettings(board, 'active')
   await active.dialog.getByText('验收通过 0 · 待修改 1', { exact: true }).waitFor()
-  await setReviewMode(page, active, 'paused', 2, 0, 1)
+  if (withRecap) await active.dialog.getByText(/最近复盘/u).waitFor()
+  await setReviewMode(page, active, 'paused', 2, 0, 1, recap)
   await completed().click()
   review = board.getByRole('region', { name: '成果验收' })
   await postDecision(page, review, '撤销验收', '待验收', null, 3)
@@ -224,22 +256,26 @@ try {
   const rows = []
   const authorizations = []
   let reviewSources = 0
+  let reviewRecaps = 0
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
     try {
       rows.push(...db.prepare('SELECT revision, decision, reviewed_at FROM task_run_feedback').all())
       authorizations.push(...db.prepare('SELECT revision, mode FROM task_review_mode_v1').all())
       reviewSources += db.prepare('SELECT count(*) AS count FROM task_review_sources_v1').get().count
+      reviewRecaps += db.prepare('SELECT count(*) AS count FROM task_review_recap_v1').get().count
     }
     finally { db.close() }
   }
   assert.deepEqual(rows.map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
   assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
+  assert.equal(reviewRecaps, 0)
   assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
-    reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, settlementWrites: settlementWrites.length, pageErrors: 0 }))
+    reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
+    reviewRecaps, settlementWrites: settlementWrites.length, pageErrors: 0 }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

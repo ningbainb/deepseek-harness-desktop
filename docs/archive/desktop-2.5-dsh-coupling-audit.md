@@ -1276,6 +1276,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-use-cases.spec.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 10 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 6 | start |
+| runtime-lifecycle | scripts/benchmark-evolution-task-settlement.mjs | 1 | start |
 | session | apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs | 1 | create |
 | session | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 1 | create |
 | session | apps/dsh-desktop/scripts/verify-release-installer.mjs | 1 | get |

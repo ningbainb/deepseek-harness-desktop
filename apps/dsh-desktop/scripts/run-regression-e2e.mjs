@@ -352,6 +352,10 @@ const CORE_SUITES = [
     script: 'scripts/verify-task-run-feedback.mjs',
     args: [],
   }, {
+    name: 'Task Board Authorized Local Recap and Restart',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--local-recap'],
+  }, {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',
     args: [],

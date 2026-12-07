@@ -9936,6 +9936,12 @@
       "count": 6
     },
     {
+      "category": "runtime-lifecycle",
+      "path": "scripts/benchmark-evolution-task-settlement.mjs",
+      "operation": "start",
+      "count": 1
+    },
+    {
       "category": "session",
       "path": "apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs",
       "operation": "create",

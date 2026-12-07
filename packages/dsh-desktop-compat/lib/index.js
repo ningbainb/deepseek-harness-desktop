@@ -53,6 +53,7 @@ function canHostSchedulerOwnTask(ownership, task, project) {
 * Task Board.  It deliberately does not manufacture an Electron-side shell
 * job or accept a renderer-supplied path.
 */
+const MIN_LOCAL_REVIEW_MEMORY = 256 * 1024 * 1024;
 const PROVIDER_EVIDENCE = Object.freeze({
 	providerId: "dsh-cli-provider-v1",
 	supportStatus: "known-good",
@@ -250,6 +251,7 @@ async function resolveScheduledWorkspace(input, options) {
 */
 function createDesktopTaskBoardHostScheduleRunner(options) {
 	const now = options.now ?? Date.now;
+	const availableMemory = options.availableMemory ?? (() => process.availableMemory());
 	const createSessionId = options.createSessionId ?? defaultSessionId;
 	const taskOwnership = options.personalWorkspace === void 0 ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
 		...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
@@ -260,6 +262,11 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		evidence: PROVIDER_EVIDENCE,
 		taskOwnership,
 		canOwnTask: (input) => canDesktopRunnerOwnTask(input, taskOwnership, options),
+		canReviewLocally: () => {
+			const freeBytes = availableMemory();
+			if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false;
+			return options.agents.list().every((agent) => agent.status === "idle" && agent.inbox.nextStep.length === 0 && agent.inbox.nextTurn.length === 0);
+		},
 		async run(input) {
 			const project = input.project;
 			const personal = input.task.personalRoutineOwner !== void 0;

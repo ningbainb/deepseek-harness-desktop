@@ -36,7 +36,7 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
   }
 
   return {
-    reviewStats: review.resolve,
+    review,
     resolve(source: RunFeedbackSource, principalId: string, change: RunFeedbackChange | undefined, now: number): RunFeedbackResult {
       const operation = (): RunFeedbackResult => {
         const actual = resolveRunFeedbackSource(tasksFor(source.taskId), source)

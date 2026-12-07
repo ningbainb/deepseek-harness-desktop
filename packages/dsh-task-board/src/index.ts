@@ -125,6 +125,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     storage: 'sqlite',
   })
   let hostScheduler: HostDurableScheduler | undefined
+  let taskReviewOwner: (() => string | undefined) | undefined
   ctx.effect(() => async () => {
     await hostScheduler?.dispose()
     await v3Store.close()
@@ -164,9 +165,14 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const ownsRun = userScope.snapshot().sessions.some(session => session.sessionId === sessionId && session.createdByPrincipalId === scope.principalId)
       return ownsRun ? scope.principalId : undefined
     })
-    const statistics = makeTaskBoardTaskReviewRoute(v3Store, () => localScope()?.principalId)
+    const owner = () => localScope()?.principalId
+    taskReviewOwner = owner
+    const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner)
     const disposers = [feedback, statistics].map(route => feedbackCtx.webServer.register(route))
-    return () => { for (const dispose of disposers) dispose() }
+    return () => {
+      if (taskReviewOwner === owner) taskReviewOwner = undefined
+      for (const dispose of disposers) dispose()
+    }
   })
   // This optional dependency is intentionally not part of the base `inject`
   // list: the browser-only runtime does not provide it. When a Desktop Runtime
@@ -179,6 +185,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       store: v3Store,
       runner,
       ownerId: `task-board-${randomUUID()}`,
+      reviewWhenIdle: allowsIdleWork => v3Store.recapTaskReviewsIfDue(() => taskReviewOwner?.(), allowsIdleWork),
     })
     hostScheduler = scheduler
     scheduler.start()

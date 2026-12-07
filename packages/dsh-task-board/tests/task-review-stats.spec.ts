@@ -1,12 +1,19 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it } from 'vitest'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 
 const owner = () => 'local-owner'
 const day = 86_400_000
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(ready => { resolve = ready })
+  return { promise, resolve }
+}
 
 function completedTask(id: string) {
   const task = createTask({ title: 'Synthetic task', description: '', prompt: 'p' }, 1, id)
@@ -88,6 +95,117 @@ it('retains a bounded recent set and expires old evidence across reopen', async 
   } finally {
     await store.close()
     await restarted.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('recaps only unprocessed reviews with current consent and an idle allowance', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-review-recap-'))
+  const path = join(root, 'tasks-v3.json')
+  let now = day * 40
+  const first = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const other = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const idle = () => true
+  try {
+    await first.save([completedTask('first'), completedTask('second')])
+    expect(await first.recapTaskReviewsIfDue(owner, idle)).toBe(false)
+    await first.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await decide(first, 'first', 'accepted')
+    expect(await first.recapTaskReviewsIfDue(owner, () => false)).toBe(false)
+    expect(await first.taskReviewStats(owner)).not.toHaveProperty('stats.lastRecap')
+
+    const results = await Promise.all([first.recapTaskReviewsIfDue(owner, idle), other.recapTaskReviewsIfDue(owner, idle)])
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(await other.taskReviewStats(owner)).toMatchObject({
+      stats: { lastRecap: { completedAt: now, accepted: 1, needsWork: 0 } },
+    })
+    await decide(first, 'second', 'needs-work')
+    expect(await other.recapTaskReviewsIfDue(owner, idle)).toBe(false)
+    now += day
+
+    const checked = deferred<void>()
+    const continueCheck = deferred<boolean>()
+    const delayed = first.recapTaskReviewsIfDue(owner, () => {
+      checked.resolve()
+      return continueCheck.promise
+    })
+    await checked.promise
+    await first.taskReviewStats(owner, { mode: 'paused', revision: 1 })
+    await first.taskReviewStats(owner, { mode: 'active', revision: 2 })
+    continueCheck.resolve(true)
+    expect(await delayed).toBe(false)
+    await first.close()
+    expect(await other.recapTaskReviewsIfDue(owner, idle)).toBe(true)
+    expect(await other.taskReviewStats(owner)).toMatchObject({
+      stats: { accepted: 1, needsWork: 1, lastRecap: { completedAt: now, accepted: 0, needsWork: 1 } },
+    })
+    now += day
+    expect(await other.recapTaskReviewsIfDue(owner, idle)).toBe(false)
+    await decide(other, 'second', null)
+    expect(await other.taskReviewStats(owner)).toMatchObject({
+      stats: { lastRecap: { accepted: 0, needsWork: 0 } },
+    })
+    expect(await other.taskReviewStats(owner, { mode: 'off', revision: 3 })).not.toHaveProperty('stats.lastRecap')
+  } finally {
+    await first.close()
+    await other.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('keeps pending recap sources in order when the wall clock moves backward', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-review-clock-'))
+  let now = day * 40 + 60_000
+  const store = new HostTaskStoreV3({ path: join(root, 'tasks-v3.json'), storage: 'sqlite', now: () => now })
+  try {
+    await store.save([completedTask('first'), completedTask('second')])
+    await store.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await decide(store, 'first', 'accepted')
+    now -= 30_000
+    await decide(store, 'second', 'needs-work')
+    expect(await store.recapTaskReviewsIfDue(owner, () => true)).toBe(false)
+    now += 31_000
+    expect(await store.recapTaskReviewsIfDue(owner, () => true)).toBe(true)
+    expect(await store.taskReviewStats(owner)).toMatchObject({
+      stats: { lastRecap: { completedAt: now, accepted: 1, needsWork: 1 } },
+    })
+  } finally {
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('drops the recap cursor when the previous Host revokes and re-enables local review', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-review-older-host-'))
+  const path = join(root, 'tasks-v3.json')
+  const current = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => day * 40 })
+  const reopened = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => day * 40 })
+  try {
+    await current.save([completedTask('first'), completedTask('second')])
+    await current.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await decide(current, 'first', 'accepted')
+    expect(await current.recapTaskReviewsIfDue(owner, () => true)).toBe(true)
+    await current.close()
+
+    const legacy = new DatabaseSync(join(root, 'tasks-v3.sqlite'))
+    try {
+      const saveMode = legacy.prepare('INSERT OR REPLACE INTO task_review_mode_v1 VALUES (?, ?, ?)')
+      legacy.exec('BEGIN IMMEDIATE')
+      saveMode.run(owner(), 'off', 2)
+      legacy.prepare('DELETE FROM task_review_sources_v1 WHERE principal_id = ?').run(owner())
+      legacy.exec('COMMIT')
+      saveMode.run(owner(), 'active', 3)
+    } finally { legacy.close() }
+
+    expect(await reopened.taskReviewStats(owner)).not.toHaveProperty('stats.lastRecap')
+    await decide(reopened, 'second', 'needs-work')
+    expect(await reopened.recapTaskReviewsIfDue(owner, () => true)).toBe(true)
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({
+      stats: { revision: 3, lastRecap: { accepted: 0, needsWork: 1 } },
+    })
+  } finally {
+    await current.close()
+    await reopened.close()
     await rm(root, { recursive: true, force: true })
   }
 })

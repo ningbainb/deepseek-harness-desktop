@@ -111,6 +111,33 @@ function runner(
 }
 
 describe('HostDurableScheduler', () => {
+  it('dispatches admitted work before passing an idle tick to the local review', async () => {
+    const now = () => at(10, 0, 30)
+    const store = await makeStore([scheduledTask()], now)
+    const calls: HostScheduledRunInput[] = []
+    const idleResults: boolean[] = []
+    let canReview = false
+    const scheduler = new HostDurableScheduler({
+      store, ownerId: 'recap-host', now,
+      runner: { ...runner(calls), canReviewLocally: () => canReview },
+      reviewWhenIdle: async allowed => { idleResults.push(await allowed()) },
+    })
+    try {
+      await scheduler.tick()
+      await scheduler.drain()
+      expect(calls).toHaveLength(1)
+      expect(idleResults).toEqual([])
+      await scheduler.tick()
+      canReview = true
+      await scheduler.tick()
+      expect(calls).toHaveLength(1)
+      expect(idleResults).toEqual([false, true])
+    } finally {
+      await scheduler.dispose()
+      await store.close()
+    }
+  })
+
   it('accepts a complete Project literal in the public ownership check', () => {
     expect(canHostSchedulerOwnTask(
       { requiresProject: true, requiresPrompt: true, supportedIsolationModes: ['shared-workspace'] },

@@ -279,6 +279,25 @@ export class HostTaskStoreV3 {
     return result
   }
 
+  async recapTaskReviewsIfDue(
+    reviewOwner: () => string | undefined,
+    allowsIdleWork: () => boolean | Promise<boolean>,
+  ): Promise<boolean> {
+    const database = this.database
+    const owner = reviewOwner()
+    if (database === undefined || owner === undefined) return false
+    const revision = await database.call<number | undefined>('task-review-recap-due', owner, this.now())
+    // Capacity checks can wait for a Runtime response. Leave the task write
+    // queue available for foreground edits and consent changes while waiting.
+    if (revision === undefined || !await allowsIdleWork()) return false
+    let published = false
+    await this.enqueue(async () => {
+      if (reviewOwner() !== owner) return
+      published = await database.call<boolean>('task-review-recap', owner, this.now(), revision)
+    })
+    return published
+  }
+
   /** Mutation-driven cross-window synchronization; no polling is required. */
   subscribe(listener: (document: TaskLedgerDocumentV3) => void): () => void {
     this.listeners.add(listener)

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_STATS_PATH, type TaskReviewMode, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
+import { formatTime } from './TaskCard.tsx'
 
 export function TaskReviewSettings() {
   const [open, setOpen] = useState(false)
@@ -77,6 +78,12 @@ export function TaskReviewSettings() {
                 {stats.mode !== 'off' && (
                   <p className={css.detailText} role="status">
                     {t('taskReview.accepted')} {stats.accepted} · {t('taskReview.needsWork')} {stats.needsWork}
+                  </p>
+                )}
+                {stats.lastRecap && (
+                  <p className={css.detailText}>
+                    {t('taskReview.lastRecap')} {formatTime(stats.lastRecap.completedAt)}
+                    {' · '}{t('taskReview.accepted')} {stats.lastRecap.accepted} · {t('taskReview.needsWork')} {stats.lastRecap.needsWork}
                   </p>
                 )}
               </>

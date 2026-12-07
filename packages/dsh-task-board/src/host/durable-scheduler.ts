@@ -93,6 +93,8 @@ export interface HostScheduledTaskRunner {
    * leaves the task entirely to the browser scheduler.
    */
   canOwnTask(input: HostScheduledTaskEligibilityInput): boolean | Promise<boolean>
+  /** Current Runtime capacity for inexpensive local review work. */
+  canReviewLocally?(): boolean | Promise<boolean>
   run(input: HostScheduledRunInput): Promise<HostScheduledRunResult>
 }
 
@@ -105,6 +107,7 @@ export interface HostDurableSchedulerOptions {
   timers?: HostSchedulerTimers
   tickMs?: number
   leaseMs?: number
+  reviewWhenIdle?: (allowsIdleWork: () => boolean | Promise<boolean>) => Promise<unknown>
   /** Used only for legacy rules that do not yet persist an IANA zone. */
   defaultTimeZone?: string
 }
@@ -234,11 +237,16 @@ export class HostDurableScheduler {
     this.ticking = true
     try {
       await this.retryPendingReceipts()
-      if (this.disposed || this.eligibleRunner() === undefined) return
+      const runner = this.eligibleRunner()
+      if (this.disposed || runner === undefined) return
       for (let attempt = 0; attempt < 2; attempt++) {
         const snapshot = await this.options.store.load()
         await this.refreshOwnership(snapshot)
-        if (this.disposed || this.ownedTaskIds.size === 0) return
+        if (this.disposed) return
+        if (this.ownedTaskIds.size === 0) {
+          await this.reviewWhileIdle(runner)
+          return
+        }
         const dispatches = await this.options.store.mutate(document => {
           if (this.disposed) return { result: [], changed: false }
           // Live provider checks can consult the ledger. Run them outside its
@@ -257,6 +265,7 @@ export class HostDurableScheduler {
         if (dispatches !== undefined) {
           // An admission can commit while the scheduler is stopping.
           for (const input of dispatches) this.launch(input)
+          if (dispatches.length === 0) await this.reviewWhileIdle(runner)
           return
         }
       }
@@ -265,6 +274,14 @@ export class HostDurableScheduler {
     } finally {
       this.ticking = false
     }
+  }
+
+  private async reviewWhileIdle(runner: HostScheduledTaskRunner): Promise<void> {
+    if (this.disposed || this.dispatches.size !== 0 || runner.canReviewLocally === undefined) return
+    await this.options.reviewWhenIdle?.(() => {
+      if (this.disposed || this.dispatches.size !== 0) return false
+      return runner.canReviewLocally?.() ?? false
+    })
   }
 
   /** Await currently launched fake/provider runs in focused tests. */

@@ -7,9 +7,17 @@ export interface TaskReviewModeChange {
   revision: number
 }
 
-export interface TaskReviewStats extends TaskReviewModeChange {
+export interface TaskReviewCounts {
   accepted: number
   needsWork: number
+}
+
+export interface TaskReviewRecap extends TaskReviewCounts {
+  completedAt: number
+}
+
+export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
+  lastRecap?: TaskReviewRecap
 }
 
 export type TaskReviewStatsResult =
@@ -31,8 +39,12 @@ export function parseTaskReviewModeChange(value: unknown): TaskReviewModeChange 
 export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefined {
   const settings = parseTaskReviewModeChange(value)
   if (settings === undefined) return undefined
-  const { accepted, needsWork } = value as Partial<TaskReviewStats>
-  return isCount(accepted) && isCount(needsWork) ? { ...settings, accepted, needsWork } : undefined
+  const { accepted, needsWork, lastRecap } = value as Partial<TaskReviewStats>
+  if (!isCount(accepted) || !isCount(needsWork)) return undefined
+  const recap = lastRecap && isCount(lastRecap.completedAt) && isCount(lastRecap.accepted) && isCount(lastRecap.needsWork)
+    ? { completedAt: lastRecap.completedAt, accepted: lastRecap.accepted, needsWork: lastRecap.needsWork }
+    : undefined
+  return { ...settings, accepted, needsWork, ...(recap === undefined ? {} : { lastRecap: recap }) }
 }
 
 function isCount(value: unknown): value is number {

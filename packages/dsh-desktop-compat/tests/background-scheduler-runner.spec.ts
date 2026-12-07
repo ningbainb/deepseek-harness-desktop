@@ -31,6 +31,8 @@ function fixture({
   blankHistory = false,
   queuedMessages = [] as UserMessage[],
   queuedSteps = [] as UserMessage[],
+  agentStatus = 'idle',
+  availableMemory = undefined as (() => number) | undefined,
   recoverOnResume = false,
   finishExistingTurn = false,
   skipUserMessage = false,
@@ -63,7 +65,7 @@ function fixture({
   const agent = {
     id: 'task-board-session-1',
     session,
-    status: 'idle',
+    status: agentStatus,
     inbox: {
       nextTurn: queued, nextStep: queuedSteps,
       remove(id: string) {
@@ -86,6 +88,7 @@ function fixture({
   }
   const runner = createDesktopTaskBoardHostScheduleRunner({
     agents: {
+      list: () => [agent],
       get: () => finishExistingTurn ? {
         whenIdle: async () => {
           await Promise.resolve()
@@ -124,6 +127,7 @@ function fixture({
     } as never,
     personalWorkspace,
     preparePersonalPrompt,
+    availableMemory,
     now: () => 500,
     createSessionId: () => 'task-board-session-1',
   })
@@ -131,6 +135,17 @@ function fixture({
 }
 
 describe('Desktop Task Board Host scheduler runner', () => {
+  it('allows local recap only with memory headroom and idle, empty agent queues', () => {
+    const enough = () => 512 * 1024 * 1024
+    expect(fixture({ availableMemory: enough }).runner.canReviewLocally()).toBe(true)
+    expect(fixture({ availableMemory: () => 32 * 1024 * 1024 }).runner.canReviewLocally()).toBe(false)
+    expect(fixture({ availableMemory: () => NaN }).runner.canReviewLocally()).toBe(false)
+    expect(fixture({ availableMemory: enough, agentStatus: 'running' }).runner.canReviewLocally()).toBe(false)
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'Queued fixture' }], source: { kind: 'user' } })
+    expect(fixture({ availableMemory: enough, queuedMessages: [queued] }).runner.canReviewLocally()).toBe(false)
+    expect(fixture({ availableMemory: enough, queuedSteps: [queued] }).runner.canReviewLocally()).toBe(false)
+  })
+
   it('publishes and applies the same task-scoped ownership boundary before Host admission', async () => {
     const { runner } = fixture()
     expect(runner.taskOwnership).toEqual({

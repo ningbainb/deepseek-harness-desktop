@@ -72,7 +72,15 @@ function makeLedgerEndpoint(db: ReturnType<typeof openPrivateSqlite>, feedback: 
     dispatch(operation: string, args: readonly unknown[]) {
       if (operation === 'task-review-stats') {
         const [principalId, now, change] = args as [string, number, TaskReviewModeChange | undefined]
-        return feedback.reviewStats(principalId, now, change)
+        return feedback.review.resolve(principalId, now, change)
+      }
+      if (operation === 'task-review-recap-due') {
+        const [principalId, now] = args as [string, number]
+        return feedback.review.dueRevision(principalId, now)
+      }
+      if (operation === 'task-review-recap') {
+        const [principalId, now, revision] = args as [string, number, number]
+        return feedback.review.recap(principalId, now, revision)
       }
       if (operation === 'run-feedback') {
         const [source, principalId, change, now] = args as [RunFeedbackSource, string, RunFeedbackChange | undefined, number]

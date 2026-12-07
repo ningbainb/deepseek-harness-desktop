@@ -70,6 +70,7 @@ export interface DesktopTaskBoardHostScheduleRunner {
   readonly evidence: Record<string, unknown>
   readonly taskOwnership: DesktopScheduledTaskOwnership
   canOwnTask(input: DesktopScheduledTaskEligibilityInput): boolean | Promise<boolean>
+  canReviewLocally(): boolean
   run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult>
 }
 
@@ -90,7 +91,11 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
   preparePersonalPrompt?: (selection: { provider: string; model: string }, prompt: string) => string | undefined
   now?: () => number
   createSessionId?: (executionKey: string) => string
+  availableMemory?: () => number
 }
+
+// Headroom for the shared SQLite worker's 192 MiB old and 24 MiB young heaps.
+const MIN_LOCAL_REVIEW_MEMORY = 256 * 1024 * 1024
 
 const PROVIDER_EVIDENCE = Object.freeze({
   providerId: 'dsh-cli-provider-v1',
@@ -347,6 +352,7 @@ export function createDesktopTaskBoardHostScheduleRunner(
   options: DesktopTaskBoardHostScheduleRunnerOptions,
 ): DesktopTaskBoardHostScheduleRunner {
   const now = options.now ?? Date.now
+  const availableMemory = options.availableMemory ?? (() => process.availableMemory())
   const createSessionId = options.createSessionId ?? defaultSessionId
   const taskOwnership = options.personalWorkspace === undefined ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
     ...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
@@ -358,6 +364,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
     evidence: PROVIDER_EVIDENCE,
     taskOwnership,
     canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, taskOwnership, options),
+    canReviewLocally: () => {
+      const freeBytes = availableMemory()
+      if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false
+      return options.agents.list().every(agent => agent.status === 'idle' && agent.inbox.nextStep.length === 0 && agent.inbox.nextTurn.length === 0)
+    },
     async run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult> {
       const project = input.project
       const personal = input.task.personalRoutineOwner !== undefined
