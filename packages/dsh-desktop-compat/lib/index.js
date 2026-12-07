@@ -401,6 +401,11 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 				});
 				const { agent } = handle;
 				assertReadyToSubmit(agent);
+				const title = personal ? input.task.title?.trim() : void 0;
+				if (title) try {
+					const titleService = options.getSessionTitle?.();
+					if (titleService && titleService.get(agent.session) === void 0) titleService.rename(agent.session, title);
+				} catch {}
 				const firstSequence = agent.session.seq;
 				if (queuedId !== void 0) {
 					if (!recoverQueuedTurns(agent)) throw new Error("scheduled session could not resume its queued prompt");
@@ -13110,6 +13115,7 @@ function apply(ctx) {
 				sessions: schedulerCtx.sessions,
 				sessionPersistence: schedulerCtx.sessionPersistence,
 				sessionQuery: schedulerCtx.sessionQuery,
+				getSessionTitle: () => schedulerCtx.get("sessionTitle", false),
 				workspaceRegistry: schedulerCtx.workspaceRegistry,
 				canReviewOnDevice: schedulerCtx.get("desktopReviewDeviceGate"),
 				personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),

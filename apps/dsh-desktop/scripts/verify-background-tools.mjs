@@ -159,8 +159,12 @@ async function verifyScheduledRoutine() {
   assert.equal(run.runId, task.schedule.lastRunId)
   assert.match(run.sessionId, /^task-board-[a-f0-9]{64}$/u)
   assert.equal(routineRequests, 1)
+  assert.equal(routineTitleRequests, 0, 'the approved title must avoid an auxiliary model call')
+  const { items } = await rpc(page, 'session/list', {})
+  const sessionTitle = items.find(session => session.sessionId === run.sessionId)?.projections?.values?.title
+  assert.equal(sessionTitle, routine.title, 'the approved title must be readable from the official session projection')
   checks.add('routine-executed')
-  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests }
+  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests, sessionTitle }
 }
 
 async function waitForArchive(source, name, contents) {

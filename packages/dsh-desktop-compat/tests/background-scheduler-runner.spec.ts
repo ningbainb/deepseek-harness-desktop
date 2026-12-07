@@ -42,8 +42,10 @@ function fixture({
   reasoningEffort = undefined as string | undefined,
   personalWorkspace = undefined as ((owner: string) => Promise<{ id: string; path: string } | undefined>) | undefined,
   preparePersonalPrompt = undefined as ((selection: { provider: string; model: string }, prompt: string) => string | undefined) | undefined,
+  existingTitle = undefined as string | undefined,
+  titleError = undefined as Error | undefined,
 } = {}) {
-  const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [], stat: [], list: [] }
+  const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [], stat: [], list: [], title: [], dispatch: [] }
   const events = replayedEvents ? [...replayedEvents] : persisted && !blankHistory ? [
       { seq: 4, type: 'turn/start', data: { turn: 1 } },
       ...(persistedPrompt
@@ -80,6 +82,7 @@ function fixture({
     },
     whenIdle: async () => {},
     followup: (message: unknown) => {
+      calls.dispatch.push('prompt')
       calls.followup.push(message)
       const turn = laterTurn ? 3 : persisted && !blankHistory ? 2 : 1
       session.events.push(
@@ -131,6 +134,15 @@ function fixture({
         events: session.events,
       }),
     } as never,
+    getSessionTitle: () => ({
+      get: () => existingTitle === undefined ? undefined : { title: existingTitle },
+      rename: (session: { header: { id: string } }, title: string) => {
+        calls.title.push({ sessionId: session.header.id, title })
+        calls.dispatch.push('title')
+        if (titleError !== undefined) throw titleError
+        return { title }
+      },
+    } as never),
     workspaceRegistry: {
       get: () => workspace
         ? { path: 'C:\\workspace', status: async () => workspaceStatus }
@@ -340,6 +352,36 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(calls.create).toEqual([])
     expect(calls.resume).toEqual([])
     expect(calls.followup).toEqual([])
+  })
+
+  it('sets the approved personal routine title before submitting the model prompt', async () => {
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const { calls, runner } = fixture({ personalWorkspace })
+    const personalTask = { ...input.task, personalRoutineOwner: 'owner-1', title: 'Morning summary' }
+
+    expect(await runner.run({ ...input, task: personalTask, project: undefined })).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.title).toEqual([{ sessionId: 'task-board-session-1', title: 'Morning summary' }])
+    expect(calls.dispatch).toEqual(['title', 'prompt'])
+  })
+
+  it('keeps a title already recorded for the stored personal routine session', async () => {
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const { calls, runner } = fixture({ personalWorkspace, persisted: true, blankHistory: true, existingTitle: 'User rename' })
+    const personalTask = { ...input.task, personalRoutineOwner: 'owner-1', title: 'Morning summary' }
+
+    expect(await runner.run({ ...input, task: personalTask, project: undefined })).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.resume).toHaveLength(1)
+    expect(calls.title).toEqual([])
+    expect(calls.dispatch).toEqual(['prompt'])
+  })
+
+  it('still runs an approved personal routine if its optional title cannot be saved', async () => {
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const { calls, runner } = fixture({ personalWorkspace, titleError: new Error('title service unavailable') })
+    const personalTask = { ...input.task, personalRoutineOwner: 'owner-1', title: 'Morning summary' }
+
+    expect(await runner.run({ ...input, task: personalTask, project: undefined })).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.dispatch).toEqual(['title', 'prompt'])
   })
 
   it('recovers the original scheduled turn after a prompt edit and a later manual turn', async () => {

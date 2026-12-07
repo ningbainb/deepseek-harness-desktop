@@ -94,6 +94,7 @@ export function apply(ctx: Context): void {
         sessions: schedulerCtx.sessions,
         sessionPersistence: schedulerCtx.sessionPersistence,
         sessionQuery: schedulerCtx.sessionQuery,
+        getSessionTitle: () => schedulerCtx.get('sessionTitle', false),
         workspaceRegistry: schedulerCtx.workspaceRegistry,
         canReviewOnDevice: schedulerCtx.get('desktopReviewDeviceGate'),
         personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),

@@ -58,6 +58,7 @@
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
     "@deepseek-ai/dsh-host-webserver": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-session-projection-cache": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-session-title": "0.2.3-alpha.2",
     "@types/node": "^22.20.0",
     "tsdown": "0.22.2",
     "typescript": "~5.7.2",

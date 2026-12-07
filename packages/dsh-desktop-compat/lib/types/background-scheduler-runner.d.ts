@@ -13,9 +13,11 @@ import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-mod
 import { type SessionStore } from '@deepseek-ai/dsh-session';
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query';
+import type { SessionTitleService } from '@deepseek-ai/dsh-session-title';
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace';
 import { type HostSchedulerTaskOwnership, type ScheduledProject, type TaskExecutionOutcome, type ScheduledTask } from './task-scheduler-contract.ts';
 export interface DesktopScheduledTask extends ScheduledTask {
+    title?: string;
 }
 export interface DesktopScheduledProject extends ScheduledProject {
 }
@@ -70,6 +72,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
      */
     sessionPersistence?: SessionPersistence;
     sessionQuery: SessionQueryEngine;
+    getSessionTitle?: () => Pick<SessionTitleService, 'get' | 'rename'> | undefined;
     /** Resolve only an authorized profile owner to the dedicated routine workspace. */
     personalWorkspace?: (owner: string) => Promise<{
         id: string;

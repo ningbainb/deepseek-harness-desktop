@@ -18,6 +18,7 @@ import { freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm
 import { SessionId, type SessionEvent, type SessionStore, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SessionTitleService } from '@deepseek-ai/dsh-session-title'
 import type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { manageQueuedTurnsExplicitly, recoverQueuedTurns } from './recovery.ts'
 import {
@@ -29,7 +30,9 @@ import {
   type ScheduledTask,
 } from './task-scheduler-contract.ts'
 
-export interface DesktopScheduledTask extends ScheduledTask {}
+export interface DesktopScheduledTask extends ScheduledTask {
+  title?: string
+}
 export interface DesktopScheduledProject extends ScheduledProject {}
 export interface DesktopScheduledTaskOwnership extends HostSchedulerTaskOwnership {}
 
@@ -87,6 +90,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
    */
   sessionPersistence?: SessionPersistence
   sessionQuery: SessionQueryEngine
+  getSessionTitle?: () => Pick<SessionTitleService, 'get' | 'rename'> | undefined
   /** Resolve only an authorized profile owner to the dedicated routine workspace. */
   personalWorkspace?: (owner: string) => Promise<{ id: string; path: string } | undefined>
   preparePersonalPrompt?: (selection: { provider: string; model: string }, prompt: string) => string | undefined
@@ -539,6 +543,15 @@ export function createDesktopTaskBoardHostScheduleRunner(
             })
         const { agent } = handle
         assertReadyToSubmit(agent)
+        const title = personal ? input.task.title?.trim() : undefined
+        if (title) {
+          try {
+            const titleService = options.getSessionTitle?.()
+            if (titleService && titleService.get(agent.session) === undefined) titleService.rename(agent.session, title)
+          } catch {
+            // An unavailable title must not prevent the approved work from running.
+          }
+        }
         const firstSequence = agent.session.seq
         if (queuedId !== undefined) {
           if (!recoverQueuedTurns(agent)) throw new Error('scheduled session could not resume its queued prompt')

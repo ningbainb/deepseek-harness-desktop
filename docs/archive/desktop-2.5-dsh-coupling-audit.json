@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "6.2.3",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "8c358f53b42cdb15a8cf14b2af98522017e9f806a8ee89162081141b38925140",
+  "lockfileSha256": "34ac62c14808f89e3280c76e06e731de684a7d16c5aabc405c60187ccbfffddb",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -1786,6 +1786,15 @@
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-query",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session-title",
       "typeOnly": true,
       "count": 1,
       "classification": "compatibility-patch",
@@ -6289,15 +6298,6 @@
       "typeOnly": true,
       "count": 1,
       "classification": "public-experimental",
-      "controlled": false
-    },
-    {
-      "path": "packages/dsh-value-mode/src/core/expert.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-agent",
-      "typeOnly": true,
-      "count": 1,
-      "classification": "public-stable",
       "controlled": false
     },
     {

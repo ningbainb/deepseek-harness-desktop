@@ -4,7 +4,7 @@ Authoritative Desktop version: 6.2.3.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `8c358f53b42cdb15a8cf14b2af98522017e9f806a8ee89162081141b38925140`.
+Lockfile SHA-256: `34ac62c14808f89e3280c76e06e731de684a7d16c5aabc405c60187ccbfffddb`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -14,9 +14,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 498 |
+| public-stable | 497 |
 | public-experimental | 230 |
-| compatibility-patch | 94 |
+| compatibility-patch | 95 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -217,6 +217,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-title | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/capability-request.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-config-store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
@@ -717,7 +718,6 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-value-mode/src/client/model-catalog.ts | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/model-catalog.ts | 1 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/settings-write.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-value-mode/src/core/model-selection.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
