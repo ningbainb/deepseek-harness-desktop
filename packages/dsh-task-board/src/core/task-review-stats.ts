@@ -1,4 +1,5 @@
 export const TASK_REVIEW_STATS_PATH = '/api/dsh-task-board/v3/review-stats'
+export const TASK_SKILL_DRAFT_PATH = '/api/dsh-task-board/v3/skill-draft'
 export const MAX_REPEATED_TASK_REVIEWS = 10
 
 export type TaskReviewMode = 'off' | 'active' | 'paused'
@@ -25,6 +26,7 @@ export interface RepeatedTaskReview {
 export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
   lastRecap?: TaskReviewRecap
   repeatedTasks?: RepeatedTaskReview[]
+  canExportSkillDraft?: boolean
 }
 
 export type TaskReviewStatsResult =
@@ -46,7 +48,7 @@ export function parseTaskReviewModeChange(value: unknown): TaskReviewModeChange 
 export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefined {
   const settings = parseTaskReviewModeChange(value)
   if (settings === undefined) return undefined
-  const { accepted, needsWork, lastRecap, repeatedTasks } = value as Partial<TaskReviewStats>
+  const { accepted, needsWork, lastRecap, repeatedTasks, canExportSkillDraft } = value as Partial<TaskReviewStats>
   if (!isCount(accepted) || !isCount(needsWork)) return undefined
   const recap = lastRecap && isCount(lastRecap.completedAt) && isCount(lastRecap.accepted) && isCount(lastRecap.needsWork)
     ? { completedAt: lastRecap.completedAt, accepted: lastRecap.accepted, needsWork: lastRecap.needsWork }
@@ -63,7 +65,7 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
   return {
     ...settings, accepted, needsWork,
     ...(recap === undefined ? {} : { lastRecap: recap }),
-    ...(settings.mode === 'off' || repeats.length === 0 ? {} : { repeatedTasks: repeats }),
+    ...(settings.mode === 'off' || repeats.length === 0 ? {} : { repeatedTasks: repeats, ...(canExportSkillDraft === true ? { canExportSkillDraft } : {}) }),
   }
 }
 

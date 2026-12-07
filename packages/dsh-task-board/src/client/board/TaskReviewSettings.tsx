@@ -3,6 +3,7 @@ import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_STATS_PATH, type Ta
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
+import { SkillDraftForm } from './SkillDraftForm.tsx'
 import type { TaskRecord } from '../../core/tasks.ts'
 
 export function TaskReviewSettings({ tasks, onOpenTask }: {
@@ -12,6 +13,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const [open, setOpen] = useState(false)
   const [stats, setStats] = useState<TaskReviewStats | null>()
   const [saving, setSaving] = useState(false)
+  const [draftTaskId, setDraftTaskId] = useState<string>()
   const [error, setError] = useState<TaskBoardKey>()
 
   useEffect(() => {
@@ -27,6 +29,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   function close(): void {
     if (saving) return
     setOpen(false)
+    setDraftTaskId(undefined)
     setStats(undefined)
     setError(undefined)
   }
@@ -58,6 +61,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     const task = tasks.find(item => item.id === receipt.taskId)
     return task === undefined ? [] : [{ task, accepted: receipt.accepted }]
   }) ?? []
+  const draftTask = stats?.canExportSkillDraft ? repeats.find(item => item.task.id === draftTaskId)?.task : undefined
 
   return (
     <>
@@ -106,11 +110,15 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                             onOpenTask(task.id)
                           }}>{task.title}</button>
                           <span>{t('taskReview.accepted')} {accepted}</span>
+                          {stats.canExportSkillDraft && <button className={css.ghostButton} type="button" disabled={saving}
+                            onClick={() => setDraftTaskId(task.id)}>{t('taskReview.skillDraft')}</button>}
                         </li>
                       ))}
                     </ul>
                   </section>
                 )}
+                {draftTask && <SkillDraftForm key={draftTask.id} taskId={draftTask.id} title={draftTask.title}
+                  revision={stats.revision} onClose={() => setDraftTaskId(undefined)} />}
               </>
             )}
             {error && <p className={css.executionError} role="alert">{t(error)}</p>}

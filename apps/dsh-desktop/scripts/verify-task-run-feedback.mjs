@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { glob, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { glob, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { parseSkillFrontmatter } from '../src/extensions/skills.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
@@ -196,6 +198,46 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork,
   await control.dialog.getByRole('button', { name: '关闭', exact: true }).click()
 }
 
+async function verifySkillDraftArchive(page, candidates) {
+  const name = 'fixture-verified-review'
+  const description = 'Use for independently reviewed fixture reports'
+  const body = '## Steps\nRead the approved report.\n\n## Acceptance\nCheck the two totals.'
+  const filename = name + '-draft.zip'
+  const destination = join(root, filename)
+  const native = await app.browserWindow(page)
+  await native.evaluate((window, { filename, destination }) => {
+    globalThis.taskSkillArchiveDownload = new Promise(resolve => {
+      const finish = state => { clearTimeout(timeout); resolve(state) }
+      const timeout = setTimeout(() => finish('timed-out'), 25_000).unref()
+      window.webContents.session.once('will-download', (_event, item) => {
+        if (item.getFilename() !== filename) { finish(item.getFilename()); return }
+        item.setSavePath(destination)
+        item.once('done', (_done, state) => finish(state))
+      })
+    })
+  }, { filename, destination })
+  await candidates.getByRole('button', { name: '创建技能草案', exact: true }).click()
+  const editor = page.getByRole('region', { name: '创建技能草案', exact: true })
+  await editor.getByRole('textbox', { name: /^技能名称/u }).fill(name)
+  await editor.getByRole('textbox', { name: '触发描述', exact: true }).fill(description)
+  await editor.getByRole('textbox', { name: '执行步骤和验收条件', exact: true }).fill(body)
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/dsh-task-board/v3/skill-draft'),
+    editor.getByRole('button', { name: '导出草案 ZIP', exact: true }).click(),
+  ])
+  assert.equal(response.status(), 200)
+  assert.equal(await app.evaluate(() => globalThis.taskSkillArchiveDownload), 'completed')
+  const utilityRequire = createRequire(createRequire(import.meta.url).resolve('@ningbainb/dsh-utility-kit/package.json'))
+  const { unzipSync, strFromU8 } = utilityRequire('fflate')
+  const archive = unzipSync(await readFile(destination))
+  const expectedPath = name + '/SKILL.md'
+  assert.deepEqual(Object.keys(archive), [expectedPath])
+  const instructions = strFromU8(archive[expectedPath])
+  assert.deepEqual(parseSkillFrontmatter(instructions), { name, description })
+  assert.ok(instructions.endsWith(body + '\n') && !instructions.includes(prompt))
+  await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
+}
+
 async function verifyRepeatedReviews(page, board, completed, task) {
   const closed = await openReviewSettings(board, 'off')
   await setReviewMode(page, closed, 'active', 4, 0, 0)
@@ -227,6 +269,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   const active = await openReviewSettings(board, 'active')
   const candidates = active.dialog.getByRole('region', { name: '多次获验收的任务', exact: true })
   await candidates.getByText('验收通过 2', { exact: true }).waitFor()
+  await verifySkillDraftArchive(page, candidates)
   await candidates.getByRole('button', { name: task.title, exact: true }).click()
   await board.getByRole('region', { name: '成果验收' }).getByText('已验收通过', { exact: true }).waitFor()
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
@@ -391,7 +434,7 @@ try {
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
-    nativeGrowthSummary: withRecap, repeatedReviews, pageErrors: 0 }))
+    nativeGrowthSummary: withRecap, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0 }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

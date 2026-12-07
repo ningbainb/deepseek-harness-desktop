@@ -13,7 +13,7 @@ import {
   makeTaskBoardV3Routes,
 } from '../src/host/v3-routes.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
-import { makeTaskBoardRunFeedbackRoute } from '../src/host/run-feedback-route.ts'
+import { makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillDraftRoute } from '../src/host/run-feedback-route.ts'
 import { migrateV2DocumentToV3 } from '../src/core/store-v3.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 
@@ -106,6 +106,57 @@ describe('Task Board v3 Host routes', () => {
     expect(writes.join('')).toContain('"type":"changed"')
     family.dispose()
     expect(end).toHaveBeenCalledOnce()
+  })
+
+  it('exports a skill draft from current authorized repeated reviews with user-entered material', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-task-skill-draft-route-'))
+    roots.push(root)
+    const store = new HostTaskStoreV3({ path: join(root, 'tasks-v3.json'), storage: 'sqlite', now: () => 10 })
+    const reviewer = () => 'local-owner'
+    const draft = { name: 'summarize-reports', description: 'Use for verified report summaries', body: '# Steps\nRead the report and check the totals.' }
+    const archive = Buffer.from('controlled test archive')
+    const build = vi.fn(() => archive)
+    const route = makeTaskBoardSkillDraftRoute(store, reviewer, () => build)
+    expect(route.path).toBe('/api/dsh-task-board/v3/skill-draft')
+    async function exportDraft(revision: number, origin?: string) {
+      const { response, end } = sseResponse()
+      const trusted = trustedSseRequest()
+      const body = Buffer.from(JSON.stringify({ taskId: 'completed', revision, ...draft }))
+      const request = Object.assign(Readable.from([body]), {
+        url: route.path, method: 'POST', socket: trusted.socket,
+        headers: { ...trusted.headers, 'content-type': 'application/json', ...(origin ? { origin } : {}) },
+      }) as unknown as IncomingMessage
+      await route.handler(request, response)
+      const [status, headers] = vi.mocked(response.writeHead).mock.calls[0] ?? []
+      return { status, headers, body: end.mock.calls[0]?.[0] }
+    }
+    try {
+      const again = startExecution(completedTask(), 4, 'execution-2')
+      again.execution.sessionId = 'session-2'
+      await store.save([settleExecution(again.task, 'execution-2', 'succeeded', 5, undefined)])
+      expect((await exportDraft(0)).status).toBe(409)
+      await store.taskReviewStats(reviewer, { mode: 'active', revision: 0 })
+      for (const executionId of ['execution-1', 'execution-2']) {
+        const key = { taskId: 'completed', executionId }
+        const result = await store.runFeedback(key, reviewer)
+        if (result.status !== 'ok') throw new Error('Missing review source')
+        await store.runFeedback(key, reviewer, { ...result.receipt, decision: 'accepted' })
+      }
+      expect((await exportDraft(1, 'https://example.test')).status).toBe(403)
+      expect((await exportDraft(0)).status).toBe(409)
+      expect(build).not.toHaveBeenCalled()
+      const exported = await exportDraft(1)
+      expect(exported.status).toBe(200)
+      expect(exported.headers).toMatchObject({
+        'content-type': 'application/zip', 'content-disposition': 'attachment; filename="summarize-reports-draft.zip"',
+        'cache-control': 'no-store',
+      })
+      expect(Buffer.from(exported.body)).toEqual(archive)
+      expect(build).toHaveBeenCalledExactlyOnceWith(draft)
+      await store.taskReviewStats(reviewer, { mode: 'off', revision: 1 })
+      expect((await exportDraft(2)).status).toBe(409)
+      expect(build).toHaveBeenCalledTimes(1)
+    } finally { await store.close() }
   })
 
   it('records explicit feedback separately from migrated success and arbitrates updates across Host stores', async () => {

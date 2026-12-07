@@ -1,7 +1,8 @@
 import { isAbsolute, posix, relative } from 'node:path'
 import type { Context, FileAttachmentRef, ToolDefinition, ToolRunContext } from './sdk-adapter.ts'
 import type { SessionId, WorkspaceId } from '@ningbainb/dsh-user-scope'
-import { calendar, skillDraft, textValue } from './calendar-skill.ts'
+import { calendar, skillDraft, textValue, type SkillDraft } from './calendar-skill.ts'
+import { strToU8, zipSync } from 'fflate'
 import { leaf, MAX_ARCHIVE_BYTES, MAX_ENTRIES, safePath, type ArtifactEntry } from './paths.ts'
 import { MAX_QR_IMAGE_BYTES } from './qr.ts'
 import { MANIFEST, MAX_MANIFEST_BYTES, parseManifest } from './volumes.ts'
@@ -264,7 +265,19 @@ export function utilityTool(ctx: Context, worker: UtilityWorker): ToolDefinition
   }
 }
 
+export function buildSkillDraftArchive(input: SkillDraft): Uint8Array {
+  const draft = skillDraft(input)
+  return zipSync({ [draft.path]: strToU8(draft.text) }, { mtime: new Date(2000, 0, 1) })
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    utilityKitSkillDraftArchive?: typeof buildSkillDraftArchive
+  }
+}
+
 export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.provide('utilityKitSkillDraftArchive', buildSkillDraftArchive), 'utility-kit: local skill draft archive')
   ctx.inject(['tools', 'sessions', 'workspaceRegistry', 'sandboxPolicy', 'userScope', 'attachments'], scope => {
     const worker = new UtilityWorker()
     const unregister = scope.tools.register(utilityTool(scope, worker))

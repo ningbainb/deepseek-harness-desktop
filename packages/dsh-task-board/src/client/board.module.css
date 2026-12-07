@@ -963,3 +963,4 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 .reviewTasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .reviewTasks li { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; }
 .reviewTasks button { max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.skillDraftForm { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsh-border-secondary); }

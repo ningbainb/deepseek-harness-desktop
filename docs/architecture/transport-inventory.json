@@ -495,6 +495,22 @@
       "exitCondition": "move JSON and observe operations to official Connection and Typert registries"
     },
     {
+      "pluginId": "dsh-task-board-skill-draft",
+      "sourcePath": "packages/dsh-task-board/src/host/run-feedback-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/skill-draft",
+      "method": "POST",
+      "requestSchema": "task ID, current review authorization revision, and user-entered name, trigger and steps",
+      "responseSchema": "ZIP containing one standard SKILL.md",
+      "kind": "asset",
+      "authPrincipal": "same-origin private runtime and the current Desktop task-review owner",
+      "workspaceScope": "the owner's currently eligible task from the bounded review window",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "128 KiB JSON request, current owner and source recheck, in-memory local archive, private response",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board and utility kit"
+    },
+    {
       "pluginId": "dsh-ssh",
       "sourcePath": "packages/dsh-ssh/src/index.ts",
       "endpoint": "/api/dsh-ssh/*",

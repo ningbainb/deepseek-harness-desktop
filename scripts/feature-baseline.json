@@ -541,6 +541,7 @@
         "owner-scoped-task-run-receipts-require-explicit-review",
         "local-task-review-captures-versioned-outcomes-only-during-consent",
         "lists-only-distinct-current-accepted-executions-for-the-authorized-task-reviewer",
+        "exports-an-inactive-standard-skill-draft-only-from-current-owned-repeat-reviews",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
         "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day",
         "defers-local-task-recap-for-measured-cpu-pressure-and-after-scheduler-disposal"
