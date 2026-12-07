@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_STATS_PATH, type TaskReviewMode, type TaskReviewStats } from '../../core/task-review-stats.ts'
+import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
 import { SkillDraftForm } from './SkillDraftForm.tsx'
+import { SkillCandidateHistory } from './SkillCandidateHistory.tsx'
 import type { TaskRecord } from '../../core/tasks.ts'
+
+interface DraftSelection {
+  id: string
+  title: string
+  canExport: boolean
+  canSave: boolean
+  initial?: SkillCandidate
+}
 
 export function TaskReviewSettings({ tasks, onOpenTask }: {
   tasks: readonly TaskRecord[]
@@ -13,8 +23,11 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const [open, setOpen] = useState(false)
   const [stats, setStats] = useState<TaskReviewStats | null>()
   const [saving, setSaving] = useState(false)
-  const [draftTask, setDraftTask] = useState<Pick<TaskRecord, 'id' | 'title'>>()
+  const [draftTask, setDraftTask] = useState<DraftSelection>()
   const draftForm = useRef<HTMLFormElement>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyRevision, setHistoryRevision] = useState(0)
+  const [savedVersion, setSavedVersion] = useState<number>()
   const [error, setError] = useState<TaskBoardKey>()
 
   useEffect(() => {
@@ -29,7 +42,9 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
 
   function confirmDiscardDraft(): boolean {
     const form = draftForm.current
-    return form === null || [...new FormData(form).values()].every(value => value === '')
+    const edited = form !== null && [...form.elements].some(field =>
+      (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.value !== field.defaultValue)
+    return !edited
       || window.confirm(t('taskReview.draftDiscard'))
   }
 
@@ -37,6 +52,8 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     if (saving || !confirmDiscardDraft()) return false
     setOpen(false)
     setDraftTask(undefined)
+    setHistoryOpen(false)
+    setSavedVersion(undefined)
     setStats(undefined)
     setError(undefined)
     return true
@@ -69,9 +86,16 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     const task = tasks.find(item => item.id === receipt.taskId)
     return task === undefined ? [] : [{ task, accepted: receipt.accepted }]
   }) ?? []
-  const draftRevision = stats?.canExportSkillDraft && repeats.some(item => item.task.id === draftTask?.id)
+  const draftRevision = (stats?.canExportSkillDraft || stats?.canSaveSkillCandidate) && repeats.some(item => item.task.id === draftTask?.id)
     ? stats.revision
     : undefined
+
+  function openDraft(task: Pick<TaskRecord, 'id' | 'title'>, initial?: SkillCandidate): void {
+    if (draftTask?.id === task.id && draftTask.initial?.name === initial?.name && draftTask.initial?.version === initial?.version) return
+    if (!confirmDiscardDraft()) return
+    setSavedVersion(undefined)
+    setDraftTask({ id: task.id, title: task.title, canExport: stats?.canExportSkillDraft === true, canSave: stats?.canSaveSkillCandidate === true, initial })
+  }
 
   return (
     <>
@@ -129,19 +153,36 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                             if (close()) onOpenTask(task.id)
                           }}>{task.title}</button>
                           <span>{t('taskReview.accepted')} {accepted}</span>
-                          {stats.canExportSkillDraft && <button className={css.ghostButton} type="button" disabled={saving}
-                            onClick={() => {
-                              if (draftTask?.id !== task.id && confirmDiscardDraft()) setDraftTask({ id: task.id, title: task.title })
-                            }}>{t('taskReview.skillDraft')}</button>}
+                          {(stats.canExportSkillDraft || stats.canSaveSkillCandidate) && <button className={css.ghostButton} type="button" disabled={saving}
+                            onClick={() => openDraft(task)}>{t('taskReview.skillDraft')}</button>}
                         </li>
                       ))}
                     </ul>
                   </section>
                 )}
-                {draftTask && <SkillDraftForm key={draftTask.id} taskId={draftTask.id} title={draftTask.title}
-                  revision={draftRevision} formRef={draftForm}
+                {draftTask && <SkillDraftForm key={`${draftTask.id}:${draftTask.initial?.name ?? ''}:${draftTask.initial?.version ?? 0}`}
+                  taskId={draftTask.id} title={draftTask.title} initial={draftTask.initial}
+                  revision={draftRevision} canExport={draftTask.canExport} canSave={draftTask.canSave} formRef={draftForm}
                   onClose={() => { if (confirmDiscardDraft()) setDraftTask(undefined) }}
-                  onExported={() => setDraftTask(undefined)} />}
+                  onExported={() => setDraftTask(undefined)}
+                  onSaved={version => {
+                    setDraftTask(undefined)
+                    setSavedVersion(version)
+                    setHistoryOpen(true)
+                    setHistoryRevision(value => value + 1)
+                  }} />}
+                {stats.hasSkillCandidates && <>
+                  <button className={css.ghostButton} type="button" aria-expanded={historyOpen}
+                    onClick={() => setHistoryOpen(!historyOpen)}>{t('taskReview.candidates')}</button>
+                  {savedVersion !== undefined && <p role="status">{t('taskReview.candidateSaved')} v{savedVersion}</p>}
+                  {historyOpen && <SkillCandidateHistory key={`${stats.revision}:${historyRevision}`}
+                    canArchive={stats.canSaveSkillCandidate === true}
+                    canRevise={taskId => !saving && stats.canSaveSkillCandidate === true && repeats.some(({ task }) => task.id === taskId)}
+                    onRevise={candidate => {
+                      const task = repeats.find(item => item.task.id === candidate.taskId)?.task
+                      if (task) openDraft(task, candidate)
+                    }} />}
+                </>}
               </>
             )}
             {error && <p className={css.executionError} role="alert">{t(error)}</p>}

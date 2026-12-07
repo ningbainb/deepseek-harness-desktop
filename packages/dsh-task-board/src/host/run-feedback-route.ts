@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { parseRunFeedbackChange, TASK_RUN_FEEDBACK_PATH } from '../core/run-feedback.ts'
-import { parseTaskReviewModeChange, TASK_REVIEW_STATS_PATH, TASK_SKILL_DRAFT_PATH } from '../core/task-review-stats.ts'
+import { parseTaskReviewModeChange, TASK_REVIEW_STATS_PATH, TASK_SKILL_DRAFT_PATH, type TaskReviewStats } from '../core/task-review-stats.ts'
+import { isSkillDraftName, TASK_SKILL_CANDIDATES_PATH, type SkillDraftInput } from '../core/skill-candidates.ts'
 import { isLoopbackRequest } from './loopback-request.ts'
 import { writeJson } from './private-json-response.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
@@ -9,7 +10,11 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const BODY_CAP_BYTES = 1024
 const SKILL_DRAFT_CAP_BYTES = 128 * 1024
 
-export type SkillDraftArchive = (input: { name: string; description: string; body: string }) => Uint8Array
+export type SkillDraftArchive = (input: SkillDraftInput) => Uint8Array
+export interface SkillDraftArtifacts {
+  format: (input: SkillDraftInput) => { path: string; text: string; description: string; bodyOffset: number }
+  pack: (draft: { path: string; text: string }) => Uint8Array
+}
 
 function isTrustedReviewRequest(request: IncomingMessage): boolean {
   return isLoopbackRequest(request) && (request.method !== 'POST' || request.headers.origin !== undefined)
@@ -31,6 +36,20 @@ async function readReviewObject(request: IncomingMessage, maxBytes = BODY_CAP_BY
   } catch {
     return undefined
   }
+}
+
+function isRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function writeSkillZip(response: ServerResponse, filename: string, bytes: Uint8Array): void {
+  response.writeHead(200, {
+    'content-type': 'application/zip',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'content-disposition': 'attachment; filename="' + filename + '"',
+  })
+  response.end(Buffer.from(bytes))
 }
 
 export function makeTaskBoardRunFeedbackRoute(
@@ -74,7 +93,13 @@ export function makeTaskBoardTaskReviewRoute(
   store: HostTaskStoreV3,
   reviewOwner: () => string | undefined,
   canExportSkillDraft: () => boolean = () => false,
+  candidateSupport?: () => boolean,
 ) {
+  const withCapabilities = (stats: TaskReviewStats): TaskReviewStats => ({
+    ...stats,
+    ...(stats.repeatedTasks?.length && canExportSkillDraft() ? { canExportSkillDraft: true } : {}),
+    ...(candidateSupport === undefined ? {} : { hasSkillCandidates: true, ...(candidateSupport() ? { canSaveSkillCandidate: true } : {}) }),
+  })
   return {
     kind: 'exact' as const,
     path: TASK_REVIEW_STATS_PATH,
@@ -95,11 +120,8 @@ export function makeTaskBoardTaskReviewRoute(
       }
       const result = await store.taskReviewStats(reviewOwner, change)
       if (result.status === 'unavailable') writeJson(response, 404, { code: 'task-review-unavailable' })
-      else if (result.status === 'conflict') writeJson(response, 409, { code: 'task-review-conflict', current: result.stats })
-      else writeJson(response, 200, {
-        ...result.stats,
-        ...(result.stats.repeatedTasks?.length && canExportSkillDraft() ? { canExportSkillDraft: true } : {}),
-      })
+      else if (result.status === 'conflict') writeJson(response, 409, { code: 'task-review-conflict', current: withCapabilities(result.stats) })
+      else writeJson(response, 200, withCapabilities(result.stats))
     },
   }
 }
@@ -124,8 +146,7 @@ export function makeTaskBoardSkillDraftRoute(
       const input = await readReviewObject(request, SKILL_DRAFT_CAP_BYTES)
       const { taskId, revision, name, description, body } = input ?? {}
       if (input === undefined || Object.keys(input).length !== 5 || typeof taskId !== 'string' || !ID_PATTERN.test(taskId)
-        || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0
-        || typeof name !== 'string' || name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name)
+        || !isRevision(revision) || !isSkillDraftName(name)
         || typeof description !== 'string' || typeof body !== 'string') {
         writeJson(response, 400, { code: 'invalid-skill-draft' })
         return
@@ -152,13 +173,72 @@ export function makeTaskBoardSkillDraftRoute(
         writeJson(response, 400, { code: 'invalid-skill-draft' })
         return
       }
-      response.writeHead(200, {
-        'content-type': 'application/zip',
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'content-disposition': 'attachment; filename="' + name + '-draft.zip"',
-      })
-      response.end(Buffer.from(bytes))
+      writeSkillZip(response, `${name}-draft.zip`, bytes)
+    },
+  }
+}
+
+export function makeTaskBoardSkillCandidateRoute(
+  store: HostTaskStoreV3,
+  reviewOwner: () => string | undefined,
+  resolveArtifacts: () => SkillDraftArtifacts | undefined,
+) {
+  return {
+    kind: 'exact' as const,
+    path: TASK_SKILL_CANDIDATES_PATH,
+    async handler(request: IncomingMessage, response: ServerResponse): Promise<void> {
+      if (!isTrustedReviewRequest(request)) return writeJson(response, 403, { code: 'forbidden' })
+      if (request.method !== 'GET' && request.method !== 'POST') return writeJson(response, 405, { code: 'method-not-allowed' })
+      const principal = reviewOwner()
+      if (principal === undefined) return writeJson(response, 404, { code: 'skill-candidate-unavailable' })
+      const owner = () => reviewOwner() === principal ? principal : undefined
+      if (request.method === 'POST') {
+        const artifacts = resolveArtifacts()
+        if (artifacts === undefined) return writeJson(response, 503, { code: 'skill-candidate-unavailable' })
+        const input = await readReviewObject(request, SKILL_DRAFT_CAP_BYTES)
+        const { taskId, revision, baseVersion, name, description, body, reason } = input ?? {}
+        if (input === undefined || Object.keys(input).length !== 7 || typeof taskId !== 'string' || !ID_PATTERN.test(taskId)
+          || !isRevision(revision) || !isRevision(baseVersion) || !isSkillDraftName(name)
+          || typeof description !== 'string' || typeof body !== 'string'
+          || typeof reason !== 'string' || reason.length > 512 || reason.trim() === ''
+          || /[\p{Cc}\p{Cs}]/u.test(reason)) {
+          return writeJson(response, 400, { code: 'invalid-skill-candidate' })
+        }
+        let draft: ReturnType<SkillDraftArtifacts['format']>
+        try { draft = artifacts.format({ name, description, body }) }
+        catch { return writeJson(response, 400, { code: 'invalid-skill-candidate' }) }
+        const result = await store.skillCandidates(owner, {
+          kind: 'save', taskId, revision, baseVersion, name, description: draft.description,
+          manifest: draft.text, bodyOffset: draft.bodyOffset, reason: reason.trim(),
+        })
+        if (result.status === 'saved') return writeJson(response, 200, { version: result.version })
+        if (result.status === 'conflict') return writeJson(response, 409, { code: 'skill-candidate-conflict', currentVersion: result.currentVersion })
+        if (result.status === 'review-changed') return writeJson(response, 409, { code: 'task-review-changed' })
+        return writeJson(response, 404, { code: 'skill-candidate-unavailable' })
+      }
+      const query = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams
+      const name = query.get('name')
+      if (name === null && !query.has('version') && !query.has('download')) {
+        const offset = Number(query.get('offset') ?? 0)
+        if (!isRevision(offset)) return writeJson(response, 400, { code: 'invalid-skill-candidate' })
+        const result = await store.skillCandidates(owner, { kind: 'list', offset })
+        return result.status === 'page' ? writeJson(response, 200, result.page)
+          : writeJson(response, 404, { code: 'skill-candidate-unavailable' })
+      }
+      const version = Number(query.get('version'))
+      const download = query.get('download')
+      if (!isSkillDraftName(name) || !isRevision(version) || version === 0 || (download !== null && download !== 'zip')) {
+        return writeJson(response, 400, { code: 'invalid-skill-candidate' })
+      }
+      const result = await store.skillCandidates(owner, { kind: 'read', name, version })
+      if (result.status !== 'detail') return writeJson(response, 404, { code: 'skill-candidate-unavailable' })
+      if (download === 'zip') {
+        const artifacts = resolveArtifacts()
+        if (artifacts === undefined) return writeJson(response, 503, { code: 'skill-candidate-unavailable' })
+        const bytes = artifacts.pack({ path: `${name}/SKILL.md`, text: result.candidate.manifest })
+        return writeSkillZip(response, `${name}-v${version}.zip`, bytes)
+      }
+      writeJson(response, 200, result.candidate)
     },
   }
 }

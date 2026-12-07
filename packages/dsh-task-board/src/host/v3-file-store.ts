@@ -17,6 +17,7 @@ import { parseLedgerDocumentV2 } from '../core/store.ts'
 import type { Evidence, Project } from '../core/runs.ts'
 import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange, TaskReviewStatsResult } from '../core/task-review-stats.ts'
+import type { SkillCandidateRequest, SkillCandidateResult } from '../core/skill-candidates.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
@@ -274,6 +275,19 @@ export class HostTaskStoreV3 {
       const owner = reviewOwner()
       if (owner === undefined) return
       const resolved = await database.call<TaskReviewStatsResult>('task-review-stats', owner, this.now(), change)
+      if (reviewOwner() === owner) result = resolved
+    })
+    return result
+  }
+
+  async skillCandidates(reviewOwner: () => string | undefined, request: SkillCandidateRequest): Promise<SkillCandidateResult> {
+    const database = this.database
+    const owner = reviewOwner()
+    if (database === undefined || owner === undefined) return { status: 'unavailable' }
+    let result: SkillCandidateResult = { status: 'unavailable' }
+    await this.enqueue(async () => {
+      if (reviewOwner() !== owner) return
+      const resolved = await database.call<SkillCandidateResult>('skill-candidates', owner, this.now(), request)
       if (reviewOwner() === owner) result = resolved
     })
     return result

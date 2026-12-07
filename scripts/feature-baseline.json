@@ -556,6 +556,8 @@
         "lists-only-distinct-current-accepted-executions-for-the-authorized-task-reviewer",
         "exports-an-inactive-standard-skill-draft-only-from-current-owned-repeat-reviews",
         "preserves-unexported-skill-draft-text-during-canceled-navigation-and-review-revocation",
+        "stores-private-skill-candidate-versions-with-current-acceptance-sources-and-exact-zip-export",
+        "arbitrates-concurrent-skill-candidate-edits-and-unlinks-revoked-review-sources",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
         "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day",
         "local-task-recap-defers-when-desktop-is-active-on-battery-or-device-state-is-unavailable",

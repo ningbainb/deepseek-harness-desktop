@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { glob, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
@@ -34,6 +34,7 @@ const provider = 'task-review-fixture'
 const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
 const statsPath = '/api/dsh-task-board/v3/review-stats'
+const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withRecap = withDeviceGate || process.argv.includes('--local-recap')
 const withRepeatedReviews = process.argv.includes('--verify-repeated-reviews')
@@ -238,20 +239,18 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork,
     control.mode.selectOption(mode),
   ])
   assert.equal(response.status(), 200)
-  const { lastRecap, ...settings } = await response.json()
+  const { lastRecap, hasSkillCandidates, canSaveSkillCandidate, ...settings } = await response.json()
   assert.deepEqual(settings, { mode, revision, accepted, needsWork })
   assert.deepEqual(lastRecap, expectedRecap)
+  assert.equal(hasSkillCandidates, true)
+  assert.equal(canSaveSkillCandidate, true)
   if (mode !== 'off') {
     await control.dialog.getByText(`验收通过 ${accepted} · 待修改 ${needsWork}`, { exact: true }).waitFor()
   }
   await control.dialog.getByRole('button', { name: '关闭', exact: true }).click()
 }
 
-async function verifySkillDraftArchive(page, candidates) {
-  const name = 'fixture-verified-review'
-  const description = 'Use for independently reviewed fixture reports'
-  const body = '## Steps\nRead the approved report.\n\n## Acceptance\nCheck the two totals.'
-  const filename = name + '-draft.zip'
+async function prepareSkillDownload(page, filename) {
   const destination = join(root, filename)
   const native = await app.browserWindow(page)
   await native.evaluate((window, { filename, destination }) => {
@@ -265,6 +264,24 @@ async function verifySkillDraftArchive(page, candidates) {
       })
     })
   }, { filename, destination })
+  return destination
+}
+
+async function readDownloadedSkill(destination, name) {
+  assert.equal(await app.evaluate(() => globalThis.taskSkillArchiveDownload), 'completed')
+  const utilityRequire = createRequire(createRequire(import.meta.url).resolve('@ningbainb/dsh-utility-kit/package.json'))
+  const { unzipSync, strFromU8 } = utilityRequire('fflate')
+  const archive = unzipSync(await readFile(destination))
+  const expectedPath = name + '/SKILL.md'
+  assert.deepEqual(Object.keys(archive), [expectedPath])
+  return strFromU8(archive[expectedPath])
+}
+
+async function verifySkillDraftArchive(page, candidates) {
+  const name = 'fixture-verified-review'
+  const description = 'Use for independently reviewed fixture reports'
+  const body = '## Steps\nRead the approved report.\n\n## Acceptance\nCheck the two totals.'
+  const destination = await prepareSkillDownload(page, name + '-draft.zip')
   await candidates.getByRole('button', { name: '创建技能草案', exact: true }).click()
   const editor = page.getByRole('region', { name: '创建技能草案', exact: true })
   await editor.getByRole('textbox', { name: /^技能名称/u }).fill(name)
@@ -289,16 +306,63 @@ async function verifySkillDraftArchive(page, candidates) {
     editor.getByRole('button', { name: '导出草案 ZIP', exact: true }).click(),
   ])
   assert.equal(response.status(), 200)
-  assert.equal(await app.evaluate(() => globalThis.taskSkillArchiveDownload), 'completed')
-  const utilityRequire = createRequire(createRequire(import.meta.url).resolve('@ningbainb/dsh-utility-kit/package.json'))
-  const { unzipSync, strFromU8 } = utilityRequire('fflate')
-  const archive = unzipSync(await readFile(destination))
-  const expectedPath = name + '/SKILL.md'
-  assert.deepEqual(Object.keys(archive), [expectedPath])
-  const instructions = strFromU8(archive[expectedPath])
+  const instructions = await readDownloadedSkill(destination, name)
   assert.deepEqual(parseSkillFrontmatter(instructions), { name, description })
   assert.ok(instructions.endsWith(body + '\n') && !instructions.includes(prompt))
   await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
+}
+
+async function verifySkillCandidateVersions(page, dialog, repeats, executions, sessionId) {
+  const name = 'fixture-owned-candidate'
+  const description = 'Reconcile one report after an approved review'
+  const body = '## Steps\nRead the report.\n\n## Acceptance\nVerify its total.'
+  const updatedBody = `${body}\nVerify the subtotal independently.`
+  const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
+  const history = dialog.getByRole('region', { name: '技能候选版本', exact: true })
+  async function save(reason, version) {
+    await editor.getByRole('textbox', { name: '保存候选版本的说明' }).fill(reason)
+    const [reply] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === candidatePath && item.request().method() === 'POST'),
+      editor.getByRole('button', { name: '保存候选版本', exact: true }).click(),
+    ])
+    assert.equal(reply.status(), 200)
+    assert.deepEqual(await reply.json(), { version })
+    await dialog.getByRole('status').getByText(`已保存候选版本 v${version}`, { exact: true }).waitFor()
+  }
+  await repeats.getByRole('button', { name: '创建技能草案', exact: true }).click()
+  await editor.getByRole('textbox', { name: /^技能名称/u }).fill(name)
+  await editor.getByRole('textbox', { name: '触发描述' }).fill(description)
+  const instructions = editor.getByRole('textbox', { name: '执行步骤和验收条件' })
+  await instructions.fill(body)
+  await save('Record the repeatable checks', 1)
+  await history.getByRole('button', { name: `${name} v1`, exact: true }).click()
+  await history.getByText('有效验收来源 2', { exact: true }).waitFor()
+  await history.getByRole('button', { name: '修订此版本', exact: true }).click()
+  assert.equal(await instructions.inputValue(), body)
+  await instructions.fill(updatedBody)
+  await save('Require the independent subtotal check', 2)
+  await history.getByRole('button', { name: `${name} v2`, exact: true }).click()
+  await history.getByRole('button', { name: '对照上一版', exact: true }).click()
+  const earlier = history.locator('pre[aria-label="SKILL.md v1"]')
+  const current = history.locator('pre[aria-label="SKILL.md v2"]')
+  assert.ok((await earlier.textContent()).endsWith(body + '\n'))
+  const manifest = await current.textContent()
+  assert.ok(manifest.endsWith(updatedBody + '\n') && !manifest.includes(prompt))
+  assert.deepEqual(parseSkillFrontmatter(manifest), { name, description })
+  const detail = await page.evaluate(async url => {
+    const reply = await fetch(url)
+    if (!reply.ok) throw new Error('Missing skill candidate version')
+    return reply.json()
+  }, `${candidatePath}?name=${name}&version=2`)
+  assert.equal(detail.digest, createHash('sha256').update(manifest).digest('hex'))
+  assert.deepEqual(detail.sources.map(source => source.executionId), executions)
+  const destination = await prepareSkillDownload(page, `${name}-v2.zip`)
+  await history.getByRole('link', { name: '导出草案 ZIP', exact: true }).click()
+  assert.equal(await readDownloadedSkill(destination, name), manifest)
+  await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
+  const catalog = await rpc(page, 'skills/list', { sessionId })
+  assert.ok(Array.isArray(catalog.skills) && catalog.skills.every(skill => skill.name !== name))
+  return name
 }
 
 async function verifyRepeatedReviews(page, board, completed, task) {
@@ -306,6 +370,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   await setReviewMode(page, closed, 'active', 4, 0, 0)
   const freshExecutions = []
   const durations = []
+  let latestSession
   for (let index = 1; index <= 2; index++) {
     await completed().click()
     await board.getByRole('dialog').getByRole('button', { name: '重新执行', exact: true }).click()
@@ -328,6 +393,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
     assert.equal(decision.startedAt, next.startedAt)
     assert.equal(decision.finishedAt, next.finishedAt ?? next.endedAt)
     freshExecutions.push(next.id)
+    latestSession = next.sessionId
     durations.push(decision.finishedAt - decision.startedAt)
     await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
   }
@@ -346,6 +412,7 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   const candidates = active.dialog.getByRole('region', { name: '多次获验收的任务', exact: true })
   await candidates.getByText('验收通过 2', { exact: true }).waitFor()
   await verifySkillDraftArchive(page, candidates)
+  const savedCandidate = await verifySkillCandidateVersions(page, active.dialog, candidates, freshExecutions, latestSession)
   await candidates.getByRole('button', { name: task.title, exact: true }).click()
   await board.getByRole('region', { name: '成果验收' }).getByText('已验收通过', { exact: true }).waitFor()
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
@@ -356,6 +423,10 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   assert.equal(await revoked.dialog.getByRole('region', { name: '多次获验收的任务' }).count(), 0)
   assert.equal(await revoked.dialog.getByText(/首次验收通过/u).count(), 0)
   assert.equal(await revoked.dialog.locator('[data-task-review-duration]').count(), 0)
+  await revoked.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
+  await revoked.dialog.getByRole('button', { name: `${savedCandidate} v2`, exact: true }).click()
+  await revoked.dialog.getByText('有效验收来源 0', { exact: true }).waitFor()
+  assert.equal(await revoked.dialog.getByRole('button', { name: '修订此版本', exact: true }).count(), 0)
   await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
   console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
   return freshExecutions.length
@@ -502,8 +573,10 @@ try {
 
   const rows = []
   const authorizations = []
+  const skillVersions = []
   let reviewSources = 0
   let reviewRecaps = 0
+  let skillSources = 0
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
     try {
@@ -511,6 +584,8 @@ try {
       authorizations.push(...db.prepare('SELECT revision, mode FROM task_review_mode_v1').all())
       reviewSources += db.prepare('SELECT count(*) AS count FROM task_review_sources_v1').get().count
       reviewRecaps += db.prepare('SELECT count(*) AS count FROM task_review_recap_v1').get().count
+      skillVersions.push(...db.prepare('SELECT version FROM task_skill_candidates_v1 ORDER BY version').all().map(row => row.version))
+      skillSources += db.prepare('SELECT count(*) AS count FROM task_skill_candidate_sources_v1').get().count
     }
     finally { db.close() }
   }
@@ -522,12 +597,15 @@ try {
   assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: withRepeatedReviews ? 5 : 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
   assert.equal(reviewRecaps, 0)
+  assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
+  assert.equal(skillSources, 0)
   assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
-    nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0,
+    nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews,
+    privateSkillVersions: skillVersions.length, skillSourcesAfterRevocation: skillSources, pageErrors: 0,
     ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {

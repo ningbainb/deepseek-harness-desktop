@@ -98,11 +98,12 @@ export function calendar(events: readonly CalendarEvent[], now = new Date()): st
   return padded.replace(/\r?\n[\t ]/gu, '').split(/\r?\n/u).map(foldCalendarLine).join('\r\n')
 }
 
-export function skillDraft(input: SkillDraft): { path: string; text: string } {
+export function skillDraft(input: SkillDraft): { path: string; text: string; description: string; bodyOffset: number } {
   const name = leaf(textValue(input.name, 'skill name', 64))
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name)) throw new Error('Skill name must use lowercase letters, digits, and single hyphens.')
   const description = textValue(input.description, 'skill description', 1024).trim()
   const body = textValue(input.body, 'skill instructions', 24576, true).replace(/\r\n?/gu, '\n').trim()
   const quotedDescription = `'${description.replaceAll("'", "''")}'`
-  return { path: `${name}/SKILL.md`, text: `---\nname: '${name}'\ndescription: ${quotedDescription}\n---\n\n${body}\n` }
+  const header = `---\nname: '${name}'\ndescription: ${quotedDescription}\n---\n\n`
+  return { path: `${name}/SKILL.md`, text: `${header}${body}\n`, description, bodyOffset: header.length }
 }

@@ -16,6 +16,8 @@
 
 在 **技能中心 → 本地技能** 选择 **导入草案 ZIP**，选择刚保存的文件。导入成功后可在会话的技能菜单中查找该技能。编辑中的草案可以留在当前复盘窗口，离开前可选择保留编辑或放弃草案。
 
+若要保留多个版本，在草案中填写保存说明并选 **保存候选版本**。到 **技能候选版本** 打开某一版，查看原文和有效验收来源，或下载该版本的 ZIP。选 **修订此版本** 可在当前任务仍满足验收条件时从最新版继续编辑。关闭复盘会清除验收来源，已保存的草案仍可查看。
+
 ## English
 
 ### Read your local growth summary
@@ -31,3 +33,5 @@ In **Memory → Pending suggestions**, choose **Confirm save** or **Dismiss**. *
 In **Task Board → Local task review**, select **Enabled**. Review an execution in **Result review** and choose **Accept result** or **Request changes**. After two distinct executions of the same task have been accepted, choose **Create skill draft** under **Tasks accepted more than once**. Enter the skill name, when to use it, its steps, and acceptance criteria, then select **Export draft ZIP**.
 
 Go to **技能中心 → 本地技能** (Skill Center → Local skills). Select **导入草案 ZIP** (Import draft ZIP) and choose the archive you exported. Find the skill in the conversation’s skill menu after import. If you try to leave a draft you have edited, the confirmation lets you keep editing or discard it.
+
+To keep several versions, enter a reason and choose **Save candidate version**. Open an entry under **Skill candidate versions** to view its original text, inspect current acceptance sources, or download that version as a ZIP. Choose **Revise this version** to edit the latest version while its task still qualifies. Turning off task review clears acceptance references and preserves drafts you explicitly saved.

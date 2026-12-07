@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -13,7 +14,9 @@ import {
   makeTaskBoardV3Routes,
 } from '../src/host/v3-routes.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
-import { makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillDraftRoute } from '../src/host/run-feedback-route.ts'
+import {
+  makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillCandidateRoute, makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute,
+} from '../src/host/run-feedback-route.ts'
 import { migrateV2DocumentToV3 } from '../src/core/store-v3.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 
@@ -157,6 +160,109 @@ describe('Task Board v3 Host routes', () => {
       expect((await exportDraft(2)).status).toBe(409)
       expect(build).toHaveBeenCalledTimes(1)
     } finally { await store.close() }
+  })
+
+  it('keeps private skill versions and their current acceptance references through competing edits and revocation', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-task-skill-candidate-'))
+    roots.push(root)
+    const path = join(root, 'tasks-v3.json')
+    const store = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => 10 })
+    let readAt = 11
+    const second = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => readAt })
+    const format = ({ name, description, body }: { name: string; description: string; body: string }) => {
+      const header = `---\nname: '${name}'\ndescription: '${description}'\n---\n\n`
+      return { path: `${name}/SKILL.md`, description, text: `${header}${body}\n`, bodyOffset: header.length }
+    }
+    const pack = vi.fn(({ text }: { text: string }) => Buffer.from(text))
+    let owner: string | undefined = 'local-owner'
+    const reviewer = () => owner
+    let artifactsAvailable = true
+    const makeRoute = (ledger: HostTaskStoreV3) => makeTaskBoardSkillCandidateRoute(ledger, reviewer, () => artifactsAvailable ? { format, pack } : undefined)
+    const route = makeRoute(store)
+    const otherRoute = makeRoute(second)
+    const name = 'summarize-reports'
+    const draft = { taskId: 'completed', revision: 1, baseVersion: 0, name, description: 'Use for report summaries', body: 'Check the totals.', reason: 'Document the accepted procedure' }
+    async function request(options: { query?: string; input?: typeof draft; origin?: string; via?: typeof route } = {}) {
+      const { query = '', input, origin, via = route } = options
+      const { response, end } = sseResponse()
+      const trusted = trustedSseRequest()
+      await via.handler(Object.assign(Readable.from(input === undefined ? [] : [Buffer.from(JSON.stringify(input))]), {
+        url: `${via.path}${query}`, method: input === undefined ? 'GET' : 'POST', socket: trusted.socket,
+        headers: { ...trusted.headers, 'content-type': 'application/json', ...(origin ? { origin } : {}) },
+      }) as unknown as IncomingMessage, response)
+      const [status, headers] = vi.mocked(response.writeHead).mock.calls[0] ?? []
+      const body = Buffer.from(end.mock.calls[0]?.[0]).toString('utf8')
+      return { status, headers, body: query.includes('download=zip') && status === 200 ? body : JSON.parse(body) }
+    }
+    try {
+      expect(route.path).toBe('/api/dsh-task-board/v3/skill-candidates')
+      const again = startExecution(completedTask(), 4, 'execution-2')
+      again.execution.sessionId = 'session-2'
+      await store.save([settleExecution(again.task, 'execution-2', 'succeeded', 5, undefined)])
+      expect(await request({ input: draft })).toMatchObject({ status: 409 })
+      await store.taskReviewStats(reviewer, { mode: 'active', revision: 0 })
+      const target = (executionId: string) => ({ taskId: 'completed', executionId })
+      const accept = async (executionId: string) => {
+        const current = await store.runFeedback(target(executionId), reviewer)
+        if (current.status !== 'ok') throw new Error('Missing review source')
+        return store.runFeedback(target(executionId), reviewer, { ...current.receipt, decision: 'accepted' })
+      }
+      await accept('execution-1')
+      expect(await request({ input: draft })).toMatchObject({ status: 409 })
+      await accept('execution-2')
+      expect(await request({ input: draft, origin: 'https://example.test' })).toMatchObject({ status: 403 })
+      expect(await request({ input: { ...draft, reason: '\ud800' } })).toMatchObject({ status: 400 })
+      const statistics = makeTaskBoardTaskReviewRoute(store, reviewer, () => true, () => true)
+      const { response, end } = sseResponse()
+      const trusted = trustedSseRequest()
+      await statistics.handler(Object.assign(Readable.from([Buffer.from('{"mode":"paused","revision":0}')]), {
+        url: statistics.path, method: 'POST', socket: trusted.socket, headers: { ...trusted.headers, 'content-type': 'application/json' },
+      }) as unknown as IncomingMessage, response)
+      expect(vi.mocked(response.writeHead).mock.calls[0]?.[0]).toBe(409)
+      expect(JSON.parse(String(end.mock.calls[0]?.[0]))).toMatchObject({ current: {
+        revision: 1, canExportSkillDraft: true, hasSkillCandidates: true, canSaveSkillCandidate: true,
+      } })
+      expect(await request({ input: draft })).toMatchObject({ status: 200, body: { version: 1 } })
+      expect(await request({ input: draft, via: otherRoute })).toMatchObject({ status: 200, body: { version: 1 } })
+      const manifest = format(draft).text
+      const query = `?name=${name}&version=1`
+      const original = await request({ query })
+      expect(original).toMatchObject({ status: 200, body: {
+        name, version: 1, latestVersion: 1, manifest, body: draft.body, reason: draft.reason,
+        digest: createHash('sha256').update(manifest).digest('hex'),
+        sourceCount: 2, sources: [{ executionId: 'execution-1', reviewRevision: 1 }, { executionId: 'execution-2', reviewRevision: 1 }],
+      } })
+      const left = { ...draft, baseVersion: 1, body: 'Check subtotals and grand totals.', reason: 'Validate subtotals' }
+      const right = { ...left, body: 'Check totals and ranges.', reason: 'Validate ranges' }
+      const concurrent = await Promise.all([request({ input: left }), request({ input: right, via: otherRoute })])
+      expect(concurrent.map(result => result.status).sort()).toEqual([200, 409])
+      expect(concurrent.find(result => result.status === 409)?.body).toMatchObject({ currentVersion: 2 })
+      expect(await request({ via: otherRoute })).toMatchObject({ status: 200, body: { versions: [
+        { name, version: 2, sourceCount: 2 }, { name, version: 1, sourceCount: 2 },
+      ], hasMore: false } })
+      expect((await request()).body.versions[0]).not.toHaveProperty('manifest')
+      expect(await request({ query: `${query}&download=zip`, via: otherRoute })).toMatchObject({ status: 200, body: manifest })
+      expect(pack).toHaveBeenCalledWith({ path: `${name}/SKILL.md`, text: manifest })
+      artifactsAvailable = false
+      expect(await request({ query })).toMatchObject({ status: 200, body: { manifest } })
+      expect(await request({ query: `${query}&download=zip` })).toMatchObject({ status: 503 })
+      artifactsAvailable = true
+      readAt = 11 + 30 * 86_400_000
+      expect(await request({ query, via: otherRoute })).toMatchObject({ status: 200, body: { sourceCount: 0, sources: [] } })
+      owner = 'other-owner'
+      expect(await request({ query })).toMatchObject({ status: 404 })
+      expect(await request()).toMatchObject({ status: 200, body: { versions: [] } })
+      owner = undefined
+      expect(await request()).toMatchObject({ status: 404 })
+      owner = 'local-owner'
+      const receipt = await store.runFeedback(target('execution-1'), reviewer)
+      if (receipt.status !== 'ok') throw new Error('Missing review receipt')
+      await store.runFeedback(target('execution-1'), reviewer, { ...receipt.receipt, decision: 'needs-work' })
+      expect(await request({ query })).toMatchObject({ status: 200, body: { sourceCount: 1, sources: [{ executionId: 'execution-2' }] } })
+      await store.taskReviewStats(reviewer, { mode: 'off', revision: 1 })
+      expect(await request({ query })).toMatchObject({ status: 200, body: { latestVersion: 2, sourceCount: 0, sources: [], manifest } })
+      expect(await request({ input: { ...left, baseVersion: 2, revision: 2 } })).toMatchObject({ status: 409 })
+    } finally { await Promise.all([store.close(), second.close()]) }
   })
 
   it('records explicit feedback separately from migrated success and arbitrates updates across Host stores', async () => {

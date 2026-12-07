@@ -24,7 +24,10 @@ import { HostTaskFileStore, resolveTaskBoardStatePath } from './host/file-store.
 import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
-import { makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute, type SkillDraftArchive } from './host/run-feedback-route.ts'
+import {
+  makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillCandidateRoute, makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute,
+  type SkillDraftArchive, type SkillDraftArtifacts,
+} from './host/run-feedback-route.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
@@ -171,9 +174,15 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const builder: unknown = feedbackCtx.get('utilityKitSkillDraftArchive' as never)
       return typeof builder === 'function' ? builder as SkillDraftArchive : undefined
     }
-    const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner, () => skillDraftArchive() !== undefined)
+    const skillDraftArtifacts = () => {
+      const artifacts: unknown = feedbackCtx.get('utilityKitSkillDraftArtifacts' as never)
+      return typeof artifacts === 'object' && artifacts !== null && 'format' in artifacts && 'pack' in artifacts
+        && typeof artifacts.format === 'function' && typeof artifacts.pack === 'function' ? artifacts as SkillDraftArtifacts : undefined
+    }
+    const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner, () => skillDraftArchive() !== undefined, () => skillDraftArtifacts() !== undefined)
     const skillDraft = makeTaskBoardSkillDraftRoute(v3Store, owner, skillDraftArchive)
-    const disposers = [feedback, statistics, skillDraft].map(route => feedbackCtx.webServer.register(route))
+    const skillCandidates = makeTaskBoardSkillCandidateRoute(v3Store, owner, skillDraftArtifacts)
+    const disposers = [feedback, statistics, skillDraft, skillCandidates].map(route => feedbackCtx.webServer.register(route))
     return () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
       for (const dispose of disposers) dispose()

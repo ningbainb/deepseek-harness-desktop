@@ -9,7 +9,7 @@ import { resolveRunFeedbackSource, type RunFeedbackSource } from './run-feedback
 
 const MAX_RETAINED_REVIEWS = 128
 const DAY_MS = 86_400_000
-const RETENTION_MS = 30 * DAY_MS
+export const TASK_REVIEW_RETENTION_MS = 30 * DAY_MS
 
 const RECEIPT_JOIN = `
   f.task_id = s.task_id AND f.execution_id = s.execution_id AND f.principal_id = s.principal_id
@@ -88,6 +88,12 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision = 'accepted'
     ORDER BY s.sequence DESC LIMIT ?
   `)
+  const listAcceptedTaskSources = db.prepare(`
+    SELECT s.sequence, s.execution_id, s.source_version
+    FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
+    WHERE s.principal_id = ? AND s.task_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision = 'accepted'
+    ORDER BY s.sequence
+  `)
   const saveMode = db.prepare('INSERT OR REPLACE INTO task_review_mode_v1 VALUES (?, ?, ?)')
   const clear = db.prepare('DELETE FROM task_review_sources_v1 WHERE principal_id = ?')
   const getMode = db.prepare('SELECT mode, revision FROM task_review_mode_v1 WHERE principal_id = ?')
@@ -119,7 +125,7 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
   `)
 
   function read(principalId: string, now: number): TaskReviewStats {
-    const row = readStats.get({ $since: now - RETENTION_MS, $now: now, $owner: principalId })
+    const row = readStats.get({ $since: now - TASK_REVIEW_RETENTION_MS, $now: now, $owner: principalId })
     if (!isTaskReviewMode(row?.mode)) return { ...EMPTY_TASK_REVIEW_STATS }
     const stats: TaskReviewStats = { mode: row.mode, revision: Number(row.revision), accepted: Number(row.accepted), needsWork: Number(row.needs_work) }
     if (stats.mode === 'off') return stats
@@ -127,7 +133,7 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     if (firstReviews.accepted + firstReviews.needsWork > 0) stats.firstReviews = firstReviews
     if (stats.accepted > 0) {
       const tasksById = new Map<string, readonly TaskRecord[]>()
-      const durations = listAcceptedSources.all(principalId, now - RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
+      const durations = listAcceptedSources.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
         const taskId = String(row.task_id)
         let tasks = tasksById.get(taskId)
         if (tasks === undefined) {
@@ -146,15 +152,15 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
       }
     }
     if (stats.accepted >= 2) {
-      const repeatedTasks = listRepeatedTasks.all(principalId, now - RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
+      const repeatedTasks = listRepeatedTasks.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
         .map(item => ({ taskId: String(item.task_id), accepted: Number(item.accepted) }))
       if (repeatedTasks.length > 0) stats.repeatedTasks = repeatedTasks
     }
     const recap = getRecap.get(principalId)
     if (recap === undefined) return stats
     const completedAt = Number(recap.completed_at)
-    if (completedAt < now - RETENTION_MS || completedAt > now) return stats
-    const range = summarizeRange.get(principalId, Number(recap.after_sequence), Number(recap.through_sequence), now - RETENTION_MS, now)
+    if (completedAt < now - TASK_REVIEW_RETENTION_MS || completedAt > now) return stats
+    const range = summarizeRange.get(principalId, Number(recap.after_sequence), Number(recap.through_sequence), now - TASK_REVIEW_RETENTION_MS, now)
     return { ...stats, lastRecap: { completedAt, accepted: Number(range?.accepted ?? 0), needsWork: Number(range?.needs_work ?? 0) } }
   }
 
@@ -168,12 +174,21 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     // Keep that source beyond the cursor until its timestamp is eligible.
     const future = firstFutureSource.get(principalId, after, now)
     const through = future === undefined ? Number.MAX_SAFE_INTEGER : Number(future.sequence) - 1
-    const range = summarizeRange.get(principalId, after, through, now - RETENTION_MS, now)
+    const range = summarizeRange.get(principalId, after, through, now - TASK_REVIEW_RETENTION_MS, now)
     if (range?.through_sequence == null) return undefined
     return { revision: Number(mode.revision), after, through: Number(range.through_sequence) }
   }
 
   return {
+    acceptedSourceSequences(principalId: string, taskId: string, revision: number, now: number): number[] {
+      const gate = getMode.get(principalId)
+      if (gate === undefined || gate.mode === 'off' || gate.revision !== revision) return []
+      const tasks = readTasks(taskId)
+      return listAcceptedTaskSources.all(principalId, taskId, now - TASK_REVIEW_RETENTION_MS, now).flatMap(row => {
+        const source = resolveRunFeedbackSource(tasks, { taskId, executionId: String(row.execution_id) })
+        return source?.sourceVersion === row.source_version ? [Number(row.sequence)] : []
+      })
+    },
     resolve(principalId: string, now: number, change?: TaskReviewModeChange): TaskReviewStatsResult {
       if (change === undefined) return { status: 'ok', stats: read(principalId, now) }
       return transaction(db, () => {
@@ -196,7 +211,7 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     },
     capture(source: RunFeedbackSource, principalId: string, receipt: RunFeedbackReceipt, previousFirst?: FirstReview): void {
       if (receipt.reviewedAt === null || receipt.decision === null) return
-      const since = receipt.reviewedAt - RETENTION_MS
+      const since = receipt.reviewedAt - TASK_REVIEW_RETENTION_MS
       const first = receipt.revision === 1 ? { decision: receipt.decision, reviewedAt: receipt.reviewedAt } : previousFirst
       const retainedFirst = first !== undefined && first.reviewedAt >= since ? first : undefined
       const added = add.run(source.taskId, source.executionId, source.sourceVersion,

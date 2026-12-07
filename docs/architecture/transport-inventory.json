@@ -527,6 +527,22 @@
       "owner": "task-board and utility kit"
     },
     {
+      "pluginId": "dsh-task-board-skill-candidates",
+      "sourcePath": "packages/dsh-task-board/src/host/run-feedback-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/skill-candidates",
+      "method": "GET and POST",
+      "requestSchema": "history offset, exact name and version, or a draft with reason, source task, current review revision and expected base version",
+      "responseSchema": "owner-scoped metadata page, exact version and current acceptance references, ZIP or version receipt",
+      "kind": "JSON and asset",
+      "authPrincipal": "same-origin private runtime and current Desktop task-review owner",
+      "workspaceScope": "the owner's versions within the current profile",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "128 KiB JSON request, 20 metadata entries per page, selected version body on demand, private response",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board and utility kit"
+    },
+    {
       "pluginId": "dsh-ssh",
       "sourcePath": "packages/dsh-ssh/src/index.ts",
       "endpoint": "/api/dsh-ssh/*",

@@ -25,11 +25,17 @@
 - [x] 技能中心可选取导出的草案 ZIP。复用 Utility Kit 的文件读取和 ZIP 验证，检查归档内单一 `SKILL.md` 及名称一致后，经既有暂存流程发布。16 项 Utility Kit 测试、构建和 97 项桌面定向测试通过。回执为 `skill-draft-zip-import-utility-green.log` 和 `skill-draft-zip-import-desktop-tests.log`。
 - [x] Windows 源码 Electron 快照 `a78758b5` 经技能中心分别导入目录和草案 ZIP。核对两份 `SKILL.md`、目录随附文件及官方 `skills/list` 的名称和描述，原生技能菜单导航通过。回执为 `skill-draft-zip-import-native.log`。
 
+## 私有候选版本
+
+- [x] 从通过多次验收的任务保存标准 `SKILL.md`、修改说明和内容摘要。在同一 SQLite 事务中核对复盘授权、当前来源及基准版本。并发编辑只提交一个新版，重复发送同一保存可返回已保存的版本。候选内容仅从当前所有者的版本详情按需读取。
+- [x] 任务看板可修订最新版本、对照上一版，并按原始字节将指定版本导出为 ZIP。任务验收被更改、过期或撤销时收回对应来源，保留用户明确保存的候选正文。候选状态为待评测。选择 ZIP 进行导入沿用技能中心的现有操作。
+- [x] 332 项任务看板测试和 16 项 Utility Kit 测试通过，两包类型检查和构建通过。Windows 源码 Electron 在两次实际任务验收后保存两版，核对正文、来源、摘要和 ZIP，在官方会话目录检查候选的隔离。撤销复盘后 SQLite 仍有两版正文，来源链接为零。回执为 `skill-candidate-package-final.log` 和 `skill-candidate-native-final.log`。
+
 ## 评测与优化
 
 - [x] 使用独立的技能目录语料先冻结用例摘要，再进行七组交替运行。混合工作区根的耗时中位数为 39.76 与 18.19 毫秒。大正文与重名遮蔽用例为 93.39 与 29.37 毫秒。两组均逐项核验清单、归属、正文缺席和文件内容。证据为 `skill-catalog-holdout-v1/manifest.json`、`evidence.json` 和 `comparison.json`。
 - [x] `scripts/compare-evolution-workloads.mjs` 校验冻结清单与输入摘要、重复次数和证据摘要。质量、权限、隐私或完整性失败、缺少计量及未通过的基线均保留在结果中。只有通过校验的候选进入非支配集合。4 项脚本测试和真实留出报告的独立 CLI 重算通过。
-- [ ] 验证技能草案版本、触发条件与范例。保存反思证据，按基线质量与费用比较。未通过或缺少证据的版本保留待处理。
+- [ ] 在私有候选版本上运行冻结的独立触发用例与真实任务。保存反思证据，按基线质量与费用比较。未通过或缺少证据的版本保留待处理。
 - [ ] 接入受控提升、保留用户手写内容和版本回滚，验证旧版技能仍可用。
 
 Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，随后调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。当前留出只计量清单读取，后续工作负载可用同一证据格式记录各自可观测的计量。

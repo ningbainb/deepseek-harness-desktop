@@ -266,9 +266,14 @@ export function utilityTool(ctx: Context, worker: UtilityWorker): ToolDefinition
   }
 }
 
-export function buildSkillDraftArchive(input: SkillDraft): Uint8Array {
-  const draft = skillDraft(input)
+function packSkillDraft(draft: { path: string; text: string }): Uint8Array {
   return zipSync({ [draft.path]: strToU8(draft.text) }, { mtime: new Date(2000, 0, 1) })
+}
+
+const skillDraftArtifacts = { format: skillDraft, pack: packSkillDraft }
+
+export function buildSkillDraftArchive(input: SkillDraft): Uint8Array {
+  return packSkillDraft(skillDraft(input))
 }
 
 /** Read the single-file draft format from a user-selected local ZIP. */
@@ -294,11 +299,13 @@ export async function readSkillDraftArchive(path: string): Promise<{ name: strin
 declare module '@deepseek-ai/cordis' {
   interface Context {
     utilityKitSkillDraftArchive?: typeof buildSkillDraftArchive
+    utilityKitSkillDraftArtifacts?: typeof skillDraftArtifacts
   }
 }
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.provide('utilityKitSkillDraftArchive', buildSkillDraftArchive), 'utility-kit: local skill draft archive')
+  ctx.effect(() => ctx.provide('utilityKitSkillDraftArtifacts', skillDraftArtifacts), 'utility-kit: local skill draft artifacts')
   ctx.inject(['tools', 'sessions', 'workspaceRegistry', 'sandboxPolicy', 'userScope', 'attachments'], scope => {
     const worker = new UtilityWorker()
     const unregister = scope.tools.register(utilityTool(scope, worker))
