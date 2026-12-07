@@ -32,6 +32,17 @@ export interface TaskLedgerDocumentV3 {
   migration?: TaskLedgerMigrationState
 }
 
+/** A stale full-document write was rejected with the current Host ledger. */
+export class TaskLedgerV3ConflictError extends Error {
+  readonly current: TaskLedgerDocumentV3 | undefined
+
+  constructor(current: TaskLedgerDocumentV3 | undefined) {
+    super('task-board v3 ledger changed on the Host; reload required')
+    this.name = 'TaskLedgerV3ConflictError'
+    this.current = current
+  }
+}
+
 export type TaskLedgerV3Inspection =
   | { kind: 'valid'; document: TaskLedgerDocumentV3 }
   | { kind: 'future-major'; schemaVersion: number }

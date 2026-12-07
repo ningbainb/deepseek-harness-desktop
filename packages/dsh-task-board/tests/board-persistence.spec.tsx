@@ -3,11 +3,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { BoardController } from '../src/core/controller.ts'
-import type { ExecutionService } from '../src/core/execution.ts'
+import { collectEvidence } from '../src/core/evidence.ts'
+import type { ExecutionEvent, ExecutionService } from '../src/core/execution.ts'
 import type { TaskStore } from '../src/core/store.ts'
-import { createTask, type TaskRecord } from '../src/core/tasks.ts'
+import { createLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../src/core/store-v3.ts'
+import { createTask, settleExecution, startExecution, type TaskRecord } from '../src/core/tasks.ts'
 import { TaskBoard } from '../src/client/board/TaskBoard.tsx'
 import { TaskReviewSettings } from '../src/client/board/TaskReviewSettings.tsx'
+import { RemoteTaskStoreV3 } from '../src/client/v3-host-store.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
@@ -164,6 +167,80 @@ it.each([true, false])('checks the saved execution receipt independently of a dr
   await act(async () => { accept.click() })
   const posted = fetchReceipt.mock.calls.find(([, options]) => options?.method === 'POST')
   expect(JSON.parse(String(posted?.[1]?.body))).toEqual({ sourceVersion, revision: 0, decision: 'accepted' })
+  expect(review?.textContent).toContain('已验收通过')
+})
+
+it('reviews the committed finish time while preserving a competing task draft', async () => {
+  const taskId = 'review-task'
+  const executionId = 'review-execution'
+  const sessionId = 'review-session'
+  const sourceVersion = 'c'.repeat(64)
+  const { task: started } = startExecution(createTask({ title: 'Original', description: '', prompt: 'Run' }, 1, taskId), 3, executionId)
+  const running: TaskRecord = { ...started, executions: started.executions.map(execution => ({ ...execution, sessionId })),
+    runs: [{ runId: executionId, sessionId, workspaceId: 'shared', startedAt: 3, resultStatus: 'running', runtimeProviderEvidence: {} }] }
+  const evidence = collectEvidence({ evidenceId: `ev-${executionId}`, runId: executionId, sessionId, workspaceId: 'shared',
+    startedAt: 3, finishedAt: 7, resultStatus: 'awaiting-review',
+  })
+  const completed: TaskRecord = {
+    ...settleExecution(running, executionId, 'succeeded', 7, undefined), title: 'Competing edit',
+    runs: running.runs?.map(run => ({ ...run, finishedAt: 7, resultStatus: 'awaiting-review', evidenceId: evidence.evidenceId })),
+  }
+  const initial = createLedgerDocumentV3({ tasks: [running], revision: 1, updatedAt: 3 })
+  const committed = createLedgerDocumentV3({ tasks: [completed], evidences: [evidence], revision: 2, updatedAt: 7 })
+  const receipt = { sessionId, startedAt: 3, finishedAt: 7, sourceVersion, revision: 0, decision: null }
+  const reviewRequests: RequestInit[] = []
+  const attempted: TaskLedgerDocumentV3[] = []
+  let ledger = initial
+  const fetchImpl: typeof fetch = async (input, options) => {
+    if (String(input).startsWith('/api/dsh-task-board/v3/run-feedback?')) {
+      reviewRequests.push(options ?? {})
+      return Response.json(options?.method === 'POST' ? { ...receipt, revision: 1, decision: 'accepted' } : receipt)
+    }
+    if (options?.method === 'PUT') {
+      const body = JSON.parse(String(options.body)) as TaskLedgerDocumentV3
+      attempted.push(body)
+      if (body.tasks[0]?.status === 'running') return new Response(null, { status: 503 })
+      ledger = committed
+      return Response.json({ ok: false, code: 'task-board-revision-conflict', document: committed }, { status: 409 })
+    }
+    return Response.json(ledger)
+  }
+  vi.stubGlobal('fetch', fetchImpl)
+  const store = new RemoteTaskStoreV3(fetchImpl)
+  let finish!: (event: ExecutionEvent) => void
+  const settled = new Promise<ExecutionEvent>(resolve => { finish = resolve })
+  controller = new BoardController({
+    store, evidenceStore: store, exec: { reconcile: () => settled } as unknown as ExecutionService,
+    sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open: () => {} },
+    now: () => 8,
+  })
+  await controller.start()
+  controller.openTask(taskId)
+  const container = document.body.appendChild(document.createElement('div'))
+  root = createRoot(container)
+  await act(async () => {
+    root!.render(<TaskBoard controller={controller!} />)
+    controller!.updateTask(taskId, { title: 'Local task draft' })
+    expect(await controller!.waitForPersistence()).toBe(false)
+  })
+  await act(async () => {
+    finish({ kind: 'settled', taskId, executionId, outcome: 'succeeded' })
+    await settled
+    expect(await controller!.waitForPersistence()).toBe(false)
+  })
+  expect(attempted.at(-1)?.tasks[0]?.executions.at(-1)?.finishedAt).toBe(8)
+  expect(ledger.tasks[0]?.title).toBe('Competing edit')
+  expect(container.querySelector('[role="dialog"] h2')?.textContent).toBe('Local task draft')
+  expect(container.querySelector('[role="dialog"] [data-persistence]')?.getAttribute('data-persistence')).toBe('conflict')
+  expect(controller.getLatestEvidence(taskId)?.evidenceId).toBe(evidence.evidenceId)
+  const review = container.querySelector('[aria-label="成果验收"]')
+  expect(review).not.toBeNull()
+  expect(review!.textContent).toContain('待验收')
+  const accept = [...review!.querySelectorAll('button')].find(button => button.textContent === '验收通过')!
+  await act(async () => { accept.click() })
+  expect(JSON.parse(String(reviewRequests.find(request => request.method === 'POST')?.body))).toEqual({
+    sourceVersion, revision: 0, decision: 'accepted',
+  })
   expect(review?.textContent).toContain('已验收通过')
 })
 

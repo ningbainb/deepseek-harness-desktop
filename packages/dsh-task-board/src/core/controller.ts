@@ -18,6 +18,7 @@ import { collectEvidence, type EvidenceStore } from './evidence.ts'
 import type { EvidenceReviewService } from './review.ts'
 import { createTaskRunReference, type Evidence, type Project, type ReviewResult, type TaskRunReference } from './runs.ts'
 import type { TaskStore } from './store.ts'
+import { TaskLedgerV3ConflictError } from './store-v3.ts'
 import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 import type { WorktreeExecutionResult } from './worktree-execution.ts'
 import {
@@ -269,6 +270,11 @@ export class BoardController {
       selectedTaskId: this.selectedTaskId,
       persistence: this.persistence,
     }
+  }
+
+  /** Latest committed execution for identity-bound record reads and review. */
+  getCommittedExecution(taskId: string): ExecutionRecord | undefined {
+    return this.savedTasks.find(task => task.id === taskId)?.executions.at(-1)
   }
 
   /** Latest derived Evidence for a task, if the optional store is wired. */
@@ -702,6 +708,12 @@ export class BoardController {
         // unseen Host fields were merged. Do not misread those absent Host
         // fields in the next candidate as intentional local deletions.
         this.draftBase = version === this.writeVersion ? undefined : this.removeRejectedAdmissions(candidate)
+      }
+      if (!ok && error instanceof TaskLedgerV3ConflictError && error.current !== undefined) {
+        // The 409 supplies a verified ledger even when a competing edit keeps
+        // the visible draft unsaved. Review still needs its committed run.
+        this.savedTasks = error.current.tasks
+        if (Object.is(this.deps.store, this.deps.evidenceStore)) this.evidences = error.current.evidences
       }
       if (!ok) onFailure?.()
       if (version === this.writeVersion && !this.disposed) {

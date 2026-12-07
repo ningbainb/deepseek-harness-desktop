@@ -580,6 +580,7 @@
         "lists-enabled-trial-metadata-on-the-first-owned-cold-session-catalog-read",
         "keeps-queued-edits-when-a-host-refresh-returns-the-already-saved-revision",
         "keeps-host-verified-run-reviews-available-during-unrelated-task-draft-conflicts",
+        "binds-result-review-to-the-committed-execution-after-a-task-write-conflict",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
         "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day",
         "local-task-recap-defers-when-desktop-is-active-on-battery-or-device-state-is-unavailable",

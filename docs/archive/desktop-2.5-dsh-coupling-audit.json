@@ -10122,7 +10122,7 @@
       "category": "runtime-lifecycle",
       "path": "packages/dsh-task-board/tests/board-persistence.spec.tsx",
       "operation": "start",
-      "count": 1
+      "count": 2
     },
     {
       "category": "runtime-lifecycle",

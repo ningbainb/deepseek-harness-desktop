@@ -203,7 +203,7 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
   const fallbackReason = current.runs?.at(-1)?.fallbackReason
   // The Host also copies the execution error into the run's fallback reason.
   const isolationFallback = routineAllowanceNotice(fallbackReason, personalRoutine) === undefined ? fallbackReason : undefined
-  const lastExecution = current.executions.at(-1)
+  const lastExecution = controller.getCommittedExecution(current.id)
   const reviewable = lastExecution === undefined ? undefined : reviewableExecution(lastExecution)
 
   return (

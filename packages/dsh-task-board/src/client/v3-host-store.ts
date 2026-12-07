@@ -1,29 +1,18 @@
 /** Browser client for the v3 Project/Task/Evidence Host ledger. */
 
 import type { Evidence, Project } from '../core/runs.ts'
-import { parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
+import { parseLedgerDocumentV3, TaskLedgerV3ConflictError, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { TaskStore } from '../core/store.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import type { EvidenceStore } from '../core/evidence.ts'
 
 export const TASK_BOARD_V3_API_PATH = '/api/dsh-task-board/v3'
 export const TASK_BOARD_V3_EVENTS_PATH = '/api/dsh-task-board/v3/events'
+export { TaskLedgerV3ConflictError }
 
 type FetchLike = typeof fetch
 type EventSourceLike = Pick<EventSource, 'close' | 'onmessage' | 'onerror'>
 type EventSourceFactory = (url: string) => EventSourceLike
-
-/**
- * The Host rejected a stale full-document write and supplied its latest
- * ledger. Callers must reload before attempting another mutation so a stale
- * browser snapshot can never overwrite a scheduled TaskRun.
- */
-export class TaskLedgerV3ConflictError extends Error {
-  constructor(readonly current: TaskLedgerDocumentV3 | undefined) {
-    super('task-board v3 ledger changed on the Host; reload required')
-    this.name = 'TaskLedgerV3ConflictError'
-  }
-}
 
 /** Serialized v3 transport; no path or Git command crosses this boundary. */
 export class RemoteTaskStoreV3 implements TaskStore, EvidenceStore {
