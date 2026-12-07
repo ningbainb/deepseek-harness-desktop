@@ -46,6 +46,8 @@
 - [x] 多技能调用在发送前重查会话授权及各候选版本。单测覆盖加载期间共享会话和回滚候选两种情况。Windows 源码回归在 `6e9a9fd4` 通过，回执为 `windows-skill-trial-6e9a9fd4.json`。
 - [x] 桌面私有通道为仍获授权的自有冷会话等待试用技能 Provider，就绪后由官方 SDK 构建目录。`8f82ae21` 在重启后第一次读取时漏列试用项，回执为 `skill-trial-cold-catalog-red-8f82ae21.log`。`88ae6103` 的同一请求返回恢复的试用项，出站模型请求数为零，随后仍可在同一会话调用和停用。
 - [x] 每个所有者在当前 profile 的滚动 24 小时内有 48 次配对评测请求额度。SQLite 在准备模型前预留整组请求，取消或超时后释放未派发的额度，并继续计入已派发但尚未收到用量的请求。旧版记录保留，缺少派发时间的旧记录按租约结束时间计入。Windows 源码回归用五次评测填满额度，重启前后新请求均收到 429，同 ID 重试读回原回执，两种操作均产生零模型请求。回执为 `windows-skill-trial-budget-88ae6103.json`。
-- [ ] 基于独立留出集、实际任务质量和预算门禁自动决定灰度、稳定生效和表现退化时的暂停与回滚。补齐技能运行统计和反思证据。
+- [x] 用户可在新候选版本建立前，冻结已存在基线版本的输入与预期答案。SQLite 仅保存用例摘要和冻结时的最高版本号。后续候选重填同顺序原用例、保持基线摘要一致后，才取得 `plan.holdout` 回执。冻结过程调用模型零次。
+- [x] 启用或恢复某版试用时，可单独确认记录本机表现，默认关闭。SDK 记录实际试用请求结果及已报告用量，并仅在单技能、单输入时绑定精确任务请求 ID。账本保存标识摘要与计量，现有任务验收的修改或撤销更新有效关联。停用后停止记录。Windows 原生验证准备两版、冻结并使用留出集、重启回读五条本机试用记录，同时在同一会话中确认追问不会改变关联任务的验收。回执为 `windows-skill-holdout-and-usage-a88fc0c9.json`。
+- [ ] 将独立评测及实际使用证据接入单独授权的自动晋升、退化暂停和回滚。补齐真实费用门禁、自动读取获授权的留出样本和反思证据。
 
 Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，再调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。触发权限与日历文件验收使用 `node scripts/benchmark-evolution-skill-invocation.mjs <新证据目录>`。

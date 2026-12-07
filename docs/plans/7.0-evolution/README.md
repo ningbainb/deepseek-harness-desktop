@@ -54,3 +54,5 @@
 源码 `ba8b725c` 的任务看板重复验收和性价比模式 Windows 源码回归通过，回执为 `windows-skill-trial-ba8b725c.json` 和 `windows-value-mode-ba8b725c.json`。`2025bc30` 修复本地草稿冲突遮住 Host 已核实的验收结果。加入多项试用技能的发送前权限复核后，`6e9a9fd4` 再次通过任务看板回归，核对四次试用状态变更、七次对话请求和重启续聊，回执为 `windows-skill-trial-6e9a9fd4.json`。 [技能试用和版本回滚](phase-3.md#评测与优化)
 
 源码 `34f47a59` 的 Windows 原生定向回归通过性价比模式推理兼容和实际并行委派。首次任务看板回归在进入技能检查前等待验收面板超时，保留回执 `windows-skill-trial-budget-34f47a59.json`。增加 Host 响应和界面状态诊断后，`88ae6103` 通过同一回归，验证冷会话首次读取试用目录，以及评测额度填满、重启和重试。超时未在该次运行重现。通过回执为 `windows-skill-trial-budget-88ae6103.json`。 [评测及试用](phase-3.md#评测与优化) · [并行委派](phase-5.md#性价比模式的并行委派)
+
+源码 `a88fc0c9` 在 Windows 通过技能试用及评测额度定向回归。用真实界面在 v2 建立前冻结 v1 用例，随后对照 v1 完成带留出集来源的 v2 评测。实际任务请求通过 SDK ID 关联验收，改判后只保留当前决定。同一会话后续试用和停用后的对话未增加验收计数。该轮使用本地环回模型，付费请求为零。回执为 `windows-skill-holdout-and-usage-a88fc0c9.json`。 [冻结用例与试用表现](phase-3.md#评测与优化)

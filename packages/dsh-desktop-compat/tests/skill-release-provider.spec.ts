@@ -1,9 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { EventEmitter } from 'node:events'
 import { expect, it, vi } from 'vitest'
 import { installSkillReleaseProviders, type SkillTrialUseEvidence } from '../src/skill-release-provider.ts'
-import { createUserMessage, markAgentLoopRequest, renderSkillContent, type GenerateOptions, type UserMessage } from './session-sdk-fixture.ts'
+import { createUserMessage, markAgentLoopRequest, renderSkillContent, type GenerateOptions, type StreamChunk, type UserMessage } from './session-sdk-fixture.ts'
 
 type ProviderFactory = Parameters<Context['skills']['registerProvider']>[0]
 type Provider = ReturnType<ProviderFactory>
