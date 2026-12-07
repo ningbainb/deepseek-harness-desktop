@@ -33,7 +33,7 @@ import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord, type Me
 import { renderMemoryItems } from './rank.ts'
 import { MAX_MEMORY_INJECTION_LENGTH } from './schema.ts'
 import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
-import type { RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
+import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
 
 export interface MemoryDraft {
   id?: string
@@ -640,6 +640,7 @@ export class MemoryService {
     }, {
       checkDeletedIds: [item.id],
       confirmTurn: turnReceipt,
+      confirmTurnFor: turnReceipt === undefined ? undefined : item.id,
       pendingTurn: retainedId === undefined ? undefined : { id: retainedId, now },
     })
     this.publish(target.scope.principalId, snapshot)
@@ -706,6 +707,26 @@ export class MemoryService {
 
   private isLocalManager(context: MemoryRequestContext): boolean {
     return this.authorizedContext(context) && context.scope.source === 'desktop' && context.scope.principalId === this.desktopScope()?.principalId
+  }
+
+  async findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined> {
+    if (!this.isLocalManager(context)) throw new MemoryAccessError()
+    if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return undefined
+    const owner = context.scope.principalId
+    const mayView = (item: MemoryItem): boolean => {
+      if (!this.isLocalManager(context) || isExpired(item, this.now())) return false
+      if (context.sessionId !== undefined && context.sessionId !== item.sessionId) return false
+      const target = this.targetContext(context, item)
+      return target !== undefined && (context.workspaceId === undefined || context.workspaceId === target.workspaceId)
+    }
+    const record = await this.store.readTurnSource(owner, id, updatedAt)
+    if (!record || !mayView(record.item)) return undefined
+    const { source } = record
+    const key = JSON.stringify([source.sessionId, source.seq, source.time])
+    if (!await this.validateRetainedTurn?.({ key, item: record.item })) return undefined
+    const current = await this.store.readTurnSource(owner, id, updatedAt)
+    return current && mayView(current.item) && current.source.seq === source.seq && current.source.time === source.time
+      && current.source.sessionId === source.sessionId ? source : undefined
   }
 
   /** Host-only export of one authenticated desktop owner's selected scope. */

@@ -366,9 +366,35 @@ describe('tiered memory recall', () => {
       expect((await reopenedStore.load(ownerA)).items).toEqual([])
 
       evidenceCheck.mockResolvedValue(true)
-      await expect(reopened.confirm(reopenedContext, candidate!.id)).resolves.toMatchObject({ content, sessionId })
+      const saved = await reopened.confirm(reopenedContext, candidate!.id)
+      expect(saved).toMatchObject({ content, sessionId })
       expect(await reopened.listReviewableSuggestions(reopenedContext)).toEqual({ retainTurnSuggestions: true, items: [] })
       expect(await reopened.suggestFromTurn(reopenedContext, content, observation, () => true)).toBeUndefined()
+      await reopenedStore.close()
+      const source = () => reopened.findTurnSource(reopenedContext, saved.id, saved.updatedAt)
+      await expect(source()).resolves.toEqual({ sessionId, ...observation })
+      await expect(reopened.findTurnSource(reopened.contextForCurrentSession(sessions[1].id)!, saved.id, saved.updatedAt))
+        .resolves.toBeUndefined()
+      evidenceCheck.mockResolvedValue(false)
+      await expect(source()).resolves.toBeUndefined()
+      let verifying!: () => void
+      let finishVerification!: (valid: boolean) => void
+      const started = new Promise<void>(resolve => { verifying = resolve })
+      const verification = new Promise<boolean>(resolve => { finishVerification = resolve })
+      evidenceCheck.mockImplementationOnce(() => { verifying(); return verification })
+      const staleRead = source()
+      await started
+      const edited = await reopened.save(reopenedContext, {
+        id: saved.id, content: 'Use the edited fixture.', scope: 'session', sessionId,
+        expectedUpdatedAt: saved.updatedAt,
+      }).finally(() => finishVerification(true))
+      await expect(staleRead).resolves.toBeUndefined()
+      await expect(source()).resolves.toBeUndefined()
+      await expect(reopened.findTurnSource(reopenedContext, edited.id, edited.updatedAt)).resolves.toBeUndefined()
+      const database = new DatabaseSync(join(dirname(reopenedStore.filenameForPrincipal(ownerA)), 'memories.v1.sqlite'), { readOnly: true })
+      try {
+        expect(database.prepare('SELECT count(*) AS count FROM memory_turn_source_v1').get()?.count).toBe(0)
+      } finally { database.close() }
     } finally {
       await writer.close()
       await reopenedStore.close()

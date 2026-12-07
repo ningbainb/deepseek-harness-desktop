@@ -2,6 +2,7 @@ import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { assertMemorySnapshot, normalizeMemorySnapshot, type MemoryItem, type MemorySnapshot } from '../core/schema.ts'
 import { findRecallRecord, summarizeRecall, type MemoryRecallQuery } from '../core/recall.ts'
 import type { MemoryQuery } from '../core/rank.ts'
+import type { MemoryTurnSource } from '../core/turn-queue.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import { initializeTurnQueue, openTurnQueue } from './turn-queue-sqlite.ts'
@@ -21,6 +22,12 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       ) STRICT, WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS memory_turn_source_v1 (
+        id TEXT PRIMARY KEY,
+        updated_at INTEGER NOT NULL,
+        event_seq INTEGER NOT NULL,
+        event_time INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;`)
       initializeTurnQueue(db)
     })
@@ -32,6 +39,15 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
   const recordDeletion = db.prepare('INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)')
   const confirmation = db.prepare('SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?')
   const recordConfirmation = db.prepare('INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)')
+  const readSource = db.prepare(`SELECT m.payload, o.event_seq, o.event_time
+    FROM memory_snapshot m JOIN memory_turn_source_v1 o ON o.id = ? AND o.updated_at = ?
+    WHERE m.id = 1`)
+  const sourcesExist = db.prepare('SELECT 1 FROM memory_turn_source_v1 LIMIT 1')
+  const pruneSources = db.prepare(`DELETE FROM memory_turn_source_v1 WHERE id NOT IN (
+    SELECT o.id FROM json_each(?, '$.items') j CROSS JOIN memory_turn_source_v1 o
+    WHERE o.id = json_extract(j.value, '$.id') AND o.updated_at = json_extract(j.value, '$.updatedAt')
+      AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`)
+  const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)')
   const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined)
   return {
     dispatch(operation: string, args: readonly unknown[]) {
@@ -41,6 +57,15 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       if (operation === 'retain-turn-candidate') return turnQueue.retain(...args as [MemoryItem, string, number, number])
       if (operation === 'discard-turn-candidate') return turnQueue.discard(String(args[0]))
       if (operation === 'dismiss-turn-candidate') return turnQueue.dismiss(...args as [string, string, number])
+      if (operation === 'read-turn-source') {
+        const [id, updatedAt] = args as [string, number]
+        const row = readSource.get(id, updatedAt)
+        if (!row) return undefined
+        const snapshot = normalizeMemorySnapshot(JSON.parse(String(row.payload)), principal)
+        const item = snapshot.items.find(record => record.id === id && record.updatedAt === updatedAt)
+        if (item?.scope !== 'session' || item.source !== 'confirmed-suggestion' || !item.sessionId) return undefined
+        return { item, source: { sessionId: item.sessionId, seq: Number(row.event_seq), time: Number(row.event_time) } }
+      }
       if (operation === 'has-confirmed-turn' || operation === 'has-reviewed-turn') {
         const [digest] = args as [string]
         // A user can dismiss a suggestion before creating their first memory.
@@ -66,8 +91,9 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
         return { revision: Number(row.revision), snapshot, deletedDigests }
       }
       if (operation !== 'write') throw new Error('Invalid memory database operation')
-      const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn] = args as [
+      const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord] = args as [
         number | undefined, MemorySnapshot, readonly string[], readonly string[], { id: string; now: number }?,
+        { id: string; source: MemoryTurnSource }?,
       ]
       assertMemorySnapshot(snapshot, principal)
       return transaction(db, () => {
@@ -88,7 +114,15 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
           }
           turnQueue.discardOrigin(digest)
         }
-        db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, JSON.stringify(snapshot))
+        const payload = JSON.stringify(snapshot)
+        if (sourcesExist.get()) pruneSources.run(payload)
+        if (sourceRecord) {
+          const { id, source } = sourceRecord
+          const saved = snapshot.items.find(item => item.id === id && item.source === 'confirmed-suggestion' && item.sessionId === source.sessionId)
+          if (!saved) throw new Error('Missing confirmed memory for turn source')
+          recordSource.run(saved.id, saved.updatedAt, source.seq, source.time)
+        }
+        db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, payload)
         return revision
       })
     },

@@ -1,7 +1,7 @@
 import { writeJson } from "./host/private-json-response.js";
 import { isLoopbackRequest } from "./loopback-request.js";
 import { MemoryAccessError, MemoryNotFoundError, } from "./core/service.js";
-import { MemoryValidationError, isMemoryScope, toPublicMemoryItem, } from "./core/schema.js";
+import { MemoryValidationError, isMemoryScope, isSafeMemoryId, toPublicMemoryItem, } from "./core/schema.js";
 import { MemoryStoreError } from "./store.js";
 export const MEMORY_API_PREFIX = '/api/dsh-memory';
 export const MEMORY_ITEMS_PATH = MEMORY_API_PREFIX + '/items';
@@ -121,6 +121,22 @@ export function makeMemoryRoutes(options) {
             try {
                 const pending = await service.listReviewableSuggestions(context);
                 writeJson(response, 200, { ok: true, ...pending });
+            }
+            catch (error) {
+                writeJson(response, 503, { ok: false, code: genericErrorCode(error) });
+            }
+            return;
+        }
+        if (request.method === 'GET' && pathname === MEMORY_API_PREFIX + '/source') {
+            const id = url.searchParams.get('id');
+            const version = url.searchParams.get('updatedAt');
+            if (!isSafeMemoryId(id) || version === null || !/^\d+$/u.test(version) || !Number.isSafeInteger(Number(version))) {
+                writeJson(response, 400, { ok: false, code: 'invalid-target' });
+                return;
+            }
+            try {
+                const source = await service.findTurnSource(context, id, Number(version));
+                writeJson(response, 200, { ok: true, source: source ?? null });
             }
             catch (error) {
                 writeJson(response, 503, { ok: false, code: genericErrorCode(error) });

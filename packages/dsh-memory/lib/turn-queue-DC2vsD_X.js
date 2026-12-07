@@ -373,4 +373,23 @@ function memoryIndexGeneration(snapshot) {
 	};
 }
 //#endregion
-export { createMemoryItem as A, MEMORY_SCHEMA_VERSION as C, assertMemoryItem as D, MemoryValidationError as E, normalizeMemorySnapshot as F, toPublicMemoryItem as I, isMemoryScope as M, isMemorySource as N, assertMemorySnapshot as O, isSafeMemoryId as P, MAX_PENDING_MEMORY_SUGGESTIONS as S, MEMORY_SETTINGS_NAMESPACE as T, MAX_MEMORY_INJECTION_LENGTH as _, findRecallRecord as a, MAX_MEMORY_TAGS as b, renderMemoryRecall as c, memoryScopeMatches as d, rankMemories as f, MAX_MEMORY_INJECTION_ITEMS as g, MAX_MEMORY_ID_LENGTH as h, MAX_MEMORY_L1_SUMMARY_LENGTH as i, emptyMemorySnapshot as j, containsSensitiveMemoryContent as k, summarizeRecall as l, MAX_MEMORY_CONTENT_LENGTH as m, MAX_MEMORY_L0_INJECTION_LENGTH as n, matchesRecallScope as o, renderMemoryItems as p, MAX_MEMORY_L0_SUMMARY_LENGTH as r, rankIndexedMemories as s, memoryIndexGeneration as t, MEMORY_PROMPT_SECTION_TEMPLATE as u, MAX_MEMORY_ITEMS as v, MEMORY_SENSITIVE_MESSAGE as w, MAX_MEMORY_TAG_LENGTH as x, MAX_MEMORY_QUERY_LENGTH as y };
+//#region src/core/turn-queue.ts
+const TURN_CANDIDATE_RETENTION_MS = 10080 * 60 * 1e3;
+function parseTurnSource(key) {
+	let value;
+	try {
+		value = JSON.parse(key);
+	} catch {
+		return;
+	}
+	if (!Array.isArray(value) || value.length !== 3) return void 0;
+	const [sessionId, seq, time] = value;
+	if (!isSafeMemoryId(sessionId) || !Number.isSafeInteger(seq) || seq < 0 || !Number.isSafeInteger(time) || time < 0) return void 0;
+	return {
+		sessionId,
+		seq,
+		time
+	};
+}
+//#endregion
+export { assertMemorySnapshot as A, MAX_MEMORY_TAG_LENGTH as C, MEMORY_SETTINGS_NAMESPACE as D, MEMORY_SENSITIVE_MESSAGE as E, isMemorySource as F, isSafeMemoryId as I, normalizeMemorySnapshot as L, createMemoryItem as M, emptyMemorySnapshot as N, MemoryValidationError as O, isMemoryScope as P, toPublicMemoryItem as R, MAX_MEMORY_TAGS as S, MEMORY_SCHEMA_VERSION as T, MAX_MEMORY_ID_LENGTH as _, MAX_MEMORY_L0_SUMMARY_LENGTH as a, MAX_MEMORY_ITEMS as b, matchesRecallScope as c, summarizeRecall as d, MEMORY_PROMPT_SECTION_TEMPLATE as f, MAX_MEMORY_CONTENT_LENGTH as g, renderMemoryItems as h, MAX_MEMORY_L0_INJECTION_LENGTH as i, containsSensitiveMemoryContent as j, assertMemoryItem as k, rankIndexedMemories as l, rankMemories as m, parseTurnSource as n, MAX_MEMORY_L1_SUMMARY_LENGTH as o, memoryScopeMatches as p, memoryIndexGeneration as r, findRecallRecord as s, TURN_CANDIDATE_RETENTION_MS as t, renderMemoryRecall as u, MAX_MEMORY_INJECTION_ITEMS as v, MAX_PENDING_MEMORY_SUGGESTIONS as w, MAX_MEMORY_QUERY_LENGTH as x, MAX_MEMORY_INJECTION_LENGTH as y };

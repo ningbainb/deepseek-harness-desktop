@@ -19,6 +19,7 @@ export { MemoryStore, MemoryStoreError } from './store.ts';
 export { makeMemoryRoutes, MEMORY_API_PREFIX } from './routes.ts';
 export { createMemoryTool } from './tools.ts';
 export type { MemorySyncSelection, MemorySyncTarget, MemorySyncRecord, MemorySyncPayload, MemorySyncImportResult, MemorySyncService } from './core/memory-sync.ts';
+export type { MemoryTurnSource } from './core/turn-queue.ts';
 export declare const Config: z<MemoryConfig>;
 /** Register owner-safe memory prompt, tool, settings and local routes. */
 export declare function apply(ctx: Context, initialConfig?: MemoryConfig): void;

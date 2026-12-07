@@ -18,7 +18,7 @@ import type { MemoryQuery } from './core/rank.ts'
 import { memoryIndexGeneration } from './memory-index-generation.ts'
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
-import type { RetainedTurnCandidate, TurnQueueState, TurnRetention } from './core/turn-queue.ts'
+import { parseTurnSource, type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts'
 
 export const MEMORY_DIR_MODE = 0o700
 export const MEMORY_FILE_MODE = 0o600
@@ -51,7 +51,13 @@ interface MemoryUpdateOptions {
   checkDeletedIds?: readonly string[]
   recordDeletions?: boolean
   confirmTurn?: string
+  confirmTurnFor?: string
   pendingTurn?: { id: string; now: number }
+}
+
+interface ConfirmedTurnSource {
+  id: string
+  source: MemoryTurnSource
 }
 
 function digestMemoryId(id: string): string {
@@ -166,6 +172,10 @@ export class MemoryStore {
     return await this.turnQueueCall<boolean>(principalId, 'dismiss-turn-candidate', id, digestMemoryId(key), now) === true
   }
 
+  async readTurnSource(principalId: PrincipalId, id: string, updatedAt: number): Promise<{ item: MemoryItem; source: MemoryTurnSource } | undefined> {
+    return this.turnQueueCall(principalId, 'read-turn-source', id, updatedAt)
+  }
+
   private async turnQueueCall<T>(principalId: PrincipalId, operation: string, ...args: unknown[]): Promise<T | undefined> {
     if (!this.useSqlite) return undefined
     const filename = this.filenameForPrincipal(principalId)
@@ -269,7 +279,7 @@ export class MemoryStore {
   async update(
     principalId: PrincipalId,
     update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
-    { checkDeletedIds = [], recordDeletions = false, confirmTurn, pendingTurn }: MemoryUpdateOptions = {},
+    { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn }: MemoryUpdateOptions = {},
   ): Promise<MemorySnapshot> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
@@ -283,14 +293,17 @@ export class MemoryStore {
       const next = await update(current.snapshot, deletedIds)
       if (next === null) return current.snapshot
       assertMemorySnapshot(next, principalId)
-      await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn)
+      const source = confirmTurnFor === undefined || confirmTurn === undefined ? undefined : parseTurnSource(confirmTurn)
+      if (confirmTurnFor !== undefined && !source) throw new MemoryValidationError('invalid confirmed turn source')
+      const sourceRecord = source && confirmTurnFor ? { id: confirmTurnFor, source } : undefined
+      await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord)
       return normalizeMemorySnapshot(next, principalId)
     })
   }
 
   private async commit(
     principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[],
-    confirmTurn?: string, pendingTurn?: { id: string; now: number },
+    confirmTurn?: string, pendingTurn?: { id: string; now: number }, sourceRecord?: ConfirmedTurnSource,
   ): Promise<void> {
     let deleted: string[] = []
     if (previousIds.length) {
@@ -300,7 +313,7 @@ export class MemoryStore {
     const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)]
     const db = this.sqlite(principalId)
     if (db) {
-      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn)
+      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord)
     } else {
       const known = current.confirmedTurnDigests ?? []
       if (confirmed.some(digest => known.includes(digest))) throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
@@ -311,8 +324,9 @@ export class MemoryStore {
   private async writeDatabase(
     database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot,
     deletedDigests: readonly string[], confirmedTurnDigests: readonly string[], pendingTurn?: { id: string; now: number },
+    sourceRecord?: ConfirmedTurnSource,
   ): Promise<number> {
-    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn) }
+    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord) }
     catch (error) {
       if (errorCode(error) === 'turn-already-confirmed') throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
       if (errorCode(error) === 'turn-candidate-unavailable') throw new MemoryValidationError('turn suggestion is unavailable', 'conflict')

@@ -7,6 +7,7 @@ import { assertMemorySnapshot, emptyMemorySnapshot, isSafeMemoryId, MEMORY_SCHEM
 import { findRecallRecord, summarizeRecall } from "./core/recall.js";
 import { memoryIndexGeneration } from "./memory-index-generation.js";
 import { SqliteWorkerClient } from "./sqlite-worker.js";
+import { parseTurnSource } from "./core/turn-queue.js";
 export const MEMORY_DIR_MODE = 0o700;
 export const MEMORY_FILE_MODE = 0o600;
 export class MemoryStoreError extends Error {
@@ -114,6 +115,9 @@ export class MemoryStore {
     }
     async dismissTurnCandidate(principalId, id, key, now) {
         return await this.turnQueueCall(principalId, 'dismiss-turn-candidate', id, digestMemoryId(key), now) === true;
+    }
+    async readTurnSource(principalId, id, updatedAt) {
+        return this.turnQueueCall(principalId, 'read-turn-source', id, updatedAt);
     }
     async turnQueueCall(principalId, operation, ...args) {
         if (!this.useSqlite)
@@ -229,7 +233,7 @@ export class MemoryStore {
         });
     }
     /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, pendingTurn } = {}) {
+    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn } = {}) {
         const filename = this.filenameForPrincipal(principalId);
         await this.ensureRoot();
         await this.ensureOwnerDirectory(principalId);
@@ -243,11 +247,15 @@ export class MemoryStore {
             if (next === null)
                 return current.snapshot;
             assertMemorySnapshot(next, principalId);
-            await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn);
+            const source = confirmTurnFor === undefined || confirmTurn === undefined ? undefined : parseTurnSource(confirmTurn);
+            if (confirmTurnFor !== undefined && !source)
+                throw new MemoryValidationError('invalid confirmed turn source');
+            const sourceRecord = source && confirmTurnFor ? { id: confirmTurnFor, source } : undefined;
+            await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord);
             return normalizeMemorySnapshot(next, principalId);
         });
     }
-    async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn) {
+    async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord) {
         let deleted = [];
         if (previousIds.length) {
             const retained = new Set(next.items.map(item => item.id));
@@ -256,7 +264,7 @@ export class MemoryStore {
         const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)];
         const db = this.sqlite(principalId);
         if (db) {
-            await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn);
+            await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord);
         }
         else {
             const known = current.confirmedTurnDigests ?? [];
@@ -265,9 +273,9 @@ export class MemoryStore {
             await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])], [...known, ...confirmed]);
         }
     }
-    async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn) {
+    async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord) {
         try {
-            return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn);
+            return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord);
         }
         catch (error) {
             if (errorCode(error) === 'turn-already-confirmed')

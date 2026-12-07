@@ -1,3 +1,4 @@
+import { isSafeMemoryId } from "../core/schema.js";
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -38,6 +39,21 @@ export async function readMemoryCatalog(signal) {
         pending: suggestions.items,
         ...(typeof suggestions.retainTurnSuggestions === 'boolean' ? { retainTurnSuggestions: suggestions.retainTurnSuggestions } : {}),
     };
+}
+export async function readMemoryTurnSource(id, updatedAt, signal) {
+    const params = new URLSearchParams({ id, updatedAt: String(updatedAt) });
+    const { source } = await requestJson('/api/dsh-memory/source?' + params, { signal });
+    signal.throwIfAborted();
+    if (source === null)
+        return undefined;
+    if (!isRecord(source))
+        throw new Error('invalid memory source response');
+    const { sessionId, seq, time } = source;
+    if (!isSafeMemoryId(sessionId) || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0
+        || typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0) {
+        throw new Error('invalid memory source response');
+    }
+    return { sessionId, seq, time };
 }
 export function postMemoryJson(path, body) {
     return requestJson(path, {

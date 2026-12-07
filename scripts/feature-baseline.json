@@ -333,6 +333,7 @@
         "owner-consented-turn-candidates-survive-restart-with-bounded-retention-and-source-validation",
         "dismissed-retained-turns-suppress-replay-and-stale-confirmations",
         "passive-memory-excludes-quoted-or-fenced-material-and-explanatory-questions",
+        "confirmed-memory-source-links-follow-the-authorized-record-version",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",

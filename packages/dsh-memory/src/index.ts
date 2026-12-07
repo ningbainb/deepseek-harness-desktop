@@ -50,6 +50,7 @@ export { MemoryStore, MemoryStoreError } from './store.ts'
 export { makeMemoryRoutes, MEMORY_API_PREFIX } from './routes.ts'
 export { createMemoryTool } from './tools.ts'
 export type { MemorySyncSelection, MemorySyncTarget, MemorySyncRecord, MemorySyncPayload, MemorySyncImportResult, MemorySyncService } from './core/memory-sync.ts'
+export type { MemoryTurnSource } from './core/turn-queue.ts'
 
 export const Config: z<MemoryConfig> = z.object({
   version: z.number().step(1).default(1).volatile(),

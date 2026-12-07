@@ -8,11 +8,12 @@ import {
   type MemoryScope,
 } from '../core/schema.ts'
 import { normalizeMemoryConfig, type MemoryConfig } from '../core/config.ts'
+import type { MemoryTurnSource } from '../core/turn-queue.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
 import { MemoryActivityPanel } from './MemoryActivityPanel.tsx'
 import { LocalSearchPanel } from './LocalSearchPanel.tsx'
-import { filterMemoryItems, isMemoryItem, memoryRequestErrorCode, postMemoryJson, readMemoryCatalog, type MemoryCatalog, type PendingMemoryItem } from './settings-data.ts'
+import { filterMemoryItems, isMemoryItem, memoryRequestErrorCode, postMemoryJson, readMemoryCatalog, readMemoryTurnSource, type MemoryCatalog, type PendingMemoryItem } from './settings-data.ts'
 
 type CatalogState = { status: 'loading' | 'error' } | { status: 'ready'; value: MemoryCatalog }
 
@@ -127,6 +128,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [cleanDraft, setCleanDraft] = useState(() => JSON.stringify(emptyDraft()))
   const [catalog, setCatalog] = useState<CatalogState>({ status: 'loading' })
   const [selectedId, setSelectedId] = useState<string | undefined>()
+  const [turnSource, setTurnSource] = useState<{ id: string; updatedAt: number; source: MemoryTurnSource }>()
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [filter, setFilter] = useState('')
   const [scopeFilter, setScopeFilter] = useState<'all' | MemoryScope>('all')
@@ -147,6 +149,19 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const mayWrite = ready && settingsSnapshot.writable && !saving
   const editorVisible = ready && editorOpen && (!dock || memoryTab === 'items')
   const dirty = editorOpen && JSON.stringify(draft) !== cleanDraft
+  const selectedItem = items.find(item => item.id === selectedId)
+  const visibleSource = turnSource && selectedItem?.id === turnSource.id && selectedItem.updatedAt === turnSource.updatedAt
+    ? turnSource.source : undefined
+
+  useEffect(() => {
+    if (!editorVisible || selectedItem?.scope !== 'session' || selectedItem.source !== 'confirmed-suggestion') return
+    const read = new AbortController()
+    const { id, updatedAt } = selectedItem
+    void readMemoryTurnSource(id, updatedAt, read.signal)
+      .then(source => { if (!read.signal.aborted) setTurnSource(source === undefined ? undefined : { id, updatedAt, source }) })
+      .catch(() => { if (!read.signal.aborted) setTurnSource(undefined) })
+    return () => read.abort()
+  }, [editorVisible, selectedItem])
 
   useEffect(() => {
     if (!focusRequest) return
@@ -417,6 +432,10 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
 
       <section className={styles.editor} hidden={!editorVisible}>
         {selectedId && <p className={styles.muted}>{t('settings.updated')} {new Date(draft.expectedUpdatedAt ?? 0).toLocaleString()}</p>}
+        {visibleSource && <div className={styles.actions}>
+          <span className={styles.muted}>{t('settings.turnSource')} {new Date(visibleSource.time).toLocaleString()} · {t('settings.sourceEvent')} {visibleSource.seq}</span>
+          {props.onOpenSession && <button type="button" className={styles.button} onClick={() => props.onOpenSession?.(visibleSource.sessionId)}>{t('settings.openTurnSession')}</button>}
+        </div>}
         <header className={styles.sectionHeader}><strong>{selectedId === undefined ? t('settings.newMemory') : t('settings.edit')}</strong></header>
         <label className={styles.field}><span>{t('settings.scope')}</span><select value={draft.scope} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, scope: event.target.value as MemoryScope }))}><option value="global">{t('settings.global')}</option><option value="workspace">{t('settings.workspace')}</option><option value="session">{t('settings.session')}</option></select></label>
         {draft.scope === 'workspace' && <label className={styles.field}><span>{t('settings.workspaceId')}</span><input value={draft.workspaceId} maxLength={128} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, workspaceId: event.target.value }))} /></label>}

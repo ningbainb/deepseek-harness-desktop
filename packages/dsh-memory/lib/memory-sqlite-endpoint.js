@@ -1,4 +1,4 @@
-import { D as assertMemoryItem, F as normalizeMemorySnapshot, O as assertMemorySnapshot, a as findRecallRecord, l as summarizeRecall, t as memoryIndexGeneration } from "./memory-index-generation-CTUX9V30.js";
+import { A as assertMemorySnapshot, L as normalizeMemorySnapshot, d as summarizeRecall, k as assertMemoryItem, n as parseTurnSource, r as memoryIndexGeneration, s as findRecallRecord, t as TURN_CANDIDATE_RETENTION_MS } from "./turn-queue-DC2vsD_X.js";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -64,9 +64,6 @@ function transaction(db, operation) {
 	}
 }
 //#endregion
-//#region src/core/turn-queue.ts
-const TURN_CANDIDATE_RETENTION_MS = 10080 * 60 * 1e3;
-//#endregion
 //#region src/host/turn-queue-sqlite.ts
 function initializeTurnQueue(db) {
 	db.exec(`CREATE TABLE IF NOT EXISTS memory_turn_retention_v1 (
@@ -111,8 +108,7 @@ function openTurnQueue(db, principal, confirmed) {
 	function validateCandidate(candidate) {
 		assertMemoryItem(candidate.item, principal);
 		if (candidate.item.scope !== "session" || candidate.item.source !== "confirmed-suggestion" || [...candidate.item.content].length > 320 || typeof candidate.key !== "string" || candidate.key.length > 256) throw new Error("Invalid turn candidate");
-		const key = JSON.parse(candidate.key);
-		if (!Array.isArray(key) || key.length !== 3 || key[0] !== candidate.item.sessionId || !Number.isSafeInteger(key[1]) || key[1] < 0 || !Number.isSafeInteger(key[2]) || key[2] < 0) throw new Error("Invalid turn candidate reference");
+		if (parseTurnSource(candidate.key)?.sessionId !== candidate.item.sessionId) throw new Error("Invalid turn candidate reference");
 	}
 	function read(payload) {
 		const candidate = JSON.parse(String(payload));
@@ -197,6 +193,12 @@ function openSqliteEndpoint({ path, principal }) {
       ) STRICT, WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS memory_turn_source_v1 (
+        id TEXT PRIMARY KEY,
+        updated_at INTEGER NOT NULL,
+        event_seq INTEGER NOT NULL,
+        event_time INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;`);
 			initializeTurnQueue(db);
 		});
@@ -210,6 +212,15 @@ function openSqliteEndpoint({ path, principal }) {
 	const recordDeletion = db.prepare("INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)");
 	const confirmation = db.prepare("SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?");
 	const recordConfirmation = db.prepare("INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)");
+	const readSource = db.prepare(`SELECT m.payload, o.event_seq, o.event_time
+    FROM memory_snapshot m JOIN memory_turn_source_v1 o ON o.id = ? AND o.updated_at = ?
+    WHERE m.id = 1`);
+	const sourcesExist = db.prepare("SELECT 1 FROM memory_turn_source_v1 LIMIT 1");
+	const pruneSources = db.prepare(`DELETE FROM memory_turn_source_v1 WHERE id NOT IN (
+    SELECT o.id FROM json_each(?, '$.items') j CROSS JOIN memory_turn_source_v1 o
+    WHERE o.id = json_extract(j.value, '$.id') AND o.updated_at = json_extract(j.value, '$.updatedAt')
+      AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`);
+	const recordSource = db.prepare("INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)");
 	const turnQueue = openTurnQueue(db, principal, (digest) => confirmation.get(digest) !== void 0);
 	return {
 		dispatch(operation, args) {
@@ -219,6 +230,21 @@ function openSqliteEndpoint({ path, principal }) {
 			if (operation === "retain-turn-candidate") return turnQueue.retain(...args);
 			if (operation === "discard-turn-candidate") return turnQueue.discard(String(args[0]));
 			if (operation === "dismiss-turn-candidate") return turnQueue.dismiss(...args);
+			if (operation === "read-turn-source") {
+				const [id, updatedAt] = args;
+				const row = readSource.get(id, updatedAt);
+				if (!row) return void 0;
+				const item = normalizeMemorySnapshot(JSON.parse(String(row.payload)), principal).items.find((record) => record.id === id && record.updatedAt === updatedAt);
+				if (item?.scope !== "session" || item.source !== "confirmed-suggestion" || !item.sessionId) return void 0;
+				return {
+					item,
+					source: {
+						sessionId: item.sessionId,
+						seq: Number(row.event_seq),
+						time: Number(row.event_time)
+					}
+				};
+			}
 			if (operation === "has-confirmed-turn" || operation === "has-reviewed-turn") {
 				const [digest] = args;
 				if (operation === "has-reviewed-turn" && turnQueue.wasDismissed(digest)) return { value: true };
@@ -247,7 +273,7 @@ function openSqliteEndpoint({ path, principal }) {
 				};
 			}
 			if (operation !== "write") throw new Error("Invalid memory database operation");
-			const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn] = args;
+			const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord] = args;
 			assertMemorySnapshot(snapshot, principal);
 			return transaction(db, () => {
 				const stored = readRevision.get()?.revision;
@@ -261,7 +287,15 @@ function openSqliteEndpoint({ path, principal }) {
 					if (recordConfirmation.run(digest).changes === 0) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion already confirmed"), { code: "turn-already-confirmed" });
 					turnQueue.discardOrigin(digest);
 				}
-				db.prepare("INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)").run(revision, JSON.stringify(snapshot));
+				const payload = JSON.stringify(snapshot);
+				if (sourcesExist.get()) pruneSources.run(payload);
+				if (sourceRecord) {
+					const { id, source } = sourceRecord;
+					const saved = snapshot.items.find((item) => item.id === id && item.source === "confirmed-suggestion" && item.sessionId === source.sessionId);
+					if (!saved) throw new Error("Missing confirmed memory for turn source");
+					recordSource.run(saved.id, saved.updatedAt, source.seq, source.time);
+				}
+				db.prepare("INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)").run(revision, payload);
 				return revision;
 			});
 		},

@@ -57,6 +57,9 @@ export declare const zh: {
     readonly "settings.sourceExplicit": "手动保存";
     readonly "settings.sourceSuggested": "已确认的模型建议";
     readonly "settings.updated": "更新于";
+    readonly "settings.turnSource": "来源轮次";
+    readonly "settings.sourceEvent": "事件序号";
+    readonly "settings.openTurnSession": "打开来源会话";
     readonly "settings.refreshDirty": "有未保存的编辑，刷新后仍保留草稿；保存时会检查版本。";
     readonly "settings.activityTitle": "记忆";
     readonly "settings.activityHint": "展示最近为会话准备的记忆上下文，不代表模型已经采纳。忽略从后续请求生效，本次运行内保留。";

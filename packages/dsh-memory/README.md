@@ -39,6 +39,8 @@ The local store records a source digest when you confirm an automatic suggestion
 
 Automatic suggestions look for direct requests and preferences. Questions about examples, Markdown quotes and fenced code are excluded from passive capture. You can still request a suggestion explicitly from the session.
 
+Select a confirmed automatic session memory in Settings to see its verified source turn. The local reference identifies the saved version and remains available while the source is accessible. Editing or removing that version clears its reference.
+
 Session ignoring affects subsequent retrieval and lasts only for this process; recent context and ignored sessions are each limited to 64 sessions. Workspace/session targets require authorized IDs. Legacy clients retain compatible APIs; the new management UI uses version checks and explicit deletion sets.
 
 ## Attribution

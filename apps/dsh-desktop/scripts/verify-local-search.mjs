@@ -207,6 +207,18 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     assert.equal(pending.ok, true)
     assert.equal(pending.items.some(item => item.id === suggestion.id), false)
     console.log('PASS Desktop retention consent, restart recovery and confirmed candidate removal')
+    const source = await page.evaluate(async item => {
+      const params = new URLSearchParams({ id: item.id, updatedAt: String(item.updatedAt) })
+      const response = await fetch('/api/dsh-memory/source?' + params)
+      if (!response.ok) throw new Error('Memory source is unavailable')
+      return (await response.json()).source
+    }, saved.confirmation.item)
+    assert.equal(source?.sessionId, sessionId)
+    assert.ok(Number.isSafeInteger(source.seq) && source.seq >= 0)
+    settings = (await openDockSetting(app, page, 'memory')).settings
+    await settings.getByRole('list', { name: '已保存的记忆', exact: true }).getByRole('button').filter({ hasText: observedPreference }).click({ timeout })
+    await settings.getByText(/来源轮次.*事件序号/u).waitFor({ timeout })
+    console.log('PASS Desktop saved memory displays its verified originating turn')
   }
 }
 

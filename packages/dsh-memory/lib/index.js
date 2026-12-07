@@ -1,4 +1,4 @@
-import { A as createMemoryItem, C as MEMORY_SCHEMA_VERSION, D as assertMemoryItem, E as MemoryValidationError, F as normalizeMemorySnapshot, I as toPublicMemoryItem, M as isMemoryScope, N as isMemorySource, O as assertMemorySnapshot, P as isSafeMemoryId, S as MAX_PENDING_MEMORY_SUGGESTIONS, T as MEMORY_SETTINGS_NAMESPACE, _ as MAX_MEMORY_INJECTION_LENGTH, a as findRecallRecord, b as MAX_MEMORY_TAGS, c as renderMemoryRecall, d as memoryScopeMatches, f as rankMemories, g as MAX_MEMORY_INJECTION_ITEMS, h as MAX_MEMORY_ID_LENGTH, i as MAX_MEMORY_L1_SUMMARY_LENGTH, j as emptyMemorySnapshot, k as containsSensitiveMemoryContent, l as summarizeRecall, m as MAX_MEMORY_CONTENT_LENGTH, n as MAX_MEMORY_L0_INJECTION_LENGTH, o as matchesRecallScope, p as renderMemoryItems, r as MAX_MEMORY_L0_SUMMARY_LENGTH, s as rankIndexedMemories, t as memoryIndexGeneration, u as MEMORY_PROMPT_SECTION_TEMPLATE, v as MAX_MEMORY_ITEMS, w as MEMORY_SENSITIVE_MESSAGE, x as MAX_MEMORY_TAG_LENGTH, y as MAX_MEMORY_QUERY_LENGTH } from "./memory-index-generation-CTUX9V30.js";
+import { A as assertMemorySnapshot, C as MAX_MEMORY_TAG_LENGTH, D as MEMORY_SETTINGS_NAMESPACE, E as MEMORY_SENSITIVE_MESSAGE, F as isMemorySource, I as isSafeMemoryId, L as normalizeMemorySnapshot, M as createMemoryItem, N as emptyMemorySnapshot, O as MemoryValidationError, P as isMemoryScope, R as toPublicMemoryItem, S as MAX_MEMORY_TAGS, T as MEMORY_SCHEMA_VERSION, _ as MAX_MEMORY_ID_LENGTH, a as MAX_MEMORY_L0_SUMMARY_LENGTH, b as MAX_MEMORY_ITEMS, c as matchesRecallScope, d as summarizeRecall, f as MEMORY_PROMPT_SECTION_TEMPLATE, g as MAX_MEMORY_CONTENT_LENGTH, h as renderMemoryItems, i as MAX_MEMORY_L0_INJECTION_LENGTH, j as containsSensitiveMemoryContent, k as assertMemoryItem, l as rankIndexedMemories, m as rankMemories, n as parseTurnSource, o as MAX_MEMORY_L1_SUMMARY_LENGTH, p as memoryScopeMatches, r as memoryIndexGeneration, s as findRecallRecord, u as renderMemoryRecall, v as MAX_MEMORY_INJECTION_ITEMS, w as MAX_PENDING_MEMORY_SUGGESTIONS, x as MAX_MEMORY_QUERY_LENGTH, y as MAX_MEMORY_INJECTION_LENGTH } from "./turn-queue-DC2vsD_X.js";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
 import z from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
@@ -249,6 +249,9 @@ var MemoryStore = class {
 	async dismissTurnCandidate(principalId, id, key, now) {
 		return await this.turnQueueCall(principalId, "dismiss-turn-candidate", id, digestMemoryId(key), now) === true;
 	}
+	async readTurnSource(principalId, id, updatedAt) {
+		return this.turnQueueCall(principalId, "read-turn-source", id, updatedAt);
+	}
 	async turnQueueCall(principalId, operation, ...args) {
 		if (!this.useSqlite) return void 0;
 		const filename = this.filenameForPrincipal(principalId);
@@ -348,7 +351,7 @@ var MemoryStore = class {
 		});
 	}
 	/** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, pendingTurn } = {}) {
+	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, confirmTurnFor, pendingTurn } = {}) {
 		const filename = this.filenameForPrincipal(principalId);
 		await this.ensureRoot();
 		await this.ensureOwnerDirectory(principalId);
@@ -361,11 +364,17 @@ var MemoryStore = class {
 			const next = await update(current.snapshot, deletedIds);
 			if (next === null) return current.snapshot;
 			assertMemorySnapshot(next, principalId);
-			await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn);
+			const source = confirmTurnFor === void 0 || confirmTurn === void 0 ? void 0 : parseTurnSource(confirmTurn);
+			if (confirmTurnFor !== void 0 && !source) throw new MemoryValidationError("invalid confirmed turn source");
+			const sourceRecord = source && confirmTurnFor ? {
+				id: confirmTurnFor,
+				source
+			} : void 0;
+			await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord);
 			return normalizeMemorySnapshot(next, principalId);
 		});
 	}
-	async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn) {
+	async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn, sourceRecord) {
 		let deleted = [];
 		if (previousIds.length) {
 			const retained = new Set(next.items.map((item) => item.id));
@@ -373,16 +382,16 @@ var MemoryStore = class {
 		}
 		const confirmed = confirmTurn === void 0 ? [] : [digestMemoryId(confirmTurn)];
 		const db = this.sqlite(principalId);
-		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn);
+		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn, sourceRecord);
 		else {
 			const known = current.confirmedTurnDigests ?? [];
 			if (confirmed.some((digest) => known.includes(digest))) throw new MemoryValidationError("turn suggestion already confirmed", "conflict");
 			await this.writeJson(filename, next, [.../* @__PURE__ */ new Set([...current.deletedDigests ?? [], ...deleted])], [...known, ...confirmed]);
 		}
 	}
-	async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn) {
+	async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord) {
 		try {
-			return await database.call("write", expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn);
+			return await database.call("write", expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn, sourceRecord);
 		} catch (error) {
 			if (errorCode(error) === "turn-already-confirmed") throw new MemoryValidationError("turn suggestion already confirmed", "conflict");
 			if (errorCode(error) === "turn-candidate-unavailable") throw new MemoryValidationError("turn suggestion is unavailable", "conflict");
@@ -1099,6 +1108,7 @@ var MemoryService = class {
 		}, {
 			checkDeletedIds: [item.id],
 			confirmTurn: turnReceipt,
+			confirmTurnFor: turnReceipt === void 0 ? void 0 : item.id,
 			pendingTurn: retainedId === void 0 ? void 0 : {
 				id: retainedId,
 				now
@@ -1177,6 +1187,31 @@ var MemoryService = class {
 	}
 	isLocalManager(context) {
 		return this.authorizedContext(context) && context.scope.source === "desktop" && context.scope.principalId === this.desktopScope()?.principalId;
+	}
+	async findTurnSource(context, id, updatedAt) {
+		if (!this.isLocalManager(context)) throw new MemoryAccessError();
+		if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return void 0;
+		const owner = context.scope.principalId;
+		const mayView = (item) => {
+			if (!this.isLocalManager(context) || isExpired(item, this.now())) return false;
+			if (context.sessionId !== void 0 && context.sessionId !== item.sessionId) return false;
+			const target = this.targetContext(context, item);
+			return target !== void 0 && (context.workspaceId === void 0 || context.workspaceId === target.workspaceId);
+		};
+		const record = await this.store.readTurnSource(owner, id, updatedAt);
+		if (!record || !mayView(record.item)) return void 0;
+		const { source } = record;
+		const key = JSON.stringify([
+			source.sessionId,
+			source.seq,
+			source.time
+		]);
+		if (!await this.validateRetainedTurn?.({
+			key,
+			item: record.item
+		})) return void 0;
+		const current = await this.store.readTurnSource(owner, id, updatedAt);
+		return current && mayView(current.item) && current.source.seq === source.seq && current.source.time === source.time && current.source.sessionId === source.sessionId ? source : void 0;
 	}
 	/** Host-only export of one authenticated desktop owner's selected scope. */
 	async exportMemory(selection) {
@@ -2056,6 +2091,29 @@ function makeMemoryRoutes(options) {
 				writeJson(response, 200, {
 					ok: true,
 					...await service.listReviewableSuggestions(context)
+				});
+			} catch (error) {
+				writeJson(response, 503, {
+					ok: false,
+					code: genericErrorCode(error)
+				});
+			}
+			return;
+		}
+		if (request.method === "GET" && pathname === "/api/dsh-memory/source") {
+			const id = url.searchParams.get("id");
+			const version = url.searchParams.get("updatedAt");
+			if (!isSafeMemoryId(id) || version === null || !/^\d+$/u.test(version) || !Number.isSafeInteger(Number(version))) {
+				writeJson(response, 400, {
+					ok: false,
+					code: "invalid-target"
+				});
+				return;
+			}
+			try {
+				writeJson(response, 200, {
+					ok: true,
+					source: await service.findTurnSource(context, id, Number(version)) ?? null
 				});
 			} catch (error) {
 				writeJson(response, 503, {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { assertMemoryItem, MAX_PENDING_MEMORY_SUGGESTIONS } from "../core/schema.js";
-import { TURN_CANDIDATE_RETENTION_MS } from "../core/turn-queue.js";
+import { TURN_CANDIDATE_RETENTION_MS, parseTurnSource } from "../core/turn-queue.js";
 import { transaction } from "./private-sqlite.js";
 export function initializeTurnQueue(db) {
     db.exec(`CREATE TABLE IF NOT EXISTS memory_turn_retention_v1 (
@@ -45,9 +45,7 @@ export function openTurnQueue(db, principal, confirmed) {
             || [...candidate.item.content].length > 320 || typeof candidate.key !== 'string' || candidate.key.length > 256) {
             throw new Error('Invalid turn candidate');
         }
-        const key = JSON.parse(candidate.key);
-        if (!Array.isArray(key) || key.length !== 3 || key[0] !== candidate.item.sessionId
-            || !Number.isSafeInteger(key[1]) || key[1] < 0 || !Number.isSafeInteger(key[2]) || key[2] < 0) {
+        if (parseTurnSource(candidate.key)?.sessionId !== candidate.item.sessionId) {
             throw new Error('Invalid turn candidate reference');
         }
     }

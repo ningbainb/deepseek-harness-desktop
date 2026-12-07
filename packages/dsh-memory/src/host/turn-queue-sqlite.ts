@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { assertMemoryItem, MAX_PENDING_MEMORY_SUGGESTIONS, type MemoryItem } from '../core/schema.ts'
-import { TURN_CANDIDATE_RETENTION_MS, type RetainedTurnCandidate, type TurnRetention } from '../core/turn-queue.ts'
+import { TURN_CANDIDATE_RETENTION_MS, parseTurnSource, type RetainedTurnCandidate, type TurnRetention } from '../core/turn-queue.ts'
 import { transaction } from './private-sqlite.ts'
 
 export function initializeTurnQueue(db: DatabaseSync): void {
@@ -51,9 +51,7 @@ export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirme
       || [...candidate.item.content].length > 320 || typeof candidate.key !== 'string' || candidate.key.length > 256) {
       throw new Error('Invalid turn candidate')
     }
-    const key: unknown = JSON.parse(candidate.key)
-    if (!Array.isArray(key) || key.length !== 3 || key[0] !== candidate.item.sessionId
-      || !Number.isSafeInteger(key[1]) || key[1] < 0 || !Number.isSafeInteger(key[2]) || key[2] < 0) {
+    if (parseTurnSource(candidate.key)?.sessionId !== candidate.item.sessionId) {
       throw new Error('Invalid turn candidate reference')
     }
   }
