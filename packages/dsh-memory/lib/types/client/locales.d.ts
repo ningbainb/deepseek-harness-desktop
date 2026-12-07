@@ -115,6 +115,7 @@ export declare const zh: {
     readonly 'settings.cancel': "取消编辑";
     readonly 'settings.delete': "删除";
     readonly 'settings.deleteConfirm': "删除这条记忆？删除后无法恢复。";
+    readonly 'settings.discardDraft': "放弃未保存的记忆修改？";
     readonly 'settings.removed': "记忆已删除。";
     readonly 'settings.confirmed': "建议已保存到记忆。";
     readonly 'settings.dismissed': "建议已忽略。";

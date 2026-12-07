@@ -193,10 +193,17 @@ export function MemorySettingsCard(props) {
         counts[item.scope] += 1;
         return counts;
     }, { global: 0, workspace: 0, session: 0 }), [items]);
+    const confirmDraftReplacement = () => !dirty || window.confirm(t('settings.discardDraft'));
     const select = (item) => {
         if (!ready || saving)
             return;
+        const reselectingDraft = dirty && item.id === selectedId;
+        if (!reselectingDraft && !confirmDraftReplacement())
+            return;
         setMemoryTab('items');
+        setFocusRequest(current => current + 1);
+        if (reselectingDraft)
+            return;
         setEditorOpen(true);
         const entry = draftOf(item);
         setCleanDraft(JSON.stringify(entry));
@@ -205,9 +212,10 @@ export function MemorySettingsCard(props) {
         setDeleteRequested(false);
         setSaved(false);
         setError(null);
-        setFocusRequest(current => current + 1);
     };
     const create = () => {
+        if (!mayWrite || !confirmDraftReplacement())
+            return;
         const entry = emptyDraft(scopeFilter === 'all' ? 'global' : scopeFilter);
         setEditorOpen(true);
         setCleanDraft(JSON.stringify(entry));

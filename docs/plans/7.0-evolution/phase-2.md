@@ -8,6 +8,7 @@
 - [x] Windows 源码 Electron 经过真实聊天、待确认路由、重开及确认。解释性提问的引用未进入本地队列。直接表达的建议可分别忽略和确认。回执为 `source-direct-preferences-quote-exclusion.log`。
 - [x] 给本地确认的自动会话记忆保存该版本的来源位置。SQLite 一次提交记忆、确认回执和来源。在读取时复核授权及原回合。89 项记忆测试通过，覆盖重开、会话边界、来源失效与并发编辑。编辑清除旧版本的位置，回放保护仍有效。
 - [x] Windows 源码 Electron 从已保存的记忆打开编辑区并看到来源位置。回执为 `source-versioned-memory-turn-reference.log`。隔离试验中，`4bf691ad` 的编译记忆模块仍可读写该 v1 SQLite，升级代码随后读出原来源位置。回执为 `old-memory-runtime-turn-source-compatibility.json`。
+- [x] Windows 源码 Electron 复现点击当前记忆导致草稿丢失。修复后重复选中保留草稿，切换条目和新建均允许明确保留或放弃。90 项记忆测试、类型检查和构建通过。桌面个性化回归同时验证保存、重启、确认清空与损坏文件保护，页面错误为零。回执为 `windows-memory-draft-switching-native.log`。
 - [ ] 扩展正式记忆的更新和过期治理。分层召回引用权威来源，保持已有记忆的读写与导出兼容。
 - [ ] 将 Micro 和 Daily Dream 扩展到任务验收以外的已授权来源。后续接入受预算约束的 Deep Dream。
 

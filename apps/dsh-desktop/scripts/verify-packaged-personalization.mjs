@@ -110,12 +110,44 @@ async function saveMemory(memory) {
   const enabled = memory.locator('input[type="checkbox"]').first()
   const savedSection = memory.locator('section').first()
   if (!await enabled.isChecked()) await enabled.click()
-  await memory.getByRole('button', { name: '新建', exact: true }).click()
-  await memory.locator('textarea[placeholder="只保存你愿意长期保留的事实或偏好…"]').fill('Packaged memory survives restart.')
+  const create = memory.getByRole('button', { name: '新建', exact: true })
+  const content = memory.locator('textarea[placeholder="只保存你愿意长期保留的事实或偏好…"]')
+  const stored = 'Packaged memory survives restart.'
+  const item = memory.getByRole('listitem').filter({ hasText: stored }).getByRole('button')
+  await create.click()
+  await content.fill(stored)
   await memory.getByRole('button', { name: '保存', exact: true }).click()
-  await memory.getByRole('listitem').filter({ hasText: 'Packaged memory survives restart.' }).waitFor({ state: 'visible', timeout: 15_000 })
+  await item.waitFor({ state: 'visible', timeout: 15_000 })
   await savedSection.getByText('1 条', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
-  return { enabled: await enabled.isChecked(), itemVisible: true, countOne: true }
+  await content.fill('Unsaved edit to the selected memory.')
+  await item.click()
+  assert.equal(await content.inputValue(), 'Unsaved edit to the selected memory.', 'reselecting a memory must preserve its draft')
+  await respondToDiscardPrompt(create, false)
+  assert.equal(await content.inputValue(), 'Unsaved edit to the selected memory.', 'cancelling New must preserve the edit')
+  await respondToDiscardPrompt(create, true)
+  assert.equal(await content.inputValue(), '', 'confirming New opens a blank editor')
+  await content.fill('Unsaved new memory.')
+  await respondToDiscardPrompt(item, false)
+  assert.equal(await content.inputValue(), 'Unsaved new memory.', 'cancelling selection must preserve the new draft')
+  await respondToDiscardPrompt(item, true)
+  assert.equal(await content.inputValue(), stored, 'confirming selection opens the stored memory')
+  return { enabled: await enabled.isChecked(), itemVisible: true, countOne: true, draftSwitching: true }
+}
+
+async function respondToDiscardPrompt(control, accept) {
+  const dialogs = []
+  const page = control.page()
+  const respond = async dialog => {
+    dialogs.push([dialog.type(), dialog.message()])
+    await (accept ? dialog.accept() : dialog.dismiss())
+  }
+  page.on('dialog', respond)
+  try {
+    await control.click()
+  } finally {
+    page.off('dialog', respond)
+  }
+  assert.deepEqual(dialogs, [['confirm', '放弃未保存的记忆修改？']])
 }
 
 async function taskLedger(page, write = false) {

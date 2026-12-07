@@ -217,9 +217,15 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     return counts
   }, { global: 0, workspace: 0, session: 0 }), [items])
 
+  const confirmDraftReplacement = (): boolean => !dirty || window.confirm(t('settings.discardDraft'))
+
   const select = (item: MemoryPublicItem): void => {
     if (!ready || saving) return
+    const reselectingDraft = dirty && item.id === selectedId
+    if (!reselectingDraft && !confirmDraftReplacement()) return
     setMemoryTab('items')
+    setFocusRequest(current => current + 1)
+    if (reselectingDraft) return
     setEditorOpen(true)
     const entry = draftOf(item)
     setCleanDraft(JSON.stringify(entry))
@@ -228,10 +234,10 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     setDeleteRequested(false)
     setSaved(false)
     setError(null)
-    setFocusRequest(current => current + 1)
   }
 
   const create = (): void => {
+    if (!mayWrite || !confirmDraftReplacement()) return
     const entry = emptyDraft(scopeFilter === 'all' ? 'global' : scopeFilter)
     setEditorOpen(true)
     setCleanDraft(JSON.stringify(entry))

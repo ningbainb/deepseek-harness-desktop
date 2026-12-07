@@ -1476,6 +1476,7 @@
         "managed-scope-filter",
         "memory-settings-distinguishes-loading-failure-and-empty-results-and-rejects-stale-reads",
         "memory-settings-searches-text-tags-and-scope-target-with-the-same-user-bound-writes",
+        "memory-settings-preserves-unsaved-drafts-until-editor-replacement-is-confirmed",
         "refresh-from-disk",
         "revision-conflicts",
         "reviewed-clear",
