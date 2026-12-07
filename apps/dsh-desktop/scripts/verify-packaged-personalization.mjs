@@ -11,6 +11,7 @@ import { dismissKnownStartupNotices } from './dismiss-onboarding-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { createSettingsRpcRequest, settingsNamespace } from './verify-runtime-settings-reload.mjs'
 
 const appDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const sourceMode = process.env.DSH_DESKTOP_E2E_SOURCE === '1'
@@ -120,12 +121,51 @@ async function savePrompt(prompt) {
   assert.equal(await content.inputValue(), 'Unsaved new preference.')
   await respondToDiscardPrompt(profile, true, discardMessage)
   assert.equal(await content.inputValue(), savedText)
+  await verifyPreferenceRevision(prompt, content, reload, savedText, discardMessage)
   return {
     profileListed: true,
     enabled: await enabled.isChecked(),
     previewWrapped,
     draftSwitching: true,
+    concurrentUpdateProtected: true,
   }
+}
+
+async function verifyPreferenceRevision(prompt, content, reload, savedText, discardMessage) {
+  const page = prompt.page()
+  const read = async (method, args) => {
+    const request = createSettingsRpcRequest(method, args)
+    const response = await page.evaluate(async request => {
+      const reply = await fetch('/api/' + request.method, { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+      return { status: reply.status, result: (await reply.json()).result }
+    }, request)
+    assert.equal(response.status, 200)
+    assert.equal(response.result.ok, true, JSON.stringify(response.result))
+    return response.result.value
+  }
+  const namespace = 'personal-prompt'
+  const before = settingsNamespace(await read('settings/describe'), namespace)
+  const profile = before.value.profiles.find(item => item.name === 'Packaged Prompt')
+  assert.ok(profile)
+  const newer = 'Preference saved by another settings client.'
+  const draft = 'Unsaved wording based on the earlier revision.'
+  await content.fill(draft)
+  const updated = await read('settings/update', { ns: namespace, expectedRevision: before.revision,
+    patch: { profiles: before.value.profiles.map(item => item.id === profile.id ? { ...item, content: newer } : item) } })
+  assert.ok(updated.revision > before.revision)
+  const conflict = prompt.getByRole('alert').filter({ hasText: '设置在其他窗口发生变化，请重新加载后再编辑。' })
+  await conflict.waitFor()
+  const save = prompt.getByRole('button', { name: '保存', exact: true }).last()
+  assert.equal(await save.isEnabled(), false, 'an old draft must not write the newer settings revision')
+  assert.equal(await content.inputValue(), draft)
+  const latest = settingsNamespace(await read('settings/describe'), namespace)
+  assert.equal(latest.value.profiles.find(item => item.id === profile.id)?.content, newer)
+  await respondToDiscardPrompt(reload, true, discardMessage)
+  assert.equal(await content.inputValue(), newer)
+  await content.fill(savedText)
+  await save.click()
+  await prompt.getByText('已保存', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
 }
 
 async function saveMemory(memory) {

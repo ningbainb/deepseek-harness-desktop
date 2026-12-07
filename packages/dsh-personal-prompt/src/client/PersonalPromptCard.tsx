@@ -113,18 +113,19 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
     try { return normalizePersonalPrompt(settingsSnapshot.value ?? config) } catch { return { ...DEFAULT_PERSONAL_PROMPT, profiles: [] } }
   }, [config, settingsSnapshot.value])
   const [draftConfig, setDraftConfig] = useState<PersonalPromptConfig>(liveConfig)
+  const [draftRevision, setDraftRevision] = useState(settingsSnapshot.revision)
   const initialProfile = liveConfig.profiles.find(profile => profile.scope !== 'session')
   const [selectedId, setSelectedId] = useState<string | undefined>(initialProfile?.id)
   const [editor, setEditor] = useState<PromptProfileDraft | undefined>(() => initialProfile === undefined ? undefined : toDraft(initialProfile))
   const [editorDirty, setEditorDirty] = useState(false)
   const [configDirty, setConfigDirty] = useState(false)
-  const [conflict, setConflict] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const contentRef = useRef<HTMLTextAreaElement>(null)
   const [editorFocusRequest, requestEditorFocus] = useState(0)
-  const lastRevision = useRef(settingsSnapshot.revision)
+  const dirty = editorDirty || configDirty
+  const conflict = dirty && draftRevision !== settingsSnapshot.revision
   const useWorkspaces = (props as unknown as {
     useWorkspaces?: (selector: (state: WorkspaceState) => WorkspaceState) => WorkspaceState
   }).useWorkspaces
@@ -144,15 +145,9 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
   }, [editorFocusRequest])
 
   useEffect(() => {
-    if (lastRevision.current !== settingsSnapshot.revision) {
-      if (editorDirty || configDirty) setConflict(true)
-      lastRevision.current = settingsSnapshot.revision
-    }
-  }, [configDirty, editorDirty, settingsSnapshot.revision])
-
-  useEffect(() => {
-    if (editorDirty || configDirty) return
+    if (dirty) return
     setDraftConfig(liveConfig)
+    setDraftRevision(settingsSnapshot.revision)
     const next = selectedId === undefined ? visibleProfiles[0] : visibleProfiles.find(profile => profile.id === selectedId)
     if (next === undefined) {
       setSelectedId(visibleProfiles[0]?.id)
@@ -160,7 +155,7 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
     } else {
       setEditor(toDraft(next))
     }
-  }, [configDirty, editorDirty, liveConfig, selectedId, visibleProfiles])
+  }, [dirty, liveConfig, selectedId, settingsSnapshot.revision, visibleProfiles])
 
   const listedProfiles = useMemo(() => {
     if (editor === undefined || editor.scope === 'session' || visibleProfiles.some(profile => profile.id === editor.id)) return visibleProfiles
@@ -197,17 +192,16 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
   }
 
   const persist = async (next: PersonalPromptConfig): Promise<boolean> => {
-    if (!settingsSnapshot.writable || saving) return false
+    if (!settingsSnapshot.writable || saving || conflict) return false
     setSaving(true)
     setSaved(false)
     setError(null)
     try {
-      const accepted = await persistPersonalPromptConfig(settingsScope, next, settingsSnapshot.revision)
+      const accepted = await persistPersonalPromptConfig(settingsScope, next, draftRevision)
       if (!accepted) throw new Error(t('error.save'))
       setDraftConfig(next)
       setConfigDirty(false)
       setEditorDirty(false)
-      setConflict(false)
       setSaved(true)
       return true
     } catch (reason) {
@@ -262,12 +256,12 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
 
   const reload = (): void => {
     setDraftConfig(liveConfig)
+    setDraftRevision(settingsSnapshot.revision)
     const next = liveConfig.profiles.find(profile => profile.scope !== 'session')
     setSelectedId(next?.id)
     setEditor(next === undefined ? undefined : toDraft(next))
     setEditorDirty(false)
     setConfigDirty(false)
-    setConflict(false)
     setError(null)
   }
 
@@ -275,7 +269,6 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
     try { return profileFromDraft(editor) } catch { return undefined }
   })()
   const preview = draftConfig.enabled && activeProfile?.enabled === true ? renderPromptProfile(activeProfile) : ''
-  const dirty = editorDirty || configDirty
   const readOnlySession = editor?.scope === 'session'
   const editorDisabled = readOnlySession || saving
 
@@ -343,7 +336,7 @@ export function PersonalPromptCard(props: PersonalPromptCardProps) {
         {editorOpen && editor !== undefined && <button type="button" className={styles.danger} disabled={!settingsSnapshot.writable || saving} onClick={remove}>{t('settings.delete')}</button>}
         {dirty && <button type="button" className={styles.button} disabled={saving} onClick={reload}>{t('settings.discard')}</button>}
         <button type="button" className={styles.button} disabled={saving} onClick={() => { if (!dirty || window.confirm(t('settings.confirmDiscard'))) reload() }}>{t('settings.reload')}</button>
-        <button type="button" className={styles.primary} data-dock-save="true" disabled={!dirty || saving || !settingsSnapshot.writable} onClick={save}>{saving ? t('settings.saving') : t('settings.save')}</button>
+        <button type="button" className={styles.primary} data-dock-save="true" disabled={!dirty || conflict || saving || !settingsSnapshot.writable} onClick={save}>{saving ? t('settings.saving') : t('settings.save')}</button>
       </footer>
     </section>
   )
