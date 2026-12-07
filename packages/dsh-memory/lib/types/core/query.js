@@ -25,32 +25,35 @@ export function extractPendingUserQuery(header, messages) {
         return '';
     return messages.map(directUserText).filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
 }
-/** Return only direct user text after the latest turn/start boundary. */
-export function extractCurrentUserQuery(session) {
+function extractTurnQuery(session, endExclusive) {
     if (session.header.origin === 'subagent')
         return '';
     const events = session.events;
-    let start = events.length - 1;
+    let start = endExclusive - 1;
     while (start >= 0 && events[start]?.type !== 'turn/start')
         start--;
     if (start < 0)
         return '';
-    const messages = [];
-    for (let index = start + 1; index < events.length; index++) {
+    let query = '';
+    for (let index = start + 1; index < endExclusive && query.length < MAX_MEMORY_QUERY_LENGTH; index++) {
         const text = textFromEvent(events[index]);
-        if (text.length > 0)
-            messages.push(text);
+        if (text)
+            query = [query, text].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
     }
-    return messages.join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
+    return query;
+}
+/** Return only direct user text after the latest turn/start boundary. */
+export function extractCurrentUserQuery(session) {
+    return extractTurnQuery(session, session.events.length);
 }
 /** Propose one short, user-authored observation from the latest ended turn. */
-export function proposeTurnMemory(snapshot, passive) {
+export function proposeTurnMemory(snapshot, passive, endIndex) {
     if (snapshot.header.origin === 'subagent')
         return undefined;
-    const end = snapshot.events.findLastIndex(event => event.type === 'turn/end');
-    if (end === -1)
+    const end = endIndex ?? snapshot.events.findLastIndex(event => event.type === 'turn/end');
+    if (snapshot.events[end]?.type !== 'turn/end')
         return undefined;
-    const text = extractCurrentUserQuery({ ...snapshot, events: snapshot.events.slice(0, end + 1) });
+    const text = extractTurnQuery(snapshot, end + 1);
     return proposeMemoryFromUserQuery(text, passive);
 }
 export function proposeMemoryFromUserQuery(text, passive) {

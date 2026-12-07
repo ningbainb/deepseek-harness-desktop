@@ -328,6 +328,7 @@
       "features": [
         "recent-turn-query-preserves-direct-user-text-and-scope",
         "live-memory-query-folds-only-turn-boundaries-and-direct-user-input",
+        "deferred-passive-memory-suggestions-revalidate-consent-owner-and-exact-session-evidence",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",

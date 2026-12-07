@@ -12,6 +12,9 @@ export function normalizeProcessSnapshot(value) {
     if (row === null || typeof row !== 'object' || Array.isArray(row)) {
       throw new TypeError('process snapshot rows must be objects')
     }
+    const cpu = typeof row.CreationDate === 'string' && row.KernelModeTime != null && row.UserModeTime != null
+      ? { creationDate: row.CreationDate, cpuTime100ns: numericField(row.KernelModeTime, 'KernelModeTime') + numericField(row.UserModeTime, 'UserModeTime') }
+      : {}
     return Object.freeze({
       processId: numericField(row.ProcessId, 'ProcessId'),
       parentProcessId: numericField(row.ParentProcessId, 'ParentProcessId'),
@@ -19,8 +22,24 @@ export function normalizeProcessSnapshot(value) {
       privateBytes: numericField(row.PrivatePageCount, 'PrivatePageCount'),
       name: typeof row.Name === 'string' ? row.Name : '',
       commandLine: typeof row.CommandLine === 'string' ? row.CommandLine : '',
+      ...cpu,
     })
   })
+}
+
+/** CPU time per wall interval, expressed as a percentage of one logical core. */
+export function calculateStableCpuCorePercent(before, after, elapsedMs) {
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0 || before.length === 0 || before.length !== after.length) return undefined
+  const previous = new Map(before.map(row => [row.processId, row]))
+  let elapsedCpu100ns = 0
+  for (const row of after) {
+    const initial = previous.get(row.processId)
+    if (!initial?.creationDate || row.creationDate !== initial.creationDate) return undefined
+    const delta = row.cpuTime100ns - initial.cpuTime100ns
+    if (!Number.isSafeInteger(delta) || delta < 0) return undefined
+    elapsedCpu100ns += delta
+  }
+  return elapsedCpu100ns / (elapsedMs * 100)
 }
 
 export function selectProcessTree(rows, rootProcessId) {

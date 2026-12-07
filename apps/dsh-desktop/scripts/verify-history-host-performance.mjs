@@ -20,7 +20,7 @@ const electronHost = process.argv.includes('--electron-host')
 const appDir = resolve(import.meta.dirname, '..')
 const require = createRequire(await realpath(join(appDir, 'node_modules/@deepseek-ai/dsh-base/package.json')))
 const { Context } = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')))
-const { default: Backend } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session-persistence-jsonl')))
+const Backend = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session-persistence-jsonl')))
 const { installSessionPersistenceRecovery } = await import('../node_modules/@ningbainb/dsh-desktop-compat/lib/session-recovery.js')
 const source = await readFile(input)
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -54,7 +54,7 @@ function collectImageIds(events) {
 async function rpc(method, request) {
   const started = performance.now()
   const response = await fetch(`${origin}/api/${method.replace('.', '/')}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', origin, cookie }, signal: AbortSignal.timeout(120000),
+    method: 'POST', headers: { 'content-type': 'application/json', origin, ...(cookie ? { cookie } : {}) }, signal: AbortSignal.timeout(120000),
     body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method: method.replace('.', '/'), payload: { args: { request } } }),
   })
   const headersAt = performance.now()
@@ -121,10 +121,17 @@ try {
   // Follow the native launch-token exchange without logging credentials or
   // following a redirect without a cookie jar. Keep the authority in memory.
   const authenticated = await fetch(launchUrl, { redirect: 'manual', signal: AbortSignal.timeout(10000) })
-  assert.equal(authenticated.status, 303, 'expected native launch-token exchange')
-  assert.equal(authenticated.headers.get('location'), '/')
-  cookie = authenticated.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
-  assert.ok(cookie, 'native session cookie required')
+  const usesLaunchToken = new URL(launchUrl).searchParams.has('token')
+  report.launchAuthentication = { usesLaunchToken, httpStatus: authenticated.status }
+  if (usesLaunchToken) {
+    assert.equal(authenticated.status, 303, 'expected native launch-token exchange')
+    const redirect = new URL(authenticated.headers.get('location'), launchUrl)
+    assert.equal(redirect.href, new URL('/', launchUrl).href)
+    cookie = authenticated.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    assert.ok(cookie, 'native session cookie required')
+  } else {
+    assert.equal(authenticated.ok, true, 'expected the isolated loopback runtime to serve the launch URL')
+  }
   await authenticated.body?.cancel()
   if (attachmentsFirst) {
     stage = 'cold-concurrent-attachments'

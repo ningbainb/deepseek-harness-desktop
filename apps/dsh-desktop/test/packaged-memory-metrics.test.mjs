@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  calculateStableCpuCorePercent,
   createMemorySample,
   normalizeProcessSnapshot,
   selectProcessTree,
@@ -24,6 +25,24 @@ const rows = normalizeProcessSnapshot([
 
 test('process tree selection includes descendants and excludes unrelated processes', () => {
   assert.deepEqual(selectProcessTree(rows, 10).map(row => row.processId).toSorted(), [10, 11, 12])
+})
+
+test('CPU measures only time elapsed among the same process instances', () => {
+  const snapshot = (rendererStarted, rendererTicks) => selectProcessTree(normalizeProcessSnapshot([
+    { ProcessId: 10, ParentProcessId: 1, WorkingSetSize: 100, PrivatePageCount: 70,
+      CreationDate: 'root', KernelModeTime: 50_000, UserModeTime: 10_000 },
+    { ProcessId: 11, ParentProcessId: 10, WorkingSetSize: 80, PrivatePageCount: 60,
+      CreationDate: rendererStarted, KernelModeTime: 20_000, UserModeTime: rendererTicks },
+    { ProcessId: 20, ParentProcessId: 1, WorkingSetSize: 900, PrivatePageCount: 800,
+      CreationDate: 'unrelated', KernelModeTime: 50_000, UserModeTime: rendererTicks },
+  ]), 10)
+  const before = snapshot('renderer', 10_000)
+  const after = snapshot('renderer', 110_000)
+  assert.equal(calculateStableCpuCorePercent(before, after, 2_000), 0.5)
+  assert.equal(calculateStableCpuCorePercent(before, snapshot('new renderer', 110_000), 2_000), undefined)
+  assert.equal(calculateStableCpuCorePercent(before, after.slice(0, 1), 2_000), undefined)
+  assert.equal(calculateStableCpuCorePercent(after, before, 2_000), undefined)
+  assert.equal(calculateStableCpuCorePercent(before, after, 0), undefined)
 })
 
 test('memory samples total the application tree and identify the DSH host', () => {

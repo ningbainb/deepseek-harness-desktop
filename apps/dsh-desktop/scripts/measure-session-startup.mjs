@@ -21,7 +21,7 @@ for (let i = 2; i < process.argv.length; i++) {
     options.source = true
     continue
   }
-  const match = /^--(executable|previous-executable|output|iterations)(?:=(.*))?$/u.exec(process.argv[i])
+  const match = /^--(executable|previous-executable|output|iterations|stream-gap-ms)(?:=(.*))?$/u.exec(process.argv[i])
   if (!match) throw Error(`Unknown argument: ${process.argv[i]}`)
   options[match[1]] = match[2] ?? process.argv[++i]
 }
@@ -33,6 +33,8 @@ if (sourceEntry) {
 for (const key of ['executable', 'output']) if (!isAbsolute(options[key] ?? '')) throw Error(`--${key} requires an absolute path`)
 const iterations = Number(options.iterations ?? 1)
 assert.ok(Number.isSafeInteger(iterations) && iterations >= 1 && iterations <= 10, '--iterations must be 1 through 10')
+const streamGapMs = Number(options['stream-gap-ms'] ?? 0)
+assert.ok(Number.isSafeInteger(streamGapMs) && streamGapMs >= 0 && streamGapMs <= 5_000, '--stream-gap-ms must be 0 through 5000')
 assert.equal(process.platform, 'win32', 'This benchmark measures a native Windows application')
 assert.ok((await stat(options.executable)).isFile(), 'The Electron executable must exist')
 const previousExecutable = options['previous-executable']
@@ -51,6 +53,7 @@ const evidence = {
   schemaVersion: 1, platform: process.platform, executable: options.executable,
   ...(sourceEntry ? { sourceEntry } : {}),
   measuredAt: new Date().toISOString(), iterations, passed: false,
+  ...(streamGapMs ? { streamGapMs } : {}),
   scope: previousExecutable
     ? 'Native packaged Windows application compatibility on an isolated Home: official previous executable, candidate continuation, candidate restart, saved session snapshot, previous executable. No installer or product registration.'
     : `Native Windows ${sourceEntry ? 'source' : 'packaged'} desktop with a cold message followed by same-Home, same-session warm continuation`,
@@ -64,11 +67,15 @@ let app
 let active
 let auxiliaryRequests = 0
 
-function sendText(response, text) {
+async function sendText(response, text, tail) {
   response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
   const chunk = delta => ({ id: 'chatcmpl-session-startup', object: 'chat.completion.chunk', created: 0, model,
     choices: [{ index: 0, delta, finish_reason: null }] })
   response.write(`data: ${JSON.stringify(chunk({ role: 'assistant', content: text }))}\n\n`)
+  if (tail) {
+    await delay(streamGapMs)
+    response.write(`data: ${JSON.stringify(chunk({ content: '\n\n' + tail }))}\n\n`)
+  }
   const stop = chunk({})
   stop.choices[0].finish_reason = 'stop'
   response.end(`data: ${JSON.stringify(stop)}\n\ndata: [DONE]\n\n`)
@@ -107,7 +114,7 @@ const server = createServer(async (request, response) => {
     // Automatic title generation is not the measured user-agent submission.
     if (!active || !messages.includes(active.prompt) || !Array.isArray(body.tools) || body.tools.length === 0) {
       auxiliaryRequests++
-      sendText(response, 'Session startup benchmark')
+      await sendText(response, 'Session startup benchmark')
       return
     }
     stage = active
@@ -123,9 +130,11 @@ const server = createServer(async (request, response) => {
     const receivedAt = performance.now()
     response.once('finish', () => {
       stage.sample.localModelResponseMs = performance.now() - receivedAt
+      if (streamGapMs) stage.sample.modelStreamFinishedMs = performance.now() - stage.started
       stage.resolve()
     })
-    sendText(response, stage.responseText)
+    if (streamGapMs) stage.sample.modelFirstChunkSentMs = performance.now() - stage.started
+    await sendText(response, stage.responseText, stage.responseTail)
   } catch (error) {
     ;(stage ?? active)?.reject(error)
     if (!response.headersSent) response.writeHead(500)
@@ -255,11 +264,12 @@ async function measure(paths, mode, session, executable = options.executable) {
     assert.equal(await composer.isEditable(), true, 'Session input must actually accept text')
     const marker = `DSH_SESSION_STARTUP_${paths.identity}_${mode}`
     const responseText = `Local session startup response ${paths.identity} ${mode}.`
+    const responseTail = streamGapMs ? `End of local session startup response ${paths.identity} ${mode}.` : undefined
     let resolveModel
     let rejectModel
     const modelFinished = new Promise((resolve, reject) => { resolveModel = resolve; rejectModel = reject })
     void modelFinished.catch(() => {})
-    active = { sample, started, prompt: marker, responseText, priorResponses: [...session.responses],
+    active = { sample, started, prompt: marker, responseText, responseTail, priorResponses: [...session.responses],
       modelRequests: 0, resolve: resolveModel, reject: rejectModel }
     await composer.fill(marker)
     assert.equal(await composer.evaluate(input => 'value' in input ? input.value : input.textContent), marker,
@@ -274,6 +284,9 @@ async function measure(paths, mode, session, executable = options.executable) {
         sample.nativePromptDispatchedMs = performance.now() - started
         return request
       })
+    const firstOutput = streamGapMs ? page.getByText(responseText, { exact: true }).last().waitFor({ state: 'visible', timeout: modelTimeout })
+      .then(() => { sample.firstAssistantTextVisibleMs = performance.now() - started }) : undefined
+    void firstOutput?.catch(() => {})
     const results = await Promise.allSettled([
       nativePrompt,
       send.click({ timeout: modelTimeout }),
@@ -290,8 +303,13 @@ async function measure(paths, mode, session, executable = options.executable) {
     } finally { abort.abort() }
     sample.nativeClickToPromptMs = sample.nativePromptDispatchedMs - sample.nativeSendStartedMs
     sample.promptToModelMs = sample.firstSubmitReachedModelMs - sample.nativePromptDispatchedMs
-    await page.getByText(responseText, { exact: true }).last().waitFor({ state: 'visible', timeout: modelTimeout })
+    await page.getByText(responseTail ?? responseText, { exact: true }).last().waitFor({ state: 'visible', timeout: modelTimeout })
     sample.assistantResponseVisibleMs = performance.now() - started
+    if (firstOutput) {
+      await firstOutput
+      sample.submitToFirstAssistantTextMs = sample.firstAssistantTextVisibleMs - sample.nativeSendStartedMs
+      sample.firstTextObservedBeforeStreamEnd = sample.firstAssistantTextVisibleMs < sample.modelStreamFinishedMs
+    }
     sample.modelRequests = active.modelRequests
     assert.equal(sample.modelRequests, 1)
     await waitForSessionLog(join(paths.home, 'sessions'), session.id)

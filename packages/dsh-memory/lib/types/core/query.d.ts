@@ -11,6 +11,6 @@ export declare function extractCurrentUserQuery(session: {
 export declare function proposeTurnMemory(snapshot: {
     header: SessionHeader;
     events: readonly SessionEvent[];
-}, passive: boolean): string | undefined;
+}, passive: boolean, endIndex?: number): string | undefined;
 export declare function proposeMemoryFromUserQuery(text: string, passive: boolean): string | undefined;
 //# sourceMappingURL=query.d.ts.map

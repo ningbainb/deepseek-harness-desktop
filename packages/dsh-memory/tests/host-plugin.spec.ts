@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { MemoryConfig } from '../src/index.ts'
 
 const settingsMocks = vi.hoisted(() => ({
   install: vi.fn(),
 }))
 
-import { apply } from '../src/index.ts'
+import { apply, MemoryService } from '../src/index.ts'
 
 describe('memory host plugin', () => {
   it('does not reread the full log as a live turn streams events', async () => {
@@ -30,6 +31,75 @@ describe('memory host plugin', () => {
     deliver(session, { seq: 101, type: 'turn/end' })
     expect(readSession).not.toHaveBeenCalled()
   })
+
+  it.each(['same turn', 'paused and resumed', 'switched owner', 'earlier close', 'inherited close'] as const)(
+    'admits a deferred passive suggestion only for authorized evidence (%s)', async scenario => {
+      const config: MemoryConfig = { version: 1, enabled: true, suggestAfterTurns: true }
+      const session = { id: 'session-owned', header: { id: 'session-owned', origin: 'manual' } }
+      const owner = { principalId: 'principal-host', source: 'desktop' }
+      let currentScope = owner
+      const listeners = new Map<string, (...args: any[]) => unknown>()
+      const finish = { type: 'turn/end', seq: 2, time: 30, data: { turn: 1, reason: { kind: 'completed' } } }
+      const events = [
+        { type: 'turn/start', seq: 0, time: 10, data: { turn: 1 } },
+        { type: 'user/message', seq: 1, time: 20, data: {
+          source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember to use a local fixture.' }],
+        } },
+        finish,
+      ]
+      const dispose = vi.fn()
+      const readEvents = vi.fn(() => events)
+      const snapshot = {
+        session: session.header, header: session.header,
+        get events() { return readEvents() },
+        inheritedEventCount: scenario === 'inherited close' ? 3 : 0,
+        [Symbol.dispose]: dispose,
+      }
+      const pending = Promise.withResolvers<typeof snapshot>()
+      const readSession = vi.fn(() => pending.promise)
+      const observeSession = vi.fn(() => pending.promise)
+      const publish = vi.spyOn(MemoryService.prototype, 'suggest')
+      const ctx: any = {
+        userScope: {
+          currentScope: () => currentScope, availabilityState: () => 'ready', localPrincipal: () => ({ id: owner.principalId }),
+          snapshot: () => ({ sessions: [{ sessionId: session.id, createdByPrincipalId: owner.principalId }] }),
+          canAccess: () => ({ allowed: true }),
+        },
+        sessions: { list: () => [session] },
+        sessionQuery: { readSession, observeSession },
+        tools: { register: () => () => {} },
+        systemPrompt: { section: () => () => {}, variable: () => () => {} },
+        on: (name: string, listener: (...args: any[]) => unknown) => { listeners.set(name, listener) },
+        effect: (effect: () => unknown) => effect(),
+        provide() {},
+        inject() {},
+      }
+      try {
+        apply(ctx, config)
+        listeners.get('session/event')!(session, scenario === 'earlier close' ? { ...finish, seq: 5 } : finish)
+        if (scenario === 'paused and resumed') {
+          config.suggestAfterTurns = false
+          listeners.get('loader/volatile-update')?.()
+          config.suggestAfterTurns = true
+          listeners.get('loader/volatile-update')?.()
+        }
+        if (scenario === 'switched owner') currentScope = { ...owner, principalId: 'other-owner' }
+        pending.resolve(snapshot)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        if (scenario === 'same turn') {
+          expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: owner }), {
+            scope: 'session', sessionId: session.id, content: 'Remember to use a local fixture.',
+          })
+        } else expect(publish).not.toHaveBeenCalled()
+        expect(observeSession).toHaveBeenCalledWith(session.id, expect.objectContaining({ projectionMode: 'none' }))
+        expect(readSession).not.toHaveBeenCalled()
+        expect(dispose).toHaveBeenCalledOnce()
+        if (scenario !== 'same turn' && scenario !== 'earlier close') expect(readEvents).not.toHaveBeenCalled()
+      } finally {
+        publish.mockRestore()
+      }
+    },
+  )
 
   it('registers section, variable, local route and model tool', () => {
     const sections: unknown[] = []

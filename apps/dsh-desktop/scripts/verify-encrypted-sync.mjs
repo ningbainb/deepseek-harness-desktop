@@ -9,9 +9,11 @@ import { promisify } from 'node:util'
 import { createMemoryItem, MemoryStore } from '@ningbainb/dsh-memory'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
-import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { createFixtureWorkspace, createIsolatedFreshSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
+import { prepareWorkspaceStateProbe, readWorkspaceStateProbe } from './workspace-state-probe-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { decryptSyncSnapshot } from '../src/sync/envelope.mjs'
 
@@ -53,6 +55,7 @@ async function fixtureCertificate() {
 try {
   await Promise.all([home, userData, workspace].map(path => mkdir(path, { recursive: true })))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await prepareWorkspaceStateProbe({ home })
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([key]) => !/^(?:DSH_|ELECTRON_|NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS|TLS_REJECT_UNAUTHORIZED)$)|(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/iu.test(key)))
   const tls = await fixtureCertificate()
@@ -90,7 +93,9 @@ try {
   const nudge = page.locator('#dsh-extension-dock-nudge button')
   if (await nudge.isVisible()) await nudge.click()
   const workspaceId = await createFixtureWorkspace(page, workspace)
-  const sessionId = await createSessionInWorkspace(page, workspaceId)
+  const sessionId = await createIsolatedFreshSessionInWorkspace({
+    page, workspaceId, workspacePath: workspace, rpc, readWorkspace: () => readWorkspaceStateProbe(page),
+  })
   const conversation = page.locator('[data-conversation-session="' + sessionId + '"]')
   const editor = conversation.locator('[data-composer-card] [role="textbox"][contenteditable]:not([contenteditable="false"])')
   await editor.fill('/dshsync')

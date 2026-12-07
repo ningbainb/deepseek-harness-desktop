@@ -10,8 +10,10 @@ import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 
 import {
+  calculateStableCpuCorePercent,
   createMemorySample,
   normalizeProcessSnapshot,
+  selectProcessTree,
   summarizeMemorySamples,
 } from './packaged-memory-metrics.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
@@ -49,7 +51,7 @@ if (!existsSync(appPath)) throw new Error(`Desktop executable does not exist: ${
 const snapshotCommand = [
   "$ErrorActionPreference='Stop';",
   'Get-CimInstance Win32_Process',
-  '| Select-Object ProcessId,ParentProcessId,WorkingSetSize,PrivatePageCount,Name,CommandLine',
+  '| Select-Object ProcessId,ParentProcessId,WorkingSetSize,PrivatePageCount,Name,CommandLine,CreationDate,KernelModeTime,UserModeTime',
   '| ConvertTo-Json -Compress',
 ].join(' ')
 
@@ -113,17 +115,30 @@ try {
     const rootProcessId = activeApplication.process().pid
     const startedAt = Date.now()
     const samples = []
+    const idleCpuSamples = []
+    let previousTree
     while (Date.now() - startedAt < idleMs) {
       const remainingMs = idleMs - (Date.now() - startedAt)
       await wait(Math.min(sampleMs, remainingMs))
       const elapsedMs = Math.min(idleMs, Date.now() - startedAt)
-      const sample = createMemorySample(await readProcessSnapshot(), rootProcessId, elapsedMs)
+      const snapshot = await readProcessSnapshot()
+      const sampledAt = performance.now()
+      const sample = createMemorySample(snapshot, rootProcessId, elapsedMs)
       if (sample.runtimeWorkingSetBytes === 0) throw new Error('Cannot compare idle memory without the active Runtime process')
       samples.push(sample)
+      const tree = selectProcessTree(snapshot, rootProcessId)
+      if (previousTree && previousTree.elapsedMs >= idleMs - windowMs) {
+        const percent = calculateStableCpuCorePercent(previousTree.rows, tree, sampledAt - previousTree.sampledAt)
+        if (percent !== undefined) idleCpuSamples.push(Number(percent.toFixed(3)))
+      }
+      previousTree = { rows: tree, elapsedMs, sampledAt }
     }
+    const sortedCpu = idleCpuSamples.toSorted((left, right) => left - right)
     rounds.push(Object.freeze({
       iteration: iteration + 1,
       editableMs,
+      idleCpuCorePercent: sortedCpu.length ? sortedCpu[Math.floor(sortedCpu.length / 2)] : null,
+      idleCpuCorePercentSamples: idleCpuSamples,
       ...summarizeMemorySamples(samples, { idleMs, windowMs }),
     }))
     await activeApplication.close()
@@ -142,6 +157,7 @@ try {
     idleMs,
     sampleMs,
     windowMs,
+    cpuScope: 'CPU time from matching process instances in the final idle window, expressed as percent of one logical core',
     medianOfRoundMedians: {
       totalWorkingSetBytes: medianRound('totalWorkingSetBytes'),
       totalPrivateBytes: medianRound('totalPrivateBytes'),

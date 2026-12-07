@@ -1394,29 +1394,29 @@ function extractPendingUserQuery(header, messages) {
 	if (header.origin === "subagent") return "";
 	return messages.map(directUserText).filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
 }
-/** Return only direct user text after the latest turn/start boundary. */
-function extractCurrentUserQuery(session) {
+function extractTurnQuery(session, endExclusive) {
 	if (session.header.origin === "subagent") return "";
 	const events = session.events;
-	let start = events.length - 1;
+	let start = endExclusive - 1;
 	while (start >= 0 && events[start]?.type !== "turn/start") start--;
 	if (start < 0) return "";
-	const messages = [];
-	for (let index = start + 1; index < events.length; index++) {
+	let query = "";
+	for (let index = start + 1; index < endExclusive && query.length < 4e3; index++) {
 		const text = textFromEvent(events[index]);
-		if (text.length > 0) messages.push(text);
+		if (text) query = [query, text].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
 	}
-	return messages.join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
+	return query;
+}
+/** Return only direct user text after the latest turn/start boundary. */
+function extractCurrentUserQuery(session) {
+	return extractTurnQuery(session, session.events.length);
 }
 /** Propose one short, user-authored observation from the latest ended turn. */
-function proposeTurnMemory(snapshot, passive) {
+function proposeTurnMemory(snapshot, passive, endIndex) {
 	if (snapshot.header.origin === "subagent") return void 0;
-	const end = snapshot.events.findLastIndex((event) => event.type === "turn/end");
-	if (end === -1) return void 0;
-	return proposeMemoryFromUserQuery(extractCurrentUserQuery({
-		...snapshot,
-		events: snapshot.events.slice(0, end + 1)
-	}), passive);
+	const end = endIndex ?? snapshot.events.findLastIndex((event) => event.type === "turn/end");
+	if (snapshot.events[end]?.type !== "turn/end") return void 0;
+	return proposeMemoryFromUserQuery(extractTurnQuery(snapshot, end + 1), passive);
 }
 function proposeMemoryFromUserQuery(text, passive) {
 	if (!text) return void 0;
@@ -2111,6 +2111,14 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			};
 		}
 	};
+	const passiveSuggestionsEnabled = () => {
+		const config = currentConfig();
+		return config.enabled && config.suggestAfterTurns === true;
+	};
+	let passiveRevision = 0;
+	ctx.on("loader/volatile-update", () => {
+		if (!passiveSuggestionsEnabled()) passiveRevision++;
+	});
 	const service = new MemoryService({
 		store: new MemoryStore({ storage: "sqlite" }),
 		userScope,
@@ -2124,7 +2132,12 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		exportMemory: (selection) => service.exportMemory(selection),
 		importMemory: (selection, payload) => service.importMemory(selection, payload)
 	});
-	ctx.effect(() => () => service.store.close(), "memory: owner databases");
+	ctx.effect(() => () => {
+		passiveRevision++;
+		sessionScopes.clear();
+		sessionsById.clear();
+		return service.store.close();
+	}, "memory: owner databases");
 	ctx.inject(["localSearch"], (child) => {
 		searchBridge = child.get("localSearch", false);
 		const stop = searchBridge?.registerMemorySource((scope) => service.memoryIndexSource(scope));
@@ -2196,14 +2209,22 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		if (event.type !== "turn/end") return;
 		delete entry.pendingQuery;
 		delete entry.pendingTurn;
-		const config = currentConfig();
-		if (!config.enabled || !config.suggestAfterTurns || session.header.origin === "subagent") return;
-		const memoryContext = service.contextFor(entry.scope, { sessionId: String(session.id) });
+		if (!passiveSuggestionsEnabled() || session.header.origin === "subagent") return;
+		const memoryContext = contextForSession(session);
 		if (memoryContext === void 0) return;
+		const revision = passiveRevision;
+		const activeContext = () => {
+			if (revision !== passiveRevision || !passiveSuggestionsEnabled()) return void 0;
+			if (sessionsById.get(String(session.id)) !== entry) return void 0;
+			const active = contextForSession(session);
+			return active?.workspaceId === memoryContext.workspaceId ? active : void 0;
+		};
 		const suggest = (content) => {
-			if (!content || sessionsById.get(String(session.id)) !== entry) return;
+			if (!content) return;
+			const active = activeContext();
+			if (active === void 0) return;
 			try {
-				service.suggest(memoryContext, {
+				service.suggest(active, {
 					scope: "session",
 					sessionId: String(session.id),
 					content
@@ -2211,11 +2232,19 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			} catch {}
 		};
 		if (entry.liveQuery !== void 0) suggest(proposeMemoryFromUserQuery(entry.liveQuery, true));
-		else ctx.sessionQuery.readSession(session.id).then((snapshot) => {
-			suggest(proposeTurnMemory({
-				header: snapshot.session,
-				events: snapshot.events.slice(0, Number(event.seq) + 1)
-			}, true));
+		else ctx.sessionQuery.observeSession(session.id, { projectionMode: "none" }).then((observation) => {
+			try {
+				if (activeContext() === void 0 || observation.header.id !== session.id || event.seq < observation.inheritedEventCount) return;
+				const events = observation.events;
+				const end = events[event.seq];
+				if (end?.type !== "turn/end" || end.seq !== event.seq || end.time !== event.time || end.data.turn !== event.data.turn) return;
+				suggest(proposeTurnMemory({
+					header: observation.header,
+					events
+				}, true, event.seq));
+			} finally {
+				observation[Symbol.dispose]();
+			}
 		}).catch(() => {});
 	});
 	ctx.on("agent/created", async ({ agent }) => {

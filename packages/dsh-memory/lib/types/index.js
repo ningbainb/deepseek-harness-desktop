@@ -53,6 +53,15 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             return { version: 1, enabled: false };
         }
     };
+    const passiveSuggestionsEnabled = () => {
+        const config = currentConfig();
+        return config.enabled && config.suggestAfterTurns === true;
+    };
+    let passiveRevision = 0;
+    ctx.on('loader/volatile-update', () => {
+        if (!passiveSuggestionsEnabled())
+            passiveRevision++;
+    });
     const service = new MemoryService({
         store: new MemoryStore({ storage: 'sqlite' }),
         userScope,
@@ -68,7 +77,12 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         exportMemory: selection => service.exportMemory(selection),
         importMemory: (selection, payload) => service.importMemory(selection, payload),
     });
-    ctx.effect(() => () => service.store.close(), 'memory: owner databases');
+    ctx.effect(() => () => {
+        passiveRevision++;
+        sessionScopes.clear();
+        sessionsById.clear();
+        return service.store.close();
+    }, 'memory: owner databases');
     ctx.inject(['localSearch'], child => {
         searchBridge = child.get('localSearch', false);
         const stop = searchBridge?.registerMemorySource(scope => service.memoryIndexSource(scope));
@@ -144,17 +158,28 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             return;
         delete entry.pendingQuery;
         delete entry.pendingTurn;
-        const config = currentConfig();
-        if (!config.enabled || !config.suggestAfterTurns || session.header.origin === 'subagent')
+        if (!passiveSuggestionsEnabled() || session.header.origin === 'subagent')
             return;
-        const memoryContext = service.contextFor(entry.scope, { sessionId: String(session.id) });
+        const memoryContext = contextForSession(session);
         if (memoryContext === undefined)
             return;
+        const revision = passiveRevision;
+        const activeContext = () => {
+            if (revision !== passiveRevision || !passiveSuggestionsEnabled())
+                return undefined;
+            if (sessionsById.get(String(session.id)) !== entry)
+                return undefined;
+            const active = contextForSession(session);
+            return active?.workspaceId === memoryContext.workspaceId ? active : undefined;
+        };
         const suggest = (content) => {
-            if (!content || sessionsById.get(String(session.id)) !== entry)
+            if (!content)
+                return;
+            const active = activeContext();
+            if (active === undefined)
                 return;
             try {
-                service.suggest(memoryContext, { scope: 'session', sessionId: String(session.id), content });
+                service.suggest(active, { scope: 'session', sessionId: String(session.id), content });
             }
             catch { /* Pending suggestion admission failed. */ }
         };
@@ -162,8 +187,19 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             suggest(proposeMemoryFromUserQuery(entry.liveQuery, true));
         }
         else {
-            void ctx.sessionQuery.readSession(session.id).then(snapshot => {
-                suggest(proposeTurnMemory({ header: snapshot.session, events: snapshot.events.slice(0, Number(event.seq) + 1) }, true));
+            void ctx.sessionQuery.observeSession(session.id, { projectionMode: 'none' }).then(observation => {
+                try {
+                    if (activeContext() === undefined || observation.header.id !== session.id || event.seq < observation.inheritedEventCount)
+                        return;
+                    const events = observation.events;
+                    const end = events[event.seq];
+                    if (end?.type !== 'turn/end' || end.seq !== event.seq || end.time !== event.time || end.data.turn !== event.data.turn)
+                        return;
+                    suggest(proposeTurnMemory({ header: observation.header, events }, true, event.seq));
+                }
+                finally {
+                    observation[Symbol.dispose]();
+                }
             }).catch(() => { });
         }
     });
