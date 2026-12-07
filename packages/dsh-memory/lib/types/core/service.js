@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createMemoryItem, isMemoryScope, isSafeMemoryId, MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_ITEMS, MAX_MEMORY_QUERY_LENGTH, MAX_PENDING_MEMORY_SUGGESTIONS, MemoryValidationError, normalizeMemorySnapshot, toPublicMemoryItem, } from "./schema.js";
 import { memoryScopeMatches, rankMemories } from "./rank.js";
 import { matchesRecallScope, rankIndexedMemories, renderMemoryRecall } from "./recall.js";
-import { MemoryStore, MemoryStoreError } from "../store.js";
+import { MemoryStore } from "../store.js";
 import { memoryIndexGeneration } from "../memory-index-generation.js";
 import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord } from "./memory-sync.js";
 import { renderMemoryItems } from "./rank.js";
@@ -76,6 +76,7 @@ export class MemoryService {
     generations = new Map();
     recalls = new Map();
     pending = new Map();
+    confirming = new WeakSet();
     // Process-local UI state contains identifiers/reasons, never query or prompt text.
     activity = new Map();
     ignored = new Map();
@@ -329,6 +330,7 @@ export class MemoryService {
             return { ok: true, value: toPublicMemoryItem(item) };
         }
         catch {
+            this.invalidateIfCurrent(owner, generation);
             return this.denied('store-unavailable');
         }
     }
@@ -380,6 +382,7 @@ export class MemoryService {
             return { ok: true, value: visible };
         }
         catch {
+            this.invalidateIfCurrent(owner, generation);
             return this.denied('store-unavailable');
         }
     }
@@ -549,7 +552,11 @@ export class MemoryService {
         const now = this.now();
         const item = createMemoryItem(draftInput(target.scope.principalId, draft, source, now));
         this.invalidate(target.scope.principalId);
-        const snapshot = await this.store.update(target.scope.principalId, current => {
+        const snapshot = await this.store.update(target.scope.principalId, (current, deletedIds) => {
+            if (this.targetContext(context, draft) === undefined)
+                throw new MemoryAccessError('invalid-target');
+            if (deletedIds.has(item.id))
+                throw new MemoryValidationError('memory changed; reload before saving', 'conflict');
             const index = current.items.findIndex(candidate => candidate.id === item.id);
             const existing = current.items[index];
             if (existing && this.targetContext(context, existing) === undefined)
@@ -569,7 +576,7 @@ export class MemoryService {
             else
                 items[index] = { ...item, createdAt: items[index].createdAt, updatedAt: Math.max(now, items[index].updatedAt + 1) };
             return normalizeMemorySnapshot({ version: 1, items }, target.scope.principalId);
-        });
+        }, { checkDeletedIds: [item.id] });
         this.publish(target.scope.principalId, snapshot);
         return snapshot.items.find(candidate => candidate.id === item.id) ?? item;
     }
@@ -592,7 +599,7 @@ export class MemoryService {
                 return null;
             removed = true;
             return { version: 1, items: current.items.filter(candidate => candidate.id !== id) };
-        });
+        }, { recordDeletions: true });
         this.publish(context.scope.principalId, next);
         return removed;
     }
@@ -602,7 +609,11 @@ export class MemoryService {
         if (!this.isLocalManager(context))
             throw new MemoryAccessError();
         this.invalidate(context.scope.principalId);
-        const next = await this.store.update(context.scope.principalId, () => ({ version: 1, items: [] }));
+        const next = await this.store.update(context.scope.principalId, () => {
+            if (!this.isLocalManager(context))
+                throw new MemoryAccessError();
+            return { version: 1, items: [] };
+        }, { recordDeletions: true });
         this.publish(context.scope.principalId, next);
     }
     /** Management can inspect all authorized scopes; model retrieval always stays scoped. */
@@ -610,8 +621,11 @@ export class MemoryService {
         if (!this.isLocalManager(context))
             return this.denied('access-denied');
         if (refresh) {
-            await this.loading.get(context.scope.principalId);
-            this.invalidate(context.scope.principalId);
+            const owner = context.scope.principalId;
+            await this.loading.get(owner);
+            // Another reload may have started a fresh read while we waited.
+            if (!this.loading.has(owner))
+                this.invalidate(owner);
         }
         const snapshot = await this.loadPrincipal(context.scope.principalId);
         if (!snapshot)
@@ -632,7 +646,7 @@ export class MemoryService {
             }
             const ids = new Set(entries.map(entry => entry.id));
             return { version: 1, items: current.items.filter(item => !ids.has(item.id)) };
-        });
+        }, { recordDeletions: true });
         this.publish(context.scope.principalId, next);
     }
     isLocalManager(context) {
@@ -667,7 +681,7 @@ export class MemoryService {
         const owner = selected.principalId;
         this.invalidate(owner);
         try {
-            const snapshot = await this.store.update(owner, current => {
+            const snapshot = await this.store.update(owner, (current, deletedIds) => {
                 this.syncSelection(selected);
                 const byId = new Map(current.items.map(item => [item.id, item]));
                 const byContent = new Map();
@@ -682,7 +696,7 @@ export class MemoryService {
                     const existing = byId.get(item.id);
                     const content = normalizedContent(item.content);
                     const previous = existing ? normalizedContent(existing.content) : undefined;
-                    if (isExpired(item, now) || (existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt))
+                    if (deletedIds.has(item.id) || isExpired(item, now) || (existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt))
                         || (!existing && byId.size >= MAX_MEMORY_ITEMS) || (previous !== content && byContent.has(content))) {
                         result.skipped++;
                         continue;
@@ -703,8 +717,8 @@ export class MemoryService {
                     else
                         result.inserted++;
                 }
-                return { version: 1, items: [...byId.values()] };
-            });
+                return result.inserted || result.updated ? { version: 1, items: [...byId.values()] } : null;
+            }, { checkDeletedIds: incoming.map(item => item.id) });
             this.publish(owner, snapshot);
             return result;
         }
@@ -760,27 +774,40 @@ export class MemoryService {
         // device revoke or scope transition.
         if (!this.authorizedContext(context))
             throw new MemoryAccessError('access-denied');
-        const pending = this.pending.get(context.scope.principalId)?.get(id);
+        const pending = this.pendingDecision(context.scope.principalId, id);
         if (pending === undefined)
             throw new MemoryNotFoundError();
-        const saved = await this.save(context, {
-            id: replacement?.id ?? pending.id,
-            ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
-            scope: pending.scope,
-            ...(pending.workspaceId === undefined ? {} : { workspaceId: pending.workspaceId }),
-            ...(pending.sessionId === undefined ? {} : { sessionId: pending.sessionId }),
-            content: pending.content,
-            tags: pending.tags,
-            pinned: pending.pinned,
-            ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
-        }, 'confirmed-suggestion');
-        this.pending.get(context.scope.principalId)?.delete(id);
-        return saved;
+        this.confirming.add(pending);
+        try {
+            const saved = await this.save(context, {
+                id: replacement?.id ?? pending.id,
+                ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
+                scope: pending.scope,
+                ...(pending.workspaceId === undefined ? {} : { workspaceId: pending.workspaceId }),
+                ...(pending.sessionId === undefined ? {} : { sessionId: pending.sessionId }),
+                content: pending.content,
+                tags: pending.tags,
+                pinned: pending.pinned,
+                ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
+            }, 'confirmed-suggestion');
+            this.pending.get(context.scope.principalId)?.delete(id);
+            return saved;
+        }
+        finally {
+            this.confirming.delete(pending);
+        }
     }
     cancel(context, id) {
         if (!isSafeMemoryId(id) || !this.authorizedContext(context))
             return false;
-        return this.pending.get(context.scope.principalId)?.delete(id) ?? false;
+        const owner = context.scope.principalId;
+        return this.pendingDecision(owner, id) !== undefined && this.pending.get(owner).delete(id);
+    }
+    pendingDecision(owner, id) {
+        const item = this.pending.get(owner)?.get(id);
+        if (item && this.confirming.has(item))
+            throw new MemoryValidationError('memory suggestion confirmation in progress', 'conflict');
+        return item;
     }
     toPublic(items) {
         return items.map(toPublicMemoryItem);
@@ -843,20 +870,22 @@ export class MemoryService {
         const active = this.loading.get(principalId);
         if (active !== undefined)
             return active;
-        const generation = this.generations.get(principalId) ?? 0;
+        const generation = this.generations.get(principalId);
         const request = this.store.load(principalId).then(snapshot => {
-            if ((this.generations.get(principalId) ?? 0) !== generation)
+            if (this.generations.get(principalId) !== generation)
                 return this.cache.get(principalId);
-            this.cache.set(principalId, snapshot);
-            this.loadedAt.set(principalId, this.now());
+            // A newer disk snapshot supersedes both matching and empty recall results.
+            // Recall can run before the first full snapshot has been loaded.
+            const changed = cached
+                ? this.indexGeneration(cached).revision !== this.indexGeneration(snapshot).revision
+                : [...this.recalls.values()].some(entry => entry.owner === principalId);
+            if (changed)
+                this.invalidate(principalId);
+            this.cacheSnapshot(principalId, snapshot);
             return snapshot;
-        }).catch(error => {
-            if ((this.generations.get(principalId) ?? 0) === generation)
-                this.cache.delete(principalId);
-            if (error instanceof MemoryStoreError)
-                this.report('store-unavailable');
-            else
-                this.report('store-unavailable');
+        }).catch(() => {
+            this.invalidateIfCurrent(principalId, generation);
+            this.report('store-unavailable');
             return undefined;
         }).finally(() => { this.loading.delete(principalId); });
         this.loading.set(principalId, request);
@@ -867,10 +896,38 @@ export class MemoryService {
         this.cache.delete(principalId);
         this.clearRecall(principalId);
     }
-    publish(principalId, snapshot) {
-        this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1);
+    invalidateIfCurrent(principalId, generation) {
+        if (this.generations.get(principalId) === generation)
+            this.invalidate(principalId);
+    }
+    cacheSnapshot(principalId, snapshot) {
         this.cache.set(principalId, snapshot);
         this.loadedAt.set(principalId, this.now());
+        if (!this.activity.size && !this.ignored.size)
+            return;
+        const live = new Set(snapshot.items.map(item => item.id));
+        for (const entry of this.activity.values()) {
+            if (entry.context.scope.principalId !== principalId)
+                continue;
+            entry.matches = entry.matches.filter(match => live.has(match.id));
+        }
+        // Ignore lists can outlive their activity entries. Replace changed sets
+        // so pending recall reads also detect the new exclusions.
+        for (const [key, ids] of this.ignored) {
+            if (JSON.parse(key)[0] !== principalId)
+                continue;
+            const remaining = [...ids].filter(id => live.has(id));
+            if (remaining.length === ids.size)
+                continue;
+            if (remaining.length)
+                this.ignored.set(key, new Set(remaining));
+            else
+                this.ignored.delete(key);
+        }
+    }
+    publish(principalId, snapshot) {
+        this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1);
+        this.cacheSnapshot(principalId, snapshot);
         this.clearRecall(principalId);
         const scope = this.currentScope();
         if (scope?.principalId === principalId)

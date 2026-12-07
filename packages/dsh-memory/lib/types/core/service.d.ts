@@ -105,6 +105,7 @@ export declare class MemoryService {
     private readonly generations;
     private readonly recalls;
     private readonly pending;
+    private readonly confirming;
     private readonly activity;
     private readonly ignored;
     constructor(options: MemoryServiceOptions);
@@ -167,6 +168,7 @@ export declare class MemoryService {
         updatedAt: number;
     }): Promise<MemoryItem>;
     cancel(context: MemoryRequestContext, id: string): boolean;
+    private pendingDecision;
     toPublic(items: readonly MemoryItem[]): MemoryPublicItem[];
     private queryFor;
     private targetContext;
@@ -175,6 +177,8 @@ export declare class MemoryService {
     private allowed;
     private loadPrincipal;
     private invalidate;
+    private invalidateIfCurrent;
+    private cacheSnapshot;
     private publish;
     private denied;
     private report;

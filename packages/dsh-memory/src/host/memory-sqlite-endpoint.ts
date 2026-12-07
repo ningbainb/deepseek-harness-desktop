@@ -10,14 +10,20 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
   try {
     transaction(db, () => {
       const current = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-      if (current === 1) return
-      if (current !== 0) throw new Error('Unsupported memory database')
-      db.exec(`CREATE TABLE memory_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;
-        PRAGMA user_version = 1;`)
+      if (current === 0) {
+        db.exec(`CREATE TABLE memory_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;
+          PRAGMA user_version = 1;`)
+      } else if (current !== 1) throw new Error('Unsupported memory database')
+      // Leave the v1 snapshot readable by the previous Desktop build.
+      db.exec(`CREATE TABLE IF NOT EXISTS memory_deletion_v1 (
+        digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
+      ) STRICT, WITHOUT ROWID;`)
     })
   } catch (error) { db.close(); throw error }
 
   const read = db.prepare('SELECT revision, payload FROM memory_snapshot WHERE id = 1')
+  const readDeleted = db.prepare('SELECT digest FROM memory_deletion_v1 WHERE digest IN (SELECT value FROM json_each(?))')
+  const recordDeletion = db.prepare('INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)')
   return {
     dispatch(operation: string, args: readonly unknown[]) {
       if (operation === 'read' || operation === 'recall' || operation === 'read-record') {
@@ -33,16 +39,19 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
           const [query, id, updatedAt] = args as [MemoryQuery, string, number]
           return { value: findRecallRecord(snapshot.items, query, id, updatedAt) }
         }
-        return { revision: Number(row.revision), snapshot }
+        const [checks = []] = args as [checks?: readonly string[]]
+        const deletedDigests = checks.length ? readDeleted.all(JSON.stringify(checks)).map(row => String(row.digest)) : []
+        return { revision: Number(row.revision), snapshot, deletedDigests }
       }
       if (operation !== 'write') throw new Error('Invalid memory database operation')
-      const [expected, snapshot] = args as [number | undefined, MemorySnapshot]
+      const [expected, snapshot, deletedDigests] = args as [number | undefined, MemorySnapshot, readonly string[]]
       assertMemorySnapshot(snapshot, principal)
       return transaction(db, () => {
         const stored = db.prepare('SELECT revision FROM memory_snapshot WHERE id = 1').get()?.revision
         const actual = stored === undefined ? undefined : Number(stored)
         if (actual !== expected) throw Object.assign(new Error('Memory was updated'), { code: 'write-conflict' })
         const revision = (actual ?? 0) + 1
+        for (const digest of deletedDigests) recordDeletion.run(digest)
         db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, JSON.stringify(snapshot))
         return revision
       })

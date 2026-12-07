@@ -29,7 +29,7 @@ Pending suggestions exist only in process memory, are not written to memory file
 
 The shared Worker commits `memories.v1.sqlite` transactions and imports valid legacy `memories.json` while preserving the original file. Invalid legacy JSON retains the original and attempts a `.corrupt` backup. Unreadable databases and future versions remain untouched. Prompt assembly uses a short-lived, bounded summary cache. An explicit L2 request checks the current record version, expiry and owner/session/workspace authorization.
 
-The host-only Cordis `memorySync` service exports or imports a single global or workspace scope for the current desktop principal. An import checks the payload's scope, preserves newer local copies and merges records without deleting existing entries. The caller controls the user's selection and encryption of the exported payload. [Sync contract](src/core/memory-sync.ts)
+The host-only Cordis `memorySync` service exports or imports a single global or workspace scope for the current desktop principal. Imports check scope, preserve newer local copies and skip IDs that the same owner's local store records as deleted. Deletion receipts live in the local store. Backups contain the selected active records. The caller controls the user's selection and encryption of the exported payload. [Sync contract](src/core/memory-sync.ts)
 
 ## Known limitations
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
@@ -17,6 +18,18 @@ export class MemoryStoreError extends Error {
         this.filename = filename;
         this.name = 'MemoryStoreError';
     }
+}
+function digestMemoryId(id) {
+    return createHash('sha256').update(id).digest('hex');
+}
+function legacyDeletionDigests(value) {
+    if (!value || typeof value !== 'object' || !('deletedDigests' in value))
+        return [];
+    const digests = value.deletedDigests;
+    if (!Array.isArray(digests) || !digests.every(digest => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
+        throw new Error('Invalid memory deletion receipts');
+    }
+    return digests;
 }
 function errorCode(error) {
     if (typeof error !== 'object' || error === null)
@@ -108,11 +121,11 @@ export class MemoryStore {
         this.databases.set(principal, client);
         return client;
     }
-    async loadUnlocked(filename, principalId) {
+    async loadUnlocked(filename, principalId, checks = []) {
         const database = this.sqlite(principalId);
         if (database) {
             try {
-                const stored = await database.call('read');
+                const stored = await database.call('read', checks);
                 if (stored)
                     return stored;
             }
@@ -125,15 +138,17 @@ export class MemoryStore {
             return { snapshot: emptyMemorySnapshot() };
         let value;
         try {
-            value = JSON.parse(raw);
+            value = JSON.parse(raw.replace(/^\uFEFF/u, ''));
         }
         catch {
             await this.backupCorruptFile(filename, raw);
             throw new MemoryStoreError('memory snapshot is corrupt', 'corrupt', filename);
         }
         let snapshot;
+        let deletedDigests;
         try {
             snapshot = normalizeMemorySnapshot(value, principalId);
+            deletedDigests = legacyDeletionDigests(value);
         }
         catch (error) {
             const unsupported = isFutureMemoryVersion(value);
@@ -142,8 +157,8 @@ export class MemoryStore {
                 await this.backupCorruptFile(filename, raw);
             throw new MemoryStoreError(code === 'unsupported-version' ? 'memory snapshot version is unsupported' : 'memory snapshot is corrupt', code, filename);
         }
-        const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot) : undefined;
-        return { snapshot, revision };
+        const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests) : undefined;
+        return { snapshot, revision, deletedDigests };
     }
     async save(principalId, snapshot) {
         const filename = this.filenameForPrincipal(principalId);
@@ -154,37 +169,49 @@ export class MemoryStore {
             // Never overwrite an existing document before validating its version.
             // This preserves forward-version data for a newer compatible build and
             // keeps malformed files recoverable through the .corrupt backup.
-            const current = await this.loadUnlocked(filename, principalId);
-            const db = this.sqlite(principalId);
-            if (db)
-                await this.writeDatabase(db, filename, current.revision, snapshot);
-            else
-                await this.writeJson(filename, snapshot);
+            const checks = snapshot.items.map(item => digestMemoryId(item.id));
+            const current = await this.loadUnlocked(filename, principalId, checks);
+            const deleted = new Set(current.deletedDigests);
+            if (checks.some(digest => deleted.has(digest)))
+                throw new MemoryStoreError('memory snapshot contains a deleted item', 'io', filename);
+            await this.commit(principalId, filename, current, snapshot, []);
             return normalizeMemorySnapshot(snapshot, principalId);
         });
     }
-    /** Return null from the callback to keep the locked snapshot without writing a new revision. */
-    async update(principalId, update) {
+    /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
+    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false } = {}) {
         const filename = this.filenameForPrincipal(principalId);
         await this.ensureRoot();
         await this.ensureOwnerDirectory(principalId);
         return this.withLock(filename, async () => {
-            const current = await this.loadUnlocked(filename, principalId);
-            const next = await update(current.snapshot);
+            const checks = checkDeletedIds.map(digestMemoryId);
+            const current = await this.loadUnlocked(filename, principalId, checks);
+            const deleted = new Set(current.deletedDigests);
+            const deletedIds = new Set(checkDeletedIds.filter((_, index) => deleted.has(checks[index])));
+            const previousIds = recordDeletions ? current.snapshot.items.map(item => item.id) : [];
+            const next = await update(current.snapshot, deletedIds);
             if (next === null)
                 return current.snapshot;
             assertMemorySnapshot(next, principalId);
-            const db = this.sqlite(principalId);
-            if (db)
-                await this.writeDatabase(db, filename, current.revision, next);
-            else
-                await this.writeJson(filename, next);
+            await this.commit(principalId, filename, current, next, previousIds);
             return normalizeMemorySnapshot(next, principalId);
         });
     }
-    async writeDatabase(database, filename, expected, snapshot) {
+    async commit(principalId, filename, current, next, previousIds) {
+        let deleted = [];
+        if (previousIds.length) {
+            const retained = new Set(next.items.map(item => item.id));
+            deleted = previousIds.filter(id => !retained.has(id)).map(digestMemoryId);
+        }
+        const db = this.sqlite(principalId);
+        if (db)
+            await this.writeDatabase(db, filename, current.revision, next, deleted);
+        else
+            await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])]);
+    }
+    async writeDatabase(database, filename, expected, snapshot, deletedDigests) {
         try {
-            return await database.call('write', expected, snapshot);
+            return await database.call('write', expected, snapshot, deletedDigests);
         }
         catch {
             throw new MemoryStoreError('unable to write memory database', 'io', filename);
@@ -271,9 +298,10 @@ export class MemoryStore {
             // A backup is best effort; the original invalid document remains untouched.
         }
     }
-    async writeJson(filename, snapshot) {
+    async writeJson(filename, snapshot, deletedDigests) {
         try {
-            await writeFileAtomic(filename, `${JSON.stringify(snapshot, null, 2)}\n`, {
+            const document = deletedDigests.length ? { ...snapshot, deletedDigests } : snapshot;
+            await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
                 mode: MEMORY_FILE_MODE,
                 dirMode: MEMORY_DIR_MODE,
             });

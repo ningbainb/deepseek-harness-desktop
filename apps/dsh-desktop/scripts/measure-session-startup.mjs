@@ -17,15 +17,24 @@ import { parseRuntimeChildTimings } from './startup-metrics.mjs'
 
 const options = {}
 for (let i = 2; i < process.argv.length; i++) {
+  if (process.argv[i] === '--source') {
+    options.source = true
+    continue
+  }
   const match = /^--(executable|previous-executable|output|iterations)(?:=(.*))?$/u.exec(process.argv[i])
   if (!match) throw Error(`Unknown argument: ${process.argv[i]}`)
   options[match[1]] = match[2] ?? process.argv[++i]
 }
+const sourceEntry = options.source ? resolve(import.meta.dirname, '../src/main.mjs') : undefined
+if (sourceEntry) {
+  assert.ok(!options.executable && !options['previous-executable'], '--source uses the installed Electron and cannot compare packaged versions')
+  options.executable = (await import('electron')).default
+}
 for (const key of ['executable', 'output']) if (!isAbsolute(options[key] ?? '')) throw Error(`--${key} requires an absolute path`)
 const iterations = Number(options.iterations ?? 1)
 assert.ok(Number.isSafeInteger(iterations) && iterations >= 1 && iterations <= 10, '--iterations must be 1 through 10')
-assert.equal(process.platform, 'win32', 'This benchmark measures a native Windows packaged application only')
-assert.ok((await stat(options.executable)).isFile(), '--executable must identify an existing packaged executable')
+assert.equal(process.platform, 'win32', 'This benchmark measures a native Windows application')
+assert.ok((await stat(options.executable)).isFile(), 'The Electron executable must exist')
 const previousExecutable = options['previous-executable']
 if (previousExecutable !== undefined) {
   assert.ok(isAbsolute(previousExecutable) && (await stat(previousExecutable)).isFile(), '--previous-executable must identify an existing packaged executable')
@@ -40,10 +49,11 @@ const credential = 'synthetic-agent-fixture-key'
 const model = 'agent-fixture-model'
 const evidence = {
   schemaVersion: 1, platform: process.platform, executable: options.executable,
+  ...(sourceEntry ? { sourceEntry } : {}),
   measuredAt: new Date().toISOString(), iterations, passed: false,
   scope: previousExecutable
     ? 'Native packaged Windows application compatibility on an isolated Home: official previous executable, candidate continuation, candidate restart, saved session snapshot, previous executable. No installer or product registration.'
-    : 'Native packaged Windows; one small cold message followed by same-Home, same-session warm continuation',
+    : `Native Windows ${sourceEntry ? 'source' : 'packaged'} desktop with a cold message followed by same-Home, same-session warm continuation`,
   modelScope: 'Loopback synthetic OpenAI SSE provider. localModelResponseMs is stub service time, not real cloud LLM latency.',
   timingScope: 'All *Ms startup measurements use parent monotonic time since electron.launch invocation, including identification of the native selected session on first run and retained-session navigation on restart. Window visibility is the first actual isVisible() observation after inspector attachment, an upper bound with 20 ms polling.',
   startupLogScope: 'Logged renderer readiness and phase durations are reported separately; they do not establish usable input or successful submission.',
@@ -197,21 +207,22 @@ async function measure(paths, mode, session, executable = options.executable) {
   const started = performance.now()
   let visibility
   try {
-    app = await electron.launch({ timeout, executablePath: executable, args: [], cwd: dirname(executable), env: isolatedEnvironment(paths) })
+    app = await electron.launch({ timeout, executablePath: executable, args: sourceEntry ? [sourceEntry] : [],
+      cwd: sourceEntry ? resolve(import.meta.dirname, '..') : dirname(executable), env: isolatedEnvironment(paths) })
     const attachedAt = performance.now() - started
     sample.inspectorAttachedMs = attachedAt
     visibility = (async () => {
       for (;;) {
         const visible = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(window => window.isVisible()).map(window => ({ id: window.id, title: window.getTitle() })))
         if (visible.length) { sample.windowVisibleMs = performance.now() - started; sample.visibleWindows = visible; return }
-        if (performance.now() - started > timeout) throw Error('No actual visible packaged BrowserWindow appeared')
+        if (performance.now() - started > timeout) throw Error('No visible BrowserWindow appeared')
         await delay(20)
       }
     })()
     void visibility.catch(() => {})
     await useChineseFixtureLocale(app)
     sample.application = await app.evaluate(({ app }) => ({ version: app.getVersion(), packaged: app.isPackaged, appPath: app.getAppPath() }))
-    assert.equal(sample.application.packaged, true, 'Development Electron must not stand in for the requested packaged executable')
+    assert.equal(sample.application.packaged, !sourceEntry, 'Electron must launch the selected source or packaged application')
     const page = await app.firstWindow({ timeout })
     await page.waitForURL(/^(?:dsh-runtime:\/\/app\/|http:\/\/127\.0\.0\.1:\d+\/)/u, { timeout })
     await page.locator('[data-dsh-frame]').first().waitFor({ state: 'visible', timeout })
@@ -310,6 +321,7 @@ async function measure(paths, mode, session, executable = options.executable) {
 try {
   // Hash and all fixture setup stay outside every launch stopwatch.
   evidence.executableSha256 = await fileSha256(options.executable)
+  if (sourceEntry) evidence.sourceEntrySha256 = await fileSha256(sourceEntry)
   if (previousExecutable) evidence.previousExecutable = { path: previousExecutable, sha256: await fileSha256(previousExecutable) }
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   const port = server.address().port

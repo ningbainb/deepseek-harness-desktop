@@ -8,13 +8,16 @@ export declare function openSqliteEndpoint({ path, principal }: {
         value: import("../core/recall.ts").MemoryRecallMatch[];
         revision?: undefined;
         snapshot?: undefined;
+        deletedDigests?: undefined;
     } | {
         value: import("../index.ts").MemoryItem | undefined;
         revision?: undefined;
         snapshot?: undefined;
+        deletedDigests?: undefined;
     } | {
         revision: number;
         snapshot: MemorySnapshot;
+        deletedDigests: string[];
         value?: undefined;
     } | undefined;
     close(): void;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -35,6 +36,30 @@ export interface MemoryStoreOptions {
   rootDir?: string
   lockWaitMs?: number
   storage?: 'sqlite' | 'json'
+}
+
+interface StoredMemory {
+  snapshot: MemorySnapshot
+  revision?: number
+  deletedDigests?: string[]
+}
+
+interface MemoryUpdateOptions {
+  checkDeletedIds?: readonly string[]
+  recordDeletions?: boolean
+}
+
+function digestMemoryId(id: string): string {
+  return createHash('sha256').update(id).digest('hex')
+}
+
+function legacyDeletionDigests(value: unknown): string[] {
+  if (!value || typeof value !== 'object' || !('deletedDigests' in value)) return []
+  const digests = value.deletedDigests
+  if (!Array.isArray(digests) || !digests.every(digest => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
+    throw new Error('Invalid memory deletion receipts')
+  }
+  return digests
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -132,11 +157,11 @@ export class MemoryStore {
     return client
   }
 
-  private async loadUnlocked(filename: string, principalId: PrincipalId): Promise<{ snapshot: MemorySnapshot; revision?: number }> {
+  private async loadUnlocked(filename: string, principalId: PrincipalId, checks: readonly string[] = []): Promise<StoredMemory> {
     const database = this.sqlite(principalId)
     if (database) {
       try {
-        const stored = await database.call<{ snapshot: MemorySnapshot; revision: number } | undefined>('read')
+        const stored = await database.call<StoredMemory | undefined>('read', checks)
         if (stored) return stored
       } catch { throw new MemoryStoreError('unable to read memory database', 'io', filename) }
     }
@@ -150,16 +175,18 @@ export class MemoryStore {
       throw new MemoryStoreError('memory snapshot is corrupt', 'corrupt', filename)
     }
     let snapshot: MemorySnapshot
+    let deletedDigests: string[]
     try {
       snapshot = normalizeMemorySnapshot(value, principalId)
+      deletedDigests = legacyDeletionDigests(value)
     } catch (error) {
       const unsupported = isFutureMemoryVersion(value)
       const code = unsupported ? 'unsupported-version' : 'corrupt'
       if (!unsupported) await this.backupCorruptFile(filename, raw)
       throw new MemoryStoreError(code === 'unsupported-version' ? 'memory snapshot version is unsupported' : 'memory snapshot is corrupt', code, filename)
     }
-    const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot) : undefined
-    return { snapshot, revision }
+    const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot, deletedDigests) : undefined
+    return { snapshot, revision, deletedDigests }
   }
 
   async save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot> {
@@ -171,36 +198,53 @@ export class MemoryStore {
       // Never overwrite an existing document before validating its version.
       // This preserves forward-version data for a newer compatible build and
       // keeps malformed files recoverable through the .corrupt backup.
-      const current = await this.loadUnlocked(filename, principalId)
-      const db = this.sqlite(principalId)
-      if (db) await this.writeDatabase(db, filename, current.revision, snapshot)
-      else await this.writeJson(filename, snapshot)
+      const checks = snapshot.items.map(item => digestMemoryId(item.id))
+      const current = await this.loadUnlocked(filename, principalId, checks)
+      const deleted = new Set(current.deletedDigests)
+      if (checks.some(digest => deleted.has(digest))) throw new MemoryStoreError('memory snapshot contains a deleted item', 'io', filename)
+      await this.commit(principalId, filename, current, snapshot, [])
       return normalizeMemorySnapshot(snapshot, principalId)
     })
   }
 
-  /** Return null from the callback to keep the locked snapshot without writing a new revision. */
+  /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
   async update(
     principalId: PrincipalId,
-    update: (current: MemorySnapshot) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
+    update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
+    { checkDeletedIds = [], recordDeletions = false }: MemoryUpdateOptions = {},
   ): Promise<MemorySnapshot> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
     await this.ensureOwnerDirectory(principalId)
     return this.withLock(filename, async () => {
-      const current = await this.loadUnlocked(filename, principalId)
-      const next = await update(current.snapshot)
+      const checks = checkDeletedIds.map(digestMemoryId)
+      const current = await this.loadUnlocked(filename, principalId, checks)
+      const deleted = new Set(current.deletedDigests)
+      const deletedIds = new Set(checkDeletedIds.filter((_, index) => deleted.has(checks[index]!)))
+      const previousIds = recordDeletions ? current.snapshot.items.map(item => item.id) : []
+      const next = await update(current.snapshot, deletedIds)
       if (next === null) return current.snapshot
       assertMemorySnapshot(next, principalId)
-      const db = this.sqlite(principalId)
-      if (db) await this.writeDatabase(db, filename, current.revision, next)
-      else await this.writeJson(filename, next)
+      await this.commit(principalId, filename, current, next, previousIds)
       return normalizeMemorySnapshot(next, principalId)
     })
   }
 
-  private async writeDatabase(database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot): Promise<number> {
-    try { return await database.call('write', expected, snapshot) }
+  private async commit(
+    principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[],
+  ): Promise<void> {
+    let deleted: string[] = []
+    if (previousIds.length) {
+      const retained = new Set(next.items.map(item => item.id))
+      deleted = previousIds.filter(id => !retained.has(id)).map(digestMemoryId)
+    }
+    const db = this.sqlite(principalId)
+    if (db) await this.writeDatabase(db, filename, current.revision, next, deleted)
+    else await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])])
+  }
+
+  private async writeDatabase(database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot, deletedDigests: readonly string[]): Promise<number> {
+    try { return await database.call('write', expected, snapshot, deletedDigests) }
     catch { throw new MemoryStoreError('unable to write memory database', 'io', filename) }
   }
 
@@ -277,9 +321,10 @@ export class MemoryStore {
     }
   }
 
-  private async writeJson(filename: string, snapshot: MemorySnapshot): Promise<void> {
+  private async writeJson(filename: string, snapshot: MemorySnapshot, deletedDigests: readonly string[]): Promise<void> {
     try {
-      await writeFileAtomic(filename, `${JSON.stringify(snapshot, null, 2)}\n`, {
+      const document = deletedDigests.length ? { ...snapshot, deletedDigests } : snapshot
+      await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
         mode: MEMORY_FILE_MODE,
         dirMode: MEMORY_DIR_MODE,
       })

@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -192,6 +193,79 @@ describe('tiered memory recall', () => {
       userScope.setScope({ principalId: ownerA, source: 'remote' })
       await expect(service.exportMemory(selection)).rejects.toMatchObject({ code: 'access-denied' })
     } finally {
+      await store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ['json', 'json'], ['sqlite', 'sqlite'], ['json', 'sqlite'],
+  ] as const)('keeps deleted memories out of older backups on %s to %s reopen', async (storage, reopenedStorage) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-forget-'))
+    const selection = { principalId: ownerA, scope: 'global' } as const
+    const store = new MemoryStore({ rootDir: root, storage })
+    const reopenedStore = new MemoryStore({ rootDir: root, storage: reopenedStorage })
+    const service = new MemoryService({ userScope: authority(), store, now: () => 10 })
+    const reopened = new MemoryService({ userScope: authority(), store: reopenedStore, now: () => 11 })
+    try {
+      const context = service.localContext()!
+      const first = await service.save(context, { scope: 'global', content: 'Delete one backup fact' })
+      const second = await service.save(context, { scope: 'global', content: 'Delete selected backup fact' })
+      await service.save(context, { scope: 'global', content: 'Clear remaining backup fact' })
+      const stale = await service.exportMemory(selection)
+      expect(stale.items).toHaveLength(3)
+      expect(await service.remove(context, first.id, first.updatedAt)).toBe(true)
+      await service.clearSelected(context, [{ id: second.id, updatedAt: second.updatedAt }])
+      await service.clear(context)
+      await store.close()
+
+      const unrelated = { ...stale.items[0]!, id: 'fresh-backup-item', content: 'New backup fact' }
+      const incoming = { ...stale, items: [...stale.items, unrelated] }
+      expect(await reopened.importMemory(selection, incoming)).toEqual({ inserted: 1, updated: 0, skipped: 3 })
+      expect((await reopened.exportMemory(selection)).items).toEqual([unrelated])
+      await expect(reopened.save(reopened.localContext()!, {
+        id: first.id, scope: 'global', content: 'Delayed edit from another window',
+      })).rejects.toMatchObject({ code: 'conflict' })
+    } finally {
+      await store.close()
+      await reopenedStore.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('migrates a v1 SQLite owner and commits deletion receipts with the snapshot', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-forget-v1-'))
+    const legacy = new MemoryStore({ rootDir: root })
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const sibling = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const userScope = authority()
+    const service = new MemoryService({ userScope, store, now: () => 10 })
+    const secondWindow = new MemoryService({ userScope, store: sibling, now: () => 10 })
+    const selection = { principalId: ownerA, scope: 'global' } as const
+    const fact = item('legacy-fact', 'Only store the deletion digest')
+    let db: DatabaseSync | undefined
+    try {
+      await legacy.save(ownerA, { version: 1, items: [fact] })
+      db = new DatabaseSync(join(dirname(legacy.filenameForPrincipal(ownerA)), 'memories.v1.sqlite'))
+      db.exec(`CREATE TABLE memory_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;
+        PRAGMA user_version = 1;`)
+      db.prepare('INSERT INTO memory_snapshot VALUES (1, 1, ?)').run(JSON.stringify({ version: 1, items: [fact] }))
+      const backup = await service.exportMemory(selection)
+      const context = service.localContext()!
+      db.exec(`CREATE TRIGGER interrupt_snapshot BEFORE INSERT ON memory_snapshot BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;`)
+      await expect(service.remove(context, fact.id, fact.updatedAt)).rejects.toMatchObject({ code: 'io' })
+      expect(db.prepare('SELECT digest FROM memory_deletion_v1').all()).toEqual([])
+      expect((await store.load(ownerA)).items).toEqual([fact])
+      db.exec('DROP TRIGGER interrupt_snapshot')
+
+      await Promise.all([service.remove(context, fact.id, fact.updatedAt), secondWindow.importMemory(selection, backup)])
+      expect((await service.exportMemory(selection)).items).toEqual([])
+      expect(await secondWindow.importMemory(selection, backup)).toEqual({ inserted: 0, updated: 0, skipped: 1 })
+      expect(db.prepare('SELECT digest FROM memory_deletion_v1').all()).toEqual([{ digest: expect.stringMatching(/^[a-f0-9]{64}$/u) }])
+      expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 1 })
+    } finally {
+      db?.close()
+      await sibling.close()
       await store.close()
       await rm(root, { recursive: true, force: true })
     }

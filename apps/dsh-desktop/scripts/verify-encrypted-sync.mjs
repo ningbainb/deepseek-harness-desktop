@@ -170,15 +170,32 @@ try {
     await form.locator('button[type=submit]').click()
     await form.getByRole('status').filter({ hasText: /Added 1 record|已添加 1 条记录/u }).waitFor({ timeout: 12_000 })
     assert.deepEqual((await memory.load(owner)).items.map(item => item.id).sort(), ['fixture-after', 'fixture-before'])
-    assert.deepEqual(requests, [{ method: 'PUT', url: '/fixtures/test.dshsync' }, { method: 'GET', url: '/fixtures/test.dshsync' }])
+
+    const removed = await page.evaluate(async ({ id, updatedAt }) => {
+      const response = await fetch('/api/dsh-memory/items', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operation: 'remove', id, expectedUpdatedAt: updatedAt }),
+      })
+      return response.json()
+    }, { id: backedUpMemory.id, updatedAt: backedUpMemory.updatedAt })
+    assert.deepEqual(removed, { ok: true, removed: true })
+    await fillCredentialFields()
+    await form.locator('button[type=submit]').click()
+    await form.getByRole('status').filter({ hasText: /Added 0 records\. Skipped 1\.|已添加 0 条记录，已跳过 1 条/u }).waitFor({ timeout: 12_000 })
+    assert.deepEqual((await memory.load(owner)).items.map(item => item.id), ['fixture-after'])
+    assert.deepEqual(requests, [
+      { method: 'PUT', url: '/fixtures/test.dshsync' },
+      { method: 'GET', url: '/fixtures/test.dshsync' },
+      { method: 'GET', url: '/fixtures/test.dshsync' },
+    ])
     const prompts = await app.evaluate(() => globalThis.syncFixture.prompts)
-    assert.equal(prompts.length, 3)
+    assert.equal(prompts.length, 4)
     assert.ok(prompts.every(prompt => prompt.type === 'question' && prompt.detail.includes('.dshsync')))
     assert.equal(JSON.stringify(prompts).includes(passphrase), false)
   } finally {
     await memory.close()
   }
-  process.stdout.write('Encrypted backup command, owner-gated form and localhost TLS backup and restore verified.\n')
+  process.stdout.write('Encrypted backup, owner-gated restore, and deletion receipts verified over localhost TLS.\n')
 } catch (error) {
   const log = await readFile(join(userData, 'logs/runtime.log'), 'utf8').catch(() => '')
   if (log) process.stderr.write(log.slice(-5_000))

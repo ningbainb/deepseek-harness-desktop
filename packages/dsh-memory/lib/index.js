@@ -160,6 +160,15 @@ var MemoryStoreError = class extends Error {
 		this.name = "MemoryStoreError";
 	}
 };
+function digestMemoryId(id) {
+	return createHash("sha256").update(id).digest("hex");
+}
+function legacyDeletionDigests(value) {
+	if (!value || typeof value !== "object" || !("deletedDigests" in value)) return [];
+	const digests = value.deletedDigests;
+	if (!Array.isArray(digests) || !digests.every((digest) => typeof digest === "string" && /^[0-9a-f]{64}$/u.test(digest))) throw new Error("Invalid memory deletion receipts");
+	return digests;
+}
 function errorCode(error) {
 	if (typeof error !== "object" || error === null) return void 0;
 	const code = error.code;
@@ -237,10 +246,10 @@ var MemoryStore = class {
 		this.databases.set(principal, client);
 		return client;
 	}
-	async loadUnlocked(filename, principalId) {
+	async loadUnlocked(filename, principalId, checks = []) {
 		const database = this.sqlite(principalId);
 		if (database) try {
-			const stored = await database.call("read");
+			const stored = await database.call("read", checks);
 			if (stored) return stored;
 		} catch {
 			throw new MemoryStoreError("unable to read memory database", "io", filename);
@@ -255,18 +264,21 @@ var MemoryStore = class {
 			throw new MemoryStoreError("memory snapshot is corrupt", "corrupt", filename);
 		}
 		let snapshot;
+		let deletedDigests;
 		try {
 			snapshot = normalizeMemorySnapshot(value, principalId);
+			deletedDigests = legacyDeletionDigests(value);
 		} catch (error) {
 			const unsupported = isFutureMemoryVersion(value);
 			const code = unsupported ? "unsupported-version" : "corrupt";
 			if (!unsupported) await this.backupCorruptFile(filename, raw);
 			throw new MemoryStoreError(code === "unsupported-version" ? "memory snapshot version is unsupported" : "memory snapshot is corrupt", code, filename);
 		}
-		const revision = database ? await this.writeDatabase(database, filename, void 0, snapshot) : void 0;
+		const revision = database ? await this.writeDatabase(database, filename, void 0, snapshot, deletedDigests) : void 0;
 		return {
 			snapshot,
-			revision
+			revision,
+			deletedDigests
 		};
 	}
 	async save(principalId, snapshot) {
@@ -275,32 +287,45 @@ var MemoryStore = class {
 		await this.ensureRoot();
 		await this.ensureOwnerDirectory(principalId);
 		return this.withLock(filename, async () => {
-			const current = await this.loadUnlocked(filename, principalId);
-			const db = this.sqlite(principalId);
-			if (db) await this.writeDatabase(db, filename, current.revision, snapshot);
-			else await this.writeJson(filename, snapshot);
+			const checks = snapshot.items.map((item) => digestMemoryId(item.id));
+			const current = await this.loadUnlocked(filename, principalId, checks);
+			const deleted = new Set(current.deletedDigests);
+			if (checks.some((digest) => deleted.has(digest))) throw new MemoryStoreError("memory snapshot contains a deleted item", "io", filename);
+			await this.commit(principalId, filename, current, snapshot, []);
 			return normalizeMemorySnapshot(snapshot, principalId);
 		});
 	}
-	/** Return null from the callback to keep the locked snapshot without writing a new revision. */
-	async update(principalId, update) {
+	/** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
+	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false } = {}) {
 		const filename = this.filenameForPrincipal(principalId);
 		await this.ensureRoot();
 		await this.ensureOwnerDirectory(principalId);
 		return this.withLock(filename, async () => {
-			const current = await this.loadUnlocked(filename, principalId);
-			const next = await update(current.snapshot);
+			const checks = checkDeletedIds.map(digestMemoryId);
+			const current = await this.loadUnlocked(filename, principalId, checks);
+			const deleted = new Set(current.deletedDigests);
+			const deletedIds = new Set(checkDeletedIds.filter((_, index) => deleted.has(checks[index])));
+			const previousIds = recordDeletions ? current.snapshot.items.map((item) => item.id) : [];
+			const next = await update(current.snapshot, deletedIds);
 			if (next === null) return current.snapshot;
 			assertMemorySnapshot(next, principalId);
-			const db = this.sqlite(principalId);
-			if (db) await this.writeDatabase(db, filename, current.revision, next);
-			else await this.writeJson(filename, next);
+			await this.commit(principalId, filename, current, next, previousIds);
 			return normalizeMemorySnapshot(next, principalId);
 		});
 	}
-	async writeDatabase(database, filename, expected, snapshot) {
+	async commit(principalId, filename, current, next, previousIds) {
+		let deleted = [];
+		if (previousIds.length) {
+			const retained = new Set(next.items.map((item) => item.id));
+			deleted = previousIds.filter((id) => !retained.has(id)).map(digestMemoryId);
+		}
+		const db = this.sqlite(principalId);
+		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted);
+		else await this.writeJson(filename, next, [.../* @__PURE__ */ new Set([...current.deletedDigests ?? [], ...deleted])]);
+	}
+	async writeDatabase(database, filename, expected, snapshot, deletedDigests) {
 		try {
-			return await database.call("write", expected, snapshot);
+			return await database.call("write", expected, snapshot, deletedDigests);
 		} catch {
 			throw new MemoryStoreError("unable to write memory database", "io", filename);
 		}
@@ -373,9 +398,13 @@ var MemoryStore = class {
 			});
 		} catch {}
 	}
-	async writeJson(filename, snapshot) {
+	async writeJson(filename, snapshot, deletedDigests) {
 		try {
-			await writeFileAtomic(filename, `${JSON.stringify(snapshot, null, 2)}\n`, {
+			const document = deletedDigests.length ? {
+				...snapshot,
+				deletedDigests
+			} : snapshot;
+			await writeFileAtomic(filename, `${JSON.stringify(document, null, 2)}\n`, {
 				mode: 384,
 				dirMode: 448
 			});
@@ -981,7 +1010,9 @@ var MemoryService = class {
 		const now = this.now();
 		const item = createMemoryItem(draftInput(target.scope.principalId, draft, source, now));
 		this.invalidate(target.scope.principalId);
-		const snapshot = await this.store.update(target.scope.principalId, (current) => {
+		const snapshot = await this.store.update(target.scope.principalId, (current, deletedIds) => {
+			if (this.targetContext(context, draft) === void 0) throw new MemoryAccessError("invalid-target");
+			if (deletedIds.has(item.id)) throw new MemoryValidationError("memory changed; reload before saving", "conflict");
 			const index = current.items.findIndex((candidate) => candidate.id === item.id);
 			const existing = current.items[index];
 			if (existing && this.targetContext(context, existing) === void 0) throw new MemoryAccessError();
@@ -1000,7 +1031,7 @@ var MemoryService = class {
 				version: 1,
 				items
 			}, target.scope.principalId);
-		});
+		}, { checkDeletedIds: [item.id] });
 		this.publish(target.scope.principalId, snapshot);
 		return snapshot.items.find((candidate) => candidate.id === item.id) ?? item;
 	}
@@ -1020,7 +1051,7 @@ var MemoryService = class {
 				version: 1,
 				items: current.items.filter((candidate) => candidate.id !== id)
 			};
-		});
+		}, { recordDeletions: true });
 		this.publish(context.scope.principalId, next);
 		return removed;
 	}
@@ -1028,10 +1059,13 @@ var MemoryService = class {
 		if (!this.authorizedContext(context)) throw new MemoryAccessError();
 		if (!this.isLocalManager(context)) throw new MemoryAccessError();
 		this.invalidate(context.scope.principalId);
-		const next = await this.store.update(context.scope.principalId, () => ({
-			version: 1,
-			items: []
-		}));
+		const next = await this.store.update(context.scope.principalId, () => {
+			if (!this.isLocalManager(context)) throw new MemoryAccessError();
+			return {
+				version: 1,
+				items: []
+			};
+		}, { recordDeletions: true });
 		this.publish(context.scope.principalId, next);
 	}
 	/** Management can inspect all authorized scopes; model retrieval always stays scoped. */
@@ -1066,7 +1100,7 @@ var MemoryService = class {
 				version: 1,
 				items: current.items.filter((item) => !ids.has(item.id))
 			};
-		});
+		}, { recordDeletions: true });
 		this.publish(context.scope.principalId, next);
 	}
 	isLocalManager(context) {
@@ -1106,7 +1140,7 @@ var MemoryService = class {
 		const owner = selected.principalId;
 		this.invalidate(owner);
 		try {
-			const snapshot = await this.store.update(owner, (current) => {
+			const snapshot = await this.store.update(owner, (current, deletedIds) => {
 				this.syncSelection(selected);
 				const byId = new Map(current.items.map((item) => [item.id, item]));
 				const byContent = /* @__PURE__ */ new Map();
@@ -1120,7 +1154,7 @@ var MemoryService = class {
 					const existing = byId.get(item.id);
 					const content = normalizedContent(item.content);
 					const previous = existing ? normalizedContent(existing.content) : void 0;
-					if (isExpired(item, now) || existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt) || !existing && byId.size >= 2e3 || previous !== content && byContent.has(content)) {
+					if (deletedIds.has(item.id) || isExpired(item, now) || existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt) || !existing && byId.size >= 2e3 || previous !== content && byContent.has(content)) {
 						result.skipped++;
 						continue;
 					}
@@ -1136,11 +1170,11 @@ var MemoryService = class {
 					if (existing) result.updated++;
 					else result.inserted++;
 				}
-				return {
+				return result.inserted || result.updated ? {
 					version: 1,
 					items: [...byId.values()]
-				};
-			});
+				} : null;
+			}, { checkDeletedIds: incoming.map((item) => item.id) });
 			this.publish(owner, snapshot);
 			return result;
 		} catch (error) {

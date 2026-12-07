@@ -82,15 +82,15 @@ export function makeDesktopSyncStores({ home, profile, owner, sessionId, workspa
         const eligible = verified.filter(memoryInScope)
         return planRestore(rows.length, eligible, memoryFiles, async toRestore => {
           let added = 0
-          await memory.update(owner, current => {
+          await memory.update(owner, (current, deletedIds) => {
             assertAlive()
             const ids = new Set(current.items.map(item => item.id))
-            const appended = toRestore.filter(item => !ids.has(item.id))
+            const appended = toRestore.filter(item => !ids.has(item.id) && !deletedIds.has(item.id))
             if (current.items.length + appended.length > MAX_MEMORY_ITEMS) throw new Error('Memory store is full.')
             added = appended.length
             if (!added) return null
             return { version: MEMORY_SCHEMA_VERSION, items: [...current.items, ...appended] }
-          })
+          }, { checkDeletedIds: toRestore.map(item => item.id) })
           return { added }
         })
       },

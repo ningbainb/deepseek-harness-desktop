@@ -14,6 +14,10 @@ export interface MemoryStoreOptions {
     lockWaitMs?: number;
     storage?: 'sqlite' | 'json';
 }
+interface MemoryUpdateOptions {
+    checkDeletedIds?: readonly string[];
+    recordDeletions?: boolean;
+}
 /** One private database per principal with an independently readable legacy JSON source. */
 export declare class MemoryStore {
     readonly rootDir: string;
@@ -30,8 +34,9 @@ export declare class MemoryStore {
     private sqlite;
     private loadUnlocked;
     save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot>;
-    /** Return null from the callback to keep the locked snapshot without writing a new revision. */
-    update(principalId: PrincipalId, update: (current: MemorySnapshot) => MemorySnapshot | null | Promise<MemorySnapshot | null>): Promise<MemorySnapshot>;
+    /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
+    update(principalId: PrincipalId, update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>, { checkDeletedIds, recordDeletions }?: MemoryUpdateOptions): Promise<MemorySnapshot>;
+    private commit;
     private writeDatabase;
     private withLock;
     private ensureRoot;
@@ -41,4 +46,5 @@ export declare class MemoryStore {
     private backupCorruptFile;
     private writeJson;
 }
+export {};
 //# sourceMappingURL=store.d.ts.map

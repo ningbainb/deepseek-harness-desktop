@@ -610,7 +610,9 @@ export class MemoryService {
     const now = this.now()
     const item = createMemoryItem(draftInput(target.scope.principalId, draft, source, now))
     this.invalidate(target.scope.principalId)
-    const snapshot = await this.store.update(target.scope.principalId, current => {
+    const snapshot = await this.store.update(target.scope.principalId, (current, deletedIds) => {
+      if (this.targetContext(context, draft) === undefined) throw new MemoryAccessError('invalid-target')
+      if (deletedIds.has(item.id)) throw new MemoryValidationError('memory changed; reload before saving', 'conflict')
       const index = current.items.findIndex(candidate => candidate.id === item.id)
       const existing = current.items[index]
       if (existing && this.targetContext(context, existing) === undefined) throw new MemoryAccessError()
@@ -623,7 +625,7 @@ export class MemoryService {
       if (index < 0) items.push(item)
       else items[index] = { ...item, createdAt: items[index]!.createdAt, updatedAt: Math.max(now, items[index]!.updatedAt + 1) }
       return normalizeMemorySnapshot({ version: 1, items }, target.scope.principalId)
-    })
+    }, { checkDeletedIds: [item.id] })
     this.publish(target.scope.principalId, snapshot)
     return snapshot.items.find(candidate => candidate.id === item.id) ?? item
   }
@@ -641,7 +643,7 @@ export class MemoryService {
       if (!live) return null
       removed = true
       return { version: 1, items: current.items.filter(candidate => candidate.id !== id) }
-    })
+    }, { recordDeletions: true })
     this.publish(context.scope.principalId, next)
     return removed
   }
@@ -650,7 +652,10 @@ export class MemoryService {
     if (!this.authorizedContext(context)) throw new MemoryAccessError()
     if (!this.isLocalManager(context)) throw new MemoryAccessError()
     this.invalidate(context.scope.principalId)
-    const next = await this.store.update(context.scope.principalId, () => ({ version: 1, items: [] }))
+    const next = await this.store.update(context.scope.principalId, () => {
+      if (!this.isLocalManager(context)) throw new MemoryAccessError()
+      return { version: 1, items: [] }
+    }, { recordDeletions: true })
     this.publish(context.scope.principalId, next)
   }
 
@@ -679,7 +684,7 @@ export class MemoryService {
       }
       const ids = new Set(entries.map(entry => entry.id))
       return { version: 1, items: current.items.filter(item => !ids.has(item.id)) }
-    })
+    }, { recordDeletions: true })
     this.publish(context.scope.principalId, next)
   }
 
@@ -712,7 +717,7 @@ export class MemoryService {
     const owner = selected.principalId
     this.invalidate(owner)
     try {
-      const snapshot = await this.store.update(owner, current => {
+      const snapshot = await this.store.update(owner, (current, deletedIds) => {
         this.syncSelection(selected)
         const byId = new Map(current.items.map(item => [item.id, item]))
         const byContent = new Map<string, number>()
@@ -726,7 +731,7 @@ export class MemoryService {
           const existing = byId.get(item.id)
           const content = normalizedContent(item.content)
           const previous = existing ? normalizedContent(existing.content) : undefined
-          if (isExpired(item, now) || (existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt))
+          if (deletedIds.has(item.id) || isExpired(item, now) || (existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt))
             || (!existing && byId.size >= MAX_MEMORY_ITEMS) || (previous !== content && byContent.has(content))) {
             result.skipped++
             continue
@@ -743,8 +748,8 @@ export class MemoryService {
           if (existing) result.updated++
           else result.inserted++
         }
-        return { version: 1, items: [...byId.values()] }
-      })
+        return result.inserted || result.updated ? { version: 1, items: [...byId.values()] } : null
+      }, { checkDeletedIds: incoming.map(item => item.id) })
       this.publish(owner, snapshot)
       return result
     } catch (error) {
