@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { estimateTokenCost, resolvePricePeriod, resolvePricingConfig } from './pricing.ts'
+import { estimateTokenCost, resolvePricingConfig } from './pricing.ts'
 
 export interface ModelUsageStats {
   tokens: number
@@ -99,6 +99,7 @@ export interface RecordUsageOptions {
 
 /** Bound the persisted dedupe table so the ledger file stays small. */
 const MAX_DEDUPE_KEYS = 5_000
+const DEFAULT_LEDGER_PRICING = resolvePricingConfig()
 /** Version of the persisted peak metric; legacy average rates are not trusted. */
 export const PEAK_TPS_ALGORITHM_VERSION = 2
 
@@ -204,17 +205,15 @@ export class LedgerStore {
       this.peakTps = Math.round(peakTps * 10) / 10
     }
 
-    const pricingSpec = resolvePricingConfig()
-    const costEstimate = estimateTokenCost({
+    const { amount: cost, period } = estimateTokenCost({
       uncachedInputTokens: input,
       outputTokens: output,
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
-    }, pricingSpec, now)
-    const cost = costEstimate?.amount ?? 0
+    }, DEFAULT_LEDGER_PRICING, now)
     // Cache reads would otherwise be billed as uncached input; the spread
     // between the two rates at this period is the real saving.
-    const rates = pricingSpec[resolvePricePeriod(now, pricingSpec.priceMode)]
+    const rates = DEFAULT_LEDGER_PRICING[period]
     const cacheSaved = cacheRead * Math.max(0, rates.inputPerMillion - rates.cacheReadPerMillion) / 1_000_000
 
     let rec = this.records.get(dateStr)

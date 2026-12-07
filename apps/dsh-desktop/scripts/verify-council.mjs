@@ -163,6 +163,7 @@ try {
     return stats.totalTokens === expected ? stats : undefined
   }, 13 * 18, { timeout, polling: 250 })
   assert.equal(stats.totalTurns, 0)
+  assert.deepEqual(stats.usageCoverage, { providerTokens: 234, estimatedTokens: 0, unclassifiedTokens: 0 })
 
   phase = 'replay'
   await page.reload()

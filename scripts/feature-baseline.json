@@ -665,6 +665,7 @@
         "relay-balance-and-site-quota",
         "metering-distinguishes-provider-tokens-fallback-estimates-and-unclassified-history",
         "reported-reasoning-is-counted-within-output-and-remains-unknown-when-absent",
+        "reported-council-tokens-preserve-auxiliary-step-accounting",
         "projection-v5-invalid-history-replace-degrades-without-blocking"
       ]
     },

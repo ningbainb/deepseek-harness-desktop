@@ -126,7 +126,7 @@ export async function apply(
       if (disposed || current().enabled === false) return
       const counts = [sample.inputTokens, sample.outputTokens, sample.cacheReadTokens ?? 0, sample.cacheWriteTokens ?? 0]
       if (counts.some(count => !Number.isSafeInteger(count) || count < 0)) return
-      ledgerStore.recordUsage({ ...sample, countTurn: false })
+      ledgerStore.recordUsage({ ...sample, countTurn: false, tokenSource: 'provider' })
     },
   }), 'live-stats: council model usage')
 

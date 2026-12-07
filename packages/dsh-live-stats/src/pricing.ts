@@ -61,13 +61,16 @@ export function resolvePricingConfig(config: PricingConfig = {}): PricingSpec {
   }
 }
 
+let beijingClock: Intl.DateTimeFormat | undefined
+
 function beijingMinutes(now: Date): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const clock = beijingClock ??= new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Shanghai',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).formatToParts(now)
+  })
+  const parts = clock.formatToParts(now)
   const hour = Number(parts.find(part => part.type === 'hour')?.value ?? 0)
   const minute = Number(parts.find(part => part.type === 'minute')?.value ?? 0)
   return hour * 60 + minute

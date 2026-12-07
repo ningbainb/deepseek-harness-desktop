@@ -16,3 +16,9 @@
 - [x] 在含计量变更的开发工作树使用真实 Windows 源码 Electron 验证 Agent 工作。工具结果为 5,242,910 字节，历史正文为 5,242,916 字节。切换、重启及续聊保留了数据，重启时观测到的原生快照为 22,901,265 字节。回执为 `source-large-agent-work-bounded-startup.log`。隔离旧快照的原测试后来也通过，用时 815.9 秒。
 - [x] 用修正的夹具复跑 Windows 源码原生回合导航、标签页与模式切换。恢复 20 条原消息，原日志保持一致，空会话切换、草稿保留和原生统计入口均通过。回执为 `source-native-turns-bounded-startup.log`。
 - [ ] 用同一工作负载比较大历史渲染和传输开销。测量携带源码、其他插件和原始数据完整性。
+
+## 计价热路径
+
+- [x] 计价首次使用时创建北京时区格式化器，后续请求复用。账本使用同一次计算提供的费率时段计算缓存金额。
+- [x] Windows Node 24.19.0 中，每批 2,000 次计算共运行七组交替对照。原实现中位数 248.868 毫秒，复用后 7.108 毫秒。自动峰谷分界和两个固定费率下的结果逐项一致。同源对照的中位数为 203.233 和 206.900 毫秒。输入、源码摘要和样本在 `benchmark-token-price.mjs`、`token-pricing-control.json` 和 `token-pricing-formatter-comparison.json`。
+- [x] 源码 Electron 复验性价比路由和回报口径。议会的 13 次环回请求合计 234 个供应商回报 Token，普通会话步骤数为零。回执为 `value-mode-usage-pricing-source.log` 和 `council-provider-usage-source.log`。
