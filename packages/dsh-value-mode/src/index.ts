@@ -36,6 +36,7 @@ import {
 } from './core/policy.ts'
 import { createConsultExpertTool } from './core/expert.ts'
 import { valueModeState } from './core/state.ts'
+import { installSubagentRequestBudget } from './subagent-budget.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { readValueModeHealth } from './core/model-selection.ts'
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
@@ -276,6 +277,21 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) return undefined
     return route
   }
+
+  ctx.inject(['agents'], budgetCtx => {
+    installSubagentRequestBudget(budgetCtx, agent => {
+      const config = effectiveConfigFor(agent)
+      return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn
+    }, payload => {
+      const key = requestKey(payload)
+      const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
+      if (key === undefined || attempt?.params.role !== 'subagent') return
+      routedRequestAttempts.delete(key)
+      valueModeState.discardUndispatchedSubagentCall(attempt.sessionId)
+      emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
+        params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } })
+    })
+  })
 
   function selectModelForStep(agent: Agent): void {
     const applied = appliedModels.get(agent)

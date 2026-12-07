@@ -5,6 +5,7 @@ import {
   DEFAULT_MAX_CONTEXT_CHARS,
   DEFAULT_MAX_DEPTH,
   DEFAULT_MAX_EXPERT_CALLS_PER_TURN,
+  DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN,
   DEFAULT_ALLOW_REVIEW,
   DEFAULT_SHOW_EXPERT_ACTIVITY,
   DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD,
@@ -29,6 +30,7 @@ export const Config: z<ValueModeConfig> = z.object({
   allowReview: z.boolean().default(DEFAULT_ALLOW_REVIEW).volatile(),
   showExpertActivity: z.boolean().default(DEFAULT_SHOW_EXPERT_ACTIVITY).volatile(),
   maxExpertCallsPerTurn: z.number().default(DEFAULT_MAX_EXPERT_CALLS_PER_TURN).volatile(),
+  maxSubagentRequestsPerTurn: z.number().default(DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN).volatile(),
   consecutiveFailuresThreshold: z.number().default(DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD).volatile(),
   autoReviewKeywords: z.array(z.string()).default(DEFAULT_AUTO_REVIEW_KEYWORDS).volatile(),
 }) as unknown as z<ValueModeConfig>

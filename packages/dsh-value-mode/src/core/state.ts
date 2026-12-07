@@ -83,6 +83,14 @@ class ValueModeStateManager {
     this.recordExecutorCall(sessionId, usage)
   }
 
+  discardUndispatchedSubagentCall(sessionId: string): void {
+    const state = this.sessions.get(sessionId)
+    if (state && state.executorCalls > 0) {
+      state.executorCalls--
+      this.globalExecutorCalls--
+    }
+  }
+
   recordExpertCall(
     sessionId?: string,
     turn?: number,

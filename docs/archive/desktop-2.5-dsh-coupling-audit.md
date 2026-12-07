@@ -14,7 +14,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 498 |
+| public-stable | 504 |
 | public-experimental | 230 |
 | compatibility-patch | 107 |
 | private-high-risk | 1 |
@@ -743,8 +743,14 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-value-mode/src/index.ts | 1 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-value-mode/src/index.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-value-mode/src/preset-registry.ts | 1 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | no |
+| packages/dsh-value-mode/src/subagent-budget.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | yes |
+| packages/dsh-value-mode/src/subagent-budget.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | yes |
+| packages/dsh-value-mode/src/subagent-budget.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | yes |
 | packages/dsh-value-mode/tests/routing.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-value-mode/tests/session-controls.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-value-mode/tests/subagent-budget.spec.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | yes |
+| packages/dsh-value-mode/tests/subagent-budget.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | yes |
+| packages/dsh-value-mode/tests/subagent-budget.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | yes |
 | packages/dsh-web-ui-settings/src/bridge.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/bridge.ts | 1 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
 | packages/dsh-web-ui-settings/src/bridge.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
@@ -1343,7 +1349,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-user-scope/src/index.ts | 1 | list |
 | session | packages/dsh-user-scope/tests/lifecycle.spec.ts | 3 | create |
 | session | packages/dsh-utility-kit/src/index.ts | 1 | get |
-| session | packages/dsh-value-mode/src/core/state.ts | 1 | get |
+| session | packages/dsh-value-mode/src/core/state.ts | 2 | get |
 | session | scripts/dsh-candidate-execution.mjs | 1 | get |
 | session | scripts/dsh-candidate-execution.mjs | 1 | prompt |
 | session | scripts/dsh-candidate-execution.mjs | 1 | subscribe |

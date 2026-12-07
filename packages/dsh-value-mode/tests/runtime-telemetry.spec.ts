@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType } from '../src/core/runtime-telemetry.ts'
 import { valueModeState } from '../src/core/state.ts'
+import { VALUE_MODE_SUBAGENT_REQUEST_LIMIT } from '../src/subagent-budget.ts'
 vi.mock('../src/core/runtime-telemetry.ts', async (original) => ({ ...await original<typeof import('../src/core/runtime-telemetry.ts')>(), emitValueModeRuntimeTelemetry: vi.fn() }))
 
 function fixture(origin?: string) {
@@ -41,7 +42,7 @@ describe('route settlement telemetry through official SDK events',()=>{
     const {ctx,agent,payload,request}=fixture('subagent')
     await request()
     const failure={...payload,provider:'deepseek',failure:{code:'rate-limit',status:429,message:'secret response body'}}
-    expect(await ctx.bail('agent/request-error',failure as never,async()=>({kind:'retry'}))).toEqual({kind:'retry'})
+    expect(await ctx.waterfall('agent/request-error', failure as never, async () => ({ kind: 'retry' }) as const)).toEqual({ kind: 'retry' })
     await request()
     ctx.emit('agent/assistant-stream',{agent,frame:{type:'start',attemptId:'retry',turn:1,step:1,revision:2}} as never)
     ctx.emit('agent/assistant-stream',{agent,frame:{type:'end',attemptId:'retry',revision:2,index:0,outcome:{kind:'committed',eventType:'assistant/message',seq:2}}} as never)
@@ -50,6 +51,28 @@ describe('route settlement telemetry through official SDK events',()=>{
     expect(calls[1]).toMatchObject({params:{role:'subagent',result:'failure',error_type:'rate_limit',model:'deepseek-chat'}})
     expect(calls[3]).toMatchObject({params:{result:'success'}})
     expect(JSON.stringify(calls)).not.toContain('secret response body')
+  })
+  it('removes an undispatched worker from the call totals and closes its route attempt', async () => {
+    const { ctx, agent, payload, request } = fixture('subagent')
+    const stop = ctx.provide('agents', { get: () => agent } as never)
+    try {
+      const before = valueModeState.getSessionMetrics(agent.id).executorCalls
+      const beforeGlobal = valueModeState.getGlobalMetrics().executorCalls
+      await request()
+      expect(valueModeState.getSessionMetrics(agent.id).executorCalls).toBe(before + 1)
+      const failure = { ...payload, provider: 'deepseek',
+        failure: { code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT, message: 'Shared request limit reached.' } }
+      const retry = vi.fn(async () => ({ kind: 'retry' }) as const)
+      expect(await ctx.waterfall('agent/request-error', failure as never, retry)).toBeUndefined()
+      expect(await ctx.waterfall('agent/request-error', failure as never, retry)).toBeUndefined()
+      expect(retry).not.toHaveBeenCalled()
+      expect(valueModeState.getSessionMetrics(agent.id).executorCalls).toBe(before)
+      expect(valueModeState.getGlobalMetrics().executorCalls).toBe(beforeGlobal)
+      expect(emitValueModeRuntimeTelemetry).toHaveBeenCalledTimes(2)
+      expect(emitValueModeRuntimeTelemetry).toHaveBeenLastCalledWith(expect.objectContaining({
+        params: expect.objectContaining({ role: 'subagent', result: 'cancelled' }),
+      }))
+    } finally { await stop() }
   })
   it.each([['main', 'expertTokens'], ['subagent', 'executorTokens']] as const)(
     'records final usage for a settled %s attempt without counting a call twice',

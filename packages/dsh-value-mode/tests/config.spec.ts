@@ -8,6 +8,7 @@ import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_MAX_CONTEXT_CHARS,
   DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN,
   DEFAULT_ALLOW_REVIEW,
   DEFAULT_SHOW_EXPERT_ACTIVITY,
 } from '../src/core/config.ts'
@@ -20,6 +21,7 @@ describe('ValueMode Config', () => {
     expect((parsed.maxOutputTokens as unknown as { get(): number }).get()).toBe(DEFAULT_MAX_OUTPUT_TOKENS)
     expect((parsed.maxContextChars as unknown as { get(): number }).get()).toBe(DEFAULT_MAX_CONTEXT_CHARS)
     expect((parsed.maxDepth as unknown as { get(): number }).get()).toBe(DEFAULT_MAX_DEPTH)
+    expect((parsed.maxSubagentRequestsPerTurn as unknown as { get(): number }).get()).toBe(DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN)
     expect((parsed.allowReview as unknown as { get(): boolean }).get()).toBe(DEFAULT_ALLOW_REVIEW)
     expect((parsed.showExpertActivity as unknown as { get(): boolean }).get()).toBe(DEFAULT_SHOW_EXPERT_ACTIVITY)
   })
@@ -91,4 +93,16 @@ describe('ValueMode Config', () => {
     expect(powerful.strategy).toBe('powerful')
     expect(powerful.allowReview).toBe(true)
   })
+
+  it('preserves an explicit zero or a valid shared subagent request limit', () => {
+    expect(resolveResolvedConfig({ maxSubagentRequestsPerTurn: 0 }).maxSubagentRequestsPerTurn).toBe(0)
+    expect(resolveResolvedConfig({ maxSubagentRequestsPerTurn: 4 }).maxSubagentRequestsPerTurn).toBe(4)
+  })
+
+  it.each([-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    'uses the bounded default for an unsupported request limit of %s',
+    maxSubagentRequestsPerTurn => {
+      expect(resolveResolvedConfig({ maxSubagentRequestsPerTurn }).maxSubagentRequestsPerTurn).toBe(16)
+    },
+  )
 })

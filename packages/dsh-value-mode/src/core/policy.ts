@@ -33,6 +33,7 @@ export function buildSystemPromptGuidance(
     delegationGuidance +
     '委派默认用 subagent，仅在确实依赖父会话已完成轮次时用 subagent_fork。' +
     '每项委派的 prompt 只给目标、必要材料、操作范围、适用的权限和预算约束、验收标准和应返回的证据。互不依赖的任务可并行委派。' +
+    '子代理共用请求额度，额度用尽后停止派发并汇总已有证据。' +
     '收到子代理结果后自行核对，必要时补充修改与测试；不要为了形式强行创建子代理。'
   )
 }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import type { ModelRouteSelection, ValueModeConfig, ValueModeSettingsScope } from '../core/config.ts'
-import { isCompleteModelRoute, isConfigured, resolveResolvedConfig } from '../core/config.ts'
+import { isCompleteModelRoute, isConfigured, isSubagentRequestLimit, resolveResolvedConfig } from '../core/config.ts'
 import { ModelPicker } from './ModelPicker.tsx'
 import type { ModelCatalogLoader } from './model-catalog.ts'
 import { useSettingsValue, useValueModeConfig } from './useValueModeConfig.ts'
@@ -236,6 +236,21 @@ export const ValueModeSettingsCard: React.FC<ValueModeSettingsCardProps> = ({
               <span className={styles.fieldLabel}>每轮最大专家调用数:</span>
               <input type="number" aria-label="每轮最大专家调用数" className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxExpertCallsPerTurn} min={1} max={10} step={1} onChange={(event) => persist({ maxExpertCallsPerTurn: Number.parseInt(event.target.value, 10) || 3 })} />
             </label>
+            <label className={styles.fieldRow}>
+              <span className={styles.fieldLabel}>{copy.subagentRequestLimit}</span>
+              <input
+                type="number"
+                className={`${styles.inputNumber} ${a11y.fieldValue}`}
+                value={resolved.maxSubagentRequestsPerTurn}
+                min={0}
+                step={1}
+                onChange={event => {
+                  const limit = event.currentTarget.valueAsNumber
+                  if (isSubagentRequestLimit(limit)) persist({ maxSubagentRequestsPerTurn: limit })
+                }}
+              />
+            </label>
+            <p className={`${styles.desc} ${a11y.mutedNote}`}>{copy.subagentRequestLimitHint}</p>
           </div>
         )}
       </div>

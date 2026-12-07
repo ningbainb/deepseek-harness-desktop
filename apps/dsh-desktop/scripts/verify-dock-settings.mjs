@@ -579,12 +579,13 @@ try {
   }
   await advanced.click()
   assert.equal(await advanced.getAttribute('aria-expanded'), 'true')
-  for (const name of ['主控最大输出 Token', '主控上下文最大字符数', '子代理最大深度', '连续失败升级阈值', '每轮最大专家调用数']) {
+  for (const name of ['主控最大输出 Token', '主控上下文最大字符数', '子代理最大深度', '连续失败升级阈值', '每轮最大专家调用数', '每轮子代理共享请求上限']) {
     const field = settings.getByRole('spinbutton', { name, exact: true })
     await assertReachable(field)
     await field.focus()
     assert.equal(await field.evaluate(element => document.activeElement === element), true)
   }
+  assert.equal(await settings.getByRole('spinbutton', { name: '每轮子代理共享请求上限', exact: true }).inputValue(), '16')
   for (const name of ['重要改动完成后保留主控复核', '显式显示主控与子代理活动']) {
     await assertReachable(settings.getByRole('checkbox', { name, exact: true }))
   }

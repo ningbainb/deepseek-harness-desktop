@@ -9,10 +9,11 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isEffectivelyActive, isCompleteModelRoute, resolveEffectiveConfig, resolveSessionConfig, } from "./core/config.js";
+import { isEffectivelyActive, isCompleteModelRoute, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig, } from "./core/config.js";
 import { buildSystemPromptGuidance, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, } from "./core/policy.js";
 import { createConsultExpertTool } from "./core/expert.js";
 import { valueModeState } from "./core/state.js";
+import { installSubagentRequestBudget } from "./subagent-budget.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { readValueModeHealth } from "./core/model-selection.js";
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
@@ -216,6 +217,21 @@ export function apply(ctx, initialConfig = {}) {
             return undefined;
         return route;
     }
+    ctx.inject(['agents'], budgetCtx => {
+        installSubagentRequestBudget(budgetCtx, agent => {
+            const config = effectiveConfigFor(agent);
+            return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
+        }, payload => {
+            const key = requestKey(payload);
+            const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
+            if (key === undefined || attempt?.params.role !== 'subagent')
+                return;
+            routedRequestAttempts.delete(key);
+            valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
+            emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
+                params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } });
+        });
+    });
     function selectModelForStep(agent) {
         const applied = appliedModels.get(agent);
         const config = effectiveConfigFor(agent);

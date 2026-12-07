@@ -23,6 +23,7 @@ export interface ValueModeConfig {
     allowReview?: boolean;
     showExpertActivity?: boolean;
     maxExpertCallsPerTurn?: number;
+    maxSubagentRequestsPerTurn?: number;
     consecutiveFailuresThreshold?: number;
     autoReviewKeywords?: string[];
 }
@@ -54,10 +55,12 @@ export declare const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 export declare const DEFAULT_MAX_CONTEXT_CHARS = 16000;
 export declare const DEFAULT_MAX_DEPTH = 1;
 export declare const DEFAULT_MAX_EXPERT_CALLS_PER_TURN = 3;
+export declare const DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN = 16;
 export declare const DEFAULT_ALLOW_REVIEW = true;
 export declare const DEFAULT_SHOW_EXPERT_ACTIVITY = true;
 export declare const DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD = 2;
 export declare const DEFAULT_AUTO_REVIEW_KEYWORDS: string[];
+export declare function isSubagentRequestLimit(value: unknown): value is number;
 /** Desktop's initial bai route becomes callable only after sign-in provisions a model. */
 export declare function isPendingBaiModel(route?: ModelRouteSelection): boolean;
 export declare function isCompleteModelRoute(route?: ModelRouteSelection): route is ModelRouteSelection & {

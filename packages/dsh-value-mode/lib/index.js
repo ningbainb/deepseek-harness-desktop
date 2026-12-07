@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import z from "@deepseek-ai/schemastery";
@@ -14,6 +15,7 @@ const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 const DEFAULT_MAX_CONTEXT_CHARS = 16e3;
 const DEFAULT_MAX_DEPTH = 1;
 const DEFAULT_MAX_EXPERT_CALLS_PER_TURN = 3;
+const DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN = 16;
 const DEFAULT_ALLOW_REVIEW = true;
 const DEFAULT_SHOW_EXPERT_ACTIVITY = true;
 const DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD = 2;
@@ -27,6 +29,9 @@ const DEFAULT_AUTO_REVIEW_KEYWORDS = [
 	"schema",
 	"permission"
 ];
+function isSubagentRequestLimit(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
 function hasAnyRouteValue(route) {
 	return Boolean(route && (typeof route.provider === "string" && route.provider.trim().length > 0 || typeof route.model === "string" && route.model.trim().length > 0));
 }
@@ -75,6 +80,7 @@ function resolveResolvedConfig(config, defaultExpert) {
 	const defaultReviewForStrategy = strategy === "saver" ? false : config?.allowReview ?? true;
 	const expert = resolveExpertRoute(config, defaultExpert);
 	const expertCallLimit = config?.maxExpertCallsPerTurn ?? 3;
+	const subagentRequestLimit = config?.maxSubagentRequestsPerTurn;
 	return {
 		enabled: config?.enabled ?? false,
 		strategy,
@@ -94,6 +100,7 @@ function resolveResolvedConfig(config, defaultExpert) {
 		allowReview: defaultReviewForStrategy,
 		showExpertActivity: config?.showExpertActivity ?? true,
 		maxExpertCallsPerTurn: Number.isFinite(expertCallLimit) ? Math.max(1, Math.floor(expertCallLimit)) : 3,
+		maxSubagentRequestsPerTurn: isSubagentRequestLimit(subagentRequestLimit) ? subagentRequestLimit : 16,
 		consecutiveFailuresThreshold: Math.max(1, config?.consecutiveFailuresThreshold ?? 2),
 		autoReviewKeywords: Array.isArray(config?.autoReviewKeywords) && config.autoReviewKeywords.length > 0 ? config.autoReviewKeywords : [...DEFAULT_AUTO_REVIEW_KEYWORDS]
 	};
@@ -119,7 +126,7 @@ function buildSystemPromptGuidance(config, options = {}) {
 	if (!resolved.enabled) return "";
 	if (options.role === "subagent") return "[性价比模式·副模型子代理] 你是专家主控模型派发的执行代理，只完成当前明确的单项任务。不要再次派发子代理或 teammate，不要调用 subagent、subagent_fork、spawn_teammate 或 consult_expert；不要越界修改无关内容。优先给出可验证的结果、证据、风险和下一步建议，由专家主控负责最终汇总与交付。";
 	const strategy = resolved.strategy;
-	return `[性价比模式·${strategy === "saver" ? "更省" : strategy === "powerful" ? "更强" : "智能平衡"}·专家主控] 你是本次会话的专家主控模型，负责理解任务、拆解工作、选择是否派发子代理、审查结果并对最终交付负责。常规编码、工具调用和验证可直接完成。` + (strategy === "saver" ? "优先直接处理；只有任务能明确拆分、需要并行调查或确实耗时较高时才考虑委派。" : strategy === "powerful" ? "遇到复杂架构、疑难根因、安全关键逻辑或大型重构时，积极委派独立的子任务。" : "遇到复杂架构、疑难根因、并行调查、安全关键逻辑或大型重构时，按需委派。") + "委派默认用 subagent，仅在确实依赖父会话已完成轮次时用 subagent_fork。每项委派的 prompt 只给目标、必要材料、操作范围、适用的权限和预算约束、验收标准和应返回的证据。互不依赖的任务可并行委派。收到子代理结果后自行核对，必要时补充修改与测试；不要为了形式强行创建子代理。";
+	return `[性价比模式·${strategy === "saver" ? "更省" : strategy === "powerful" ? "更强" : "智能平衡"}·专家主控] 你是本次会话的专家主控模型，负责理解任务、拆解工作、选择是否派发子代理、审查结果并对最终交付负责。常规编码、工具调用和验证可直接完成。` + (strategy === "saver" ? "优先直接处理；只有任务能明确拆分、需要并行调查或确实耗时较高时才考虑委派。" : strategy === "powerful" ? "遇到复杂架构、疑难根因、安全关键逻辑或大型重构时，积极委派独立的子任务。" : "遇到复杂架构、疑难根因、并行调查、安全关键逻辑或大型重构时，按需委派。") + "委派默认用 subagent，仅在确实依赖父会话已完成轮次时用 subagent_fork。每项委派的 prompt 只给目标、必要材料、操作范围、适用的权限和预算约束、验收标准和应返回的证据。互不依赖的任务可并行委派。子代理共用请求额度，额度用尽后停止派发并汇总已有证据。收到子代理结果后自行核对，必要时补充修改与测试；不要为了形式强行创建子代理。";
 }
 function buildExpertSystemPrompt(purpose) {
 	return `You are a senior technical expert consultant in Value Mode (性价比模式). Your goal is to provide concise, authoritative analysis, root causes, architecture recommendations, risk mitigation, and code review findings. Do not output raw code dumps unless necessary for precision. Do not perform tool calls or attempt to execute commands. Structure your response clearly with: Summary, Root Cause / Key Tradeoffs, Concrete Recommendations, and Verification Steps. Current consultation purpose: ${purpose}.`;
@@ -173,6 +180,13 @@ var ValueModeStateManager = class {
 	/** Record a delegated child-agent call while retaining the legacy field name. */
 	recordSubagentCall(sessionId, usage) {
 		this.recordExecutorCall(sessionId, usage);
+	}
+	discardUndispatchedSubagentCall(sessionId) {
+		const state = this.sessions.get(sessionId);
+		if (state && state.executorCalls > 0) {
+			state.executorCalls--;
+			this.globalExecutorCalls--;
+		}
 	}
 	recordExpertCall(sessionId, turn, usage) {
 		this.globalExpertCalls++;
@@ -569,6 +583,148 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 			}
 		}
 	});
+}
+//#endregion
+//#region src/subagent-budget.ts
+const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = "VALUE_MODE_SUBAGENT_REQUEST_LIMIT";
+const SPAWN_TOOLS = /* @__PURE__ */ new Set([
+	"subagent",
+	"subagent_fork",
+	"spawn_teammate",
+	"spawn_teammate_role"
+]);
+function limitMessage(limit) {
+	return `Value Mode's shared subagent model request limit (${limit}) has been reached for this user task.`;
+}
+function relayParent(agent, message) {
+	const { origin, parentSession } = agent.session.header;
+	const source = message.source;
+	if (origin === "subagent" && parentSession !== void 0 && parentSession !== agent.id && source.kind === "agent-message" && source.form === "relay" && source.senderSessionId === parentSession) return parentSession;
+}
+/** Share a live user task's model-request allowance across its local delegated work. */
+function installSubagentRequestBudget(ctx, limitForController, onBlocked) {
+	const turns = /* @__PURE__ */ new WeakMap();
+	const latestControllerBudgets = /* @__PURE__ */ new WeakMap();
+	const queued = /* @__PURE__ */ new WeakMap();
+	const toolOrigin = new AsyncLocalStorage();
+	function currentBudget(agent) {
+		const turn = turns.get(agent.session);
+		if (!turn?.signal?.aborted) return turn?.budget;
+	}
+	ctx.on("agent/pre-step", async ({ agent, turn, messages, signal }, next) => {
+		const session = agent.session;
+		const active = turns.get(session);
+		if (active?.number === turn) {
+			active.signal = signal;
+			return next();
+		}
+		if (session.header.origin === "subagent" || signal.aborted) return next();
+		const decision = await next();
+		if (decision.kind !== "enter" || signal.aborted) return decision;
+		let budget = latestControllerBudgets.get(session);
+		if (messages.some((message) => message.source.kind === "user" && decision.messages.some((admitted) => admitted.id === message.id && admitted.source.kind === "user"))) {
+			const limit = limitForController(agent);
+			budget = limit === void 0 ? void 0 : {
+				limit,
+				used: 0
+			};
+			if (budget === void 0) latestControllerBudgets.delete(session);
+			else latestControllerBudgets.set(session, budget);
+		}
+		turns.set(session, {
+			number: turn,
+			budget,
+			signal
+		});
+		return decision;
+	});
+	ctx.on("tools/execute", async ({ agent }, next) => agent === void 0 ? next() : toolOrigin.run({
+		agent,
+		budget: currentBudget(agent)
+	}, next));
+	ctx.on("agent/inbox/inserted", ({ agent, message }) => {
+		const parentId = relayParent(agent, message);
+		if (parentId === void 0) return;
+		const parent = ctx.agents.get(parentId);
+		if (parent === void 0) return;
+		const origin = toolOrigin.getStore();
+		const budget = origin?.agent === parent ? origin.budget : currentBudget(parent);
+		if (budget === void 0) return;
+		let pending = queued.get(agent.session);
+		if (pending === void 0) {
+			pending = /* @__PURE__ */ new Map();
+			queued.set(agent.session, pending);
+		}
+		pending.set(message.id, budget);
+	});
+	ctx.on("agent/inbox/claimed", ({ agent, message, turn }) => {
+		const session = agent.session;
+		const pending = queued.get(session);
+		if (pending === void 0) return;
+		const budget = pending.get(message.id);
+		pending.delete(message.id);
+		if (pending.size === 0) queued.delete(session);
+		if (budget !== void 0 && turns.get(session)?.number !== turn) turns.set(session, {
+			number: turn,
+			budget
+		});
+	});
+	ctx.on("agent/inbox/discarded", ({ agent, message }) => {
+		const pending = queued.get(agent.session);
+		if (pending?.delete(message.id) && pending.size === 0) queued.delete(agent.session);
+	});
+	ctx.on("session/event", (session, event) => {
+		if (event.type === "turn/end" && turns.get(session)?.number === event.data.turn) turns.delete(session);
+	});
+	function release(session) {
+		turns.delete(session);
+		latestControllerBudgets.delete(session);
+		queued.delete(session);
+	}
+	ctx.on("agent/disposed", ({ agent }) => release(agent.session));
+	ctx.on("session/disposed", release);
+	ctx.on("tools/pre-execute", async ({ agent, name, signal }, next) => {
+		if (agent === void 0 || signal.aborted || !SPAWN_TOOLS.has(name)) return next();
+		const budget = currentBudget(agent);
+		if (budget === void 0 || budget.used < budget.limit) return next();
+		return {
+			kind: "deny",
+			reason: `${VALUE_MODE_SUBAGENT_REQUEST_LIMIT}: ${limitMessage(budget.limit)}`,
+			info: {
+				name: "ValueModeSubagentRequestLimit",
+				code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT
+			}
+		};
+	}, { prepend: true });
+	ctx.on("llm/stream", async function* (request, next) {
+		const { sessionId, signal, purpose } = request;
+		if (sessionId !== void 0 && purpose === void 0 && signal !== void 0 && !signal.aborted) {
+			const agent = ctx.agents.get(sessionId);
+			const turn = agent?.session.header.origin === "subagent" ? turns.get(agent.session) : void 0;
+			const budget = turn?.signal === signal ? turn.budget : void 0;
+			if (budget !== void 0) {
+				if (budget.used >= budget.limit) {
+					yield {
+						type: "finish",
+						reason: {
+							kind: "error",
+							failure: {
+								code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
+								message: limitMessage(budget.limit)
+							}
+						}
+					};
+					return;
+				}
+				budget.used++;
+			}
+		}
+		yield* next();
+	}, { global: true });
+	ctx.on("agent/request-error", async (attempt, next) => {
+		if (attempt.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT") return next();
+		onBlocked?.(attempt);
+	}, { prepend: true });
 }
 //#endregion
 //#region src/core/session-controls.ts
@@ -1307,6 +1463,7 @@ const Config = z.object({
 	allowReview: z.boolean().default(true).volatile(),
 	showExpertActivity: z.boolean().default(true).volatile(),
 	maxExpertCallsPerTurn: z.number().default(3).volatile(),
+	maxSubagentRequestsPerTurn: z.number().default(16).volatile(),
 	consecutiveFailuresThreshold: z.number().default(2).volatile(),
 	autoReviewKeywords: z.array(z.string()).default(DEFAULT_AUTO_REVIEW_KEYWORDS).volatile()
 });
@@ -1462,6 +1619,27 @@ function apply(ctx, initialConfig = {}) {
 		if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) return void 0;
 		return route;
 	}
+	ctx.inject(["agents"], (budgetCtx) => {
+		installSubagentRequestBudget(budgetCtx, (agent) => {
+			const config = effectiveConfigFor(agent);
+			return routeFor(agent, config) === void 0 ? void 0 : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
+		}, (payload) => {
+			const key = requestKey(payload);
+			const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
+			if (key === void 0 || attempt?.params.role !== "subagent") return;
+			routedRequestAttempts.delete(key);
+			valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
+			emitValueModeRuntimeTelemetry({
+				event: "cost_mode_route",
+				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+				params: {
+					...attempt.params,
+					result: "cancelled",
+					error_type: "cancelled"
+				}
+			});
+		});
+	});
 	function selectModelForStep(agent) {
 		const applied = appliedModels.get(agent);
 		const route = routeFor(agent, effectiveConfigFor(agent));
@@ -1589,4 +1767,4 @@ function apply(ctx, initialConfig = {}) {
 	});
 }
 //#endregion
-export { BAI_PROVIDER_ID, Config, DEFAULT_ALLOW_REVIEW, DEFAULT_AUTO_REVIEW_KEYWORDS, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_STRATEGY, VALUE_MODE_RUNTIME_TELEMETRY_PREFIX, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, VALUE_MODE_SETTINGS_NAMESPACE, apply, assessValueModeHealth, buildExpertSystemPrompt, buildSystemPromptGuidance, bundledPresetsRoot, checkRouteAvailability, consultExpertCallView, createConsultExpertTool, dshHome, emitValueModeRuntimeTelemetry, hasExplicitModelRoutes, inject, isCompleteModelRoute, isConfigured, isEffectivelyActive, isPendingBaiModel, isRouteConfigured, name, parseExpertResponse, readValueModeHealth, resolveEffectiveConfig, resolveExpertRoute, resolveResolvedConfig, resolveSessionAgentPreset, resolveSessionConfig, routeErrorType, routeParameters, valueModeState };
+export { BAI_PROVIDER_ID, Config, DEFAULT_ALLOW_REVIEW, DEFAULT_AUTO_REVIEW_KEYWORDS, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_STRATEGY, VALUE_MODE_RUNTIME_TELEMETRY_PREFIX, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, VALUE_MODE_SETTINGS_NAMESPACE, apply, assessValueModeHealth, buildExpertSystemPrompt, buildSystemPromptGuidance, bundledPresetsRoot, checkRouteAvailability, consultExpertCallView, createConsultExpertTool, dshHome, emitValueModeRuntimeTelemetry, hasExplicitModelRoutes, inject, isCompleteModelRoute, isConfigured, isEffectivelyActive, isPendingBaiModel, isRouteConfigured, isSubagentRequestLimit, name, parseExpertResponse, readValueModeHealth, resolveEffectiveConfig, resolveExpertRoute, resolveResolvedConfig, resolveSessionAgentPreset, resolveSessionConfig, routeErrorType, routeParameters, valueModeState };

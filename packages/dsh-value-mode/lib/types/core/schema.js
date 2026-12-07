@@ -1,5 +1,5 @@
 import z from '@deepseek-ai/schemastery';
-import { DEFAULT_STRATEGY, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_ALLOW_REVIEW, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_AUTO_REVIEW_KEYWORDS, } from "./config.js";
+import { DEFAULT_STRATEGY, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN, DEFAULT_ALLOW_REVIEW, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_AUTO_REVIEW_KEYWORDS, } from "./config.js";
 const ModelRouteSchema = z.object({
     provider: z.string(),
     model: z.string(),
@@ -16,6 +16,7 @@ export const Config = z.object({
     allowReview: z.boolean().default(DEFAULT_ALLOW_REVIEW).volatile(),
     showExpertActivity: z.boolean().default(DEFAULT_SHOW_EXPERT_ACTIVITY).volatile(),
     maxExpertCallsPerTurn: z.number().default(DEFAULT_MAX_EXPERT_CALLS_PER_TURN).volatile(),
+    maxSubagentRequestsPerTurn: z.number().default(DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN).volatile(),
     consecutiveFailuresThreshold: z.number().default(DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD).volatile(),
     autoReviewKeywords: z.array(z.string()).default(DEFAULT_AUTO_REVIEW_KEYWORDS).volatile(),
 });

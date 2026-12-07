@@ -13,6 +13,7 @@
     "src/dsh-home.ts",
     "src/sync.ts",
     "src/preset-schema.ts",
+    "src/subagent-budget.ts",
     "src/core/**/*.ts"
   ]
 }

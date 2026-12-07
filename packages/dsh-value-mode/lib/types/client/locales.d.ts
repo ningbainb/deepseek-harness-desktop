@@ -38,6 +38,8 @@ export declare const zh: {
     maxOutputTokens: string;
     maxContextChars: string;
     maxDepth: string;
+    subagentRequestLimit: string;
+    subagentRequestLimitHint: string;
     consecutiveFailuresThreshold: string;
     headerStatusPrefix: string;
     sessionExpertCalls: string;

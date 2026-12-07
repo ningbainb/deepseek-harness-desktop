@@ -51,6 +51,8 @@ export const CONTROLLED_PREFIXES = Object.freeze([
   'packages/dsh-web-ui-settings/tests/settings-sdk-adapter.ts',
   'packages/dsh-model-preferences/src/client/persist-config.ts',
   'packages/dsh-personal-prompt/src/client/persist-config.ts',
+  'packages/dsh-value-mode/src/subagent-budget.ts',
+  'packages/dsh-value-mode/tests/subagent-budget.spec.ts',
 ])
 
 function normalizedPath(root, path) {

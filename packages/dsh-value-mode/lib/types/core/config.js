@@ -5,6 +5,7 @@ export const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_MAX_CONTEXT_CHARS = 16000;
 export const DEFAULT_MAX_DEPTH = 1;
 export const DEFAULT_MAX_EXPERT_CALLS_PER_TURN = 3;
+export const DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN = 16;
 export const DEFAULT_ALLOW_REVIEW = true;
 export const DEFAULT_SHOW_EXPERT_ACTIVITY = true;
 export const DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD = 2;
@@ -18,6 +19,9 @@ export const DEFAULT_AUTO_REVIEW_KEYWORDS = [
     'schema',
     'permission',
 ];
+export function isSubagentRequestLimit(value) {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
 function hasAnyRouteValue(route) {
     return Boolean(route && ((typeof route.provider === 'string' && route.provider.trim().length > 0) ||
         (typeof route.model === 'string' && route.model.trim().length > 0)));
@@ -73,6 +77,7 @@ export function resolveResolvedConfig(config, defaultExpert) {
     const defaultReviewForStrategy = strategy === 'saver' ? false : (config?.allowReview ?? DEFAULT_ALLOW_REVIEW);
     const expert = resolveExpertRoute(config, defaultExpert);
     const expertCallLimit = config?.maxExpertCallsPerTurn ?? DEFAULT_MAX_EXPERT_CALLS_PER_TURN;
+    const subagentRequestLimit = config?.maxSubagentRequestsPerTurn;
     return {
         enabled: config?.enabled ?? false,
         strategy,
@@ -92,6 +97,7 @@ export function resolveResolvedConfig(config, defaultExpert) {
         allowReview: defaultReviewForStrategy,
         showExpertActivity: config?.showExpertActivity ?? DEFAULT_SHOW_EXPERT_ACTIVITY,
         maxExpertCallsPerTurn: Number.isFinite(expertCallLimit) ? Math.max(1, Math.floor(expertCallLimit)) : DEFAULT_MAX_EXPERT_CALLS_PER_TURN,
+        maxSubagentRequestsPerTurn: isSubagentRequestLimit(subagentRequestLimit) ? subagentRequestLimit : DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN,
         consecutiveFailuresThreshold: Math.max(1, config?.consecutiveFailuresThreshold ?? DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD),
         autoReviewKeywords: Array.isArray(config?.autoReviewKeywords) && config.autoReviewKeywords.length > 0
             ? config.autoReviewKeywords

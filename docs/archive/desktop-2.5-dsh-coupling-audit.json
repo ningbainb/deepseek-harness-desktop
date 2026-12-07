@@ -41,7 +41,9 @@
       "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "packages/dsh-web-ui-settings/tests/settings-sdk-adapter.ts",
       "packages/dsh-model-preferences/src/client/persist-config.ts",
-      "packages/dsh-personal-prompt/src/client/persist-config.ts"
+      "packages/dsh-personal-prompt/src/client/persist-config.ts",
+      "packages/dsh-value-mode/src/subagent-budget.ts",
+      "packages/dsh-value-mode/tests/subagent-budget.spec.ts"
     ],
     "capabilityIsNotAuthorization": true
   },
@@ -6527,6 +6529,33 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-value-mode/src/subagent-budget.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-value-mode/src/subagent-budget.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-value-mode/src/subagent-budget.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-value-mode/tests/routing.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
@@ -6543,6 +6572,33 @@
       "count": 1,
       "classification": "public-stable",
       "controlled": false
+    },
+    {
+      "path": "packages/dsh-value-mode/tests/subagent-budget.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-value-mode/tests/subagent-budget.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-value-mode/tests/subagent-budget.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
     },
     {
       "path": "packages/dsh-web-ui-settings/src/bridge.ts",
@@ -10384,7 +10440,7 @@
       "category": "session",
       "path": "packages/dsh-value-mode/src/core/state.ts",
       "operation": "get",
-      "count": 1
+      "count": 2
     },
     {
       "category": "session",

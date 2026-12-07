@@ -50,6 +50,8 @@ describe('ValueMode Policy', () => {
       const prompt = buildSystemPromptGuidance({ enabled: true, strategy })
       expect(prompt).toMatch(/默认用 subagent\b/u)
       expect(prompt).toMatch(/仅.*已完成轮次.*subagent_fork/u)
+      expect(prompt).toContain('共用请求额度')
+      expect(prompt).toContain('额度用尽后停止派发')
       for (const requirement of ['目标', '必要材料', '范围', '权限', '预算', '验收标准', '证据']) {
         expect(prompt).toContain(requirement)
       }
