@@ -30,6 +30,7 @@
       "packages/dsh-checkpoints/src/core/sdk-adapter.ts",
       "packages/dsh-checkpoints/src/host/sdk-adapter.ts",
       "packages/dsh-local-search/src/host/sdk-adapter.ts",
+      "packages/dsh-memory/src/host/turn-growth-durable-source.ts",
       "packages/dsh-doc-ingest/src/host/sdk-adapter.ts",
       "packages/dsh-doc-ingest/src/client/sdk-adapter.ts",
       "packages/dsh-git-graph/src/client/slot-contracts.ts",
@@ -3826,7 +3827,7 @@
       "typeOnly": false,
       "count": 1,
       "classification": "public-stable",
-      "controlled": false
+      "controlled": true
     },
     {
       "path": "packages/dsh-memory/src/host/turn-growth-durable-source.ts",
@@ -3835,7 +3836,7 @@
       "typeOnly": true,
       "count": 1,
       "classification": "public-stable",
-      "controlled": false
+      "controlled": true
     },
     {
       "path": "packages/dsh-memory/src/index.ts",
@@ -3868,15 +3869,6 @@
       "path": "packages/dsh-memory/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "typeOnly": true,
-      "count": 1,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
-      "path": "packages/dsh-memory/src/index.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-session-persistence",
       "typeOnly": true,
       "count": 1,
       "classification": "public-stable",

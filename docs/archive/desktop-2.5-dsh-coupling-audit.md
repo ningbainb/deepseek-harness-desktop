@@ -14,7 +14,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 508 |
+| public-stable | 507 |
 | public-experimental | 230 |
 | compatibility-patch | 110 |
 | private-high-risk | 1 |
@@ -442,13 +442,12 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-memory/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-memory/src/core/query.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-memory/src/core/query.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | public-stable | no |
+| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | yes |
+| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | public-stable | yes |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |

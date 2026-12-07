@@ -1033,7 +1033,7 @@ function setGrowthCaptureInterruption(databasePath, enabled) {
   }
 }
 
-async function verifyInterruptedConversationGrowth(launch) {
+async function verifyInterruptedConversationGrowth(launch, interruptedMainPid) {
   const prediction = await disableNativePromptPrediction(app, page)
   assert.equal(prediction.saved.enabled, false)
   const workspace = workspaces[0]
@@ -1097,7 +1097,9 @@ async function verifyInterruptedConversationGrowth(launch) {
   assert.deepEqual(growthRequests, ['interrupted'])
 
   const child = app.process()
+  assert.equal(await app.evaluate(() => process.pid), interruptedMainPid)
   const interruptedPids = await ownedProcessIds(child.pid)
+  assert.ok(interruptedPids.includes(interruptedMainPid), 'the verified Electron main process still belongs to the isolated launcher')
   assert.ok(interruptedPids.length > 1, 'the isolated Electron process tree has descendants to interrupt')
   assert.equal(child.exitCode, null)
   await terminateChildProcessTree(child)
@@ -1115,8 +1117,7 @@ async function verifyInterruptedConversationGrowth(launch) {
   assert.equal(await realpath(await fixtureMemoryDatabasePath()), databasePath)
   setGrowthCaptureInterruption(databasePath, false)
 
-  await launch()
-  const recoveredPid = app.process().pid
+  const recoveredPid = await launch()
   const recovered = await waitForGrowthRecovery('automatic settlement from the persisted input', async () => {
     const state = await readGrowthCapture()
     return state.pending.length === 0 && state.observations.length > 0 ? state : undefined
@@ -1130,7 +1131,7 @@ async function verifyInterruptedConversationGrowth(launch) {
 
   await closeIsolatedElectron(app, { child: app.process() })
   app = page = settings = undefined
-  await launch()
+  const replayPid = await launch()
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
   await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
     .getByText(interruptedGrowthTurn.reply, { exact: true }).waitFor({ timeout })
@@ -1146,7 +1147,7 @@ async function verifyInterruptedConversationGrowth(launch) {
   assert.deepEqual(modelErrors, [])
   assert.deepEqual(growthPageErrors, [])
   const evidence = {
-    passed: true, mode: 'source-electron', interruptedPids, recoveredPid, replayPid: app.process().pid,
+    passed: true, mode: 'source-electron', interruptedLauncherPid: child.pid, interruptedMainPid, interruptedPids, recoveredPid, replayPid,
     interruptionExitCode: child.exitCode, interruptionSignal: child.signalCode, retryAttempts: stoppedAttempts,
     exactDurableSource: true, recovered, explicitTurns: growthRequests.length, titleRequests: growthTitleRequests.size,
     localGrowthRequests: 0, pageErrors: growthPageErrors.length, revoked: off,
@@ -1214,6 +1215,7 @@ try {
   } : undefined
   const launch = async (reviewDevice) => {
     const sourceEntry = join(appDir, 'src/main.mjs')
+    let recoveryMainPid
     app = await electron.launch({
       executablePath: electronPath, args: [sourceEntry], cwd: appDir, timeout: launchTimeout, env: launchEnvironment,
     })
@@ -1233,7 +1235,14 @@ try {
           sourceEntrySha256: createHash('sha256').update(await readFile(sourceEntry)).digest('hex'),
         })
       }
-      if (verifyConversationGrowthRecovery) assert.equal(await app.evaluate(() => process.pid), app.process().pid)
+      if (verifyConversationGrowthRecovery) {
+        assert.equal((await realpath(proof.executablePath)).toLowerCase(), (await realpath(electronPath)).toLowerCase())
+        // Playwright starts Electron through a command shell on Windows. Its child handle belongs to that launcher.
+        recoveryMainPid = await app.evaluate(() => process.pid)
+        const launcherPid = app.process().pid
+        assert.ok((await ownedProcessIds(launcherPid)).includes(recoveryMainPid),
+          `Electron main process ${recoveryMainPid} must belong to the isolated Playwright launcher ${launcherPid}`)
+      }
     }
     if (verifyConversationMemoryReview) {
       await setMemoryReviewDeviceState(reviewDevice?.idleState ?? 'active', reviewDevice?.onBattery ?? false)
@@ -1244,10 +1253,11 @@ try {
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: launchTimeout })
     await page.locator('[data-dsh-frame]').waitFor({ timeout: launchTimeout })
     await dismissRuntimeOnboarding(page)
+    return recoveryMainPid
   }
   if (roundTrip) await seedPreviousDesktop(roundTrip)
-  await launch()
-  if (verifyConversationGrowthRecovery) await verifyInterruptedConversationGrowth(launch)
+  const sourceMainPid = await launch()
+  if (verifyConversationGrowthRecovery) await verifyInterruptedConversationGrowth(launch, sourceMainPid)
   else if (verifyConversationMemoryReview) await verifyIdleConversationMemoryReview(launch, roundTrip)
   else if (verifyConversationGrowth) await verifyConversationGrowthConsent(launch)
   else await verifySearchAndMemory(launch)

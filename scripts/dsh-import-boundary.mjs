@@ -39,6 +39,7 @@ export const CONTROLLED_PREFIXES = Object.freeze([
   'packages/dsh-checkpoints/src/core/sdk-adapter.ts',
   'packages/dsh-checkpoints/src/host/sdk-adapter.ts',
   'packages/dsh-local-search/src/host/sdk-adapter.ts',
+  'packages/dsh-memory/src/host/turn-growth-durable-source.ts',
   'packages/dsh-doc-ingest/src/host/sdk-adapter.ts',
   'packages/dsh-doc-ingest/src/client/sdk-adapter.ts',
   'packages/dsh-git-graph/src/client/slot-contracts.ts',

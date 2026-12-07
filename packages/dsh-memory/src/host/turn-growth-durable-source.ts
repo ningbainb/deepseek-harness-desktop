@@ -5,6 +5,8 @@ import { parseGrowthCaptureReference, type GrowthCaptureReference, type GrowthOb
 import { extractDirectUserText } from '../core/query.ts'
 import { MAX_MEMORY_QUERY_LENGTH } from '../core/schema.ts'
 
+export type GrowthCapturePersistence = Pick<SessionPersistence, 'open'>
+
 interface GrowthInputEvidence {
   kind: GrowthObservationSource['kind']
   seq: SessionSeq
@@ -57,7 +59,7 @@ export function readGrowthInputEvidence(event: SessionEvent): GrowthInputEvidenc
 
 /** Verify the original durable source at exact positions. The backend owns physical log validation. */
 export async function verifyDurableGrowthCapture(
-  persistence: Pick<SessionPersistence, 'open'>,
+  persistence: GrowthCapturePersistence,
   reference: GrowthCaptureReference,
   isCurrent: () => boolean | Promise<boolean>,
 ): Promise<'verified' | 'invalid' | 'retry'> {

@@ -5,7 +5,6 @@ import { carrierKeyOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
-import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AccessScope, UserScopeService } from '@ningbainb/dsh-user-scope'
 import z from '@deepseek-ai/schemastery'
@@ -33,7 +32,7 @@ import { MemoryStore } from './store.ts'
 import type { MemorySyncService } from './core/memory-sync.ts'
 import { createGrowthTurnObserver } from './host/turn-growth-observer.ts'
 import { createGrowthCaptureRunner } from './host/growth-capture-runner.ts'
-import { verifyDurableGrowthCapture } from './host/turn-growth-durable-source.ts'
+import { verifyDurableGrowthCapture, type GrowthCapturePersistence } from './host/turn-growth-durable-source.ts'
 import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from './host/growth-memory-review.ts'
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from './core/growth-memory-idle.ts'
 import { GROWTH_REPORT_MEMORY_SERVICE, type GrowthReportMemorySource } from './core/growth-report.ts'
@@ -113,7 +112,7 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
         ? field.get() : field]),
   ))
   let workspaceRegistry: WorkspaceRegistryLike | undefined
-  let sessionPersistence: SessionPersistence | undefined
+  let sessionPersistence: GrowthCapturePersistence | undefined
   const userScope = ctx.userScope as unknown as HostUserScope
   let searchBridge: MemorySearchBridge | undefined
   const sessionScopes = new Map<ScopeKey, SessionEntry>()
