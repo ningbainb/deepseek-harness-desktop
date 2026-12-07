@@ -2243,6 +2243,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/routine-model-budget.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
@@ -10220,6 +10229,12 @@
       "path": "packages/dsh-desktop-compat/src/mcp-sync/authorization.ts",
       "operation": "get",
       "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-desktop-compat/src/routine-model-budget.ts",
+      "operation": "get",
+      "count": 3
     },
     {
       "category": "session",

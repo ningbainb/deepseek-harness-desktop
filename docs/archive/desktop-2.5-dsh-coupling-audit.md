@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 498 |
 | public-experimental | 230 |
-| compatibility-patch | 106 |
+| compatibility-patch | 107 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -267,6 +267,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/routine-model-budget.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-projection-cache | yes | compatibility-patch | yes |
@@ -1317,6 +1318,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-desktop-compat/src/conversation-import-route.ts | 3 | get |
 | session | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 1 | get |
 | session | packages/dsh-desktop-compat/src/mcp-sync/authorization.ts | 1 | get |
+| session | packages/dsh-desktop-compat/src/routine-model-budget.ts | 3 | get |
 | session | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 2 | get |
 | session | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 2 | get |
 | session | packages/dsh-desktop-compat/src/skill-distillation-source.ts | 2 | get |
