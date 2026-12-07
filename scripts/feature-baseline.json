@@ -536,7 +536,8 @@
         "webpage-watch-late-results-preserve-newer-baselines",
         "webpage-watch-approval-compares-cordis-provider-identity",
         "full-evidence-audit-keeps-successful-review-receipts",
-        "owner-scoped-task-run-receipts-require-explicit-review"
+        "owner-scoped-task-run-receipts-require-explicit-review",
+        "local-task-review-captures-versioned-outcomes-only-during-consent"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",

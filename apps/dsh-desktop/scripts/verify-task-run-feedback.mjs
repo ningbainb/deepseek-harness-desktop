@@ -31,6 +31,7 @@ const prompt = 'Return the synthetic result for the result-review fixture.'
 const provider = 'task-review-fixture'
 const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
+const statsPath = '/api/dsh-task-board/v3/review-stats'
 const rendererErrors = []
 let modelTurns = 0
 let stage = 'setup'
@@ -104,6 +105,28 @@ async function postDecision(page, review, button, state, decision, revision) {
   return receipt
 }
 
+async function openReviewSettings(board, expectedMode) {
+  await board.getByRole('button', { name: '本机任务复盘', exact: true }).click()
+  const dialog = board.getByRole('dialog', { name: '本机任务复盘' })
+  const mode = dialog.getByRole('combobox', { name: '复盘状态', exact: true })
+  await mode.waitFor()
+  assert.equal(await mode.inputValue(), expectedMode)
+  return { dialog, mode }
+}
+
+async function setReviewMode(page, control, mode, revision, accepted, needsWork) {
+  const [response] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === statsPath && item.request().method() === 'POST'),
+    control.mode.selectOption(mode),
+  ])
+  assert.equal(response.status(), 200)
+  assert.deepEqual(await response.json(), { mode, revision, accepted, needsWork })
+  if (mode !== 'off') {
+    await control.dialog.getByText(`验收通过 ${accepted} · 待修改 ${needsWork}`, { exact: true }).waitFor()
+  }
+  await control.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+}
+
 try {
   await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
   await seedPrimaryRuntimePermissionForTest({ userData })
@@ -157,14 +180,28 @@ try {
   await closeIsolatedElectron(app)
   app = undefined
 
-  stage = 'restart, changes requested and clear'
+  stage = 'restart and task review opt-in'
   page = await launch()
   board = await showBoard(page)
+  const disabled = await openReviewSettings(board, 'off')
+  await setReviewMode(page, disabled, 'active', 1, 0, 0)
   await completed().click()
   review = board.getByRole('region', { name: '成果验收' })
   await review.getByText('已验收通过', { exact: true }).waitFor()
   await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 2)
+  await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+
+  stage = 'pause and review replacement'
+  const active = await openReviewSettings(board, 'active')
+  await active.dialog.getByText('验收通过 0 · 待修改 1', { exact: true }).waitFor()
+  await setReviewMode(page, active, 'paused', 2, 0, 1)
+  await completed().click()
+  review = board.getByRole('region', { name: '成果验收' })
   await postDecision(page, review, '撤销验收', '待验收', null, 3)
+  await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  const paused = await openReviewSettings(board, 'paused')
+  await paused.dialog.getByText('验收通过 0 · 待修改 0', { exact: true }).waitFor()
+  await setReviewMode(page, paused, 'off', 3, 0, 0)
   assert.deepEqual(await ledger(page), settled)
   assert.deepEqual(rendererErrors, [])
   assert.equal(modelTurns, 1)
@@ -172,14 +209,23 @@ try {
   app = undefined
 
   const rows = []
+  const authorizations = []
+  let reviewSources = 0
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
-    try { rows.push(...db.prepare('SELECT revision, decision, reviewed_at FROM task_run_feedback').all()) }
+    try {
+      rows.push(...db.prepare('SELECT revision, decision, reviewed_at FROM task_run_feedback').all())
+      authorizations.push(...db.prepare('SELECT revision, mode FROM task_review_mode_v1').all())
+      reviewSources += db.prepare('SELECT count(*) AS count FROM task_review_sources_v1').get().count
+    }
     finally { db.close() }
   }
   assert.deepEqual(rows.map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
+  assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: 3, mode: 'off' }])
+  assert.equal(reviewSources, 0)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
-    paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3], pageErrors: 0 }))
+    paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
+    reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, pageErrors: 0 }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

@@ -3,6 +3,7 @@ import type { RunFeedbackChange, RunFeedbackDecision, RunFeedbackReceipt } from 
 import type { TaskRecord } from '../core/tasks.ts'
 import { transaction } from './private-sqlite.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult, type RunFeedbackSource } from './run-feedback-source.ts'
+import { openTaskReviewStats } from './task-review-stats-sqlite.ts'
 
 /** Private v1 extension. Browser ledger saves and legacy readers only touch ledger rows. */
 export function openRunFeedbackSqlite(db: DatabaseSync) {
@@ -15,6 +16,7 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
       CHECK ((decision IS NULL) = (reviewed_at IS NULL))
     ) WITHOUT ROWID, STRICT;
   `)
+  const review = openTaskReviewStats(db)
   const readTasks = db.prepare("SELECT payload FROM ledger_rows WHERE kind = 'tasks' AND row_key IN (?, ?)")
   const readFeedback = db.prepare(`
     SELECT revision, decision, reviewed_at FROM task_run_feedback
@@ -34,6 +36,7 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
   }
 
   return {
+    reviewStats: review.resolve,
     resolve(source: RunFeedbackSource, principalId: string, change: RunFeedbackChange | undefined, now: number): RunFeedbackResult {
       const operation = (): RunFeedbackResult => {
         const actual = resolveRunFeedbackSource(tasksFor(source.taskId), source)
@@ -55,6 +58,7 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
         }
         saveFeedback.run(source.taskId, source.executionId, principalId, source.sourceVersion,
           receipt.revision, receipt.decision, receipt.reviewedAt)
+        review.capture(source, principalId, receipt)
         return { status: 'ok', receipt }
       }
       return change === undefined ? operation() : transaction(db, operation)

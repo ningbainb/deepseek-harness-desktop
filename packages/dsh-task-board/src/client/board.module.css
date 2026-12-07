@@ -133,6 +133,7 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 
 .boardHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   flex: none;

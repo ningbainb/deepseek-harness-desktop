@@ -1,5 +1,6 @@
 import { ledgerDocumentV3Hash, parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { RunFeedbackChange } from '../core/run-feedback.ts'
+import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
@@ -69,6 +70,10 @@ function makeLedgerEndpoint(db: ReturnType<typeof openPrivateSqlite>, feedback: 
 
   return {
     dispatch(operation: string, args: readonly unknown[]) {
+      if (operation === 'task-review-stats') {
+        const [principalId, now, change] = args as [string, number, TaskReviewModeChange | undefined]
+        return feedback.reviewStats(principalId, now, change)
+      }
       if (operation === 'run-feedback') {
         const [source, principalId, change, now] = args as [RunFeedbackSource, string, RunFeedbackChange | undefined, number]
         return feedback.resolve(source, principalId, change, now)

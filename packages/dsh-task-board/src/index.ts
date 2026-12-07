@@ -24,7 +24,7 @@ import { HostTaskFileStore, resolveTaskBoardStatePath } from './host/file-store.
 import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
-import { makeTaskBoardRunFeedbackRoute } from './host/run-feedback-route.ts'
+import { makeTaskBoardRunFeedbackRoute, makeTaskBoardTaskReviewRoute } from './host/run-feedback-route.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
@@ -151,14 +151,22 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     }
   }, 'task-board: v3 Host file store')
   ctx.inject(['userScope'], feedbackCtx => {
-    return feedbackCtx.webServer.register(makeTaskBoardRunFeedbackRoute(v3Store, sessionId => {
+    const userScope = feedbackCtx.userScope
+    const localScope = () => {
       if (!fieldValue(config?.enabled, true)) return undefined
-      const userScope = feedbackCtx.userScope
       const scope = userScope.currentScope() ?? userScope.desktopScope()
-      if (scope?.source !== 'desktop' || !userScope.canAccess(scope, { kind: 'session', sessionId: sessionId as SessionId }).allowed) return undefined
+      return scope?.source === 'desktop' && userScope.canAccess(scope, { kind: 'principal', principalId: scope.principalId }).allowed
+        ? scope : undefined
+    }
+    const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionId => {
+      const scope = localScope()
+      if (scope === undefined || !userScope.canAccess(scope, { kind: 'session', sessionId: sessionId as SessionId }).allowed) return undefined
       const ownsRun = userScope.snapshot().sessions.some(session => session.sessionId === sessionId && session.createdByPrincipalId === scope.principalId)
       return ownsRun ? scope.principalId : undefined
-    }))
+    })
+    const statistics = makeTaskBoardTaskReviewRoute(v3Store, () => localScope()?.principalId)
+    const disposers = [feedback, statistics].map(route => feedbackCtx.webServer.register(route))
+    return () => { for (const dispose of disposers) dispose() }
   })
   // This optional dependency is intentionally not part of the base `inject`
   // list: the browser-only runtime does not provide it. When a Desktop Runtime

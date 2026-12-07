@@ -11,6 +11,7 @@ import css from '../board.module.css'
 import { NewTaskModal } from './NewTaskModal.tsx'
 import { TaskCard } from './TaskCard.tsx'
 import { TaskDetail } from './TaskDetail.tsx'
+import { TaskReviewSettings } from './TaskReviewSettings.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
 
 /** Column status → locale key. */
@@ -73,6 +74,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         >
           + {t('board.new')}
         </button>
+        {controller.hasReviewService() && <TaskReviewSettings />}
         <button
           type="button"
           className={css.ghostButton}
