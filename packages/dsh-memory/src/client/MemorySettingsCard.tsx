@@ -143,7 +143,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [focusRequest, setFocusRequest] = useState(0)
   const panelId = useId()
   const ready = catalog.status === 'ready'
-  const { items, pending } = ready ? catalog.value : emptyCatalog
+  const { items, pending, retainTurnSuggestions } = ready ? catalog.value : emptyCatalog
   const mayWrite = ready && settingsSnapshot.writable && !saving
   const editorVisible = ready && editorOpen && (!dock || memoryTab === 'items')
   const dirty = editorOpen && JSON.stringify(draft) !== cleanDraft
@@ -340,6 +340,15 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
           onChange={event => saveConfig(event.target.checked, 'suggestAfterTurns')} />
         {t('search.passiveSuggestions')}
       </label>
+      {retainTurnSuggestions !== undefined && <div className={styles.enableRow}>
+        <label className={styles.toggle}>
+          <input type="checkbox" checked={retainTurnSuggestions}
+            disabled={!mayWrite || !retainTurnSuggestions && (!liveConfig.enabled || !liveConfig.suggestAfterTurns)}
+            onChange={event => mutate('/api/dsh-memory/pending', { operation: 'retain-turn-suggestions', enabled: event.target.checked }, () => {})} />
+          {t('settings.retainTurnSuggestions')}
+        </label>
+        <p className={styles.muted}>{t('settings.retainTurnSuggestionsNotice')}</p>
+      </div>}
 
       {dock && <div className={styles.tabs} role="tablist" aria-label={t('settings.title')} onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return

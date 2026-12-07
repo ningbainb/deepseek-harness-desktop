@@ -78,6 +78,53 @@ describe('memory store', () => {
     expect(ownerRelative === '..' || ownerRelative.startsWith(`..${sep}`)).toBe(false)
   })
 
+  it('keeps a bounded turn candidate queue only under the current owner authorization', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-turn-queue-'))
+    const writer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const reader = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const pending = {
+      ...item('turn-preview', 'A short suggestion'),
+      scope: 'session' as const,
+      sessionId: 'session-turn-fixture' as NonNullable<ReturnType<typeof item>['sessionId']>,
+      source: 'confirmed-suggestion' as const,
+    }
+    const key = JSON.stringify([pending.sessionId, 14, 21])
+    try {
+      const disabled = await writer.readTurnQueue(principalA, 100)
+      expect(disabled).toMatchObject({ enabled: false, candidates: [] })
+      expect(await writer.retainTurnCandidate(principalA, pending, key, disabled.revision, 100)).toBeUndefined()
+
+      const enabled = await writer.setTurnRetention(principalA, true)
+      expect(enabled.enabled).toBe(true)
+      expect((await writer.retainTurnCandidate(principalA, pending, key, enabled.revision, 100))?.item.id).toBe(pending.id)
+      expect((await writer.retainTurnCandidate(principalA, { ...pending, id: 'turn-duplicate' }, key, enabled.revision, 101))?.item.id).toBe(pending.id)
+      for (let index = 0; index < 31; index++) {
+        const candidate = { ...pending, id: 'turn-' + index }
+        expect(await writer.retainTurnCandidate(principalA, candidate, JSON.stringify([pending.sessionId, 20 + index, 50]), enabled.revision, 100)).toBeDefined()
+      }
+      expect(await writer.retainTurnCandidate(principalA, { ...pending, id: 'overflow' },
+        JSON.stringify([pending.sessionId, 100, 50]), enabled.revision, 100)).toBeUndefined()
+      await writer.close()
+
+      const reopened = (await reader.readTurnQueue(principalA, 102)).candidates
+      expect(reopened).toHaveLength(32)
+      expect(reopened.find(candidate => candidate.item.id === pending.id)).toMatchObject({ item: pending, key })
+      expect((await reader.readTurnQueue(principalB, 102)).candidates).toEqual([])
+      expect((await reader.readTurnQueue(principalA, 100 + 7 * 24 * 60 * 60 * 1_000)).candidates).toEqual([])
+      const revoked = await reader.setTurnRetention(principalA, false)
+      expect(revoked.enabled).toBe(false)
+      expect((await reader.readTurnQueue(principalA, 103)).candidates).toEqual([])
+      const approvedAgain = await reader.setTurnRetention(principalA, true)
+      expect(approvedAgain.revision).toBeGreaterThan(enabled.revision)
+      expect(await reader.retainTurnCandidate(principalA, { ...pending, id: 'turn-stale' }, key, enabled.revision, 103)).toBeUndefined()
+      expect((await reader.readTurnQueue(principalA, 103)).candidates).toEqual([])
+    } finally {
+      await writer.close()
+      await reader.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('waits for the official lock during a direct save', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-'))
     const store = new MemoryStore({ rootDir: root, lockWaitMs: 1_000 })

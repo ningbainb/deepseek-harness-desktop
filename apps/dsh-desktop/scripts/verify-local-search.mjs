@@ -36,6 +36,7 @@ const knowledgeCallId = 'local_knowledge_search'
 const knowledgeReadId = 'local_knowledge_read'
 const observedPreference = '以后请用纯文本记录这个偏好。'
 const preferenceReply = 'The local preference fixture was received.'
+const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const timeout = 60_000
 const launchTimeout = 600_000
 const modelErrors = []
@@ -121,14 +122,33 @@ async function send(sessionId, prompt, answer) {
   await conversation.getByText(answer, { exact: true }).waitFor({ timeout })
 }
 
-async function verifyPassiveMemory(sessionId) {
+async function verifyPassiveMemory(sessionId, relaunch) {
+  if (verifyRetainedTurn) {
+    settings = (await openDockSetting(app, page, 'memory')).settings
+    const retention = settings.getByRole('checkbox', { name: '重启后保留自动建议', exact: true })
+    assert.equal(await retention.isChecked(), false, 'retention starts disabled in a new profile')
+    await retention.click({ timeout })
+    await waitForAsyncPageFunction(page, async () => {
+      const response = await fetch('/api/dsh-memory/pending')
+      return response.ok && (await response.json()).retainTurnSuggestions === true
+    }, undefined, { timeout })
+    await settings.getByRole('checkbox', { name: '重启后保留自动建议', exact: true, checked: true }).waitFor({ timeout })
+    await page.bringToFront()
+  }
   await send(sessionId, observedPreference, preferenceReply)
-  const suggestion = await waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
+  const findSuggestion = () => waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
     const response = await fetch('/api/dsh-memory/pending?' + new URLSearchParams({ sessionId }))
     const body = await response.json()
     if (!response.ok || !body.ok) throw new Error('Pending memory is unavailable')
     return body.items.find(entry => entry.item.sessionId === sessionId && entry.item.content === content)
   }, { sessionId, content: observedPreference }, { timeout, polling: 250 })
+  const suggestion = await findSuggestion()
+  if (verifyRetainedTurn) {
+    await closeIsolatedElectron(app, { child: app.process() })
+    settings = undefined
+    await relaunch()
+    assert.equal((await findSuggestion()).id, suggestion.id, 'restart must restore the same pending suggestion')
+  }
   const saved = await page.evaluate(async ({ sessionId, suggestionId }) => {
     const query = new URLSearchParams({ sessionId })
     const list = async () => {
@@ -150,6 +170,15 @@ async function verifyPassiveMemory(sessionId) {
   assert.deepEqual(saved.after.items.filter(item => item.content === observedPreference), [saved.confirmation.item])
   assert.equal(saved.confirmation.item.sessionId, sessionId)
   assert.equal(saved.confirmation.item.source, 'confirmed-suggestion')
+  if (verifyRetainedTurn) {
+    const pending = await page.evaluate(async sessionId => {
+      const result = await fetch('/api/dsh-memory/pending?' + new URLSearchParams({ sessionId }))
+      return result.json()
+    }, sessionId)
+    assert.equal(pending.ok, true)
+    assert.equal(pending.items.some(item => item.id === suggestion.id), false)
+    console.log('PASS Desktop retention consent, restart recovery and confirmed candidate removal')
+  }
 }
 
 try {
@@ -171,17 +200,20 @@ try {
   for (const key of Object.keys(env)) {
     if (/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(key)) delete env[key]
   }
-  app = await electron.launch({
-    executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: launchTimeout,
-    env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, 'agents-home'),
-      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
-      DSH_LOCAL_SEARCH_FIXTURE_KEY: 'synthetic-local-search-key' },
-  })
-  await useChineseFixtureLocale(app)
-  page = await app.firstWindow({ timeout: launchTimeout })
-  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: launchTimeout })
-  await page.locator('[data-dsh-frame]').waitFor({ timeout: launchTimeout })
-  await dismissRuntimeOnboarding(page)
+  const launch = async () => {
+    app = await electron.launch({
+      executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: launchTimeout,
+      env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, 'agents-home'),
+        DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+        DSH_LOCAL_SEARCH_FIXTURE_KEY: 'synthetic-local-search-key' },
+    })
+    await useChineseFixtureLocale(app)
+    page = await app.firstWindow({ timeout: launchTimeout })
+    await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: launchTimeout })
+    await page.locator('[data-dsh-frame]').waitFor({ timeout: launchTimeout })
+    await dismissRuntimeOnboarding(page)
+  }
+  await launch()
 
   for (const workspace of workspaces) {
     workspace.workspaceId = await createFixtureWorkspace(page, workspace.path)
@@ -268,7 +300,7 @@ try {
   await page.locator(`[data-row-key="session:${primary.sessionId}"]`).click({ timeout })
   await send(primary.sessionId, knowledgePrompt, knowledgeAnswer)
   assert.equal(knowledgeFound, true)
-  await verifyPassiveMemory(primary.sessionId)
+  await verifyPassiveMemory(primary.sessionId, launch)
   assert.deepEqual(modelErrors, [])
 
   settings = (await openDockSetting(app, page, 'memory')).settings

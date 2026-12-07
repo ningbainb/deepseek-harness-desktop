@@ -9,6 +9,7 @@ export interface PendingMemoryItem {
 export interface MemoryCatalog {
   items: MemoryPublicItem[]
   pending: PendingMemoryItem[]
+  retainTurnSuggestions?: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,7 +51,11 @@ export async function readMemoryCatalog(signal: AbortSignal): Promise<MemoryCata
     || !Array.isArray(suggestions.items) || !suggestions.items.every((value): value is PendingMemoryItem => (
       isRecord(value) && typeof value.id === 'string' && typeof value.createdAt === 'number' && isMemoryItem(value.item)
     ))) throw new Error('invalid memory response')
-  return { items: saved.items, pending: suggestions.items }
+  return {
+    items: saved.items,
+    pending: suggestions.items,
+    ...(typeof suggestions.retainTurnSuggestions === 'boolean' ? { retainTurnSuggestions: suggestions.retainTurnSuggestions } : {}),
+  }
 }
 
 export function postMemoryJson(path: string, body: unknown): Promise<Record<string, unknown>> {

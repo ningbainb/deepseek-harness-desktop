@@ -2,6 +2,7 @@ import { assertMemorySnapshot, normalizeMemorySnapshot } from "../core/schema.js
 import { findRecallRecord, summarizeRecall } from "../core/recall.js";
 import { memoryIndexGeneration } from "../memory-index-generation.js";
 import { openPrivateSqlite, transaction } from "./private-sqlite.js";
+import { initializeTurnQueue, openTurnQueue } from "./turn-queue-sqlite.js";
 export function openSqliteEndpoint({ path, principal }) {
     const db = openPrivateSqlite(path);
     try {
@@ -20,6 +21,7 @@ export function openSqliteEndpoint({ path, principal }) {
       CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
       ) STRICT, WITHOUT ROWID;`);
+            initializeTurnQueue(db);
         });
     }
     catch (error) {
@@ -32,8 +34,19 @@ export function openSqliteEndpoint({ path, principal }) {
     const recordDeletion = db.prepare('INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)');
     const confirmation = db.prepare('SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?');
     const recordConfirmation = db.prepare('INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)');
+    const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined);
     return {
         dispatch(operation, args) {
+            if (operation === 'turn-retention')
+                return turnQueue.policy();
+            if (operation === 'set-turn-retention')
+                return turnQueue.setRetention(args[0] === true);
+            if (operation === 'read-turn-queue')
+                return turnQueue.snapshot(Number(args[0]));
+            if (operation === 'retain-turn-candidate')
+                return turnQueue.retain(...args);
+            if (operation === 'discard-turn-candidate')
+                return turnQueue.discard(String(args[0]));
             if (operation === 'has-confirmed-turn') {
                 if (!readRevision.get())
                     return undefined;
@@ -60,7 +73,7 @@ export function openSqliteEndpoint({ path, principal }) {
             }
             if (operation !== 'write')
                 throw new Error('Invalid memory database operation');
-            const [expected, snapshot, deletedDigests, confirmedTurnDigests] = args;
+            const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn] = args;
             assertMemorySnapshot(snapshot, principal);
             return transaction(db, () => {
                 const stored = readRevision.get()?.revision;
@@ -68,12 +81,16 @@ export function openSqliteEndpoint({ path, principal }) {
                 if (actual !== expected)
                     throw Object.assign(new Error('Memory was updated'), { code: 'write-conflict' });
                 const revision = (actual ?? 0) + 1;
+                if (pendingTurn && (!confirmedTurnDigests[0] || !turnQueue.take(pendingTurn.id, confirmedTurnDigests[0], pendingTurn.now))) {
+                    throw Object.assign(new Error('Turn suggestion is unavailable'), { code: 'turn-candidate-unavailable' });
+                }
                 for (const digest of deletedDigests)
                     recordDeletion.run(digest);
                 for (const digest of confirmedTurnDigests) {
                     if (recordConfirmation.run(digest).changes === 0) {
                         throw Object.assign(new Error('Turn suggestion already confirmed'), { code: 'turn-already-confirmed' });
                     }
+                    turnQueue.discardOrigin(digest);
                 }
                 db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, JSON.stringify(snapshot));
                 return revision;

@@ -67,6 +67,19 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         userScope,
         search: () => searchBridge,
         resolveWorkspaceForSession: sessionId => workspaceForSession(workspaceRegistry, sessionId),
+        validateRetainedTurn: async ({ key }) => {
+            const [sessionId, seq, time] = JSON.parse(key);
+            try {
+                const observed = await ctx.sessionQuery.readEvent({ sessionId, seq, before: 0, after: 0 });
+                return observed.session.id === sessionId && observed.session.origin !== 'subagent'
+                    && observed.target.type === 'turn/end' && observed.target.seq === seq && observed.target.time === time
+                    && observed.target.data.reason.kind !== 'interrupted' && observed.target.data.reason.kind !== 'forked'
+                    && seq >= observed.inheritedEventCount;
+            }
+            catch {
+                return false;
+            }
+        },
         warningSink: warning => {
             // Structured diagnostics contain no memory content, identifiers, paths or
             // matched credential text. A failed memory operation never fails a model call.

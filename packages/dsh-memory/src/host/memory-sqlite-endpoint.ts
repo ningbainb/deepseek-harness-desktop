@@ -1,9 +1,10 @@
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
-import { assertMemorySnapshot, normalizeMemorySnapshot, type MemorySnapshot } from '../core/schema.ts'
+import { assertMemorySnapshot, normalizeMemorySnapshot, type MemoryItem, type MemorySnapshot } from '../core/schema.ts'
 import { findRecallRecord, summarizeRecall, type MemoryRecallQuery } from '../core/recall.ts'
 import type { MemoryQuery } from '../core/rank.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
+import { initializeTurnQueue, openTurnQueue } from './turn-queue-sqlite.ts'
 
 export function openSqliteEndpoint({ path, principal }: { path: string; principal: PrincipalId }) {
   const db = openPrivateSqlite(path)
@@ -21,6 +22,7 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
       ) STRICT, WITHOUT ROWID;`)
+      initializeTurnQueue(db)
     })
   } catch (error) { db.close(); throw error }
 
@@ -30,8 +32,14 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
   const recordDeletion = db.prepare('INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)')
   const confirmation = db.prepare('SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?')
   const recordConfirmation = db.prepare('INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)')
+  const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined)
   return {
     dispatch(operation: string, args: readonly unknown[]) {
+      if (operation === 'turn-retention') return turnQueue.policy()
+      if (operation === 'set-turn-retention') return turnQueue.setRetention(args[0] === true)
+      if (operation === 'read-turn-queue') return turnQueue.snapshot(Number(args[0]))
+      if (operation === 'retain-turn-candidate') return turnQueue.retain(...args as [MemoryItem, string, number, number])
+      if (operation === 'discard-turn-candidate') return turnQueue.discard(String(args[0]))
       if (operation === 'has-confirmed-turn') {
         if (!readRevision.get()) return undefined
         const [digest] = args as [string]
@@ -55,8 +63,8 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
         return { revision: Number(row.revision), snapshot, deletedDigests }
       }
       if (operation !== 'write') throw new Error('Invalid memory database operation')
-      const [expected, snapshot, deletedDigests, confirmedTurnDigests] = args as [
-        number | undefined, MemorySnapshot, readonly string[], readonly string[],
+      const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn] = args as [
+        number | undefined, MemorySnapshot, readonly string[], readonly string[], { id: string; now: number }?,
       ]
       assertMemorySnapshot(snapshot, principal)
       return transaction(db, () => {
@@ -64,11 +72,15 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
         const actual = stored === undefined ? undefined : Number(stored)
         if (actual !== expected) throw Object.assign(new Error('Memory was updated'), { code: 'write-conflict' })
         const revision = (actual ?? 0) + 1
+        if (pendingTurn && (!confirmedTurnDigests[0] || !turnQueue.take(pendingTurn.id, confirmedTurnDigests[0], pendingTurn.now))) {
+          throw Object.assign(new Error('Turn suggestion is unavailable'), { code: 'turn-candidate-unavailable' })
+        }
         for (const digest of deletedDigests) recordDeletion.run(digest)
         for (const digest of confirmedTurnDigests) {
           if (recordConfirmation.run(digest).changes === 0) {
             throw Object.assign(new Error('Turn suggestion already confirmed'), { code: 'turn-already-confirmed' })
           }
+          turnQueue.discardOrigin(digest)
         }
         db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, JSON.stringify(snapshot))
         return revision

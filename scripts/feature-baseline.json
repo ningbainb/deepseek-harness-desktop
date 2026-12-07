@@ -330,6 +330,7 @@
         "live-memory-query-folds-only-turn-boundaries-and-direct-user-input",
         "deferred-passive-memory-suggestions-revalidate-consent-owner-and-exact-session-evidence",
         "confirmed-turn-receipts-prevent-replaying-approved-passive-memory-after-deletion",
+        "owner-consented-turn-candidates-survive-restart-with-bounded-retention-and-source-validation",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",

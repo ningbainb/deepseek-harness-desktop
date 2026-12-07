@@ -83,6 +83,8 @@ export declare const zh: {
     readonly 'settings.loading': "正在读取…";
     readonly 'settings.items': "已保存的记忆";
     readonly 'settings.pending': "待确认建议";
+    readonly 'settings.retainTurnSuggestions': "重启后保留自动建议";
+    readonly 'settings.retainTurnSuggestionsNotice': "本机最多保留 32 条待确认的自动建议，7 天后到期。关闭会清除这些待确认建议。";
     readonly 'settings.new': "新建";
     readonly 'settings.search': "搜索记忆";
     readonly 'settings.searchPlaceholder': "搜索内容、标签或目标 ID";

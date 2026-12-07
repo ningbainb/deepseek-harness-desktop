@@ -33,6 +33,7 @@ import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord, type Me
 import { renderMemoryItems } from './rank.ts'
 import { MAX_MEMORY_INJECTION_LENGTH } from './schema.ts'
 import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
+import type { RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
 
 export interface MemoryDraft {
   id?: string
@@ -101,6 +102,7 @@ export interface MemoryServiceOptions {
   resolveWorkspaceForSession?: (sessionId: string) => string | undefined
   warningSink?: (warning: MemoryWarning) => void
   search?: () => MemorySearchBridge | undefined
+  validateRetainedTurn?: (candidate: RetainedTurnCandidate) => Promise<boolean>
 }
 
 type SearchGeneration = ReturnType<typeof memoryIndexGeneration>
@@ -187,6 +189,7 @@ export class MemoryService {
   private readonly resolveWorkspaceForSession?: (sessionId: string) => string | undefined
   private readonly warningSink?: (warning: MemoryWarning) => void
   private readonly searchBridge?: () => MemorySearchBridge | undefined
+  private readonly validateRetainedTurn?: (candidate: RetainedTurnCandidate) => Promise<boolean>
   private readonly indexGenerations = new WeakMap<MemorySnapshot, SearchGeneration>()
   private readonly cache = new Map<PrincipalId, MemorySnapshot>()
   private readonly loading = new Map<PrincipalId, Promise<MemorySnapshot | undefined>>()
@@ -206,6 +209,7 @@ export class MemoryService {
     this.resolveWorkspaceForSession = options.resolveWorkspaceForSession
     this.warningSink = options.warningSink
     this.searchBridge = options.search
+    this.validateRetainedTurn = options.validateRetainedTurn
   }
 
   private indexGeneration(snapshot: MemorySnapshot): SearchGeneration {
@@ -610,7 +614,9 @@ export class MemoryService {
     return this.saveMemory(context, draft, source)
   }
 
-  private async saveMemory(context: MemoryRequestContext, draft: MemoryDraft, source: MemorySource, turnReceipt?: string): Promise<MemoryItem> {
+  private async saveMemory(
+    context: MemoryRequestContext, draft: MemoryDraft, source: MemorySource, turnReceipt?: string, retainedId?: string,
+  ): Promise<MemoryItem> {
     const target = this.targetContext(context, draft)
     if (target === undefined) throw new MemoryAccessError('invalid-target')
     const now = this.now()
@@ -631,7 +637,11 @@ export class MemoryService {
       if (index < 0) items.push(item)
       else items[index] = { ...item, createdAt: items[index]!.createdAt, updatedAt: Math.max(now, items[index]!.updatedAt + 1) }
       return normalizeMemorySnapshot({ version: 1, items }, target.scope.principalId)
-    }, { checkDeletedIds: [item.id], confirmTurn: turnReceipt })
+    }, {
+      checkDeletedIds: [item.id],
+      confirmTurn: turnReceipt,
+      pendingTurn: retainedId === undefined ? undefined : { id: retainedId, now },
+    })
     this.publish(target.scope.principalId, snapshot)
     return snapshot.items.find(candidate => candidate.id === item.id) ?? item
   }
@@ -792,8 +802,19 @@ export class MemoryService {
       || !canPublish() || !this.authorizedContext(context)) return undefined
     const key = JSON.stringify([sessionId, evidence.seq, evidence.time])
     if (await this.store.hasConfirmedTurn(context.scope.principalId, key)) return undefined
+    const retention = await this.store.readTurnRetention(context.scope.principalId)
     if (!canPublish() || !this.authorizedContext(context)) return undefined
-    return this.addSuggestion(context, { scope: 'session', sessionId, content }, key)
+    const draft = { scope: 'session', sessionId, content } as const
+    if (!retention.enabled) return this.addSuggestion(context, draft, key)
+    const now = this.now()
+    const item = createMemoryItem(draftInput(context.scope.principalId, draft, 'confirmed-suggestion', now))
+    const retained = await this.store.retainTurnCandidate(context.scope.principalId, item, key, retention.revision, now)
+    if (!retained) return undefined
+    if (!canPublish() || !this.authorizedContext(context)) {
+      if (retained.item.id === item.id) await this.store.discardTurnCandidate(context.scope.principalId, item.id)
+      return undefined
+    }
+    return this.publicSuggestion(retained.item)
   }
 
   private addSuggestion(context: MemoryRequestContext, draft: MemoryDraft, turnReceipt?: string): PendingMemorySuggestion {
@@ -801,11 +822,15 @@ export class MemoryService {
     if (target === undefined) throw new MemoryAccessError('invalid-target')
     const current = this.pending.get(target.scope.principalId) ?? new Map<string, PendingMemoryItem>()
     const repeated = [...current.values()].find(item => sameTarget(item, draft) && normalizedContent(item.content) === normalizedContent(draft.content))
-    if (repeated) return { id: repeated.id, item: toPublicMemoryItem(repeated), createdAt: repeated.createdAt }
+    if (repeated) return this.publicSuggestion(repeated)
     if (current.size >= MAX_PENDING_MEMORY_SUGGESTIONS) throw new MemoryValidationError('too many pending suggestions', 'capacity')
     const item = createMemoryItem(draftInput(target.scope.principalId, { ...draft, id: undefined }, 'confirmed-suggestion', this.now()))
     current.set(item.id, turnReceipt === undefined ? item : { ...item, turnReceipt })
     this.pending.set(target.scope.principalId, current)
+    return this.publicSuggestion(item)
+  }
+
+  private publicSuggestion(item: MemoryItem): PendingMemorySuggestion {
     return { id: item.id, item: toPublicMemoryItem(item), createdAt: item.createdAt }
   }
 
@@ -814,7 +839,32 @@ export class MemoryService {
     return [...(this.pending.get(context.scope.principalId)?.values() ?? [])]
       .filter(item => this.targetContext(context, item) !== undefined)
       .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1))
-      .map(item => ({ id: item.id, item: toPublicMemoryItem(item), createdAt: item.createdAt }))
+      .map(item => this.publicSuggestion(item))
+  }
+
+  async listReviewableSuggestions(context: MemoryRequestContext): Promise<{ retainTurnSuggestions: boolean; items: PendingMemorySuggestion[] }> {
+    if (!this.authorizedContext(context)) throw new MemoryAccessError()
+    const queue = await this.store.readTurnQueue(context.scope.principalId, this.now())
+    if (!this.authorizedContext(context)) throw new MemoryAccessError()
+    const retained = queue.candidates.filter(candidate => this.targetContext(context, candidate.item) !== undefined)
+      .map(candidate => this.publicSuggestion(candidate.item))
+    return {
+      retainTurnSuggestions: queue.enabled,
+      items: [...this.listPending(context), ...retained].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1)),
+    }
+  }
+
+  async setTurnRetention(context: MemoryRequestContext, enabled: boolean): Promise<TurnRetention> {
+    if (!this.isLocalManager(context)) throw new MemoryAccessError()
+    if (context.sessionId !== undefined || context.workspaceId !== undefined) throw new MemoryAccessError('invalid-target')
+    return this.store.setTurnRetention(context.scope.principalId, enabled)
+  }
+
+  private async retainedSuggestion(context: MemoryRequestContext, id: string): Promise<RetainedTurnCandidate | undefined> {
+    if (!this.authorizedContext(context)) return undefined
+    const queue = await this.store.readTurnQueue(context.scope.principalId, this.now())
+    const candidate = queue.candidates.find(entry => entry.item.id === id)
+    return candidate && this.targetContext(context, candidate.item) !== undefined ? candidate : undefined
   }
 
   async confirm(context: MemoryRequestContext, id: string, replacement?: { id: string; updatedAt: number }): Promise<MemoryItem> {
@@ -824,10 +874,13 @@ export class MemoryService {
     // token, and confirmation must not become an existence oracle after a
     // device revoke or scope transition.
     if (!this.authorizedContext(context)) throw new MemoryAccessError('access-denied')
-    const pending = this.pendingDecision(context.scope.principalId, id)
+    const ephemeral = this.pendingDecision(context.scope.principalId, id)
+    const retained = ephemeral ? undefined : await this.retainedSuggestion(context, id)
+    const pending = ephemeral ?? retained?.item
     if (pending === undefined) throw new MemoryNotFoundError()
     this.confirming.add(pending)
     try {
+      if (retained && (!await this.validateRetainedTurn?.(retained) || !this.authorizedContext(context))) throw new MemoryNotFoundError()
       const saved = await this.saveMemory(context, {
         id: replacement?.id ?? pending.id,
         ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
@@ -838,7 +891,7 @@ export class MemoryService {
         tags: pending.tags,
         pinned: pending.pinned,
         ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
-      }, 'confirmed-suggestion', pending.turnReceipt)
+      }, 'confirmed-suggestion', retained?.key ?? ephemeral?.turnReceipt, retained?.item.id)
       this.pending.get(context.scope.principalId)?.delete(id)
       return saved
     } finally {
@@ -850,6 +903,13 @@ export class MemoryService {
     if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false
     const owner = context.scope.principalId
     return this.pendingDecision(owner, id) !== undefined && this.pending.get(owner)!.delete(id)
+  }
+
+  async cancelReviewableSuggestion(context: MemoryRequestContext, id: string): Promise<boolean> {
+    if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false
+    if (this.cancel(context, id)) return true
+    return await this.retainedSuggestion(context, id) !== undefined
+      && await this.store.discardTurnCandidate(context.scope.principalId, id)
   }
 
   private pendingDecision(owner: PrincipalId, id: string): PendingMemoryItem | undefined {

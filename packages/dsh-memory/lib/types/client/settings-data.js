@@ -33,7 +33,11 @@ export async function readMemoryCatalog(signal) {
     if (!Array.isArray(saved.items) || !saved.items.every(isMemoryItem)
         || !Array.isArray(suggestions.items) || !suggestions.items.every((value) => (isRecord(value) && typeof value.id === 'string' && typeof value.createdAt === 'number' && isMemoryItem(value.item))))
         throw new Error('invalid memory response');
-    return { items: saved.items, pending: suggestions.items };
+    return {
+        items: saved.items,
+        pending: suggestions.items,
+        ...(typeof suggestions.retainTurnSuggestions === 'boolean' ? { retainTurnSuggestions: suggestions.retainTurnSuggestions } : {}),
+    };
 }
 export function postMemoryJson(path, body) {
     return requestJson(path, {

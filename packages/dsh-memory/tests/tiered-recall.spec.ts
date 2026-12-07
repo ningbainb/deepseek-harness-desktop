@@ -8,7 +8,7 @@ import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { AccessScope, PrincipalId } from '@ningbainb/dsh-user-scope'
 import {
   apply, createMemoryItem, MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_L0_INJECTION_LENGTH,
-  MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH, MemoryService, MemoryStore,
+  MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH, MemoryNotFoundError, MemoryService, MemoryStore,
   type MemoryConfig, type MemoryItemInput, type MemoryRecallSummary, type MemorySyncService,
 } from '../src/index.ts'
 
@@ -334,6 +334,67 @@ describe('tiered memory recall', () => {
       expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1)
       expect(outcomes.find(outcome => outcome.status === 'rejected')).toMatchObject({ reason: { code: 'conflict' } })
       expect((await store.load(ownerA)).items).toHaveLength(1)
+    } finally {
+      await store.close()
+      await sibling.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('requires source validation on reopened proposals and consumes the durable candidate when approved', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-turn-review-'))
+    const writer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const reopenedStore = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const first = new MemoryService({ userScope: authority(), store: writer, now: () => 100 })
+    const evidenceCheck = vi.fn(async () => false)
+    const reopened = new MemoryService({ userScope: authority(), store: reopenedStore, now: () => 200,
+      validateRetainedTurn: evidenceCheck,
+    })
+    const sessionId = sessions[0].id
+    const firstContext = first.contextForCurrentSession(sessionId)!
+    const reopenedContext = reopened.contextForCurrentSession(sessionId)!
+    const observation = { seq: 21, time: 75 }
+    const content = 'Use a retained local fixture.'
+    try {
+      await first.setTurnRetention(first.localContext()!, true)
+      const candidate = await first.suggestFromTurn(firstContext, content, observation, () => true)
+      expect(candidate).toBeDefined()
+      await writer.close()
+      expect(await reopened.listReviewableSuggestions(reopenedContext)).toEqual({ retainTurnSuggestions: true, items: [candidate] })
+      await expect(reopened.confirm(reopenedContext, candidate!.id)).rejects.toBeInstanceOf(MemoryNotFoundError)
+      expect(evidenceCheck).toHaveBeenCalledOnce()
+      expect((await reopenedStore.load(ownerA)).items).toEqual([])
+
+      evidenceCheck.mockResolvedValue(true)
+      await expect(reopened.confirm(reopenedContext, candidate!.id)).resolves.toMatchObject({ content, sessionId })
+      expect(await reopened.listReviewableSuggestions(reopenedContext)).toEqual({ retainTurnSuggestions: true, items: [] })
+      expect(await reopened.suggestFromTurn(reopenedContext, content, observation, () => true)).toBeUndefined()
+    } finally {
+      await writer.close()
+      await reopenedStore.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('settles retained copies when a suggestion from before consent is confirmed in another window', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-queued-transition-'))
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const sibling = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const first = new MemoryService({ userScope: authority(), store, now: () => 100 })
+    const second = new MemoryService({ userScope: authority(), store: sibling, now: () => 200 })
+    const firstContext = first.contextForCurrentSession(sessions[0].id)!
+    const secondContext = second.contextForCurrentSession(sessions[0].id)!
+    const evidence = { seq: 30, time: 82 }
+    const content = 'Use the first draft.'
+    try {
+      const ephemeral = await first.suggestFromTurn(firstContext, content, evidence, () => true)
+      await second.setTurnRetention(second.localContext()!, true)
+      const retained = await second.suggestFromTurn(secondContext, content, evidence, () => true)
+      expect(retained?.id).not.toBe(ephemeral!.id)
+      expect((await sibling.readTurnQueue(ownerA, 200)).candidates).toHaveLength(1)
+
+      expect(await first.confirm(firstContext, ephemeral!.id)).toMatchObject({ content })
+      expect((await sibling.readTurnQueue(ownerA, 200)).candidates).toEqual([])
     } finally {
       await store.close()
       await sibling.close()

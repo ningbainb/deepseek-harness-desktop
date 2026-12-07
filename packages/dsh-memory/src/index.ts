@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-settings'
 import { carrierKeyOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
@@ -119,6 +119,16 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
     userScope,
     search: () => searchBridge,
     resolveWorkspaceForSession: sessionId => workspaceForSession(workspaceRegistry, sessionId),
+    validateRetainedTurn: async ({ key }) => {
+      const [sessionId, seq, time] = JSON.parse(key) as [SessionId, SessionSeq, number]
+      try {
+        const observed = await ctx.sessionQuery.readEvent({ sessionId, seq, before: 0, after: 0 })
+        return observed.session.id === sessionId && observed.session.origin !== 'subagent'
+          && observed.target.type === 'turn/end' && observed.target.seq === seq && observed.target.time === time
+          && observed.target.data.reason.kind !== 'interrupted' && observed.target.data.reason.kind !== 'forked'
+          && seq >= observed.inheritedEventCount
+      } catch { return false }
+    },
     warningSink: warning => {
       // Structured diagnostics contain no memory content, identifiers, paths or
       // matched credential text. A failed memory operation never fails a model call.

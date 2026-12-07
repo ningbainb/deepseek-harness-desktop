@@ -1,5 +1,6 @@
-import { F as normalizeMemorySnapshot, O as assertMemorySnapshot, a as findRecallRecord, l as summarizeRecall, t as memoryIndexGeneration } from "./memory-index-generation-CTUX9V30.js";
+import { D as assertMemoryItem, F as normalizeMemorySnapshot, O as assertMemorySnapshot, a as findRecallRecord, l as summarizeRecall, t as memoryIndexGeneration } from "./memory-index-generation-CTUX9V30.js";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync } from "node:fs";
 //#region src/host/private-sqlite.ts
@@ -63,6 +64,109 @@ function transaction(db, operation) {
 	}
 }
 //#endregion
+//#region src/core/turn-queue.ts
+const TURN_CANDIDATE_RETENTION_MS = 10080 * 60 * 1e3;
+//#endregion
+//#region src/host/turn-queue-sqlite.ts
+function initializeTurnQueue(db) {
+	db.exec(`CREATE TABLE IF NOT EXISTS memory_turn_retention_v1 (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+      revision INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS memory_turn_candidate_v1 (
+      id TEXT PRIMARY KEY,
+      origin_digest TEXT NOT NULL UNIQUE,
+      expires_at INTEGER NOT NULL,
+      payload TEXT NOT NULL
+    ) STRICT, WITHOUT ROWID;`);
+}
+function openTurnQueue(db, principal, confirmed) {
+	const selectPolicy = db.prepare("SELECT enabled, revision FROM memory_turn_retention_v1 WHERE id = 1");
+	const savePolicy = db.prepare("INSERT OR REPLACE INTO memory_turn_retention_v1 VALUES (1, ?, ?)");
+	const clear = db.prepare("DELETE FROM memory_turn_candidate_v1");
+	const expire = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE expires_at <= ?");
+	const count = db.prepare("SELECT count(*) AS count FROM memory_turn_candidate_v1");
+	const selectAll = db.prepare(`SELECT p.enabled, p.revision, c.payload
+    FROM memory_turn_retention_v1 p
+    LEFT JOIN memory_turn_candidate_v1 c ON p.enabled = 1 AND c.expires_at > ?
+    WHERE p.id = 1 ORDER BY c.expires_at, c.id`);
+	const selectOrigin = db.prepare("SELECT payload FROM memory_turn_candidate_v1 WHERE origin_digest = ?");
+	const insert = db.prepare("INSERT INTO memory_turn_candidate_v1 VALUES (?, ?, ?, ?)");
+	const remove = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE id = ?");
+	const removeOrigin = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE origin_digest = ?");
+	const take = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE id = ? AND origin_digest = ? AND expires_at > ?");
+	function policy() {
+		const row = selectPolicy.get();
+		return {
+			enabled: row?.enabled === 1,
+			revision: Number(row?.revision ?? 0)
+		};
+	}
+	function validateCandidate(candidate) {
+		assertMemoryItem(candidate.item, principal);
+		if (candidate.item.scope !== "session" || candidate.item.source !== "confirmed-suggestion" || [...candidate.item.content].length > 320 || typeof candidate.key !== "string" || candidate.key.length > 256) throw new Error("Invalid turn candidate");
+		const key = JSON.parse(candidate.key);
+		if (!Array.isArray(key) || key.length !== 3 || key[0] !== candidate.item.sessionId || !Number.isSafeInteger(key[1]) || key[1] < 0 || !Number.isSafeInteger(key[2]) || key[2] < 0) throw new Error("Invalid turn candidate reference");
+	}
+	function read(payload) {
+		const candidate = JSON.parse(String(payload));
+		validateCandidate(candidate);
+		return candidate;
+	}
+	return {
+		policy,
+		setRetention(enabled) {
+			return transaction(db, () => {
+				const current = policy();
+				if (current.enabled === enabled) return current;
+				const revision = current.revision + 1;
+				savePolicy.run(Number(enabled), revision);
+				if (!enabled) clear.run();
+				return {
+					enabled,
+					revision
+				};
+			});
+		},
+		snapshot(now) {
+			const rows = selectAll.all(now);
+			return {
+				enabled: rows[0]?.enabled === 1,
+				revision: Number(rows[0]?.revision ?? 0),
+				candidates: rows.filter((row) => row.payload !== null).map((row) => read(row.payload))
+			};
+		},
+		retain(item, key, revision, now) {
+			const candidate = {
+				item,
+				key
+			};
+			validateCandidate(candidate);
+			const digest = createHash("sha256").update(key).digest("hex");
+			return transaction(db, () => {
+				const current = policy();
+				if (!current.enabled || current.revision !== revision || confirmed(digest)) return void 0;
+				expire.run(now);
+				const existing = selectOrigin.get(digest);
+				if (existing) return read(existing.payload);
+				if (Number(count.get()?.count) >= 32) return void 0;
+				insert.run(item.id, digest, now + TURN_CANDIDATE_RETENTION_MS, JSON.stringify(candidate));
+				return candidate;
+			});
+		},
+		discard(id) {
+			return remove.run(id).changes > 0;
+		},
+		discardOrigin(digest) {
+			removeOrigin.run(digest);
+		},
+		take(id, digest, now) {
+			return take.run(id, digest, now).changes > 0;
+		}
+	};
+}
+//#endregion
 //#region src/host/memory-sqlite-endpoint.ts
 function openSqliteEndpoint({ path, principal }) {
 	const db = openPrivateSqlite(path);
@@ -78,6 +182,7 @@ function openSqliteEndpoint({ path, principal }) {
       CREATE TABLE IF NOT EXISTS memory_turn_confirmation_v1 (
         digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
       ) STRICT, WITHOUT ROWID;`);
+			initializeTurnQueue(db);
 		});
 	} catch (error) {
 		db.close();
@@ -89,8 +194,14 @@ function openSqliteEndpoint({ path, principal }) {
 	const recordDeletion = db.prepare("INSERT OR IGNORE INTO memory_deletion_v1 (digest) VALUES (?)");
 	const confirmation = db.prepare("SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?");
 	const recordConfirmation = db.prepare("INSERT OR IGNORE INTO memory_turn_confirmation_v1 (digest) VALUES (?)");
+	const turnQueue = openTurnQueue(db, principal, (digest) => confirmation.get(digest) !== void 0);
 	return {
 		dispatch(operation, args) {
+			if (operation === "turn-retention") return turnQueue.policy();
+			if (operation === "set-turn-retention") return turnQueue.setRetention(args[0] === true);
+			if (operation === "read-turn-queue") return turnQueue.snapshot(Number(args[0]));
+			if (operation === "retain-turn-candidate") return turnQueue.retain(...args);
+			if (operation === "discard-turn-candidate") return turnQueue.discard(String(args[0]));
 			if (operation === "has-confirmed-turn") {
 				if (!readRevision.get()) return void 0;
 				const [digest] = args;
@@ -118,15 +229,19 @@ function openSqliteEndpoint({ path, principal }) {
 				};
 			}
 			if (operation !== "write") throw new Error("Invalid memory database operation");
-			const [expected, snapshot, deletedDigests, confirmedTurnDigests] = args;
+			const [expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn] = args;
 			assertMemorySnapshot(snapshot, principal);
 			return transaction(db, () => {
 				const stored = readRevision.get()?.revision;
 				const actual = stored === void 0 ? void 0 : Number(stored);
 				if (actual !== expected) throw Object.assign(/* @__PURE__ */ new Error("Memory was updated"), { code: "write-conflict" });
 				const revision = (actual ?? 0) + 1;
+				if (pendingTurn && (!confirmedTurnDigests[0] || !turnQueue.take(pendingTurn.id, confirmedTurnDigests[0], pendingTurn.now))) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion is unavailable"), { code: "turn-candidate-unavailable" });
 				for (const digest of deletedDigests) recordDeletion.run(digest);
-				for (const digest of confirmedTurnDigests) if (recordConfirmation.run(digest).changes === 0) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion already confirmed"), { code: "turn-already-confirmed" });
+				for (const digest of confirmedTurnDigests) {
+					if (recordConfirmation.run(digest).changes === 0) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion already confirmed"), { code: "turn-already-confirmed" });
+					turnQueue.discardOrigin(digest);
+				}
 				db.prepare("INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)").run(revision, JSON.stringify(snapshot));
 				return revision;
 			});

@@ -1,10 +1,10 @@
 import type { PrincipalId } from '@ningbainb/dsh-user-scope';
-import { type MemorySnapshot } from '../core/schema.ts';
+import { type MemoryItem, type MemorySnapshot } from '../core/schema.ts';
 export declare function openSqliteEndpoint({ path, principal }: {
     path: string;
     principal: PrincipalId;
 }): {
-    dispatch(operation: string, args: readonly unknown[]): number | {
+    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/turn-queue.ts").TurnRetention | {
         value: boolean;
         revision?: undefined;
         snapshot?: undefined;
@@ -15,7 +15,7 @@ export declare function openSqliteEndpoint({ path, principal }: {
         snapshot?: undefined;
         deletedDigests?: undefined;
     } | {
-        value: import("../index.ts").MemoryItem | undefined;
+        value: MemoryItem | undefined;
         revision?: undefined;
         snapshot?: undefined;
         deletedDigests?: undefined;

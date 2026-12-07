@@ -1,0 +1,19 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { PrincipalId } from '@ningbainb/dsh-user-scope';
+import { type MemoryItem } from '../core/schema.ts';
+import { type RetainedTurnCandidate, type TurnRetention } from '../core/turn-queue.ts';
+export declare function initializeTurnQueue(db: DatabaseSync): void;
+export declare function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirmed: (digest: string) => boolean): {
+    policy: () => TurnRetention;
+    setRetention(enabled: boolean): TurnRetention;
+    snapshot(now: number): {
+        enabled: boolean;
+        revision: number;
+        candidates: RetainedTurnCandidate[];
+    };
+    retain(item: MemoryItem, key: string, revision: number, now: number): RetainedTurnCandidate | undefined;
+    discard(id: string): boolean;
+    discardOrigin(digest: string): void;
+    take(id: string, digest: string, now: number): boolean;
+};
+//# sourceMappingURL=turn-queue-sqlite.d.ts.map

@@ -118,14 +118,13 @@ export function makeMemoryRoutes(options) {
             return;
         }
         if (request.method === 'GET' && pathname === MEMORY_PENDING_PATH) {
-            writeJson(response, 200, {
-                ok: true,
-                items: service.listPending(context).map(entry => ({
-                    id: entry.id,
-                    item: entry.item,
-                    createdAt: entry.createdAt,
-                })),
-            });
+            try {
+                const pending = await service.listReviewableSuggestions(context);
+                writeJson(response, 200, { ok: true, ...pending });
+            }
+            catch (error) {
+                writeJson(response, 503, { ok: false, code: genericErrorCode(error) });
+            }
             return;
         }
         if (request.method === 'GET' && pathname === MEMORY_API_PREFIX + '/activity') {
@@ -199,6 +198,18 @@ export function makeMemoryRoutes(options) {
             }
             return;
         }
+        if (pathname === MEMORY_PENDING_PATH && body.operation === 'retain-turn-suggestions') {
+            try {
+                if (typeof body.enabled !== 'boolean')
+                    throw new MemoryValidationError('invalid turn retention');
+                const retention = await service.setTurnRetention(context, body.enabled);
+                writeJson(response, 200, { ok: true, retainTurnSuggestions: retention.enabled });
+            }
+            catch (error) {
+                writeJson(response, 400, { ok: false, code: genericErrorCode(error) });
+            }
+            return;
+        }
         if (pathname === MEMORY_PENDING_PATH && body.operation === 'suggest-turn') {
             try {
                 if (!context.sessionId || !options.suggestTurn)
@@ -229,7 +240,7 @@ export function makeMemoryRoutes(options) {
                     return;
                 }
                 if (body.operation === 'cancel') {
-                    writeJson(response, 200, { ok: true, cancelled: service.cancel(context, id) });
+                    writeJson(response, 200, { ok: true, cancelled: await service.cancelReviewableSuggestion(context, id) });
                     return;
                 }
             }

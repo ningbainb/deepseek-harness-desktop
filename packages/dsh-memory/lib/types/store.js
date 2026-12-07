@@ -88,6 +88,37 @@ export class MemoryStore {
         const digest = digestMemoryId(key);
         return this.readProjected(principalId, 'has-confirmed-turn', [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
     }
+    async readTurnRetention(principalId) {
+        return await this.turnQueueCall(principalId, 'turn-retention') ?? { enabled: false, revision: 0 };
+    }
+    async readTurnQueue(principalId, now) {
+        return await this.turnQueueCall(principalId, 'read-turn-queue', now) ?? { enabled: false, revision: 0, candidates: [] };
+    }
+    async setTurnRetention(principalId, enabled) {
+        const result = await this.turnQueueCall(principalId, 'set-turn-retention', enabled);
+        if (!result)
+            throw new MemoryStoreError('turn queue is unavailable', 'io');
+        return result;
+    }
+    async retainTurnCandidate(principalId, item, key, revision, now) {
+        return this.turnQueueCall(principalId, 'retain-turn-candidate', item, key, revision, now);
+    }
+    async discardTurnCandidate(principalId, id) {
+        return await this.turnQueueCall(principalId, 'discard-turn-candidate', id) === true;
+    }
+    async turnQueueCall(principalId, operation, ...args) {
+        if (!this.useSqlite)
+            return undefined;
+        const filename = this.filenameForPrincipal(principalId);
+        await this.ensureRoot();
+        await this.ensureOwnerDirectory(principalId);
+        try {
+            return await this.sqlite(principalId).call(operation, ...args);
+        }
+        catch {
+            throw new MemoryStoreError('unable to access memory turn queue', 'io', filename);
+        }
+    }
     async readProjected(principalId, operation, args, project) {
         const filename = this.filenameForPrincipal(principalId);
         await this.ensureRoot();
@@ -189,7 +220,7 @@ export class MemoryStore {
         });
     }
     /** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn } = {}) {
+    async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, pendingTurn } = {}) {
         const filename = this.filenameForPrincipal(principalId);
         await this.ensureRoot();
         await this.ensureOwnerDirectory(principalId);
@@ -203,11 +234,11 @@ export class MemoryStore {
             if (next === null)
                 return current.snapshot;
             assertMemorySnapshot(next, principalId);
-            await this.commit(principalId, filename, current, next, previousIds, confirmTurn);
+            await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn);
             return normalizeMemorySnapshot(next, principalId);
         });
     }
-    async commit(principalId, filename, current, next, previousIds, confirmTurn) {
+    async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn) {
         let deleted = [];
         if (previousIds.length) {
             const retained = new Set(next.items.map(item => item.id));
@@ -216,7 +247,7 @@ export class MemoryStore {
         const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)];
         const db = this.sqlite(principalId);
         if (db) {
-            await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed);
+            await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn);
         }
         else {
             const known = current.confirmedTurnDigests ?? [];
@@ -225,13 +256,15 @@ export class MemoryStore {
             await this.writeJson(filename, next, [...new Set([...(current.deletedDigests ?? []), ...deleted])], [...known, ...confirmed]);
         }
     }
-    async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests) {
+    async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn) {
         try {
-            return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests);
+            return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn);
         }
         catch (error) {
             if (errorCode(error) === 'turn-already-confirmed')
                 throw new MemoryValidationError('turn suggestion already confirmed', 'conflict');
+            if (errorCode(error) === 'turn-candidate-unavailable')
+                throw new MemoryValidationError('turn suggestion is unavailable', 'conflict');
             throw new MemoryStoreError('unable to write memory database', 'io', filename);
         }
     }

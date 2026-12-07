@@ -7,6 +7,7 @@ export interface PendingMemoryItem {
 export interface MemoryCatalog {
     items: MemoryPublicItem[];
     pending: PendingMemoryItem[];
+    retainTurnSuggestions?: boolean;
 }
 export declare function isMemoryItem(value: unknown): value is MemoryPublicItem;
 export declare function memoryRequestErrorCode(reason: unknown): unknown;

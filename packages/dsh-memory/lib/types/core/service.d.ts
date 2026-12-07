@@ -6,6 +6,7 @@ import { MemoryStore } from '../store.ts';
 import { memoryIndexGeneration } from '../memory-index-generation.ts';
 import { type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts';
 import type { MemoryActivity } from './activity.ts';
+import type { RetainedTurnCandidate, TurnRetention } from './turn-queue.ts';
 export interface MemoryDraft {
     id?: string;
     scope: MemoryScope;
@@ -65,6 +66,7 @@ export interface MemoryServiceOptions {
     resolveWorkspaceForSession?: (sessionId: string) => string | undefined;
     warningSink?: (warning: MemoryWarning) => void;
     search?: () => MemorySearchBridge | undefined;
+    validateRetainedTurn?: (candidate: RetainedTurnCandidate) => Promise<boolean>;
 }
 type SearchGeneration = ReturnType<typeof memoryIndexGeneration>;
 interface SearchFilter {
@@ -98,6 +100,7 @@ export declare class MemoryService {
     private readonly resolveWorkspaceForSession?;
     private readonly warningSink?;
     private readonly searchBridge?;
+    private readonly validateRetainedTurn?;
     private readonly indexGenerations;
     private readonly cache;
     private readonly loading;
@@ -169,12 +172,20 @@ export declare class MemoryService {
         time: number;
     }, canPublish: () => boolean): Promise<PendingMemorySuggestion | undefined>;
     private addSuggestion;
+    private publicSuggestion;
     listPending(context: MemoryRequestContext): PendingMemorySuggestion[];
+    listReviewableSuggestions(context: MemoryRequestContext): Promise<{
+        retainTurnSuggestions: boolean;
+        items: PendingMemorySuggestion[];
+    }>;
+    setTurnRetention(context: MemoryRequestContext, enabled: boolean): Promise<TurnRetention>;
+    private retainedSuggestion;
     confirm(context: MemoryRequestContext, id: string, replacement?: {
         id: string;
         updatedAt: number;
     }): Promise<MemoryItem>;
     cancel(context: MemoryRequestContext, id: string): boolean;
+    cancelReviewableSuggestion(context: MemoryRequestContext, id: string): Promise<boolean>;
     private pendingDecision;
     toPublic(items: readonly MemoryItem[]): MemoryPublicItem[];
     private queryFor;

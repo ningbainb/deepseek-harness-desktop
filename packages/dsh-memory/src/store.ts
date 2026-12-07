@@ -18,6 +18,7 @@ import type { MemoryQuery } from './core/rank.ts'
 import { memoryIndexGeneration } from './memory-index-generation.ts'
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
+import type { RetainedTurnCandidate, TurnQueueState, TurnRetention } from './core/turn-queue.ts'
 
 export const MEMORY_DIR_MODE = 0o700
 export const MEMORY_FILE_MODE = 0o600
@@ -50,6 +51,7 @@ interface MemoryUpdateOptions {
   checkDeletedIds?: readonly string[]
   recordDeletions?: boolean
   confirmTurn?: string
+  pendingTurn?: { id: string; now: number }
 }
 
 function digestMemoryId(id: string): string {
@@ -129,6 +131,37 @@ export class MemoryStore {
     const digest = digestMemoryId(key)
     return this.readProjected(principalId, 'has-confirmed-turn', [digest],
       ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true)
+  }
+
+  async readTurnRetention(principalId: PrincipalId): Promise<TurnRetention> {
+    return await this.turnQueueCall<TurnRetention>(principalId, 'turn-retention') ?? { enabled: false, revision: 0 }
+  }
+
+  async readTurnQueue(principalId: PrincipalId, now: number): Promise<TurnQueueState> {
+    return await this.turnQueueCall<TurnQueueState>(principalId, 'read-turn-queue', now) ?? { enabled: false, revision: 0, candidates: [] }
+  }
+
+  async setTurnRetention(principalId: PrincipalId, enabled: boolean): Promise<TurnRetention> {
+    const result = await this.turnQueueCall<TurnRetention>(principalId, 'set-turn-retention', enabled)
+    if (!result) throw new MemoryStoreError('turn queue is unavailable', 'io')
+    return result
+  }
+
+  async retainTurnCandidate(principalId: PrincipalId, item: MemoryItem, key: string, revision: number, now: number): Promise<RetainedTurnCandidate | undefined> {
+    return this.turnQueueCall<RetainedTurnCandidate>(principalId, 'retain-turn-candidate', item, key, revision, now)
+  }
+
+  async discardTurnCandidate(principalId: PrincipalId, id: string): Promise<boolean> {
+    return await this.turnQueueCall<boolean>(principalId, 'discard-turn-candidate', id) === true
+  }
+
+  private async turnQueueCall<T>(principalId: PrincipalId, operation: string, ...args: unknown[]): Promise<T | undefined> {
+    if (!this.useSqlite) return undefined
+    const filename = this.filenameForPrincipal(principalId)
+    await this.ensureRoot()
+    await this.ensureOwnerDirectory(principalId)
+    try { return await this.sqlite(principalId)!.call<T | undefined>(operation, ...args) }
+    catch { throw new MemoryStoreError('unable to access memory turn queue', 'io', filename) }
   }
 
   private async readProjected<T>(principalId: PrincipalId, operation: string, args: readonly unknown[], project: (stored: StoredMemory) => T): Promise<T> {
@@ -225,7 +258,7 @@ export class MemoryStore {
   async update(
     principalId: PrincipalId,
     update: (current: MemorySnapshot, deletedIds: ReadonlySet<string>) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
-    { checkDeletedIds = [], recordDeletions = false, confirmTurn }: MemoryUpdateOptions = {},
+    { checkDeletedIds = [], recordDeletions = false, confirmTurn, pendingTurn }: MemoryUpdateOptions = {},
   ): Promise<MemorySnapshot> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
@@ -239,13 +272,14 @@ export class MemoryStore {
       const next = await update(current.snapshot, deletedIds)
       if (next === null) return current.snapshot
       assertMemorySnapshot(next, principalId)
-      await this.commit(principalId, filename, current, next, previousIds, confirmTurn)
+      await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn)
       return normalizeMemorySnapshot(next, principalId)
     })
   }
 
   private async commit(
-    principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[], confirmTurn?: string,
+    principalId: PrincipalId, filename: string, current: StoredMemory, next: MemorySnapshot, previousIds: readonly string[],
+    confirmTurn?: string, pendingTurn?: { id: string; now: number },
   ): Promise<void> {
     let deleted: string[] = []
     if (previousIds.length) {
@@ -255,7 +289,7 @@ export class MemoryStore {
     const confirmed = confirmTurn === undefined ? [] : [digestMemoryId(confirmTurn)]
     const db = this.sqlite(principalId)
     if (db) {
-      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed)
+      await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn)
     } else {
       const known = current.confirmedTurnDigests ?? []
       if (confirmed.some(digest => known.includes(digest))) throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
@@ -265,11 +299,12 @@ export class MemoryStore {
 
   private async writeDatabase(
     database: SqliteWorkerClient, filename: string, expected: number | undefined, snapshot: MemorySnapshot,
-    deletedDigests: readonly string[], confirmedTurnDigests: readonly string[],
+    deletedDigests: readonly string[], confirmedTurnDigests: readonly string[], pendingTurn?: { id: string; now: number },
   ): Promise<number> {
-    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests) }
+    try { return await database.call('write', expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn) }
     catch (error) {
       if (errorCode(error) === 'turn-already-confirmed') throw new MemoryValidationError('turn suggestion already confirmed', 'conflict')
+      if (errorCode(error) === 'turn-candidate-unavailable') throw new MemoryValidationError('turn suggestion is unavailable', 'conflict')
       throw new MemoryStoreError('unable to write memory database', 'io', filename)
     }
   }

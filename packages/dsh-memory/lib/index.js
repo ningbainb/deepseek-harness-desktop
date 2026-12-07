@@ -216,6 +216,41 @@ var MemoryStore = class {
 		const digest = digestMemoryId(key);
 		return this.readProjected(principalId, "has-confirmed-turn", [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
 	}
+	async readTurnRetention(principalId) {
+		return await this.turnQueueCall(principalId, "turn-retention") ?? {
+			enabled: false,
+			revision: 0
+		};
+	}
+	async readTurnQueue(principalId, now) {
+		return await this.turnQueueCall(principalId, "read-turn-queue", now) ?? {
+			enabled: false,
+			revision: 0,
+			candidates: []
+		};
+	}
+	async setTurnRetention(principalId, enabled) {
+		const result = await this.turnQueueCall(principalId, "set-turn-retention", enabled);
+		if (!result) throw new MemoryStoreError("turn queue is unavailable", "io");
+		return result;
+	}
+	async retainTurnCandidate(principalId, item, key, revision, now) {
+		return this.turnQueueCall(principalId, "retain-turn-candidate", item, key, revision, now);
+	}
+	async discardTurnCandidate(principalId, id) {
+		return await this.turnQueueCall(principalId, "discard-turn-candidate", id) === true;
+	}
+	async turnQueueCall(principalId, operation, ...args) {
+		if (!this.useSqlite) return void 0;
+		const filename = this.filenameForPrincipal(principalId);
+		await this.ensureRoot();
+		await this.ensureOwnerDirectory(principalId);
+		try {
+			return await this.sqlite(principalId).call(operation, ...args);
+		} catch {
+			throw new MemoryStoreError("unable to access memory turn queue", "io", filename);
+		}
+	}
 	async readProjected(principalId, operation, args, project) {
 		const filename = this.filenameForPrincipal(principalId);
 		await this.ensureRoot();
@@ -304,7 +339,7 @@ var MemoryStore = class {
 		});
 	}
 	/** Check deletion receipts under the same lock as the update. Returning null keeps the current revision. */
-	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn } = {}) {
+	async update(principalId, update, { checkDeletedIds = [], recordDeletions = false, confirmTurn, pendingTurn } = {}) {
 		const filename = this.filenameForPrincipal(principalId);
 		await this.ensureRoot();
 		await this.ensureOwnerDirectory(principalId);
@@ -317,11 +352,11 @@ var MemoryStore = class {
 			const next = await update(current.snapshot, deletedIds);
 			if (next === null) return current.snapshot;
 			assertMemorySnapshot(next, principalId);
-			await this.commit(principalId, filename, current, next, previousIds, confirmTurn);
+			await this.commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn);
 			return normalizeMemorySnapshot(next, principalId);
 		});
 	}
-	async commit(principalId, filename, current, next, previousIds, confirmTurn) {
+	async commit(principalId, filename, current, next, previousIds, confirmTurn, pendingTurn) {
 		let deleted = [];
 		if (previousIds.length) {
 			const retained = new Set(next.items.map((item) => item.id));
@@ -329,18 +364,19 @@ var MemoryStore = class {
 		}
 		const confirmed = confirmTurn === void 0 ? [] : [digestMemoryId(confirmTurn)];
 		const db = this.sqlite(principalId);
-		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed);
+		if (db) await this.writeDatabase(db, filename, current.revision, next, deleted, confirmed, pendingTurn);
 		else {
 			const known = current.confirmedTurnDigests ?? [];
 			if (confirmed.some((digest) => known.includes(digest))) throw new MemoryValidationError("turn suggestion already confirmed", "conflict");
 			await this.writeJson(filename, next, [.../* @__PURE__ */ new Set([...current.deletedDigests ?? [], ...deleted])], [...known, ...confirmed]);
 		}
 	}
-	async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests) {
+	async writeDatabase(database, filename, expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn) {
 		try {
-			return await database.call("write", expected, snapshot, deletedDigests, confirmedTurnDigests);
+			return await database.call("write", expected, snapshot, deletedDigests, confirmedTurnDigests, pendingTurn);
 		} catch (error) {
 			if (errorCode(error) === "turn-already-confirmed") throw new MemoryValidationError("turn suggestion already confirmed", "conflict");
+			if (errorCode(error) === "turn-candidate-unavailable") throw new MemoryValidationError("turn suggestion is unavailable", "conflict");
 			throw new MemoryStoreError("unable to write memory database", "io", filename);
 		}
 	}
@@ -544,6 +580,7 @@ var MemoryService = class {
 	resolveWorkspaceForSession;
 	warningSink;
 	searchBridge;
+	validateRetainedTurn;
 	indexGenerations = /* @__PURE__ */ new WeakMap();
 	cache = /* @__PURE__ */ new Map();
 	loading = /* @__PURE__ */ new Map();
@@ -561,6 +598,7 @@ var MemoryService = class {
 		this.resolveWorkspaceForSession = options.resolveWorkspaceForSession;
 		this.warningSink = options.warningSink;
 		this.searchBridge = options.search;
+		this.validateRetainedTurn = options.validateRetainedTurn;
 	}
 	indexGeneration(snapshot) {
 		const cached = this.indexGenerations.get(snapshot);
@@ -1022,7 +1060,7 @@ var MemoryService = class {
 	async save(context, draft, source = "explicit") {
 		return this.saveMemory(context, draft, source);
 	}
-	async saveMemory(context, draft, source, turnReceipt) {
+	async saveMemory(context, draft, source, turnReceipt, retainedId) {
 		const target = this.targetContext(context, draft);
 		if (target === void 0) throw new MemoryAccessError("invalid-target");
 		const now = this.now();
@@ -1051,7 +1089,11 @@ var MemoryService = class {
 			}, target.scope.principalId);
 		}, {
 			checkDeletedIds: [item.id],
-			confirmTurn: turnReceipt
+			confirmTurn: turnReceipt,
+			pendingTurn: retainedId === void 0 ? void 0 : {
+				id: retainedId,
+				now
+			}
 		});
 		this.publish(target.scope.principalId, snapshot);
 		return snapshot.items.find((candidate) => candidate.id === item.id) ?? item;
@@ -1230,23 +1272,30 @@ var MemoryService = class {
 			evidence.time
 		]);
 		if (await this.store.hasConfirmedTurn(context.scope.principalId, key)) return void 0;
+		const retention = await this.store.readTurnRetention(context.scope.principalId);
 		if (!canPublish() || !this.authorizedContext(context)) return void 0;
-		return this.addSuggestion(context, {
+		const draft = {
 			scope: "session",
 			sessionId,
 			content
-		}, key);
+		};
+		if (!retention.enabled) return this.addSuggestion(context, draft, key);
+		const now = this.now();
+		const item = createMemoryItem(draftInput(context.scope.principalId, draft, "confirmed-suggestion", now));
+		const retained = await this.store.retainTurnCandidate(context.scope.principalId, item, key, retention.revision, now);
+		if (!retained) return void 0;
+		if (!canPublish() || !this.authorizedContext(context)) {
+			if (retained.item.id === item.id) await this.store.discardTurnCandidate(context.scope.principalId, item.id);
+			return;
+		}
+		return this.publicSuggestion(retained.item);
 	}
 	addSuggestion(context, draft, turnReceipt) {
 		const target = this.targetContext(context, draft);
 		if (target === void 0) throw new MemoryAccessError("invalid-target");
 		const current = this.pending.get(target.scope.principalId) ?? /* @__PURE__ */ new Map();
 		const repeated = [...current.values()].find((item) => sameTarget(item, draft) && normalizedContent(item.content) === normalizedContent(draft.content));
-		if (repeated) return {
-			id: repeated.id,
-			item: toPublicMemoryItem(repeated),
-			createdAt: repeated.createdAt
-		};
+		if (repeated) return this.publicSuggestion(repeated);
 		if (current.size >= 32) throw new MemoryValidationError("too many pending suggestions", "capacity");
 		const item = createMemoryItem(draftInput(target.scope.principalId, {
 			...draft,
@@ -1257,6 +1306,9 @@ var MemoryService = class {
 			turnReceipt
 		});
 		this.pending.set(target.scope.principalId, current);
+		return this.publicSuggestion(item);
+	}
+	publicSuggestion(item) {
 		return {
 			id: item.id,
 			item: toPublicMemoryItem(item),
@@ -1265,19 +1317,38 @@ var MemoryService = class {
 	}
 	listPending(context) {
 		if (!this.authorizedContext(context)) return [];
-		return [...this.pending.get(context.scope.principalId)?.values() ?? []].filter((item) => this.targetContext(context, item) !== void 0).sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1)).map((item) => ({
-			id: item.id,
-			item: toPublicMemoryItem(item),
-			createdAt: item.createdAt
-		}));
+		return [...this.pending.get(context.scope.principalId)?.values() ?? []].filter((item) => this.targetContext(context, item) !== void 0).sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1)).map((item) => this.publicSuggestion(item));
+	}
+	async listReviewableSuggestions(context) {
+		if (!this.authorizedContext(context)) throw new MemoryAccessError();
+		const queue = await this.store.readTurnQueue(context.scope.principalId, this.now());
+		if (!this.authorizedContext(context)) throw new MemoryAccessError();
+		const retained = queue.candidates.filter((candidate) => this.targetContext(context, candidate.item) !== void 0).map((candidate) => this.publicSuggestion(candidate.item));
+		return {
+			retainTurnSuggestions: queue.enabled,
+			items: [...this.listPending(context), ...retained].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1))
+		};
+	}
+	async setTurnRetention(context, enabled) {
+		if (!this.isLocalManager(context)) throw new MemoryAccessError();
+		if (context.sessionId !== void 0 || context.workspaceId !== void 0) throw new MemoryAccessError("invalid-target");
+		return this.store.setTurnRetention(context.scope.principalId, enabled);
+	}
+	async retainedSuggestion(context, id) {
+		if (!this.authorizedContext(context)) return void 0;
+		const candidate = (await this.store.readTurnQueue(context.scope.principalId, this.now())).candidates.find((entry) => entry.item.id === id);
+		return candidate && this.targetContext(context, candidate.item) !== void 0 ? candidate : void 0;
 	}
 	async confirm(context, id, replacement) {
 		if (!isSafeMemoryId(id)) throw new MemoryNotFoundError();
 		if (!this.authorizedContext(context)) throw new MemoryAccessError("access-denied");
-		const pending = this.pendingDecision(context.scope.principalId, id);
+		const ephemeral = this.pendingDecision(context.scope.principalId, id);
+		const retained = ephemeral ? void 0 : await this.retainedSuggestion(context, id);
+		const pending = ephemeral ?? retained?.item;
 		if (pending === void 0) throw new MemoryNotFoundError();
 		this.confirming.add(pending);
 		try {
+			if (retained && (!await this.validateRetainedTurn?.(retained) || !this.authorizedContext(context))) throw new MemoryNotFoundError();
 			const saved = await this.saveMemory(context, {
 				id: replacement?.id ?? pending.id,
 				...replacement ? { expectedUpdatedAt: replacement.updatedAt } : {},
@@ -1288,7 +1359,7 @@ var MemoryService = class {
 				tags: pending.tags,
 				pinned: pending.pinned,
 				...pending.expiresAt === void 0 ? {} : { expiresAt: pending.expiresAt }
-			}, "confirmed-suggestion", pending.turnReceipt);
+			}, "confirmed-suggestion", retained?.key ?? ephemeral?.turnReceipt, retained?.item.id);
 			this.pending.get(context.scope.principalId)?.delete(id);
 			return saved;
 		} finally {
@@ -1299,6 +1370,11 @@ var MemoryService = class {
 		if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false;
 		const owner = context.scope.principalId;
 		return this.pendingDecision(owner, id) !== void 0 && this.pending.get(owner).delete(id);
+	}
+	async cancelReviewableSuggestion(context, id) {
+		if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false;
+		if (this.cancel(context, id)) return true;
+		return await this.retainedSuggestion(context, id) !== void 0 && await this.store.discardTurnCandidate(context.scope.principalId, id);
 	}
 	pendingDecision(owner, id) {
 		const item = this.pending.get(owner)?.get(id);
@@ -1938,14 +2014,17 @@ function makeMemoryRoutes(options) {
 			return;
 		}
 		if (request.method === "GET" && pathname === "/api/dsh-memory/pending") {
-			writeJson(response, 200, {
-				ok: true,
-				items: service.listPending(context).map((entry) => ({
-					id: entry.id,
-					item: entry.item,
-					createdAt: entry.createdAt
-				}))
-			});
+			try {
+				writeJson(response, 200, {
+					ok: true,
+					...await service.listReviewableSuggestions(context)
+				});
+			} catch (error) {
+				writeJson(response, 503, {
+					ok: false,
+					code: genericErrorCode(error)
+				});
+			}
 			return;
 		}
 		if (request.method === "GET" && pathname === "/api/dsh-memory/activity") {
@@ -2043,6 +2122,21 @@ function makeMemoryRoutes(options) {
 			}
 			return;
 		}
+		if (pathname === "/api/dsh-memory/pending" && body.operation === "retain-turn-suggestions") {
+			try {
+				if (typeof body.enabled !== "boolean") throw new MemoryValidationError("invalid turn retention");
+				writeJson(response, 200, {
+					ok: true,
+					retainTurnSuggestions: (await service.setTurnRetention(context, body.enabled)).enabled
+				});
+			} catch (error) {
+				writeJson(response, 400, {
+					ok: false,
+					code: genericErrorCode(error)
+				});
+			}
+			return;
+		}
 		if (pathname === "/api/dsh-memory/pending" && body.operation === "suggest-turn") {
 			try {
 				if (!context.sessionId || !options.suggestTurn) throw new MemoryAccessError("invalid-target");
@@ -2084,7 +2178,7 @@ function makeMemoryRoutes(options) {
 				if (body.operation === "cancel") {
 					writeJson(response, 200, {
 						ok: true,
-						cancelled: service.cancel(context, id)
+						cancelled: await service.cancelReviewableSuggestion(context, id)
 					});
 					return;
 				}
@@ -2168,6 +2262,20 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		userScope,
 		search: () => searchBridge,
 		resolveWorkspaceForSession: (sessionId) => workspaceForSession(workspaceRegistry, sessionId),
+		validateRetainedTurn: async ({ key }) => {
+			const [sessionId, seq, time] = JSON.parse(key);
+			try {
+				const observed = await ctx.sessionQuery.readEvent({
+					sessionId,
+					seq,
+					before: 0,
+					after: 0
+				});
+				return observed.session.id === sessionId && observed.session.origin !== "subagent" && observed.target.type === "turn/end" && observed.target.seq === seq && observed.target.time === time && observed.target.data.reason.kind !== "interrupted" && observed.target.data.reason.kind !== "forked" && seq >= observed.inheritedEventCount;
+			} catch {
+				return false;
+			}
+		},
 		warningSink: (warning) => {
 			console.warn("memory: operation unavailable", warning);
 		}
