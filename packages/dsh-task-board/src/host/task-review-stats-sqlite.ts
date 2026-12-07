@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import {
@@ -7,7 +7,8 @@ import {
 } from '../core/task-review-stats.ts'
 import { transaction } from './private-sqlite.ts'
 import { resolveRunFeedbackSource, type RunFeedbackSource } from './run-feedback-source.ts'
-import type { openSkillOpportunitiesSqlite, VerifiedTaskReview } from './skill-opportunities-sqlite.ts'
+import { selectDistillationEvidence, type openSkillOpportunitiesSqlite, type SkillDistillationEvidence,
+  type VerifiedTaskReview } from './skill-opportunities-sqlite.ts'
 
 const MAX_RETAINED_REVIEWS = 128
 const DAY_MS = 86_400_000
@@ -96,6 +97,12 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     WHERE s.principal_id = ? AND s.task_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision = 'accepted'
     ORDER BY s.sequence
   `)
+  const listTaskReviewSources = db.prepare(`
+    SELECT s.sequence, s.task_id, s.execution_id, s.source_version, f.decision
+    FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
+    WHERE s.principal_id = ? AND s.task_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision IS NOT NULL
+    ORDER BY s.sequence DESC LIMIT ?
+  `)
   const saveMode = db.prepare('INSERT OR REPLACE INTO task_review_mode_v1 VALUES (?, ?, ?)')
   const clear = db.prepare('DELETE FROM task_review_sources_v1 WHERE principal_id = ?')
   const getMode = db.prepare('SELECT mode, revision FROM task_review_mode_v1 WHERE principal_id = ?')
@@ -144,10 +151,11 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
           entry = { tasks: readTasks(taskId), reviews: [] }
           verifiedByTask.set(taskId, entry)
         }
-        const source = resolveRunFeedbackSource(entry.tasks, { taskId, executionId: String(row.execution_id) })
-        if (source === undefined || source.sourceVersion !== row.source_version) return []
-        entry.reviews.push({ source, sequence: Number(row.sequence), decision })
+        const verified = verifiedReview(entry.tasks, row)
+        if (verified === undefined) return []
+        if (findOpportunity !== undefined) entry.reviews.push(verified)
         if (decision !== 'accepted') return []
+        const { source } = verified
         const elapsed = source.finishedAt - source.startedAt
         return Number.isSafeInteger(elapsed) ? [elapsed] : []
       }).sort((left, right) => left - right)
@@ -164,7 +172,7 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
           const result: RepeatedTaskReview = { taskId, accepted: Number(item.accepted) }
           const entry = verifiedByTask.get(taskId)
           if (stats.mode === 'active' && findOpportunity !== undefined && entry?.tasks.length === 1) {
-            const skillOpportunity = findOpportunity(principalId, entry.tasks[0]!, entry.reviews)
+            const skillOpportunity = findOpportunity(principalId, entry.tasks[0]!, entry.reviews)?.opportunity
             if (skillOpportunity !== undefined) result.skillOpportunity = skillOpportunity
           }
           return result
@@ -177,6 +185,14 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     if (completedAt < now - TASK_REVIEW_RETENTION_MS || completedAt > now) return stats
     const range = summarizeRange.get(principalId, Number(recap.after_sequence), Number(recap.through_sequence), now - TASK_REVIEW_RETENTION_MS, now)
     return { ...stats, lastRecap: { completedAt, accepted: Number(range?.accepted ?? 0), needsWork: Number(range?.needs_work ?? 0) } }
+  }
+
+  function verifiedReview(tasks: readonly TaskRecord[], row: Record<string, SQLOutputValue>): VerifiedTaskReview | undefined {
+    const { decision } = row
+    if (decision !== 'accepted' && decision !== 'needs-work') return undefined
+    const source = resolveRunFeedbackSource(tasks, { taskId: String(row.task_id), executionId: String(row.execution_id) })
+    if (source === undefined || source.sourceVersion !== row.source_version) return undefined
+    return { source, sequence: Number(row.sequence), decision }
   }
 
   function due(principalId: string, now: number) {
@@ -195,6 +211,19 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
   }
 
   return {
+    distillation(principalId: string, taskId: string, revision: number, now: number,
+      findOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>): SkillDistillationEvidence | undefined {
+      const gate = getMode.get(principalId)
+      if (gate?.mode !== 'active' || gate.revision !== revision) return undefined
+      const tasks = readTasks(taskId)
+      if (tasks.length !== 1) return undefined
+      const reviews = listTaskReviewSources.all(principalId, taskId, now - TASK_REVIEW_RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
+        const review = verifiedReview(tasks, row)
+        return review === undefined ? [] : [review]
+      })
+      const selection = findOpportunity(principalId, tasks[0]!, reviews)
+      return selection === undefined ? undefined : selectDistillationEvidence(principalId, taskId, revision, selection)
+    },
     acceptedSourceSequences(principalId: string, taskId: string, revision: number, now: number): number[] {
       const gate = getMode.get(principalId)
       if (gate === undefined || gate.mode === 'off' || gate.revision !== revision) return []

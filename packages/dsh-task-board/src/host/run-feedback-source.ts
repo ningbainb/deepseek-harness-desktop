@@ -6,6 +6,7 @@ export interface RunFeedbackSource extends RunFeedbackKey, RunFeedbackExecution 
   sourceVersion: string
   workspaceId?: string
   promptDigest?: string
+  afterSeq?: number
 }
 
 export type RunFeedbackResult =
@@ -25,8 +26,10 @@ export function resolveRunFeedbackSource(tasks: readonly TaskRecord[], key: RunF
   const sourceVersion = createHash('sha256')
     .update(JSON.stringify([key.taskId, key.executionId, sessionId, startedAt, finishedAt]))
     .digest('hex')
+  const boundary = execution.turnBoundary
+  const afterSeq = boundary === undefined ? undefined : 'seq' in boundary ? boundary.seq : boundary.count === 0 ? -1 : undefined
   return { taskId: key.taskId, executionId: key.executionId, sessionId, startedAt, finishedAt, sourceVersion,
-    workspaceId: execution.workspaceId, promptDigest: execution.promptDigest }
+    workspaceId: execution.workspaceId, promptDigest: execution.promptDigest, afterSeq }
 }
 
 export function emptyRunFeedback(source: RunFeedbackSource): RunFeedbackReceipt {

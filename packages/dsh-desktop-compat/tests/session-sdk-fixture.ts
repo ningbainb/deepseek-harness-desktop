@@ -1,8 +1,10 @@
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, type SessionEvent, type SessionEventInput } from '@deepseek-ai/dsh-session'
 
 export { createUserMessage, markAgentLoopRequest, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 export { renderSkillContent } from '@deepseek-ai/dsh-skill'
-export type { SessionEvent }
+export { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+export { Session, SessionId }
+export type { SessionEvent, SessionEventInput }
 
 export function createScheduledSessionFixture() {
   return Session.create(SessionId('task-board-session-1'))

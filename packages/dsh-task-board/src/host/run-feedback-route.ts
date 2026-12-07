@@ -11,6 +11,10 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const BODY_CAP_BYTES = 1024
 const SKILL_DRAFT_CAP_BYTES = 128 * 1024
 
+export function isReviewLedgerId(value: unknown): value is string {
+  return typeof value === 'string' && ID_PATTERN.test(value)
+}
+
 export type SkillDraftArchive = (input: SkillDraftInput) => Uint8Array
 export interface SkillDraftArtifacts {
   format: (input: SkillDraftInput) => { path: string; text: string; description: string; bodyOffset: number }
@@ -97,11 +101,14 @@ export function makeTaskBoardTaskReviewRoute(
   reviewOwner: () => string | undefined,
   canExportSkillDraft: () => boolean = () => false,
   candidateSupport?: () => boolean,
+  distillationSupport?: () => boolean,
 ): WebRoute {
-  const withCapabilities = (stats: TaskReviewStats): TaskReviewStats => ({
+  const withCapabilities = (stats: TaskReviewStats, includeSkillOpportunities: boolean): TaskReviewStats => ({
     ...stats,
     ...(stats.repeatedTasks?.length && canExportSkillDraft() ? { canExportSkillDraft: true } : {}),
     ...(candidateSupport === undefined ? {} : { hasSkillCandidates: true, ...(candidateSupport() ? { canSaveSkillCandidate: true } : {}) }),
+    ...(includeSkillOpportunities && stats.repeatedTasks?.some(task => task.skillOpportunity !== undefined) && distillationSupport?.()
+      ? { canDistillSkill: true } : {}),
   })
   return {
     kind: 'exact' as const,
@@ -125,8 +132,8 @@ export function makeTaskBoardTaskReviewRoute(
         && new URL(request.url ?? '', 'http://localhost').searchParams.get('opportunities') === '1'
       const result = await store.taskReviewStats(reviewOwner, change, includeSkillOpportunities)
       if (result.status === 'unavailable') writeJson(response, 404, { code: 'task-review-unavailable' })
-      else if (result.status === 'conflict') writeJson(response, 409, { code: 'task-review-conflict', current: withCapabilities(result.stats) })
-      else writeJson(response, 200, withCapabilities(result.stats))
+      else if (result.status === 'conflict') writeJson(response, 409, { code: 'task-review-conflict', current: withCapabilities(result.stats, includeSkillOpportunities) })
+      else writeJson(response, 200, withCapabilities(result.stats, includeSkillOpportunities))
     },
   }
 }
@@ -135,11 +142,11 @@ export function makeTaskBoardSkillDraftRoute(
   store: HostTaskStoreV3,
   reviewOwner: () => string | undefined,
   buildArchive: () => SkillDraftArchive | undefined,
-) {
+): WebRoute {
   return {
     kind: 'exact' as const,
     path: TASK_SKILL_DRAFT_PATH,
-    async handler(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    async handler(request, response, peer): Promise<void> {
       if (!isTrustedReviewRequest(request)) {
         writeJson(response, 403, { code: 'forbidden' })
         return
@@ -149,8 +156,9 @@ export function makeTaskBoardSkillDraftRoute(
         return
       }
       const input = await readReviewObject(request, SKILL_DRAFT_CAP_BYTES)
-      const { taskId, revision, name, description, body } = input ?? {}
-      if (input === undefined || Object.keys(input).length !== 5 || typeof taskId !== 'string' || !ID_PATTERN.test(taskId)
+      const { taskId, revision, name, description, body, sourceProof, baseVersion } = input ?? {}
+      if (input === undefined || Object.keys(input).length !== (sourceProof === undefined ? 5 : 7) || !isReviewLedgerId(taskId)
+        || (sourceProof !== undefined && (typeof sourceProof !== 'string' || !/^[a-f0-9]{64}$/u.test(sourceProof) || !isRevision(baseVersion)))
         || !isRevision(revision) || !isSkillDraftName(name)
         || typeof description !== 'string' || typeof body !== 'string') {
         writeJson(response, 400, { code: 'invalid-skill-draft' })
@@ -161,11 +169,20 @@ export function makeTaskBoardSkillDraftRoute(
         writeJson(response, 404, { code: 'task-review-unavailable' })
         return
       }
-      const result = await store.taskReviewStats(() => reviewOwner() === principal ? principal : undefined)
-      if (result.status !== 'ok' || reviewOwner() !== principal || result.stats.revision !== revision
-        || result.stats.mode === 'off' || !result.stats.repeatedTasks?.some(task => task.taskId === taskId)) {
-        writeJson(response, 409, { code: 'task-review-changed' })
-        return
+      const owner = () => reviewOwner() === principal ? principal : undefined
+      if (sourceProof !== undefined) {
+        if (peer?.principal.kind !== 'owner') return writeJson(response, 403, { code: 'forbidden' })
+        const evidence = await store.skillDistillationEvidence(owner, taskId, revision)
+        if (owner() === undefined || evidence?.proof !== sourceProof || (evidence.candidate?.version ?? 0) !== baseVersion
+          || (evidence.candidate !== undefined && evidence.candidate.name !== name)) {
+          return writeJson(response, 409, { code: 'task-review-changed' })
+        }
+      } else {
+        const result = await store.taskReviewStats(owner)
+        if (result.status !== 'ok' || owner() === undefined || result.stats.revision !== revision
+          || result.stats.mode === 'off' || !result.stats.repeatedTasks?.some(task => task.taskId === taskId)) {
+          return writeJson(response, 409, { code: 'task-review-changed' })
+        }
       }
       const build = buildArchive()
       if (build === undefined) {
@@ -201,8 +218,10 @@ export function makeTaskBoardSkillCandidateRoute(
         const artifacts = resolveArtifacts()
         if (artifacts === undefined) return writeJson(response, 503, { code: 'skill-candidate-unavailable' })
         const input = await readReviewObject(request, SKILL_DRAFT_CAP_BYTES)
-        const { taskId, revision, baseVersion, name, description, body, reason } = input ?? {}
-        if (input === undefined || Object.keys(input).length !== 7 || typeof taskId !== 'string' || !ID_PATTERN.test(taskId)
+        const { taskId, revision, baseVersion, name, description, body, reason, sourceProof } = input ?? {}
+        if (input === undefined || Object.keys(input).length !== (sourceProof === undefined ? 7 : 8)
+          || (sourceProof !== undefined && (typeof sourceProof !== 'string' || !/^[a-f0-9]{64}$/u.test(sourceProof)))
+          || !isReviewLedgerId(taskId)
           || !isRevision(revision) || !isRevision(baseVersion) || !isSkillDraftName(name)
           || typeof description !== 'string' || typeof body !== 'string'
           || typeof reason !== 'string' || reason.length > 512 || reason.trim() === ''
@@ -215,6 +234,7 @@ export function makeTaskBoardSkillCandidateRoute(
         const result = await store.skillCandidates(owner, {
           kind: 'save', taskId, revision, baseVersion, name, description: draft.description,
           manifest: draft.text, bodyOffset: draft.bodyOffset, reason: reason.trim(),
+          ...(sourceProof === undefined ? {} : { sourceProof }),
         })
         if (result.status === 'saved') return writeJson(response, 200, { version: result.version })
         if (result.status === 'conflict') return writeJson(response, 409, { code: 'skill-candidate-conflict', currentVersion: result.currentVersion })

@@ -7,7 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, w
 import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest } from "@deepseek-ai/dsh-llm";
-import { SessionId } from "@deepseek-ai/dsh-session";
+import { SESSION_FORMAT_VERSION, SessionId, SessionSeq } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -6338,7 +6338,7 @@ const navigates = /^(?:browser_)?(?:navigate(?:_back)?|open|back|forward|refresh
 const stale = "Target expired. Read the native snapshot again before acting.";
 const outside = "Target was not shown for this task. Read the native snapshot or refine the search.";
 const none = "No confirmed target. Stop and refine the search before acting.";
-function record$3(value) {
+function record$4(value) {
 	return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 const expired = { kind: "spent" };
@@ -6399,11 +6399,11 @@ function targetEvidence() {
 			return;
 		}
 		const window = nativeText && /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/m.exec(nativeText);
-		const args = record$3(exec.arguments);
+		const args = record$4(exec.arguments);
 		let checked = view.checked;
 		let refs = view.refs;
 		if (window && view.plannedGoal) {
-			const elements = record$3(record$3(resultValue).structuredContent).elements;
+			const elements = record$4(record$4(resultValue).structuredContent).elements;
 			if (Array.isArray(elements)) {
 				let disabled;
 				for (const item of elements) if (item?.enabled === false) (disabled ??= /* @__PURE__ */ new Set()).add(String(item.element_index));
@@ -6411,7 +6411,7 @@ function targetEvidence() {
 			}
 		}
 		if (window && view.field) {
-			const elements = record$3(record$3(resultValue).structuredContent).elements;
+			const elements = record$4(record$4(resultValue).structuredContent).elements;
 			const id = view.refs[0];
 			const control = Array.isArray(elements) && elements.find((item) => String(item?.element_index) === id);
 			if (control?.enabled === false) {
@@ -6459,7 +6459,7 @@ function targetEvidence() {
 		if (cursor.kind === "none") return none;
 		const focus = cursor;
 		if (focus.provider !== family[0]) return outside;
-		const args = record$3(exec.arguments);
+		const args = record$4(exec.arguments);
 		if (args.pageId !== focus.page) return outside;
 		if (plan === "planned" && (!focus.plannedGoal || !allowsPlannedAction(focus.plannedGoal, method.toLowerCase(), args, family[0]))) return outside;
 		if (plan === "ordered" && !focus.field && (!/^(?:browser_)?click$/u.test(method) || args.button !== void 0 && args.button !== "left" || args.doubleClick === true || args.count !== void 0 && args.count !== 1 || args.modifier !== void 0 || args.modifiers !== void 0 && (!Array.isArray(args.modifiers) || args.modifiers.length !== 0) || args.x !== void 0 || args.y !== void 0)) return outside;
@@ -6469,10 +6469,10 @@ function targetEvidence() {
 			if (focus.checked === (focus.field.value === "true")) return "The checkbox already has the requested state. No click is needed.";
 		}
 		if (family[1] === "computer") {
-			const explicit = args.target === void 0 ? void 0 : record$3(args.target);
+			const explicit = args.target === void 0 ? void 0 : record$4(args.target);
 			if (!focus.window || String(args.window_id) !== focus.window[0] || String(args.pid) !== focus.window[1] || args.snapshot_id !== focus.window[2] || !Number.isSafeInteger(args.element_index) || !wasShown(focus.locators, String(args.element_index)) || args.element_token !== void 0 || args.x !== void 0 || args.y !== void 0 || args.from_zoom !== void 0 || args.session !== focus.session || args.scope !== void 0 && args.scope !== "window" || explicit && (explicit.kind !== "window" || explicit.window_id !== args.window_id || explicit.pid !== args.pid)) return outside;
 		} else if (family[0] === "dsh_browser_") {
-			const locator = record$3(args.target);
+			const locator = record$4(args.target);
 			if ((locator.by ?? "css") !== "css" || typeof locator.value !== "string" || !wasShown(focus.locators, locator.value) || locator.index !== void 0 && locator.index !== 0 || args.x !== void 0 || args.y !== void 0) return outside;
 		} else {
 			const ids = [
@@ -6487,7 +6487,7 @@ function targetEvidence() {
 				"endRef"
 			].filter((key) => args[key] !== void 0).map((key) => args[key]);
 			if (Array.isArray(args.fields)) for (const field of args.fields) {
-				const item = record$3(field);
+				const item = record$4(field);
 				ids.push(item.target ?? item.ref ?? item.uid);
 			}
 			if (ids.length === 0 || ids.some((id) => typeof id !== "string" || !wasShown(focus.locators, id))) return outside;
@@ -6512,14 +6512,14 @@ function targetEvidence() {
 }
 //#endregion
 //#region src/ningbaiuse-window.ts
-function record$2(value) {
+function record$3(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 /** CUA indexes are local to one window snapshot. Validate the native text and its independently typed identity. */
 function verifiedWindowText(text, value) {
 	const header = /^window_id=([1-9]\d{0,15}) pid=([1-9]\d{0,9}) elements=\d{1,8}(\r?\n|$)/u.exec(text);
-	if (!header || /\nwindow_id=/u.test(text) || !record$2(value) || !record$2(value.structuredContent)) return;
-	if (Array.isArray(value.content) && value.content.some((block) => !record$2(block) || block.type !== "text")) return;
+	if (!header || /\nwindow_id=/u.test(text) || !record$3(value) || !record$3(value.structuredContent)) return;
+	if (Array.isArray(value.content) && value.content.some((block) => !record$3(block) || block.type !== "text")) return;
 	const { window_id, pid, snapshot_id } = value.structuredContent;
 	if (!Number.isSafeInteger(window_id) || !Number.isSafeInteger(pid) || String(window_id) !== header[1] || String(pid) !== header[2] || typeof snapshot_id !== "string" || !/^s[0-9a-f]{8}$/u.test(snapshot_id) || snapshot_id.length !== 9) return;
 	const newline = header[3] || "\n";
@@ -6899,7 +6899,7 @@ const drivers = {
 };
 const driverIds = Object.keys(drivers);
 const sensitive = /\b(?:password|passcode|passphrase|credentials?|tokens?|secrets?|otp|mfa|2fa|log[ -]?in|sign[ -]?in|authentication|security|permissions?|api[ -]key|share|publish|send|delete|remove|pay|payment|purchase|checkout|transfer|terminal|powershell|command prompt|execute code)\b|密码|口令|凭证|密钥|令牌|验证码|登录|身份验证|权限|共享|发布|发送|删除|移除|支付|转账|终端|命令提示符|执行代码/iu;
-function record$1(value) {
+function record$2(value) {
 	return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 function isRowValue(value) {
@@ -6936,7 +6936,7 @@ function sameWindow(a, b) {
 function nativeView(scope, exec, text, value) {
 	const driver = driverIds.find((key) => drivers[key].observe === exec.name);
 	if (!driver || text.length > MAX_SNAPSHOT || hasNativeNotice(text) || /\btruncated\b|\b(?:CHALLENGE|OVERSIZE):/iu.test(text)) return;
-	const args = record$1(exec.arguments);
+	const args = record$2(exec.arguments);
 	if (driver === "playwright") {
 		if (Object.keys(args).length || !/^### (?:Page|Snapshot)\r?$/mu.test(text)) return;
 		const section = /^### Snapshot\r?\n(?:```(?:yaml|yml)?\r?\n)?/mu.exec(text);
@@ -6981,8 +6981,8 @@ function ground(scope, native, view, value) {
 	const ref = view.refs.length === 1 ? view.refs[0] : void 0;
 	if (!semantic || !ref || !allowedControl(semantic) || !(native.window ? /^\d{1,8}$/u : /^(?:f\d{1,8})?e\d{1,8}$/u).test(ref)) return;
 	if (native.window) {
-		const controls = record$1(record$1(value).structuredContent).elements;
-		const fields = record$1(Array.isArray(controls) && controls.find((item) => String(record$1(item).element_index) === ref));
+		const controls = record$2(record$2(value).structuredContent).elements;
+		const fields = record$2(Array.isArray(controls) && controls.find((item) => String(record$2(item).element_index) === ref));
 		if (fields.enabled === false || fields.is_password === true || fields.isPassword === true) return;
 	}
 	return {
@@ -7038,7 +7038,7 @@ function sameAction(exec, native, focus) {
 	].find((action) => drivers[native.driver][action] === exec.name);
 	if (!kind || (kind === "click" ? !!focus.view.field : !isRowValue(focus.view.field?.value) || kind === "choice" !== (focus.view.field?.kind === "choice") || kind !== "choice" && focus.view.field?.kind !== "text")) return;
 	const expected = replayArguments(native, focus.ref, kind, focus.view.field?.value);
-	const args = record$1(exec.arguments);
+	const args = record$2(exec.arguments);
 	if (args.delivery_mode === void 0) delete expected.delivery_mode;
 	if (Object.keys(args).some((key) => !(key in expected) && !(key === "element" && !native.window && typeof args[key] === "string"))) return;
 	return Object.keys(expected).every((key) => JSON.stringify(args[key]) === JSON.stringify(expected[key])) ? kind : void 0;
@@ -7742,7 +7742,7 @@ const playwright = "mcp__playwright-mcp__browser_take_screenshot";
 const devtools = "mcp__chrome-devtools-mcp__take_screenshot";
 const windows = ["cua_driver_native__get_window_state", "mcp__cua-driver-mcp__get_window_state"];
 const browser = [playwright, devtools];
-function record(value) {
+function record$1(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 function requested(message) {
@@ -7756,9 +7756,9 @@ function requested(message) {
 	return enabled;
 }
 function parameters(def, pid, window_id) {
-	const props = record(def.parameters.properties);
+	const props = record$1(def.parameters.properties);
 	const enumHas = (key, value) => {
-		const values = record(props[key]).enum;
+		const values = record$1(props[key]).enum;
 		return Array.isArray(values) && values.includes(value);
 	};
 	const args = {};
@@ -7791,7 +7791,7 @@ function parameters(def, pid, window_id) {
 	return args;
 }
 function previewCapture(exec) {
-	const args = record(exec.arguments);
+	const args = record$1(exec.arguments);
 	if (windows.includes(exec.name)) return positiveId(args.pid) && positiveId(args.window_id) && args.include_screenshot !== false && Object.keys(args).every((key) => [
 		"pid",
 		"window_id",
@@ -7943,8 +7943,8 @@ function installVisualPreview(ctx) {
 				if (ctx.tools.checkGuards(exec)) throw new Error("Capture permission expired");
 				if (images.length !== 1) throw new Error("Expected a single image");
 				if (windows.includes(exec.name)) {
-					const target = record(record(result.value).structuredContent);
-					const args = record(exec.arguments);
+					const target = record$1(record$1(result.value).structuredContent);
+					const args = record$1(exec.arguments);
 					if (target.pid !== args.pid || target.window_id !== args.window_id) throw new Error("Window identity changed");
 				}
 				const image = await thumbnail(ctx.attachments, images[0], exec.signal);
@@ -12866,6 +12866,300 @@ function registerEncryptedSyncScopeRoute(ctx) {
 	});
 }
 //#endregion
+//#region src/skill-distillation-source.ts
+const WINDOW_AFTER = 50;
+const MAX_STEPS = 4;
+const MAX_CALLS = 12;
+const MAX_ARGUMENT_BYTES = 768 * 1024;
+const MAX_FILE_BYTES = 40 * 1024 * 1024;
+const ID = /^[a-z0-9][a-z0-9._:-]{0,159}$/iu;
+const DIGEST = /^[a-f0-9]{64}$/u;
+const INVALID_PATH_PART = /[<>:"|?*\x00-\x1f\x7f\ufffd]|[. ]$/u;
+const DEVICE_PATH = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?: *\.|$)/iu;
+const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
+const DATE_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/u;
+function record(value) {
+	return isPlainRecord(value) ? value : void 0;
+}
+function onlyKeys(value, keys) {
+	return Object.keys(value).every((key) => keys.includes(key));
+}
+function text(value, max) {
+	return typeof value === "string" && value.length <= max && !!value.trim() && !/[\uD800-\uDFFF]/u.test(value);
+}
+function optionalText(value, max) {
+	return value === void 0 || text(value, max);
+}
+function positiveInteger(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function workspacePath(value) {
+	if (!text(value, 2048)) return false;
+	const components = value.split(/[\\/]/u);
+	return components.length <= 20 && components.every((part) => part.length > 0 && part !== "." && part !== ".." && part.toLowerCase() !== ".git" && Buffer.byteLength(part) <= 240 && !INVALID_PATH_PART.test(part) && !DEVICE_PATH.test(part));
+}
+function filename(value, operation) {
+	return workspacePath(value) && !/[\\/]/u.test(value) && value.toLowerCase().endsWith(`.${operation}`);
+}
+function jsonRecord(value, maxBytes) {
+	if (!text(value, maxBytes) || Buffer.byteLength(value) > maxBytes) return;
+	try {
+		return record(JSON.parse(value));
+	} catch {
+		return;
+	}
+}
+function calendarForm(value) {
+	if (typeof value !== "string") return;
+	if (DATE.test(value)) return "all-day";
+	if (DATE_TIME.test(value)) return "timed";
+}
+function calendarArguments(value) {
+	if (!Array.isArray(value) || !value.length || value.length > 50) return;
+	const forms = /* @__PURE__ */ new Set();
+	for (const item of value) {
+		const event = record(item);
+		if (!event || !onlyKeys(event, [
+			"summary",
+			"start",
+			"end",
+			"description",
+			"location"
+		]) || !text(event.summary, 512) || !text(event.start, 32) || !optionalText(event.end, 32) || !optionalText(event.description, 4096) || !optionalText(event.location, 512)) return;
+		const form = calendarForm(event.start);
+		forms.add(event.end === void 0 || calendarForm(event.end) === form ? form : void 0);
+	}
+	if (forms.has(void 0)) return { operation: "ics" };
+	return {
+		operation: "ics",
+		kind: forms.size > 1 ? "calendar-mixed" : forms.has("timed") ? "calendar-timed" : "calendar-all-day"
+	};
+}
+function epubArguments(value) {
+	const book = record(value);
+	if (!book || !onlyKeys(book, [
+		"title",
+		"author",
+		"language",
+		"chapters"
+	]) || !text(book.title, 512) || !optionalText(book.author, 512) || !optionalText(book.language, 48) || !Array.isArray(book.chapters) || !book.chapters.length || book.chapters.length > 32) return false;
+	let bytes = 0;
+	for (const item of book.chapters) {
+		const chapter = record(item);
+		if (!chapter || !onlyKeys(chapter, ["title", "body"]) || !text(chapter.title, 512) || !text(chapter.body, 65536)) return false;
+		bytes += Buffer.byteLength(chapter.body);
+		if (bytes > 512 * 1024) return false;
+	}
+	return true;
+}
+function operationArguments(raw) {
+	const args = jsonRecord(raw, MAX_ARGUMENT_BYTES);
+	if (!args) return;
+	const { operation } = args;
+	if (operation !== "ics" && operation !== "epub" && operation !== "zip") return;
+	if (args.filename !== void 0 && !filename(args.filename, operation)) return;
+	switch (operation) {
+		case "ics": return onlyKeys(args, [
+			"operation",
+			"events",
+			"filename"
+		]) ? calendarArguments(args.events) : void 0;
+		case "epub":
+			if (onlyKeys(args, [
+				"operation",
+				"book",
+				"filename"
+			]) && epubArguments(args.book)) return {
+				operation,
+				kind: "epub"
+			};
+			break;
+		case "zip":
+			if (onlyKeys(args, [
+				"operation",
+				"paths",
+				"filename"
+			]) && Array.isArray(args.paths) && args.paths.length > 0 && args.paths.length <= 128 && args.paths.every(workspacePath)) return {
+				operation,
+				kind: "zip"
+			};
+			break;
+	}
+}
+function witnessedArtifact(content, meta, operation) {
+	if (!Array.isArray(content) || content.length !== 2) return false;
+	const output = record(content[0]);
+	const file = record(content[1]);
+	const attachment = file?.type === "file" ? record(file.attachment) : void 0;
+	if (!attachment || !onlyKeys(attachment, [
+		"name",
+		"attachmentId",
+		"bytes"
+	]) || !filename(attachment.name, operation) || typeof attachment.attachmentId !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(attachment.attachmentId) || !positiveInteger(attachment.bytes) || attachment.bytes > MAX_FILE_BYTES) return false;
+	const summary = output?.type === "text" ? jsonRecord(output.text, 4096) : void 0;
+	if (!summary || !onlyKeys(summary, [
+		"operation",
+		"entryCount",
+		"paths",
+		"files"
+	]) || summary.operation !== operation || summary.entryCount !== 1 || !Array.isArray(summary.paths) || summary.paths.length !== 1 || summary.paths[0] !== attachment.name || !Array.isArray(summary.files) || summary.files.length !== 1 || !isDeepStrictEqual(summary.files[0], {
+		name: attachment.name,
+		bytes: attachment.bytes
+	})) return false;
+	if (meta === null || meta === void 0) return true;
+	const receipt = record(meta);
+	return !!receipt && onlyKeys(receipt, [
+		"version",
+		"proof",
+		"files"
+	]) && receipt.version === 1 && typeof receipt.proof === "string" && DIGEST.test(receipt.proof) && Array.isArray(receipt.files) && receipt.files.length === 1 && isDeepStrictEqual(receipt.files[0], attachment);
+}
+function validInput(input) {
+	return [
+		input.sessionId,
+		input.workspaceId,
+		input.requestId
+	].every((id) => typeof id === "string" && ID.test(id) && id.trim() === id) && typeof input.promptDigest === "string" && input.promptDigest.length === 64 && DIGEST.test(input.promptDigest) && Number.isSafeInteger(input.afterSeq) && input.afterSeq >= -1 && input.afterSeq < Number.MAX_SAFE_INTEGER - WINDOW_AFTER && Number.isSafeInteger(input.startedAt) && input.startedAt >= 0 && Number.isSafeInteger(input.finishedAt) && input.finishedAt >= input.startedAt;
+}
+function matchingHeader(header, input, path) {
+	return header.id === input.sessionId && header.version === SESSION_FORMAT_VERSION && header.isSeeded === false && header.parentSession === void 0 && header.origin === void 0 && (header.delegationDepth ?? 0) === 0 && typeof header.cwd === "string" && isAbsolute(header.cwd) && relative(path, header.cwd) === "" && Number.isSafeInteger(header.createdAt) && header.createdAt >= 0 && header.createdAt <= input.finishedAt;
+}
+function readSteps(window, input) {
+	const { events, startSeq, endSeq, target } = window;
+	if (!Array.isArray(events) || !events.length || events.length > 51 || startSeq !== input.afterSeq + 1 || endSeq !== startSeq + events.length - 1 || target.seq !== startSeq) return;
+	let turn;
+	let step = 0;
+	let stepOpen = false;
+	let promptSeen = false;
+	let completed = false;
+	let outsideExecution = false;
+	let callCount = 0;
+	const calls = /* @__PURE__ */ new Map();
+	const failures = /* @__PURE__ */ new Map();
+	const steps = [];
+	for (const [index, event] of events.entries()) {
+		if (!event || typeof event.type !== "string" || event.seq !== startSeq + index || !Number.isSafeInteger(event.time) || event.time < 0) return;
+		if (event.time > input.finishedAt) {
+			outsideExecution = true;
+			continue;
+		}
+		if (outsideExecution || turn !== void 0 && event.time < input.startedAt) return;
+		switch (event.type) {
+			case "turn/start":
+				if (turn !== void 0 || !positiveInteger(event.data?.turn) || input.afterSeq === -1 && event.data.turn !== 1 || event.time < input.startedAt || event.time < window.session.createdAt) return;
+				turn = event.data.turn;
+				break;
+			case "step/start":
+				if (!turn || completed || stepOpen || event.data?.turn !== turn || event.data.step !== step + 1) return;
+				step = event.data.step;
+				stepOpen = true;
+				break;
+			case "step/end":
+				if (!stepOpen || !promptSeen || event.data?.turn !== turn || event.data.step !== step || [...calls.values()].some((call) => !call.settled)) return;
+				stepOpen = false;
+				calls.clear();
+				break;
+			case "turn/end":
+				if (!turn || completed || stepOpen || !promptSeen || event.data?.turn !== turn || event.data.reason?.kind !== "completed" || failures.size || !steps.length) return;
+				completed = true;
+				break;
+			case "user/message": {
+				if (!stepOpen || event.surfaceOp !== "append" || event.data?.role !== "user") return;
+				const source = record(event.data.source);
+				if (source?.kind === "runtime-context" && source.form === "snapshot" && onlyKeys(source, [
+					"kind",
+					"form",
+					"sections"
+				])) break;
+				const content = event.data.content;
+				if (promptSeen || step !== 1 || source?.kind !== "user" || source.rpcId !== input.requestId || !onlyKeys(source, [
+					"kind",
+					"rpcId",
+					"clientTimeZone"
+				]) || !optionalText(source.clientTimeZone, 64) || !Array.isArray(content) || content.length !== 1 || content[0]?.type !== "text" || !text(content[0].text, 65536) || createHash("sha256").update(content[0].text).digest("hex") !== input.promptDigest) return;
+				promptSeen = true;
+				break;
+			}
+			case "tool/call": {
+				const call = event.data;
+				if (!stepOpen || !promptSeen || call?.turn !== turn || call.step !== step || call.name !== "utility_kit" || !text(call.callId, 160) || calls.has(call.callId) || ++callCount > MAX_CALLS) return;
+				const operation = operationArguments(call.arguments);
+				if (!operation) return;
+				calls.set(call.callId, {
+					...operation,
+					seq: event.seq,
+					settled: false
+				});
+				break;
+			}
+			case "tool/result": {
+				const result = event.data;
+				const message = result?.message;
+				if (!stepOpen || !promptSeen || result?.turn !== turn || result.step !== step || event.surfaceOp !== "append" || message?.role !== "tool" || message.source?.kind !== "tool" || message.source.callId !== message.toolCallId || typeof message.isError !== "boolean") return;
+				const call = calls.get(message.toolCallId);
+				if (!call || call.settled || event.sourceEventSeqs?.length !== 1 || event.sourceEventSeqs[0] !== call.seq) return;
+				call.settled = true;
+				if (result.error !== void 0) return;
+				if (message.isError) {
+					const content = message.content;
+					if (result.meta != null || !Array.isArray(content) || content.length !== 1 || content[0]?.type !== "text" || !text(content[0].text, 4096) || !content[0].text.startsWith("Error: ")) return;
+					failures.set(call.operation, event.seq);
+					break;
+				}
+				if (!call.kind || !witnessedArtifact(message.content, result.meta, call.operation)) return;
+				const lastFailure = failures.get(call.operation);
+				const recovered = lastFailure !== void 0 && lastFailure < call.seq;
+				if (recovered) failures.delete(call.operation);
+				steps.push({
+					kind: call.kind,
+					recovered,
+					seq: call.seq
+				});
+				if (steps.length > MAX_STEPS) return;
+				break;
+			}
+			case "assistant/message": {
+				const content = event.data?.message?.content;
+				if (!stepOpen || !promptSeen || event.data?.turn !== turn || event.data.step !== step || event.data.interrupted || !Array.isArray(content) || content.length > 256 || content.some((part) => part?.type === "tool-call" && part.name !== "utility_kit")) return;
+				break;
+			}
+			default: if (event.type === "session/end-seed" || /^(?:tool|tool-workflow|command)\//u.test(event.type)) return;
+		}
+	}
+	if (!completed || !outsideExecution && events.length === 51) return;
+	return steps.sort((left, right) => left.seq - right.seq).map(({ kind, recovered }) => ({
+		kind,
+		recovered
+	}));
+}
+function createDesktopSkillDistillationSource({ sessionQuery, sessions, workspaceRegistry }) {
+	const workspaceFor = (input) => {
+		const memberships = workspaceRegistry.list().filter((item) => item.sessionIds.some((id) => id === input.sessionId));
+		const workspace = memberships[0];
+		if (memberships.length === 1 && workspace?.id === input.workspaceId && isAbsolute(workspace.path)) return workspace.path;
+	};
+	return { async read(input, signal) {
+		try {
+			if (signal?.aborted || !validInput(input)) return;
+			const path = workspaceFor(input);
+			if (path === void 0) return;
+			const sessionId = SessionId(input.sessionId);
+			const live = sessions.get(sessionId);
+			if (live && !matchingHeader(live.header, input, path)) return;
+			const seq = SessionSeq(input.afterSeq + 1);
+			const window = await sessionQuery.readEvent({
+				sessionId,
+				seq,
+				after: WINDOW_AFTER
+			}, signal);
+			if (signal?.aborted || window.inheritedEventCount !== 0 || !matchingHeader(window.session, input, path) || workspaceFor(input) !== path || sessions.get(sessionId) !== live || live && !isDeepStrictEqual(live.header, window.session)) return;
+			return readSteps(window, input);
+		} catch {
+			return;
+		}
+	} };
+}
+//#endregion
 //#region src/skill-evaluation-model.ts
 function supportsText(inputModalities) {
 	return inputModalities === void 0 || inputModalities.includes("text");
@@ -13543,6 +13837,7 @@ const inject = [
 /** Install Desktop-only compatibility behavior through public DSH hooks. */
 function apply(ctx) {
 	new DesktopSkinStateService(ctx);
+	ctx.inject(["sessionQuery"], (scope) => scope.provide("desktopSkillDistillationSource", createDesktopSkillDistillationSource(scope)));
 	ctx.provide("desktopSkillEvaluationModel", createSkillEvaluationModel(ctx));
 	ctx.inject([
 		"skills",

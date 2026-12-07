@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 498 |
 | public-experimental | 230 |
-| compatibility-patch | 102 |
+| compatibility-patch | 106 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -274,6 +274,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/session-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 1 | static-import | @deepseek-ai/dsh-session-projection-cache | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-distillation-source.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-distillation-source.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/skill-distillation-source.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/skill-evaluation-model.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
@@ -300,6 +303,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-session-query | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-export | @deepseek-ai/dsh-skill | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
@@ -1315,6 +1319,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-desktop-compat/src/mcp-sync/authorization.ts | 1 | get |
 | session | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 2 | get |
 | session | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 2 | get |
+| session | packages/dsh-desktop-compat/src/skill-distillation-source.ts | 2 | get |
 | session | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 2 | get |
 | session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 3 | get |
 | session | packages/dsh-doc-ingest/src/host/media-tools.ts | 1 | get |

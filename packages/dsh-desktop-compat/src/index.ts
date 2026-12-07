@@ -34,6 +34,7 @@ import { registerWorkOfficePreset } from './connectors/work-office-preset.ts'
 import { AcpAgentManager } from './acp/acp-agent-manager.ts'
 import { registerAcpRoutes } from './acp/acp-routes.ts'
 import { registerEncryptedSyncScopeRoute } from './encrypted-sync-scope.ts'
+import { createDesktopSkillDistillationSource, type DesktopSkillDistillationSource } from './skill-distillation-source.ts'
 import { createSkillEvaluationModel } from './skill-evaluation-model.ts'
 import { installSkillReleaseProviders, type SkillReleaseSource } from './skill-release-provider.ts'
 
@@ -47,6 +48,7 @@ export const inject = ['llm', 'tools', 'webServer', 'workspaceRegistry', 'sessio
 declare module '@deepseek-ai/cordis' {
   interface Context {
     desktopReviewDeviceGate?: () => Promise<boolean>
+    desktopSkillDistillationSource?: DesktopSkillDistillationSource
     desktopSkillEvaluationModel?: ReturnType<typeof createSkillEvaluationModel>
     desktopSkillReleaseRuntime?: true
     desktopSkillTrialCatalog?: {
@@ -59,6 +61,7 @@ declare module '@deepseek-ai/cordis' {
 /** Install Desktop-only compatibility behavior through public DSH hooks. */
 export function apply(ctx: Context): void {
   new DesktopSkinStateService(ctx)
+  ctx.inject(['sessionQuery'], scope => scope.provide('desktopSkillDistillationSource', createDesktopSkillDistillationSource(scope)))
   ctx.provide('desktopSkillEvaluationModel', createSkillEvaluationModel(ctx))
   ctx.inject(['skills', 'agents', 'taskBoardSkillReleaseSource'] as never, skillCtx => {
     const source = skillCtx.get('taskBoardSkillReleaseSource' as never, false) as SkillReleaseSource | undefined

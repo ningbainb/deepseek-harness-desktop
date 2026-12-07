@@ -4,6 +4,7 @@ import {
   SKILL_CANDIDATE_PAGE_SIZE, type SkillCandidateRequest, type SkillCandidateResult, type SkillCandidateSummary,
 } from '../core/skill-candidates.ts'
 import { transaction } from './private-sqlite.ts'
+import type { ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
 import { TASK_REVIEW_RETENTION_MS, type openTaskReviewStats } from './task-review-stats-sqlite.ts'
 
 function digestOf(manifest: string): string {
@@ -36,6 +37,11 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
     ) WITHOUT ROWID, STRICT;
     CREATE INDEX IF NOT EXISTS task_skill_candidate_sources_review
       ON task_skill_candidate_sources_v1(review_sequence);
+    CREATE TABLE IF NOT EXISTS task_skill_distillation_proofs_v1 (
+      principal_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, proof TEXT NOT NULL,
+      PRIMARY KEY (principal_id, name, version),
+      FOREIGN KEY (principal_id, name, version) REFERENCES task_skill_candidates_v1 ON DELETE CASCADE
+    ) WITHOUT ROWID, STRICT;
   `)
   const history = db.prepare(`
     SELECT task_id, name, version, created_at, description, reason, digest FROM task_skill_candidates_v1
@@ -59,6 +65,8 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const linkSource = db.prepare('INSERT INTO task_skill_candidate_sources_v1 VALUES (?, ?, ?, ?)')
+  const committedProof = db.prepare('SELECT proof FROM task_skill_distillation_proofs_v1 WHERE principal_id = ? AND name = ? AND version = ?')
+  const saveProof = db.prepare('INSERT INTO task_skill_distillation_proofs_v1 VALUES (?, ?, ?, ?)')
 
   function read(principal: string, now: number, request: Exclude<SkillCandidateRequest, { kind: 'save' }>): SkillCandidateResult {
     const since = now - TASK_REVIEW_RETENTION_MS
@@ -93,20 +101,28 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
     } }
   }
 
-  function save(principal: string, now: number, request: Extract<SkillCandidateRequest, { kind: 'save' }>): SkillCandidateResult {
+  function save(principal: string, now: number, request: Extract<SkillCandidateRequest, { kind: 'save' }>,
+    readDistillation?: ReadSkillDistillation): SkillCandidateResult {
     return transaction(db, () => {
-      const { taskId, revision, baseVersion, name, description, manifest, bodyOffset, reason } = request
-      const sourceSequences = review.acceptedSourceSequences(principal, taskId, revision, now)
+      const { taskId, revision, baseVersion, name, description, manifest, bodyOffset, reason, sourceProof } = request
+      let sourceSequences = review.acceptedSourceSequences(principal, taskId, revision, now)
       if (sourceSequences.length < 2) return { status: 'review-changed' }
       const current = latest.get(principal, name)
       const currentVersion = Number(current?.version ?? 0)
       const digest = digestOf(manifest)
       const sameDraft = current?.task_id === taskId && current.digest === digest
       if (baseVersion !== currentVersion) {
-        if (currentVersion === baseVersion + 1 && sameDraft && current.reason === reason) {
+        if (currentVersion === baseVersion + 1 && sameDraft && current.reason === reason
+          && (sourceProof === undefined || committedProof.get(principal, name, currentVersion)?.proof === sourceProof)) {
           return { status: 'saved', version: currentVersion }
         }
         return { status: 'conflict', currentVersion }
+      }
+      if (sourceProof !== undefined) {
+        const evidence = readDistillation?.(principal, taskId, revision, now)
+        if (evidence?.proof !== sourceProof || (evidence.candidate?.version ?? 0) !== baseVersion
+          || (evidence.candidate !== undefined && evidence.candidate.name !== name)) return { status: 'review-changed' }
+        sourceSequences = evidence.sequences
       }
       if (sameDraft) {
         const existing = readSources.all(principal, name, currentVersion, now - TASK_REVIEW_RETENTION_MS, now)
@@ -117,10 +133,11 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
       const next = currentVersion + 1
       insert.run(principal, name, next, taskId, now, description, reason, manifest, bodyOffset, digest)
       for (const sequence of sourceSequences) linkSource.run(principal, name, next, sequence)
+      if (sourceProof !== undefined) saveProof.run(principal, name, next, sourceProof)
       return { status: 'saved', version: next }
     })
   }
 
-  return (principal: string, now: number, request: SkillCandidateRequest): SkillCandidateResult => request.kind === 'save'
-    ? save(principal, now, request) : read(principal, now, request)
+  return (principal: string, now: number, request: SkillCandidateRequest, readDistillation?: ReadSkillDistillation): SkillCandidateResult => request.kind === 'save'
+    ? save(principal, now, request, readDistillation) : read(principal, now, request)
 }

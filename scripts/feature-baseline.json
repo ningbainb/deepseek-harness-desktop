@@ -556,6 +556,8 @@
         "lists-only-distinct-current-accepted-executions-for-the-authorized-task-reviewer",
         "suggests-private-skill-work-from-distinct-owner-reviews-of-the-same-dispatched-prompt-and-workspace",
         "reuses-the-latest-matching-skill-candidate-when-new-verified-executions-arrive",
+        "distills-private-skill-drafts-from-two-authorized-sdk-tool-executions-without-model-calls",
+        "rejects-generated-skill-saves-and-exports-after-source-approval-or-candidate-version-changes",
         "exports-an-inactive-standard-skill-draft-only-from-current-owned-repeat-reviews",
         "preserves-unexported-skill-draft-text-during-canceled-navigation-and-review-revocation",
         "stores-private-skill-candidate-versions-with-current-acceptance-sources-and-exact-zip-export",

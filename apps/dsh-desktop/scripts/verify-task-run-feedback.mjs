@@ -37,6 +37,7 @@ const statsPath = '/api/dsh-task-board/v3/review-stats'
 const candidatePath = '/api/dsh-task-board/v3/skill-candidates'
 const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
 const releasePath = '/api/dsh-task-board/v3/skill-releases'
+const distillationPath = '/api/dsh-task-board/v3/skill-distillation'
 const trialName = 'fixture-owned-candidate'
 const initialEvaluationPrompt = 'Return the evaluation marker for the original synthetic report.'
 const evaluationPrompt = 'Return the paired evaluation marker for the synthetic report.'
@@ -50,6 +51,7 @@ const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withRecap = withDeviceGate || process.argv.includes('--local-recap')
 const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
 const withAutomaticSkill = process.argv.includes('--verify-automatic-skill')
+const withSkillDistillation = process.argv.includes('--verify-skill-distillation')
 if (withEvaluationBudget && withAutomaticSkill) throw new Error('Run the allowance and automatic lifecycle cases separately')
 const withRepeatedReviews = withEvaluationBudget || withAutomaticSkill || process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
@@ -57,6 +59,12 @@ let modelTurns = 0
 let providerRequests = 0
 const evaluationCalls = []
 const trialCalls = []
+const calendarTitle = 'Synthetic calendar handoff'
+const calendarPrompt = 'Create the local ICS for the synthetic schedule in this fixture.'
+const calendarOperation = { operation: 'ics', filename: 'private-handoff-calendar.ics', events: [
+  { summary: 'Private synthetic handoff', start: '2027-04-15T13:30:00+08:00', end: '2027-04-15T14:15:00+08:00' },
+] }
+let calendarResults = 0
 let trialPrompt
 let stage = 'setup'
 let app
@@ -70,6 +78,22 @@ const server = createServer(async (request, response) => {
     const body = JSON.parse(Buffer.concat(chunks).toString())
     providerRequests++
     const userMessages = body.messages.filter(message => message.role === 'user')
+    if (withSkillDistillation && body.tools?.length && userMessages.some(message => JSON.stringify(message.content).includes(calendarPrompt))) {
+      assert.ok(body.tools.some(tool => tool.function?.name === 'utility_kit'), 'The live task session must provide Utility Kit')
+      const callId = 'calendar-fixture-call'
+      const result = body.messages.find(message => message.role === 'tool' && message.tool_call_id === callId)
+      if (!result) return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, {
+        role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function', function: { name: 'utility_kit', arguments: JSON.stringify(calendarOperation) } }],
+      }, 'tool_calls')
+      const parts = typeof result.content === 'string' ? [result.content] : result.content.map(part => part.text ?? '')
+      const summary = parts.flatMap(text => {
+        try { return [JSON.parse(text.split('\n', 1)[0])] } catch { return [] }
+      }).find(item => item?.operation === 'ics')
+      assert.equal(summary?.files?.[0]?.name, calendarOperation.filename)
+      assert.ok(summary.files[0].bytes > 0)
+      ++calendarResults
+      return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, { role: 'assistant', content: 'The calendar attachment is ready.' }, 'stop')
+    }
     const initial = userMessages.some(message => JSON.stringify(message.content).includes(initialEvaluationPrompt))
     if (initial || userMessages.some(message => JSON.stringify(message.content).includes(evaluationPrompt))) {
       assert.ok(!body.tools?.length)
@@ -878,20 +902,115 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId }
 }
 
-try {
-  await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
-  await seedPrimaryRuntimePermissionForTest({ userData })
-  if (withRecap) await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'minimize-to-tray' }))
-  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
-  await writeFile(join(home, 'settings.yaml'), JSON.stringify({
-    'agent-default-model': { provider, model: provider },
-    'llm-deepseek': { baseURL: 'http://127.0.0.1:9/unused', apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY' },
-    'llm-pi-ai': { providers: { [provider]: {
-      baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', api: 'openai-completions',
-      apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY', displayName: 'Task Review Fixture', models: [{ id: provider, name: 'Task Review Fixture' }],
-    } } },
-  }))
+async function verifySkillDistillation() {
+  stage = 'execute and accept two actual calendar exports from the board'
+  let page = await launch()
+  const workspaceId = await createFixtureWorkspace(page, workspace)
+  const { sessionId } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'work-office' })
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  let board = await showBoard(page)
+  await setReviewMode(page, await openReviewSettings(board, 'off'), 'active', 1, 0, 0)
+  await board.getByRole('button', { name: /新建任务/u }).click()
+  const create = board.getByRole('dialog', { name: '新建任务' })
+  await create.getByRole('textbox', { name: '标题', exact: true }).fill(calendarTitle)
+  await create.getByRole('textbox', { name: '执行 Prompt', exact: true }).fill(calendarPrompt)
+  await create.getByRole('button', { name: '创建', exact: true }).click()
+  const card = board.getByRole('button', { name: new RegExp(calendarTitle, 'u') })
+  const completed = board.locator('button[data-status="done"]').filter({ hasText: calendarTitle })
+  const executions = []
+  let taskId
+  for (let index = 0; index < 2; index++) {
+    await card.click()
+    await board.getByRole('dialog').getByRole('button', { name: index ? '重新执行' : '执行', exact: true }).click()
+    await completed.waitFor({ timeout: 45_000 })
+    const task = await waitForAsyncPageFunction(page, async ({ title, count }) => {
+      const response = await fetch('/api/dsh-task-board/v3', { cache: 'no-store' })
+      if (!response.ok) return undefined
+      const ledger = await response.json()
+      const task = ledger.tasks.find(item => item.title === title)
+      return task?.executions.length === count && task.executions.at(-1)?.result === 'succeeded'
+        && ledger.evidences.some(item => item.evidenceId === task.runs?.at(-1)?.evidenceId) ? task : undefined
+    }, { title: calendarTitle, count: index + 1 }, { timeout: 45_000 })
+    if (fixtureError) throw fixtureError
+    taskId = task.id
+    const execution = task.executions.at(-1)
+    assert.equal(execution.workspaceId, workspaceId)
+    assert.equal(execution.promptDigest, createHash('sha256').update(calendarPrompt).digest('hex'))
+    const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 24 })
+    const toolResult = history.records.find(({ event }) => event.type === 'tool/result' && event.data.message.toolCallId === 'calendar-fixture-call')?.event
+    assert.ok(toolResult && toolResult.data.message.isError === false)
+    const calendar = await page.evaluate(async ({ sessionId, seq }) => {
+      const query = new URLSearchParams({ sessionId, seq: String(seq), file: '0' })
+      const response = await fetch('/api/dsh-utility-file?' + query, { headers: { 'x-dsh-utility-file': '1' } })
+      if (!response.ok) throw new Error('Fixture calendar attachment is unavailable: ' + response.status)
+      return response.text()
+    }, { sessionId: execution.sessionId, seq: toolResult.seq })
+    assert.match(calendar, /^DTSTART:20270415T053000Z\r?$/mu)
+    assert.match(calendar, /^DTEND:20270415T061500Z\r?$/mu)
+    assert.ok(calendar.includes(calendarOperation.events[0].summary))
+    executions.push(execution.id)
+    await completed.click()
+    const review = board.getByRole('region', { name: '成果验收' })
+    await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
+    await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  }
+  assert.equal(calendarResults, 2)
+  assert.equal(new Set(executions).size, 2)
+
+  stage = 'distill the two authorized cold execution records after restart'
+  await closeIsolatedElectron(app)
+  app = undefined
+  page = await launch()
+  board = await showBoard(page)
+  const { dialog } = await openReviewSettings(board, 'active')
+  const readiness = await page.evaluate(async path => (await fetch(path, { cache: 'no-store' })).json(), `${statsPath}?opportunities=1`)
+  assert.deepEqual(readiness.repeatedTasks, [{ taskId, accepted: 2, skillOpportunity: { accepted: 2 } }])
+  assert.equal(readiness.canDistillSkill, true)
+  const beforeDistillation = providerRequests
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === distillationPath && reply.request().method() === 'POST'),
+    dialog.getByRole('button', { name: '从已验收记录生成草案', exact: true }).click(),
+  ])
+  const generated = await response.json()
+  assert.equal(response.status(), 200, JSON.stringify(generated))
+  assert.equal(generated.sources, 2)
+  assert.equal(generated.draft.baseVersion, 0)
+  assert.match(generated.draft.sourceProof, /^[a-f0-9]{64}$/u)
+  assert.ok(generated.draft.body.includes('带明确 UTC 偏移') && generated.draft.body.includes('对应预期的 UTC 时刻'))
+  assert.ok(generated.draft.body.includes('`utility_kit`') && generated.draft.body.includes('### 权限与依赖'))
+  for (const value of [calendarPrompt, calendarOperation.filename, ...Object.values(calendarOperation.events[0]), workspace, ...executions]) {
+    assert.ok(!JSON.stringify(generated).includes(value))
+  }
+  assert.equal(providerRequests, beforeDistillation)
+  const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
+  await editor.getByRole('textbox', { name: '执行步骤和验收条件' }).waitFor()
+  assert.equal(await editor.getByRole('textbox', { name: '执行步骤和验收条件' }).inputValue(), generated.draft.body)
+  const candidatesBefore = await page.evaluate(async path => (await fetch(path)).json(), candidatePath)
+  assert.deepEqual(candidatesBefore.versions, [])
+
+  stage = 'confirm and save the inactive candidate with its exact sources'
+  await editor.getByRole('textbox', { name: '保存候选版本的说明' }).fill('Keep the verified calendar checks')
+  const [saved] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === candidatePath && reply.request().method() === 'POST'),
+    editor.getByRole('button', { name: '保存候选版本', exact: true }).click(),
+  ])
+  assert.equal(saved.request().postDataJSON().sourceProof, generated.draft.sourceProof)
+  assert.equal(saved.status(), 200)
+  assert.deepEqual(await saved.json(), { version: 1 })
+  const candidate = await page.evaluate(async path => (await fetch(path)).json(), `${candidatePath}?name=${generated.draft.name}&version=1`)
+  assert.equal(candidate.body, generated.draft.body)
+  assert.equal(candidate.digest, createHash('sha256').update(candidate.manifest).digest('hex'))
+  assert.deepEqual(candidate.sources.map(source => source.executionId).sort(), executions.sort())
+  const fresh = await rpc(page, 'session/create', { workspaceId, agentPreset: 'standard' })
+  const catalog = await rpc(page, 'skills/list', { sessionId: fresh.sessionId })
+  assert.ok(catalog.skills.every(skill => skill.name !== candidate.name))
+  assert.equal(providerRequests, beforeDistillation)
+  assert.deepEqual(rendererErrors, [])
+  console.log(JSON.stringify({ passed: true, mode: 'source-electron', completedCalendars: calendarResults,
+    acceptedSources: candidate.sources.length, previewAfterRestart: true, generatedModelRequests: 0, paidRequests: 0, inactive: true, pageErrors: 0 }))
+}
+
+async function verifyTaskReview() {
   stage = 'create and execute'
   let page = await launch()
   const settlementWrites = []
@@ -1150,6 +1269,24 @@ try {
     ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1, growthEntries: 2 } } : {}),
     ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
+}
+
+try {
+  await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  if (withRecap) await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'minimize-to-tray' }))
+  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+  await writeFile(join(home, 'settings.yaml'), JSON.stringify({
+    'agent-default-model': { provider, model: provider },
+    'llm-deepseek': { baseURL: 'http://127.0.0.1:9/unused', apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY' },
+    'llm-pi-ai': { providers: { [provider]: {
+      baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', api: 'openai-completions',
+      apiKeyEnv: 'DSH_TASK_REVIEW_FIXTURE_KEY', displayName: 'Task Review Fixture', models: [{ id: provider, name: 'Task Review Fixture' }],
+    } } },
+  }))
+  if (withSkillDistillation) await verifySkillDistillation()
+  else await verifyTaskReview()
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

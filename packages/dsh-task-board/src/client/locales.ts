@@ -30,6 +30,14 @@ export const zh = {
   'taskReview.skillOpportunity': '同一提示词在同一工作区通过 {count} 次验收。',
   'taskReview.skillOpportunityCreate': '同一提示词在同一工作区通过 {count} 次验收，适合提炼为技能。',
   'taskReview.skillOpportunityRevise': '修订候选 {name} v{version}',
+  'taskReview.distillSkill': '从已验收记录生成草案',
+  'taskReview.distillationNotice': '生成会在本地读取少量已验收任务的工具回执，模型请求为零。请在编辑器中确认后保存。',
+  'taskReview.distillationLoading': '正在生成草案…',
+  'taskReview.distillationSources': '此草案基于 {count} 条已验收任务记录。',
+  'taskReview.distillationInsufficient': '已验收记录中可重复的操作证据不足，无法生成草案。',
+  'taskReview.distillationConflict': '已验收记录已变更。请重新打开本机任务复盘，读取最新记录。',
+  'taskReview.distillationUnavailable': '当前无法使用已验收记录生成草案。',
+  'taskReview.distilledDraftUnavailable': '当前无法保存此草案。你可以复制已编辑的内容。',
   'taskReview.draftName': '技能名称（小写字母、数字和连字符）',
   'taskReview.draftDescription': '触发描述',
   'taskReview.draftInstructions': '执行步骤和验收条件',
@@ -290,6 +298,14 @@ export const en: Record<keyof typeof zh, string> = {
   'taskReview.skillOpportunity': 'The same prompt passed review {count} times in one workspace.',
   'taskReview.skillOpportunityCreate': 'The same prompt passed review {count} times in one workspace. Consider saving it as a skill.',
   'taskReview.skillOpportunityRevise': 'Revise candidate {name} v{version}',
+  'taskReview.distillSkill': 'Draft from accepted records',
+  'taskReview.distillationNotice': 'Reads a limited set of tool receipts from accepted tasks locally, with zero model requests. Confirm in the editor to save.',
+  'taskReview.distillationLoading': 'Generating draft…',
+  'taskReview.distillationSources': 'Based on {count} accepted task records.',
+  'taskReview.distillationInsufficient': 'The accepted records contain too little repeatable evidence to generate a draft.',
+  'taskReview.distillationConflict': 'The accepted records changed. Reopen local task review to load the latest records.',
+  'taskReview.distillationUnavailable': 'Drafts from accepted records are unavailable.',
+  'taskReview.distilledDraftUnavailable': 'Saving this draft is unavailable. You can copy your edits.',
   'taskReview.draftName': 'Skill name (lowercase letters, digits, and hyphens)',
   'taskReview.draftDescription': 'Trigger description',
   'taskReview.draftInstructions': 'Steps and acceptance criteria',
@@ -531,10 +547,14 @@ export type TaskBoardKey = keyof typeof zh
 /** The settings-card slice of the task-board dictionary. */
 export type SettingsCardKey = TaskBoardKey
 
+export function taskBoardLanguage(): 'zh' | 'en' {
+  const lang = typeof document !== 'undefined' ? document.documentElement.lang : 'zh'
+  return lang.toLowerCase().startsWith('en') ? 'en' : 'zh'
+}
+
 /** Active dictionary, picked by the document language at call time. */
 export function dictionary(): Record<TaskBoardKey, string> {
-  const lang = typeof document !== 'undefined' ? document.documentElement.lang : 'zh'
-  return lang.toLowerCase().startsWith('en') ? en : zh
+  return taskBoardLanguage() === 'en' ? en : zh
 }
 
 /** Translate a key with optional {name} template params. */

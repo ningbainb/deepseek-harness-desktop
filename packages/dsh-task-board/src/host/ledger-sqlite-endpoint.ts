@@ -9,7 +9,7 @@ import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
 import { openSkillCandidatesSqlite } from './skill-candidates-sqlite.ts'
 import { openSkillEvaluationsSqlite } from './skill-evaluation-sqlite.ts'
-import { openSkillOpportunitiesSqlite } from './skill-opportunities-sqlite.ts'
+import { openSkillOpportunitiesSqlite, type ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
 import { openSkillReleasesSqlite } from './skill-releases-sqlite.ts'
 
 export function openSqliteEndpoint({ path }: { path: string }) {
@@ -53,6 +53,8 @@ function makeLedgerEndpoint(
     ON CONFLICT(kind, row_key) DO UPDATE SET position = excluded.position, payload = excluded.payload
     WHERE position <> excluded.position OR payload <> excluded.payload
   `)
+  const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
+    feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
 
   function read(): TaskLedgerDocumentV3 | undefined {
     const meta = readMetadata.get()
@@ -89,7 +91,16 @@ function makeLedgerEndpoint(
     dispatch(operation: string, args: readonly unknown[]) {
       if (operation === 'skill-candidates') {
         const [principal, now, request] = args as [string, number, SkillCandidateRequest]
-        return skillCandidates(principal, now, request)
+        return skillCandidates(principal, now, request, readDistillation)
+      }
+      if (operation === 'skill-distillation-evidence') {
+        const [principal, taskId, revision, now] = args as Parameters<ReadSkillDistillation>
+        db.exec('BEGIN')
+        try {
+          const evidence = readDistillation(principal, taskId, revision, now)
+          db.exec('COMMIT')
+          return evidence
+        } catch (error) { db.exec('ROLLBACK'); throw error }
       }
       if (operation === 'skill-evaluations') {
         const [principal, now, command] = args as [string, number, SkillEvaluationCommand]

@@ -2306,6 +2306,33 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/skill-distillation-source.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/skill-distillation-source.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session-query",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/skill-distillation-source.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-workspace",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/skill-evaluation-model.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
@@ -2534,6 +2561,15 @@
       "path": "packages/dsh-desktop-compat/tests/session-sdk-fixture.ts",
       "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/tests/session-sdk-fixture.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-session-query",
       "typeOnly": false,
       "count": 1,
       "classification": "compatibility-patch",
@@ -10194,6 +10230,12 @@
     {
       "category": "session",
       "path": "packages/dsh-desktop-compat/src/session-title-checkpoint.ts",
+      "operation": "get",
+      "count": 2
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-desktop-compat/src/skill-distillation-source.ts",
       "operation": "get",
       "count": 2
     },

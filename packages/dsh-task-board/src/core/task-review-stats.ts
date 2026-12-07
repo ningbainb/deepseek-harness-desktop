@@ -40,6 +40,7 @@ export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts 
   canExportSkillDraft?: boolean
   hasSkillCandidates?: boolean
   canSaveSkillCandidate?: boolean
+  canDistillSkill?: boolean
 }
 
 export type TaskReviewStatsResult =
@@ -61,7 +62,8 @@ export function parseTaskReviewModeChange(value: unknown): TaskReviewModeChange 
 export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefined {
   const settings = parseTaskReviewModeChange(value)
   if (settings === undefined) return undefined
-  const { accepted, needsWork, firstReviews, acceptedDuration, lastRecap, repeatedTasks, canExportSkillDraft, hasSkillCandidates, canSaveSkillCandidate } = value as Partial<TaskReviewStats>
+  const { accepted, needsWork, firstReviews, acceptedDuration, lastRecap, repeatedTasks, canExportSkillDraft, hasSkillCandidates,
+    canSaveSkillCandidate, canDistillSkill } = value as Partial<TaskReviewStats>
   if (!isCount(accepted) || !isCount(needsWork)) return undefined
   const first = settings.mode !== 'off' && firstReviews && isCount(firstReviews.accepted) && isCount(firstReviews.needsWork)
     && isCount(firstReviews.accepted + firstReviews.needsWork) && firstReviews.accepted + firstReviews.needsWork > 0
@@ -90,6 +92,7 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
     ...(recap === undefined ? {} : { lastRecap: recap }),
     ...(hasSkillCandidates === true ? { hasSkillCandidates: true } : {}),
     ...(canSaveSkillCandidate === true ? { canSaveSkillCandidate: true } : {}),
+    ...(settings.mode === 'active' && canDistillSkill === true ? { canDistillSkill: true } : {}),
     ...(settings.mode === 'off' || repeats.length === 0 ? {} : { repeatedTasks: repeats, ...(canExportSkillDraft === true ? { canExportSkillDraft } : {}) }),
   }
 }

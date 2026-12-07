@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { TASK_SKILL_DRAFT_PATH } from '../../core/task-review-stats.ts'
-import { TASK_SKILL_CANDIDATES_PATH, type SkillCandidate } from '../../core/skill-candidates.ts'
+import { TASK_SKILL_CANDIDATES_PATH, type SkillDraftInput } from '../../core/skill-candidates.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
+
+export interface SkillDraftInitial extends SkillDraftInput {
+  version: number
+  generation?: { sourceProof: string; sources: number; reviewRevision: number }
+}
 
 export function SkillDraftForm({ taskId, title, revision, initial, canExport, canSave, formRef, onClose, onExported, onSaved }: {
   taskId: string
   title: string
   revision: number | undefined
-  initial?: Pick<SkillCandidate, 'version' | 'name' | 'description' | 'body'>
+  initial?: SkillDraftInitial
   canExport: boolean
   canSave: boolean
   formRef: RefObject<HTMLFormElement>
@@ -19,6 +24,7 @@ export function SkillDraftForm({ taskId, title, revision, initial, canExport, ca
   const activeRequest = useRef<AbortController>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<TaskBoardKey>()
+  const generation = initial?.generation
   useEffect(() => () => activeRequest.current?.abort(), [])
   useEffect(() => {
     if (revision !== undefined || activeRequest.current === undefined) return
@@ -48,20 +54,29 @@ export function SkillDraftForm({ taskId, title, revision, initial, canExport, ca
     setError(undefined)
     try {
       const draft = { taskId, revision, name, description, body }
+      const baseVersion = initial?.version ?? 0
+      const payload = save ? { ...draft, reason, baseVersion, sourceProof: generation?.sourceProof }
+        : generation ? { ...draft, baseVersion, sourceProof: generation.sourceProof } : draft
       const response = await fetch(save ? TASK_SKILL_CANDIDATES_PATH : TASK_SKILL_DRAFT_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(save ? { ...draft, reason, baseVersion: initial?.version ?? 0 } : draft),
+        body: JSON.stringify(payload),
         signal,
       })
       if (save) {
-        const result: { version?: unknown; code?: string } = await response.json()
+        const result: { version?: unknown; code?: string } | null = await response.json().catch(() => null)
         if (signal.aborted) return
         if (response.ok && typeof result?.version === 'number' && Number.isSafeInteger(result.version) && result.version > 0) {
           onSaved(result.version)
-        } else {
-          setError(result?.code === 'skill-candidate-conflict' ? 'taskReview.candidateConflict' : 'taskReview.candidateSaveFailed')
-        }
+        } else if (result?.code === 'skill-candidate-conflict') setError('taskReview.candidateConflict')
+        else if (generation && response.status === 409) setError('taskReview.distillationConflict')
+        else if (generation && (response.status === 403 || response.status === 503)) setError('taskReview.distillationUnavailable')
+        else setError('taskReview.candidateSaveFailed')
+        return
+      }
+      if (signal.aborted) return
+      if (generation && response.status === 409) {
+        setError('taskReview.distillationConflict')
         return
       }
       if (!response.ok || !response.headers.get('content-type')?.startsWith('application/zip')) throw new Error('Skill draft unavailable')
@@ -90,10 +105,11 @@ export function SkillDraftForm({ taskId, title, revision, initial, canExport, ca
   return <section aria-label={t('taskReview.skillDraft')} className={css.skillDraftForm}>
     <h3 className={css.fieldLabel}>{t('taskReview.skillDraft')}</h3>
     <p className={css.fieldHint}>{title}</p>
+    {generation && <p className={css.fieldHint}>{t('taskReview.distillationSources', { count: String(generation.sources) })}</p>}
     <form ref={formRef} onSubmit={event => { void submitDraft(event) }}>
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('taskReview.draftName')}</span>
-        <input className={css.input} name="name" defaultValue={initial?.name} readOnly={initial !== undefined} required maxLength={64} autoFocus />
+        <input className={css.input} name="name" defaultValue={initial?.name} readOnly={(initial?.version ?? 0) > 0} required maxLength={64} autoFocus />
       </label>
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('taskReview.draftDescription')}</span>
@@ -107,7 +123,9 @@ export function SkillDraftForm({ taskId, title, revision, initial, canExport, ca
         <span className={css.fieldLabel}>{t('taskReview.candidateReason')}</span>
         <input className={css.input} name="reason" maxLength={512} />
       </label>}
-      {revision === undefined && <p className={css.fieldHint} role="status">{t('taskReview.draftUnavailable')}</p>}
+      {revision === undefined && <p className={css.fieldHint} role="status">
+        {t(generation ? 'taskReview.distilledDraftUnavailable' : 'taskReview.draftUnavailable')}
+      </p>}
       {revision !== undefined && error && <p className={css.executionError} role="alert">{t(error)}</p>}
       <footer className={css.modalFooter}>
         {canExport && <button className={css.primaryButton} type="submit" disabled={saving || revision === undefined}>{t('taskReview.exportDraft')}</button>}

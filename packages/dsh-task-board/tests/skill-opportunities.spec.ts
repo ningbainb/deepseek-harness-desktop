@@ -1,18 +1,34 @@
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { Readable } from 'node:stream'
+import { expect, it, vi } from 'vitest'
 import type { RunFeedbackDecision } from '../src/core/run-feedback.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 import { TASK_REVIEW_OPPORTUNITIES_PATH, TASK_REVIEW_STATS_PATH } from '../src/core/task-review-stats.ts'
-import { makeTaskBoardTaskReviewRoute } from '../src/host/run-feedback-route.ts'
+import { makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute } from '../src/host/run-feedback-route.ts'
+import { makeTaskBoardSkillDistillationRoute } from '../src/host/skill-distillation-route.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
+import type { WebRoute } from '../src/host/v3-routes.ts'
 
 const originalPrompt = '  Reconcile these private totals.  '
 const promptDigest = createHash('sha256').update(originalPrompt).digest('hex')
 const owner = () => 'local-owner'
+
+async function post(route: WebRoute, body: unknown, trusted = true) {
+  const request = Object.assign(Readable.from([JSON.stringify(body)]), {
+    method: 'POST', url: route.path, socket: { remoteAddress: '127.0.0.1' },
+    headers: { host: 'localhost:31337', origin: 'http://localhost:31337', 'content-type': 'application/json' },
+  })
+  const response = Object.assign(new EventEmitter(), { writeHead: vi.fn(), end: vi.fn(), destroyed: false })
+  await route.handler(request as unknown as IncomingMessage, response as unknown as ServerResponse,
+    trusted ? { principal: { kind: 'owner' } } as never : undefined)
+  const value = response.end.mock.calls[0]?.[0]
+  return { status: response.writeHead.mock.calls[0]?.[0], body: typeof value === 'string' ? JSON.parse(value) : value }
+}
 
 async function withTask(check: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-skill-opportunities-'))
@@ -36,7 +52,7 @@ async function setup(root: string) {
   }
   async function run(workspace: string, digest: string | undefined, decision: RunFeedbackDecision = 'accepted') {
     const started = startExecution(task, ++now, `execution-${++count}`)
-    Object.assign(started.execution, { sessionId: `session-${count}`, workspaceId: workspace, promptDigest: digest })
+    Object.assign(started.execution, { sessionId: `session-${count}`, workspaceId: workspace, promptDigest: digest, turnBoundary: { seq: count * 4 } })
     task = settleExecution(started.task, started.execution.id, 'succeeded', ++now, undefined)
     await store.save([task])
     await vote(started.execution.id, decision)
@@ -54,17 +70,23 @@ async function setup(root: string) {
     task = { ...task, prompt, updatedAt: ++now }
     await store.save([task])
   }
-  async function candidate(name: string, baseVersion: number) {
+  async function saveCandidate(name: string, baseVersion: number, sourceProof?: string) {
     const prefix = `---\nname: '${name}'\ndescription: 'Reconcile totals'\n---\n\n`
     const manifest = prefix + 'Compare against the approved total.\n'
-    expect(await store.skillCandidates(owner, { kind: 'save', taskId: task.id, revision: 1, baseVersion,
-      name, description: 'Reconcile totals', manifest, bodyOffset: prefix.length, reason: 'Save the repeatable checks' }))
+    const result = await store.skillCandidates(owner, { kind: 'save', taskId: task.id, revision: 1, baseVersion,
+      name, description: 'Reconcile totals', manifest, bodyOffset: prefix.length, reason: 'Save the repeatable checks',
+      ...(sourceProof === undefined ? {} : { sourceProof }) })
+    return { result, digest: createHash('sha256').update(manifest).digest('hex') }
+  }
+  async function candidate(name: string, baseVersion: number) {
+    const { result, digest } = await saveCandidate(name, baseVersion)
+    expect(result)
       .toEqual({ status: 'saved', version: baseVersion + 1 })
-    return createHash('sha256').update(manifest).digest('hex')
+    return digest
   }
   try {
     await changeMode('active')
-    return { store, run, vote, stats, changeMode, editPrompt, candidate }
+    return { store, run, vote, stats, changeMode, editPrompt, candidate, saveCandidate }
   } catch (error) { await store.close(); throw error }
 }
 
@@ -137,5 +159,78 @@ it('discloses the suggested candidate only when the trusted owner asks for oppor
     }
     expect((await request(TASK_REVIEW_OPPORTUNITIES_PATH, true)).repeatedTasks).toEqual([{ taskId: 'task', accepted: 3,
       skillOpportunity: { accepted: 3, candidate: { name: 'reconcile-totals', version: 1, digest } } }])
+  })
+})
+
+it('binds a generated candidate to two exact execution boundaries and rejects a changed acceptance snapshot', async () => {
+  await withTask(async ({ run, vote, store, saveCandidate }) => {
+    await run('workspace-b', promptDigest)
+    await run('workspace-a', promptDigest)
+    expect(await store.skillDistillationEvidence(owner, 'task', 1)).toBeUndefined()
+    const recent = await run('workspace-a', promptDigest)
+    const source = await store.skillDistillationEvidence(owner, 'task', 1)
+    expect(source?.runs).toEqual([
+      expect.objectContaining({ requestId: 'execution-2', sessionId: 'session-2', workspaceId: 'workspace-a', afterSeq: 8, promptDigest }),
+      expect.objectContaining({ requestId: 'execution-3', sessionId: 'session-3', workspaceId: 'workspace-a', afterSeq: 12, promptDigest }),
+    ])
+    expect(source?.proof).toMatch(/^[a-f0-9]{64}$/u)
+    expect(await store.skillDistillationEvidence(() => 'other-owner', 'task', 1)).toBeUndefined()
+    const archive = vi.fn(() => new Uint8Array([1, 2]))
+    const archiveRoute = makeTaskBoardSkillDraftRoute(store, owner, () => archive)
+    const draft = { taskId: 'task', revision: 1, name: 'reconcile-totals', description: 'Check totals', body: 'Reconcile the approved total',
+      baseVersion: 0, sourceProof: source!.proof }
+    expect(await post(archiveRoute, draft, false)).toMatchObject({ status: 403 })
+    expect(await post(archiveRoute, draft)).toMatchObject({ status: 200 })
+    expect(archive).toHaveBeenCalledTimes(1)
+    await vote(recent, 'needs-work')
+    expect(await post(archiveRoute, draft)).toMatchObject({ status: 409 })
+    expect(archive).toHaveBeenCalledTimes(1)
+    expect((await saveCandidate('reconcile-totals', 0, source!.proof)).result).toEqual({ status: 'review-changed' })
+    await vote(recent, 'accepted')
+    const corrected = await store.skillDistillationEvidence(owner, 'task', 1)
+    expect(corrected?.proof).not.toBe(source?.proof)
+    expect((await saveCandidate('reconcile-totals', 0, corrected!.proof)).result).toEqual({ status: 'saved', version: 1 })
+    expect((await saveCandidate('reconcile-totals', 0, corrected!.proof)).result).toEqual({ status: 'saved', version: 1 })
+    const saved = await store.skillCandidates(owner, { kind: 'read', name: 'reconcile-totals', version: 1 })
+    expect(saved).toMatchObject({ status: 'detail', candidate: { sourceCount: 2, sources: [
+      { executionId: 'execution-2' }, { executionId: 'execution-3' },
+    ] } })
+  })
+})
+
+it('reads only explicitly approved exact tool sources and rechecks authorization after reading', async () => {
+  await withTask(async ({ run, vote, store, candidate }) => {
+    await run('workspace-a', promptDigest)
+    const latest = await run('workspace-a', promptDigest)
+    const step = [{ kind: 'calendar-timed', recovered: false }] as const
+    let permitted = false
+    let revoke = false
+    const reader = { read: vi.fn(async ({ requestId }: { requestId: string }) => {
+      if (revoke && requestId === latest) await vote(latest, null)
+      return step
+    }) }
+    const route = makeTaskBoardSkillDistillationRoute(store, owner, () => reader, () => permitted, () => ({
+      format: draft => ({ path: `${draft.name}/SKILL.md`, text: draft.body, description: draft.description, bodyOffset: 0 }),
+      pack: () => new Uint8Array(),
+    }))
+    const body = { taskId: 'task', revision: 1, locale: 'en', approved: true }
+    expect(await post(route, body, false)).toMatchObject({ status: 403 })
+    expect(await post(route, { ...body, approved: false })).toMatchObject({ status: 400 })
+    expect(await post(route, body)).toMatchObject({ status: 409 })
+    expect(reader.read).not.toHaveBeenCalled()
+    permitted = true
+    const result = await post(route, body)
+    expect(result).toMatchObject({ status: 200, body: { sources: 2, draft: { baseVersion: 0 } } })
+    expect(result.body.draft.body).toContain('explicit UTC offset')
+    expect(JSON.stringify(result.body)).not.toMatch(/workspace-a|execution-|session-|private totals/u)
+    expect(reader.read.mock.calls.map(([source]) => source.requestId)).toEqual(['execution-1', latest])
+    expect(await store.skillCandidates(owner, { kind: 'list', offset: 0 })).toMatchObject({ status: 'page', page: { versions: [] } })
+    await candidate('reconcile-totals', 0)
+    await run('workspace-a', promptDigest)
+    const revision = await post(route, body)
+    expect(revision).toMatchObject({ status: 200, body: { draft: { name: 'reconcile-totals', baseVersion: 1 } } })
+    expect(revision.body.draft.body).toMatch(/^Compare against the approved total\.\n\n/u)
+    revoke = true
+    expect(await post(route, body)).toEqual({ status: 409, body: { code: 'task-review-changed' } })
   })
 })

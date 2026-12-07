@@ -1,20 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_OPPORTUNITIES_PATH, type SkillOpportunity,
   type TaskReviewMode, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
-import { t, type TaskBoardKey } from '../locales.ts'
+import { parseSkillDistillationReply, TASK_SKILL_DISTILLATION_PATH } from '../../core/skill-distillation.ts'
+import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
-import { SkillDraftForm } from './SkillDraftForm.tsx'
+import { SkillDraftForm, type SkillDraftInitial } from './SkillDraftForm.tsx'
 import { getCandidateData, SkillCandidateHistory, skillCandidateVersionUrl } from './SkillCandidateHistory.tsx'
 import type { TaskRecord } from '../../core/tasks.ts'
 
 interface DraftSelection {
+  key: string
   id: string
   title: string
   canExport: boolean
   canSave: boolean
-  initial?: SkillCandidate
+  initial?: SkillDraftInitial
+}
+
+interface DraftRequest {
+  taskId: string
+  kind: 'revision' | 'generation'
+  controller: AbortController
 }
 
 export function TaskReviewSettings({ tasks, onOpenTask }: {
@@ -26,8 +34,9 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const [saving, setSaving] = useState(false)
   const [draftTask, setDraftTask] = useState<DraftSelection>()
   const draftForm = useRef<HTMLFormElement>(null)
-  const revisionRequest = useRef<AbortController>()
-  const [loadingRevision, setLoadingRevision] = useState(false)
+  const draftRequest = useRef<DraftRequest>()
+  const [loadingDraft, setLoadingDraft] = useState<DraftRequest>()
+  const generationNoticeId = useId()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyRevision, setHistoryRevision] = useState(0)
   const [savedVersion, setSavedVersion] = useState<number>()
@@ -42,12 +51,24 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
       .catch(() => { if (!controller.signal.aborted) setStats(null) })
     return () => { controller.abort() }
   }, [open])
-  useEffect(() => () => revisionRequest.current?.abort(), [])
+  useEffect(() => () => {
+    draftRequest.current?.controller.abort()
+    draftRequest.current = undefined
+  }, [])
 
-  function cancelRevision(): void {
-    revisionRequest.current?.abort()
-    revisionRequest.current = undefined
-    setLoadingRevision(false)
+  function cancelDraftRequest(): void {
+    draftRequest.current?.controller.abort()
+    draftRequest.current = undefined
+    setLoadingDraft(undefined)
+  }
+
+  function startDraftRequest(taskId: string, kind: DraftRequest['kind']): AbortController {
+    draftRequest.current?.controller.abort()
+    const request = { taskId, kind, controller: new AbortController() }
+    draftRequest.current = request
+    setLoadingDraft(request)
+    setError(undefined)
+    return request.controller
   }
 
   function confirmDiscardDraft(): boolean {
@@ -60,7 +81,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
 
   function close(): boolean {
     if (saving || !confirmDiscardDraft()) return false
-    cancelRevision()
+    cancelDraftRequest()
     setOpen(false)
     setDraftTask(undefined)
     setHistoryOpen(false)
@@ -72,7 +93,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
 
   async function setMode(mode: TaskReviewMode): Promise<void> {
     if (stats == null || saving) return
-    cancelRevision()
+    cancelDraftRequest()
     setSaving(true)
     setError(undefined)
     try {
@@ -98,24 +119,28 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     const task = tasks.find(item => item.id === receipt.taskId)
     return task === undefined ? [] : [{ ...receipt, task }]
   }) ?? []
-  const draftRevision = (stats?.canExportSkillDraft || stats?.canSaveSkillCandidate) && repeats.some(item => item.task.id === draftTask?.id)
+  const canGenerate = stats?.mode === 'active' && stats.canDistillSkill === true && stats.canSaveSkillCandidate === true
+  const generatingTaskId = loadingDraft?.kind === 'generation' ? loadingDraft.taskId : undefined
+  const draftRepeat = repeats.find(item => item.task.id === draftTask?.id)
+  const generation = draftTask?.initial?.generation
+  const canUseDraft = generation === undefined || (!saving && canGenerate && stats.revision === generation.reviewRevision
+    && draftRepeat?.skillOpportunity !== undefined)
+  const draftRevision = canUseDraft && draftRepeat && (stats?.canExportSkillDraft || stats?.canSaveSkillCandidate)
     ? stats.revision
     : undefined
 
-  function openDraft(task: Pick<TaskRecord, 'id' | 'title'>, initial?: SkillCandidate): void {
-    cancelRevision()
-    if (draftTask?.id === task.id && draftTask.initial?.name === initial?.name && draftTask.initial?.version === initial?.version) return
-    if (!confirmDiscardDraft()) return
+  function openDraft(task: Pick<TaskRecord, 'id' | 'title'>, initial?: SkillDraftInitial): void {
+    cancelDraftRequest()
+    const source = initial?.generation
+    const key = JSON.stringify([task.id, initial?.name, initial?.version, source?.sourceProof, source?.reviewRevision])
+    if (draftTask?.key === key || !confirmDiscardDraft()) return
     setSavedVersion(undefined)
-    setDraftTask({ id: task.id, title: task.title, canExport: stats?.canExportSkillDraft === true, canSave: stats?.canSaveSkillCandidate === true, initial })
+    setDraftTask({ key, id: task.id, title: task.title, canExport: stats?.canExportSkillDraft === true, canSave: stats?.canSaveSkillCandidate === true, initial })
   }
 
   async function reviseSuggestion(task: TaskRecord, version: NonNullable<SkillOpportunity['candidate']>): Promise<void> {
-    if (saving || revisionRequest.current !== undefined) return
-    const request = new AbortController()
-    revisionRequest.current = request
-    setLoadingRevision(true)
-    setError(undefined)
+    if (saving || draftRequest.current?.kind === 'revision') return
+    const request = startDraftRequest(task.id, 'revision')
     try {
       const candidate = await getCandidateData<SkillCandidate>(skillCandidateVersionUrl(version.name, version.version), request.signal)
       if (request.signal.aborted) return
@@ -125,7 +150,44 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     } catch {
       if (!request.signal.aborted) setError('taskReview.candidateReadFailed')
     } finally {
-      if (revisionRequest.current === request) cancelRevision()
+      if (draftRequest.current?.controller === request) cancelDraftRequest()
+    }
+  }
+
+  async function generateDraft(task: TaskRecord, opportunity: SkillOpportunity): Promise<void> {
+    const pending = draftRequest.current
+    if (!canGenerate || saving || (pending?.kind === 'generation' && pending.taskId === task.id)) return
+    const request = startDraftRequest(task.id, 'generation')
+    const { revision } = stats
+    const { signal } = request
+    try {
+      const response = await fetch(TASK_SKILL_DISTILLATION_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ taskId: task.id, revision, locale: taskBoardLanguage(), approved: true }),
+        signal,
+      })
+      if (signal.aborted) return
+      if (!response.ok) {
+        if (response.status === 422) setError('taskReview.distillationInsufficient')
+        else if (response.status === 409) setError('taskReview.distillationConflict')
+        else setError('taskReview.distillationUnavailable')
+        return
+      }
+      const result = parseSkillDistillationReply(await response.json())
+      if (signal.aborted) return
+      if (result === undefined) throw new Error('Invalid skill distillation reply')
+      const { baseVersion, sourceProof, ...draft } = result.draft
+      const candidate = opportunity.candidate
+      if (baseVersion !== (candidate?.version ?? 0) || (candidate && draft.name !== candidate.name)) {
+        setError('taskReview.distillationConflict')
+        return
+      }
+      openDraft(task, { ...draft, version: baseVersion, generation: { sourceProof, sources: result.sources, reviewRevision: revision } })
+    } catch {
+      if (!signal.aborted) setError('taskReview.distillationUnavailable')
+    } finally {
+      if (draftRequest.current?.controller === request) cancelDraftRequest()
     }
   }
 
@@ -178,6 +240,9 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                 {repeats.length > 0 && (
                   <section aria-label={t('taskReview.repeatedTasks')}>
                     <h3 className={css.fieldLabel}>{t('taskReview.repeatedTasks')}</h3>
+                    {canGenerate && repeats.some(item => item.skillOpportunity !== undefined) && (
+                      <p className={css.fieldHint} id={generationNoticeId}>{t('taskReview.distillationNotice')}</p>
+                    )}
                     <ul className={css.reviewTasks}>
                       {repeats.map(({ task, accepted, skillOpportunity }) => (
                         <li key={task.id}>
@@ -191,10 +256,20 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                             <div className={css.reviewOpportunity} data-task-skill-opportunity>
                               <p className={css.fieldHint}>{t(skillOpportunity.candidate ? 'taskReview.skillOpportunity' : 'taskReview.skillOpportunityCreate',
                                 { count: String(skillOpportunity.accepted) })}</p>
-                              {skillOpportunity.candidate && <button className={css.ghostButton} type="button" disabled={saving || loadingRevision}
+                              {skillOpportunity.candidate && <button className={css.ghostButton} type="button" disabled={saving || loadingDraft?.kind === 'revision'}
                                 onClick={() => { void reviseSuggestion(task, skillOpportunity.candidate!) }}>
                                 {t('taskReview.skillOpportunityRevise', { name: skillOpportunity.candidate.name, version: String(skillOpportunity.candidate.version) })}
                               </button>}
+                              {canGenerate && <>
+                                <button className={css.ghostButton} type="button" aria-describedby={generationNoticeId}
+                                  disabled={saving || generatingTaskId === task.id}
+                                  onClick={() => { void generateDraft(task, skillOpportunity) }}>
+                                  {t('taskReview.distillSkill')}
+                                </button>
+                                {generatingTaskId === task.id && (
+                                  <span className={css.fieldHint} role="status">{t('taskReview.distillationLoading')}</span>
+                                )}
+                              </>}
                             </div>
                           )}
                         </li>
@@ -202,13 +277,13 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                     </ul>
                   </section>
                 )}
-                {draftTask && <SkillDraftForm key={`${draftTask.id}:${draftTask.initial?.name ?? ''}:${draftTask.initial?.version ?? 0}`}
+                {draftTask && <SkillDraftForm key={draftTask.key}
                   taskId={draftTask.id} title={draftTask.title} initial={draftTask.initial}
                   revision={draftRevision} canExport={draftTask.canExport} canSave={draftTask.canSave} formRef={draftForm}
-                  onClose={() => { if (confirmDiscardDraft()) { cancelRevision(); setDraftTask(undefined) } }}
-                  onExported={() => { cancelRevision(); setDraftTask(undefined) }}
+                  onClose={() => { if (confirmDiscardDraft()) { cancelDraftRequest(); setDraftTask(undefined) } }}
+                  onExported={() => { cancelDraftRequest(); setDraftTask(undefined) }}
                   onSaved={version => {
-                    cancelRevision()
+                    cancelDraftRequest()
                     setDraftTask(undefined)
                     setStats(current => current?.repeatedTasks === undefined ? current : { ...current,
                       repeatedTasks: current.repeatedTasks.map(item => item.taskId === draftTask.id ? { taskId: item.taskId, accepted: item.accepted } : item),

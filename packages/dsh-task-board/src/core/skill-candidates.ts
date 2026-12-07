@@ -40,7 +40,7 @@ export type SkillCandidateRequest =
   | { kind: 'list'; offset: number }
   | { kind: 'read'; name: string; version: number }
   | { kind: 'save'; taskId: string; revision: number; baseVersion: number; name: string;
-      description: string; manifest: string; bodyOffset: number; reason: string }
+      description: string; manifest: string; bodyOffset: number; reason: string; sourceProof?: string }
 
 export type SkillCandidateResult =
   | { status: 'page'; page: SkillCandidatePage }

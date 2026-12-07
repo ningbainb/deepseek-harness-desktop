@@ -19,7 +19,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type { SessionId } from '@ningbainb/dsh-user-scope'
+import type { SessionId, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { HostTaskFileStore, resolveTaskBoardStatePath } from './host/file-store.ts'
 import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
@@ -29,6 +29,7 @@ import {
   type SkillDraftArchive, type SkillDraftArtifacts,
 } from './host/run-feedback-route.ts'
 import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
+import { makeTaskBoardSkillDistillationRoute, type SkillDistillationSource } from './host/skill-distillation-route.ts'
 import { makeTaskBoardSkillReleaseRoute } from './host/skill-release-route.ts'
 import { createSkillReleaseSource, privateSkillTrialOwner } from './host/skill-release-source.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
@@ -187,9 +188,20 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       return typeof artifacts === 'object' && artifacts !== null && 'format' in artifacts && 'pack' in artifacts
         && typeof artifacts.format === 'function' && typeof artifacts.pack === 'function' ? artifacts as SkillDraftArtifacts : undefined
     }
-    const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner, () => skillDraftArchive() !== undefined, () => skillDraftArtifacts() !== undefined)
+    const distillationSource = () => {
+      const source = feedbackCtx.get('desktopSkillDistillationSource' as never, false) as SkillDistillationSource | undefined
+      return typeof source?.read === 'function' ? source : undefined
+    }
+    const statistics = makeTaskBoardTaskReviewRoute(v3Store, owner, () => skillDraftArchive() !== undefined, () => skillDraftArtifacts() !== undefined,
+      () => distillationSource() !== undefined && skillDraftArtifacts() !== undefined)
     const skillDraft = makeTaskBoardSkillDraftRoute(v3Store, owner, skillDraftArchive)
     const skillCandidates = makeTaskBoardSkillCandidateRoute(v3Store, owner, skillDraftArtifacts)
+    const privateDistillationOwner = privateSkillTrialOwner(userScope, () => true)
+    const skillDistillation = makeTaskBoardSkillDistillationRoute(v3Store, owner, distillationSource, (principal, run) => {
+      const scope = localScope()
+      return scope?.principalId === principal && privateDistillationOwner(run.sessionId) === principal
+        && userScope.canAccess(scope, { kind: 'workspace', workspaceId: run.workspaceId as WorkspaceId }).allowed
+    }, skillDraftArtifacts)
     const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, () => {
       const model = feedbackCtx.get('desktopSkillEvaluationModel' as never, false) as SkillEvaluationModel | undefined
       return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
@@ -212,7 +224,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
         disposeSource()
       }
     })
-    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillEvaluations]
+    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillDistillation, skillEvaluations]
       .map(route => feedbackCtx.webServer.register(route))
     return () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined

@@ -22,6 +22,7 @@ import type { SkillEvaluationCommand, SkillEvaluationResult } from '../core/skil
 import type { SkillReleaseCommand, SkillReleaseResult } from '../core/skill-releases.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
+import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
 
 export const TASK_BOARD_V3_STATE_RELATIVE_PATH = join('state', 'task-board', 'tasks-v3.json')
@@ -292,6 +293,19 @@ export class HostTaskStoreV3 {
       if (reviewOwner() !== owner) return
       const resolved = await database.call<SkillCandidateResult>('skill-candidates', owner, this.now(), request)
       if (reviewOwner() === owner) result = resolved
+    })
+    return result
+  }
+
+  async skillDistillationEvidence(reviewOwner: () => string | undefined, taskId: string, revision: number): Promise<SkillDistillationEvidence | undefined> {
+    const database = this.database
+    if (database === undefined) return undefined
+    let result: SkillDistillationEvidence | undefined
+    await this.enqueue(async () => {
+      const owner = reviewOwner()
+      if (owner === undefined) return
+      const evidence = await database.call<SkillDistillationEvidence | undefined>('skill-distillation-evidence', owner, taskId, revision, this.now())
+      if (reviewOwner() === owner) result = evidence
     })
     return result
   }

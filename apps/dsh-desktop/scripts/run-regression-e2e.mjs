@@ -368,6 +368,11 @@ const CORE_SUITES = [
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-automatic-skill'],
     durationHint: 95,
+  }, {
+    name: 'Task Board Distillation from Verified Tool Outputs',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-skill-distillation'],
+    durationHint: 80,
   }] : []), {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',
