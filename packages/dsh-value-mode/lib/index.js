@@ -465,12 +465,22 @@ function createConsultExpertTool(ctx, getConfig) {
 			const startTime = Date.now();
 			let fullText = "";
 			let usage;
+			let terminalFailure;
+			let streamCompleted = false;
 			try {
 				const stream = ctx.llm.stream(generateOptions);
 				for await (const chunk of stream) if (chunk.type === "text-delta") fullText += chunk.text;
 				else if (chunk.type === "usage") usage = chunk.usage;
+				else if (chunk.type === "finish" && (chunk.reason.kind === "error" || chunk.reason.kind === "aborted")) terminalFailure = chunk.reason;
+				streamCompleted = true;
+				if (terminalFailure?.kind === "aborted" || exec.signal?.aborted) throw new Error("Expert call cancelled.");
+				if (terminalFailure !== void 0) {
+					const { code } = terminalFailure.failure;
+					const suffix = /^[A-Z0-9_]{1,64}$/u.test(code) ? " (" + code + ")" : "";
+					throw new Error("Expert provider ended the response with an error" + suffix);
+				}
+				if (fullText.trim() === "") throw new Error("Expert model returned no text");
 				const durationMs = Date.now() - startTime;
-				valueModeState.recordExpertCall(sessionId, void 0, usage);
 				const parsed = parseExpertResponse(fullText, args.purpose);
 				valueModeState.recordConsultation(sessionId, {
 					purpose: args.purpose,
@@ -489,7 +499,16 @@ function createConsultExpertTool(ctx, getConfig) {
 					model: `${expertProvider}/${expertModel}`
 				};
 			} catch (err) {
+				const cancelled = terminalFailure?.kind === "aborted" || exec.signal?.aborted;
 				const errorMessage = err instanceof Error ? err.message : String(err);
+				if (cancelled) return {
+					success: false,
+					purpose: args.purpose,
+					summary: "专家模型咨询已取消。",
+					recommendation: "",
+					model: expertProvider + "/" + expertModel,
+					fallbackNote: "Expert call cancelled."
+				};
 				return {
 					success: false,
 					purpose: args.purpose,
@@ -499,6 +518,7 @@ function createConsultExpertTool(ctx, getConfig) {
 					fallbackNote: `Expert call failed: ${errorMessage}. Falling back to primary executor.`
 				};
 			} finally {
+				if (streamCompleted || usage !== void 0) valueModeState.recordExpertCall(sessionId, void 0, usage);
 				valueModeState.exitExpertCall(sessionId);
 			}
 		}

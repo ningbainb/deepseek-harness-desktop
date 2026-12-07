@@ -27,6 +27,7 @@ const userData = join(root, 'user-data')
 const workspace = join(root, 'workspace')
 const provider = 'value-routing-fixture'
 const verifyUsageMetering = process.argv.includes('--verify-usage-metering')
+const verifyExpertTerminal = process.argv.includes('--verify-expert-terminal')
 const fixtureUsage = {
   prompt_tokens: 31, completion_tokens: 11, total_tokens: 42,
   prompt_tokens_details: { cached_tokens: 7, cache_write_tokens: 3 },
@@ -41,8 +42,17 @@ const withoutUsage = {
   model: 'controller', effort: 'max',
   prompt: 'Check a reply from a provider without usage counters.', reply: 'Reply without meters verified.',
 }
-const pendingChecks = verifyUsageMetering ? [...checks, withoutUsage] : checks
+const expertChecks = [
+  { model: 'controller', effort: 'max', prompt: 'Check a rejected expert consultation.', reply: 'Expert fallback verified.',
+    question: 'Fixture expert rejection', outcome: 'rejected' },
+  { model: 'controller', effort: 'max', prompt: 'Check expert consultation after a rejection.', reply: 'Expert recovery verified.',
+    question: 'Fixture expert recovery', outcome: 'recovered' },
+]
+const pendingChecks = [...checks, ...(verifyUsageMetering ? [withoutUsage] : []), ...(verifyExpertTerminal ? expertChecks : [])]
+const expertTrips = []
+const expertResults = []
 const observed = new Map()
+let fixtureFailure
 const server = createServer(async (request, response) => {
   if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
     response.writeHead(404).end()
@@ -52,14 +62,51 @@ const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
+    const completion = { id: randomUUID(), model: body.model }
+    const expert = verifyExpertTerminal && expertChecks.find(item => body.messages.some(message => message.role === 'user'
+      && JSON.stringify(message.content).includes('Question: ' + item.question)))
+    if (expert) {
+      assert.equal(body.model, expert.model)
+      assert.equal(body.tools?.length ?? 0, 0)
+      expertTrips.push(expert.outcome)
+      if (expert.outcome === 'rejected') {
+        response.writeHead(400, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ error: { message: 'synthetic expert provider response detail', type: 'invalid_request_error' } }))
+      } else {
+        writeFixtureCompletion(response, completion, { role: 'assistant', content: 'Recovered expert advice.' }, 'stop')
+      }
+      return
+    }
     const check = pendingChecks.findLast(item => body.messages.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes(item.prompt)))
     const actualTurn = check && body.tools?.length
     if (actualTurn) observed.set(check.prompt, { model: body.model, effort: body.reasoning_effort })
-    writeFixtureCompletion(response, { id: randomUUID(), model: body.model },
+    if (actualTurn && check.question) {
+      const name = 'consult_expert'
+      const callId = 'expert-' + check.outcome
+      assert.ok(body.tools.some(tool => tool.function?.name === name), name + ' must be available in the live session')
+      const result = body.messages.find(message => message.role === 'tool' && message.tool_call_id === callId)
+      if (!result) {
+        const args = { purpose: 'debug', question: check.question, context: 'Synthetic expert tool regression.' }
+        writeFixtureCompletion(response, completion, { role: 'assistant',
+          tool_calls: [{ index: 0, id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        }, 'tool_calls')
+        return
+      }
+      const content = typeof result.content === 'string' ? result.content : JSON.stringify(result.content)
+      if (check.outcome === 'rejected') {
+        assert.match(content, /Expert provider ended the response with an error/u)
+        assert.doesNotMatch(content, /synthetic expert provider response detail/u)
+      } else {
+        assert.match(content, /Recovered expert advice/u)
+      }
+      expertResults.push(check.outcome)
+    }
+    writeFixtureCompletion(response, completion,
       { role: 'assistant', content: check?.reply ?? 'Fixture ready.' }, 'stop',
       verifyUsageMetering && actualTurn && check !== withoutUsage ? fixtureUsage : undefined)
-  } catch {
+  } catch (error) {
+    fixtureFailure ??= error
     response.writeHead(400).end()
   }
 })
@@ -161,7 +208,14 @@ try {
     assert.ok(estimatedTokens > 0)
     assert.deepEqual(reported, { providerTokens: 126, cacheReadTokens: 21, cacheWriteTokens: 9, reasoningReported: false })
   }
-  console.log(JSON.stringify({ passed: true, checks: [...observed.values()], ...(usage === undefined ? {} : { usage }) }))
+  if (verifyExpertTerminal) {
+    for (const check of expertChecks) await prompt(resumed, valueSessionId, check)
+    assert.deepEqual(expertTrips, ['rejected', 'recovered'])
+    assert.deepEqual(expertResults, expertTrips)
+  }
+  if (fixtureFailure) throw fixtureFailure
+  console.log(JSON.stringify({ passed: true, checks: [...observed.values()], ...(usage === undefined ? {} : { usage }),
+    ...(verifyExpertTerminal ? { expertTrips, expertResults } : {}) }))
 } catch (error) {
   failed = true
   const log = await readFile(resolve(userData, 'logs/runtime.log'), 'utf8').catch(() => '')
@@ -169,7 +223,7 @@ try {
     console.error(line)
   }
   console.error('Provider calls:', JSON.stringify([...observed.values()]))
-  throw error
+  throw fixtureFailure ?? error
 } finally {
   try { await closeIsolatedElectron(app) }
   finally {

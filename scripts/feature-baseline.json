@@ -1503,6 +1503,7 @@
         "official-agent-preset-registry-declaration",
         "route-success-and-failure-observation",
         "settled-value-mode-routes-record-provider-token-usage",
+        "failed-or-cancelled-expert-consultations-discard-partial-advice-and-retain-reported-usage",
         "aggregate-only-success-analytics",
         "analytics-failure-isolation",
         "daily-analytics-rollup-publishes-paged-snapshots-atomically",

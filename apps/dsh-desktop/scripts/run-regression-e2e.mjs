@@ -221,7 +221,7 @@ const CORE_SUITES = [
   ...(SOURCE_ONLY ? [{
     name: 'Value Mode Model Routing and Reasoning Compatibility',
     script: 'scripts/verify-value-mode-routing.mjs',
-    args: [],
+    args: ['--verify-expert-terminal'],
   }] : []),
   {
     name: 'Network Proxy Routing & Recovery',

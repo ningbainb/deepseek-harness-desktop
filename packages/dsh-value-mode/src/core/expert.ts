@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type GenericCallView, type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { createUserMessage, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type FinishReason, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection, ValueModeConfig } from './config.ts'
 import { isCompleteModelRoute, isEffectivelyActive, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig } from './config.ts'
 import { buildExpertSystemPrompt } from './policy.ts'
@@ -223,6 +223,8 @@ export function createConsultExpertTool(
       const startTime = Date.now()
       let fullText = ''
       let usage: TokenUsage | undefined
+      let terminalFailure: Extract<FinishReason, { kind: 'error' | 'aborted' }> | undefined
+      let streamCompleted = false
 
       try {
         const stream = ctx.llm.stream(generateOptions)
@@ -231,11 +233,21 @@ export function createConsultExpertTool(
             fullText += chunk.text
           } else if (chunk.type === 'usage') {
             usage = chunk.usage
+          } else if (chunk.type === 'finish' && (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted')) {
+            terminalFailure = chunk.reason
           }
         }
 
+        streamCompleted = true
+        if (terminalFailure?.kind === 'aborted' || exec.signal?.aborted) throw new Error('Expert call cancelled.')
+        if (terminalFailure !== undefined) {
+          const { code } = terminalFailure.failure
+          const suffix = /^[A-Z0-9_]{1,64}$/u.test(code) ? ' (' + code + ')' : ''
+          throw new Error('Expert provider ended the response with an error' + suffix)
+        }
+        if (fullText.trim() === '') throw new Error('Expert model returned no text')
+
         const durationMs = Date.now() - startTime
-        valueModeState.recordExpertCall(sessionId, undefined, usage)
         const parsed = parseExpertResponse(fullText, args.purpose)
 
         // Record into history
@@ -257,7 +269,16 @@ export function createConsultExpertTool(
           model: `${expertProvider}/${expertModel}`,
         }
       } catch (err: unknown) {
+        const cancelled = terminalFailure?.kind === 'aborted' || exec.signal?.aborted
         const errorMessage = err instanceof Error ? err.message : String(err)
+        if (cancelled) return {
+          success: false,
+          purpose: args.purpose,
+          summary: '专家模型咨询已取消。',
+          recommendation: '',
+          model: expertProvider + '/' + expertModel,
+          fallbackNote: 'Expert call cancelled.',
+        }
         return {
           success: false,
           purpose: args.purpose,
@@ -267,6 +288,7 @@ export function createConsultExpertTool(
           fallbackNote: `Expert call failed: ${errorMessage}. Falling back to primary executor.`,
         }
       } finally {
+        if (streamCompleted || usage !== undefined) valueModeState.recordExpertCall(sessionId, undefined, usage)
         valueModeState.exitExpertCall(sessionId)
       }
     },

@@ -150,6 +150,61 @@ describe('consult_expert Tool', () => {
     expect(result.fallbackNote).toContain('Rate limit exceeded (429)')
   })
 
+  it.each(['error', 'aborted'] as const)('rejects a terminal %s from the SDK and accounts for reported usage', async kind => {
+    const usage = { inputTokens: 23, outputTokens: 8 }
+    ctx.llm = {
+      stream: vi.fn().mockImplementation(async function* () {
+        yield { type: 'text-delta', text: 'Partial output that is not an expert result' }
+        yield { type: 'usage', usage }
+        yield { type: 'finish', reason: { kind, failure: { code: 'HTTP_429', message: 'Loopback failure' } } }
+      }),
+    } as never
+    const result = await createConsultExpertTool(ctx, () => config).execute(
+      { purpose: 'review', question: 'Review the fixture', context: '' },
+      { signal: new AbortController().signal, sessionId: 'terminal-fixture' } as never,
+    )
+    expect(result.success).toBe(false)
+    expect(result.summary).not.toContain('Partial output')
+    if (kind === 'error') expect(result.fallbackNote).toContain('HTTP_429')
+    else expect(result.recommendation).toBe('')
+    expect(valueModeState.getSessionMetrics('terminal-fixture')).toMatchObject({
+      expertCalls: 1, expertTokens: usage, consultationsCount: 0,
+    })
+    expect(valueModeState.getDepth('terminal-fixture')).toBe(0)
+  })
+
+  it('accounts for observed usage if an adapter iterator throws after emitting it', async () => {
+    const usage = { inputTokens: 3, outputTokens: 2 }
+    ctx.llm = {
+      stream: vi.fn().mockImplementation(async function* () {
+        yield { type: 'usage', usage }
+        throw new Error('Iterator failed after usage')
+      }),
+    } as never
+    const result = await createConsultExpertTool(ctx, () => config).execute(
+      { purpose: 'review', question: 'Review the fixture', context: '' },
+      { signal: new AbortController().signal, sessionId: 'failed-iterator' } as never,
+    )
+    expect(result.success).toBe(false)
+    expect(valueModeState.getSessionMetrics('failed-iterator')).toMatchObject({
+      expertCalls: 1, expertTokens: usage, consultationsCount: 0,
+    })
+  })
+
+  it('does not report an empty expert response as a successful consultation', async () => {
+    ctx.llm = {
+      stream: vi.fn().mockImplementation(async function* () {
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }),
+    } as never
+    const result = await createConsultExpertTool(ctx, () => config).execute(
+      { purpose: 'debug', question: 'Investigate the fixture', context: '' },
+      { signal: new AbortController().signal, sessionId: 'empty-expert' } as never,
+    )
+    expect(result.success).toBe(false)
+    expect(valueModeState.getConsultationHistory('empty-expert')).toEqual([])
+  })
+
   it('parses expert structured response sections correctly', () => {
     const raw = `
 ### Root Cause
