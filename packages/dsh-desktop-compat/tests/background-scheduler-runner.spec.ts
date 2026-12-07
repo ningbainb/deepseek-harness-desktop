@@ -25,6 +25,7 @@ function fixture({
   model = true,
   isModelConfigured = () => model,
   persisted = false,
+  migrationRequired = false,
   persistenceError = undefined as Error | undefined,
   persistedPrompt = false,
   persistedCwd = 'C:\\workspace',
@@ -46,7 +47,7 @@ function fixture({
   existingTitle = undefined as string | undefined,
   titleError = undefined as Error | undefined,
 } = {}) {
-  const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [], stat: [], list: [], title: [], dispatch: [] }
+  const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [], stat: [], list: [], title: [], dispatch: [], open: [], close: [] }
   const events = replayedEvents ? [...replayedEvents] : persisted && !blankHistory ? [
       { seq: 4, type: 'turn/start', data: { turn: 1 } },
       ...(persistedPrompt
@@ -121,7 +122,15 @@ function fixture({
       stat: async (id: string) => {
         calls.stat.push(id)
         if (persistenceError !== undefined) throw persistenceError
-        return persisted && id === session.header.id ? { header: session.header } : undefined
+        return persisted && id === session.header.id ? {
+          header: session.header, formatStatus: migrationRequired ? 'migration-required' : 'current',
+        } : undefined
+      },
+      open: async (id: string, access: string) => {
+        calls.open.push({ id, access })
+        return { header: session.header, inheritedEventCount: 0,
+          read: async () => ({ events }), close: async () => { calls.close.push(id) },
+        }
       },
       list: async () => {
         calls.list.push(true)
@@ -356,6 +365,35 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(calls.create).toEqual([])
     expect(calls.resume).toEqual([])
     expect(calls.followup).toEqual([])
+  })
+
+  it('observes only a terminal turn for the exact scheduled message using stored read access', async () => {
+    const original = fixture()
+    await original.runner.run(input)
+    const session = createScheduledSessionFixture()
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', original.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
+    const unresolved = session.snapshotEvents().slice()
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const completed = session.snapshotEvents().slice()
+    const fromStored = (options: Parameters<typeof fixture>[0] = {}) => fixture({
+      persisted: true, replayedEvents: completed,
+      isModelConfigured: () => { throw new Error('stored result should not consult the model') },
+      ...options,
+    })
+    const { runner, calls } = fromStored()
+    expect(await runner.observeSettled!(input)).toMatchObject({ outcome: 'succeeded', sessionId: 'task-board-session-1' })
+    expect(calls.open).toEqual([{ id: 'task-board-session-1', access: 'read' }])
+    expect(calls.close).toEqual(['task-board-session-1'])
+    expect([...calls.create, ...calls.resume, ...calls.followup, ...calls.flush]).toEqual([])
+
+    for (const options of [
+      { replayedEvents: unresolved }, { persisted: false }, { migrationRequired: true }, { persistedCwd: 'C:\\other-workspace' },
+    ]) {
+      const unavailable = fromStored(options)
+      expect(await unavailable.runner.observeSettled!(input)).toBeUndefined()
+      expect([...unavailable.calls.create, ...unavailable.calls.resume, ...unavailable.calls.followup]).toEqual([])
+    }
   })
 
   it('reconciles completed personal work without sending anything through a changed outbound policy', async () => {

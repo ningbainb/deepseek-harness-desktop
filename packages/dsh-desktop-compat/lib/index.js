@@ -302,6 +302,30 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		evidence: PROVIDER_EVIDENCE,
 		taskOwnership,
 		canOwnTask: (input) => canDesktopRunnerOwnTask(input, taskOwnership, options),
+		async observeSettled(input) {
+			const persistence = options.sessionPersistence;
+			if (!persistence || !canHostSchedulerOwnTask(taskOwnership, input.task, input.project)) return void 0;
+			const workspace = await resolveScheduledWorkspace(input, options);
+			if (!workspace || input.task.personalRoutineOwner === void 0 && input.run.workspaceId !== workspace.id) return void 0;
+			const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId);
+			const isOriginalSession = (header) => header.id === sessionId && !header.isSeeded && header.cwd !== void 0 && relative(header.cwd, workspace.path) === "";
+			const stored = await persistence.stat(sessionId);
+			if (stored?.formatStatus !== "current" || !isOriginalSession(stored.header)) return void 0;
+			const handle = await persistence.open(sessionId, "read");
+			try {
+				if (!isOriginalSession(handle.header) || handle.inheritedEventCount !== 0) return void 0;
+				const { events } = await handle.read();
+				const submission = findScheduledSubmission(events, MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey)));
+				if (typeof submission !== "object" || submission.turn === void 0) return void 0;
+				const reason = submittedTurnReason(events, submission);
+				if (reason === void 0 || reason.kind === "interrupted" || reason.kind === "forked") return void 0;
+				const current = await resolveScheduledWorkspace(input, options);
+				if (current?.id !== workspace.id || relative(current.path, workspace.path) !== "") return void 0;
+				return settleTurn(input, sessionId, workspace.id, now, reason, "submitted");
+			} finally {
+				await handle.close();
+			}
+		},
 		async canReviewLocally() {
 			if (!canReviewWithoutForegroundPressure() || !await readDevicePermission()) return false;
 			if (!canReviewWithoutForegroundPressure()) return false;

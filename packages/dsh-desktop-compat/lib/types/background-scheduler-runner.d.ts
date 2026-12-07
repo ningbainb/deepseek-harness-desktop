@@ -58,6 +58,7 @@ export interface DesktopTaskBoardHostScheduleRunner {
     readonly evidence: Record<string, unknown>;
     readonly taskOwnership: DesktopScheduledTaskOwnership;
     canOwnTask(input: DesktopScheduledTaskEligibilityInput): boolean | Promise<boolean>;
+    observeSettled?(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult | undefined>;
     canReviewLocally(): Promise<boolean>;
     run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult>;
 }

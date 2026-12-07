@@ -15,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { installModelSelection, type Agent, type AgentRegistry, type AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
 import { freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionId, type SessionEvent, type SessionStore, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent, type SessionHeader, type SessionStore, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleService } from '@deepseek-ai/dsh-session-title'
@@ -75,6 +75,7 @@ export interface DesktopTaskBoardHostScheduleRunner {
   readonly evidence: Record<string, unknown>
   readonly taskOwnership: DesktopScheduledTaskOwnership
   canOwnTask(input: DesktopScheduledTaskEligibilityInput): boolean | Promise<boolean>
+  observeSettled?(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult | undefined>
   canReviewLocally(): Promise<boolean>
   run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult>
 }
@@ -412,6 +413,33 @@ export function createDesktopTaskBoardHostScheduleRunner(
     evidence: PROVIDER_EVIDENCE,
     taskOwnership,
     canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, taskOwnership, options),
+    async observeSettled(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult | undefined> {
+      const persistence = options.sessionPersistence
+      if (!persistence || !canHostSchedulerOwnTask(taskOwnership, input.task, input.project)) return undefined
+      const workspace = await resolveScheduledWorkspace(input, options)
+      if (!workspace || (input.task.personalRoutineOwner === undefined && input.run.workspaceId !== workspace.id)) return undefined
+      const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId)
+      const isOriginalSession = (header: SessionHeader) => header.id === sessionId && !header.isSeeded
+        && header.cwd !== undefined && relative(header.cwd, workspace.path) === ''
+      const stored = await persistence.stat(sessionId)
+      // A legacy read may trigger storage migration. Recovery here only observes the current format.
+      if (stored?.formatStatus !== 'current' || !isOriginalSession(stored.header)) return undefined
+      const handle = await persistence.open(sessionId, 'read')
+      try {
+        if (!isOriginalSession(handle.header) || handle.inheritedEventCount !== 0) return undefined
+        const { events } = await handle.read()
+        const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey))
+        const submission = findScheduledSubmission(events, messageId)
+        if (typeof submission !== 'object' || submission.turn === undefined) return undefined
+        const reason = submittedTurnReason(events, submission)
+        if (reason === undefined || reason.kind === 'interrupted' || reason.kind === 'forked') return undefined
+        const current = await resolveScheduledWorkspace(input, options)
+        if (current?.id !== workspace.id || relative(current.path, workspace.path) !== '') return undefined
+        return settleTurn(input, sessionId, workspace.id, now, reason, 'submitted')
+      } finally {
+        await handle.close()
+      }
+    },
     async canReviewLocally() {
       if (!canReviewWithoutForegroundPressure() || !await readDevicePermission()) return false
       if (!canReviewWithoutForegroundPressure()) return false

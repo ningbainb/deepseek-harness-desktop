@@ -21,5 +21,7 @@
 
 - [x] 对已交给执行器的定时任务，先按固定会话核对已记录的结果。在开始新一轮前再读取当前模型和外发策略。默认模型移除和个人例行任务外发策略变化均有可重放的历史用例，核对时产生的模型请求为零。
 - [x] 403 项 Desktop 兼容层测试、类型检查和构建通过。前景专用模型和不符合当前外发策略的排队提示词仍在发送前被拒绝。回执为 `scheduled-reconcile-before-model-unit-build-final.log`。
+- [x] 重启时常规执行未准入，Host 对过期的历史分派可使用只读检查。只接受当前格式、原工作区、固定会话及准确调度消息关联的结束事件。原租约与分派标识保留，普通待执行任务仍按原准入规则处理。另一 Host 已接管时丢弃旧观察。
+- [x] 331 项任务看板及 404 项 Desktop 兼容层测试、类型检查和构建通过。Windows Node 以真实 SQLite 账本和官方 JSONL SDK 对照冻结快照。同一类完成记录从一直执行中变为待验收，缺少结束事件和工作区不符的记录逐项相等。两组新模型请求均为零。回执为 `scheduled-read-only-recovery-build-tests.log`、`scheduled-read-only-recovery-jsonl.json` 和 `verify-scheduled-read-only-recovery.mjs`。
 
 - [ ] 继续确认定时结果在不同授权、崩溃恢复和服务端计费条件下的行为。自动化预算预留、并发结算和真实供应商用量仍待实施。

@@ -615,6 +615,84 @@ describe('HostDurableScheduler', () => {
     expect(settled.runs?.[0]).toMatchObject({ runId: key, resultStatus: 'awaiting-review' })
   })
 
+  it('settles the expired Host admission from historical evidence when new dispatch is unavailable', async () => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask(), scheduledTask({ id: 'ordinary-pending' })], () => now)
+    const first = new HostDurableScheduler({
+      store, now: () => now, ownerId: 'original-host', tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([], ({ task }) => task.id === 'task-1'), run: async () => ({ kind: 'accepted' }) },
+    })
+    await first.tick()
+    await first.drain()
+    await first.dispose()
+    const before = await store.load()
+    const [admitted, waiting] = before.tasks
+    const observeSettled = vi.fn(async (_input: HostScheduledRunInput) => ({
+      kind: 'settled' as const, outcome: 'succeeded' as const, sessionId: 'recorded-session',
+    }))
+    const dispatched: HostScheduledRunInput[] = []
+    const fallback = { ...runner(dispatched, () => false), observeSettled }
+    const replacement = new HostDurableScheduler({
+      store, now: () => now, ownerId: 'restarted-host', tickMs: 1, leaseMs: 1_000,
+      runner: fallback,
+    })
+
+    await replacement.tick()
+    expect(observeSettled).not.toHaveBeenCalled()
+    now += 1_001
+    await replacement.tick()
+    await replacement.drain()
+    expect(observeSettled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      executionKey: admitted.schedule?.lastRunId, execution: admitted.executions[0], run: admitted.runs?.[0],
+    }))
+    expect(dispatched).toEqual([])
+    expect(replacement.status()).toMatchObject({ ownedTaskIds: [] })
+    const after = await store.load()
+    expect(after.tasks[0].executions).toEqual([
+      expect.objectContaining({ result: 'succeeded', sessionId: 'recorded-session', hostDispatchId: admitted.executions[0].hostDispatchId }),
+    ])
+    expect(after.tasks[0].runs).toEqual([expect.objectContaining({ resultStatus: 'awaiting-review' })])
+    expect(after.tasks[0].schedule?.lease).toEqual(admitted.schedule?.lease)
+    expect(after.tasks[1]).toEqual(waiting)
+    await replacement.tick()
+    expect(observeSettled).toHaveBeenCalledOnce()
+  })
+
+  it('discards a historical result if another Host takes over while it is being read', async () => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    const first = new HostDurableScheduler({
+      store, now: () => now, ownerId: 'first-host', tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([]), run: async () => ({ kind: 'accepted' }) },
+    })
+    await first.tick()
+    await first.drain()
+    await first.dispose()
+
+    now += 1_001
+    let beginReading!: () => void
+    let finishReading!: (result: Extract<HostScheduledRunResult, { kind: 'settled' }>) => void
+    const started = new Promise<void>(resolve => { beginReading = resolve })
+    const received = new Promise<Extract<HostScheduledRunResult, { kind: 'settled' }>>(resolve => { finishReading = resolve })
+    const observer = new HostDurableScheduler({
+      store, now: () => now, ownerId: 'observer', tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([], () => false), observeSettled: () => { beginReading(); return received } },
+    })
+    const read = observer.tick()
+    await started
+    const newHost = new HostDurableScheduler({
+      store, now: () => now, ownerId: 'new-host', tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([]), run: async () => ({ kind: 'accepted' }) },
+    })
+    await newHost.tick()
+    await newHost.drain()
+    const ownership = await store.load()
+    expect(ownership.tasks[0].schedule?.lease?.ownerId).toBe('new-host')
+    finishReading({ kind: 'settled', outcome: 'succeeded', sessionId: 'old-dispatch-session' })
+    await read
+    expect(await store.load()).toEqual(ownership)
+  })
+
   it.each(['while pending', 'after settlement'])('ignores the old Host result %s for a reclaimed slot', async phase => {
     let now = at(10, 0, 10)
     const store = await makeStore([scheduledTask()], () => now)

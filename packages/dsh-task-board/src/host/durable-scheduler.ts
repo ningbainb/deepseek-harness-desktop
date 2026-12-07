@@ -93,6 +93,8 @@ export interface HostScheduledTaskRunner {
    * leaves the task entirely to the browser scheduler.
    */
   canOwnTask(input: HostScheduledTaskEligibilityInput): boolean | Promise<boolean>
+  /** Read an already settled Host execution without submitting new work. */
+  observeSettled?(input: HostScheduledRunInput): Promise<Extract<HostScheduledRunResult, { kind: 'settled' }> | undefined>
   /** Current Runtime capacity for inexpensive local review work. */
   canReviewLocally?(): boolean | Promise<boolean>
   run(input: HostScheduledRunInput): Promise<HostScheduledRunResult>
@@ -241,9 +243,9 @@ export class HostDurableScheduler {
       if (this.disposed || runner === undefined) return
       for (let attempt = 0; attempt < 2; attempt++) {
         const snapshot = await this.options.store.load()
-        await this.refreshOwnership(snapshot)
+        const observed = await this.refreshOwnership(snapshot)
         if (this.disposed) return
-        if (this.ownedTaskIds.size === 0) {
+        if (this.ownedTaskIds.size === 0 && observed.length === 0) {
           await this.reviewWhileIdle(runner)
           return
         }
@@ -255,6 +257,9 @@ export class HostDurableScheduler {
           const now = this.now()
           const admitted: AdmittedRun[] = []
           let changed = false
+          for (const receipt of observed) {
+            if (this.applyRunnerResult(document, receipt, now)) changed = true
+          }
           for (const taskId of this.ownedTaskIds) {
             const claim = this.claim(document, taskId, now)
             if (claim.changed) changed = true
@@ -299,24 +304,55 @@ export class HostDurableScheduler {
   }
 
   /** Publish only task ids that passed static and live runner eligibility. */
-  private async refreshOwnership(document: TaskLedgerDocumentV3): Promise<void> {
+  private async refreshOwnership(document: TaskLedgerDocumentV3): Promise<ScheduledRunReceipt[]> {
     const runner = this.eligibleRunner()
     if (runner === undefined) {
       this.ownedTaskIds.clear()
       this.ownershipReady = false
-      return
+      return []
     }
     const owned = new Set<string>()
+    const observed: ScheduledRunReceipt[] = []
     for (const task of document.tasks) {
       if (owned.size >= MAX_HOST_SCHEDULER_OWNED_TASK_IDS) break
       if (task.schedule?.enabled !== true) continue
       const project = scheduledTaskProject(task, document.projects)
-      if (!await this.canOwnTask(task, project)) continue
-      owned.add(task.id)
+      if (await this.canOwnTask(task, project)) {
+        owned.add(task.id)
+      } else if (runner.observeSettled && canHostSchedulerOwnTask(runner.taskOwnership, task, project)) {
+        const receipt = await this.observeExpiredResult(runner, task, project)
+        if (receipt) observed.push(receipt)
+      }
     }
     if (!this.disposed) {
       this.ownedTaskIds = owned
       this.ownershipReady = true
+    }
+    return observed
+  }
+
+  private async observeExpiredResult(
+    runner: HostScheduledTaskRunner, task: TaskRecord, project: Project | undefined,
+  ): Promise<ScheduledRunReceipt | undefined> {
+    const schedule = task.schedule
+    const lease = schedule?.lease
+    if (!schedule || !lease || lease.ownerId === this.options.ownerId || lease.expiresAt > this.now()
+      || !hasActiveHostScheduledRun(task, schedule)) return undefined
+    const { lastRunId: executionKey, lastScheduledAt: scheduledAt } = schedule
+    if (executionKey === undefined || scheduledAt === undefined) return undefined
+    const execution = openScheduledExecution(task, executionKey)
+    const run = task.runs?.find(candidate => candidate.runId === executionKey && candidate.resultStatus === 'running')
+    if (execution?.hostDispatchId === undefined || run === undefined || execution.sessionId !== undefined
+      || run.sessionId !== undefined || this.disposed) return undefined
+    try {
+      const result = await runner.observeSettled?.({ task, project, execution, run, executionKey, scheduledAt })
+      if (result?.kind !== 'settled') return undefined
+      return { taskId: task.id, executionKey, scheduledAt, dispatchId: execution.hostDispatchId,
+        workspaceId: run.workspaceId, result: structuredClone(result), receivedAt: this.now(),
+      }
+    } catch {
+      // An unavailable source cannot change the existing execution or lease.
+      return undefined
     }
   }
 
