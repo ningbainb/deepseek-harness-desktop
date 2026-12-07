@@ -56,6 +56,7 @@ function writeSkillZip(response: ServerResponse, filename: string, bytes: Uint8A
 export function makeTaskBoardRunFeedbackRoute(
   store: HostTaskStoreV3,
   reviewOwner: (sessionId: string) => string | undefined,
+  releaseChanged?: () => void,
 ) {
   return {
     kind: 'exact' as const,
@@ -83,6 +84,7 @@ export function makeTaskBoardRunFeedbackRoute(
         return
       }
       const result = await store.runFeedback({ taskId, executionId }, reviewOwner, change)
+      if (result.status === 'ok' && result.skillReleaseChanged) releaseChanged?.()
       if (result.status === 'unavailable') writeJson(response, 404, { code: 'run-feedback-unavailable' })
       else if (result.status === 'conflict') writeJson(response, 409, { code: 'run-feedback-conflict', current: result.receipt })
       else writeJson(response, 200, result.receipt)

@@ -5,7 +5,8 @@ import {
   parseSkillEvaluationFreezeInput, parseSkillEvaluationInput,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_TEXT,
   SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_TRIAL_MS, TASK_SKILL_EVALUATIONS_PATH,
-  type SkillEvaluationCase, type SkillEvaluationInput, type SkillEvaluationOutcome, type SkillEvaluationPlan, type SkillEvaluationUsage,
+  type SkillEvaluationAutomaticRelease, type SkillEvaluationCase, type SkillEvaluationInput, type SkillEvaluationOutcome,
+  type SkillEvaluationPlan, type SkillEvaluationResult, type SkillEvaluationUsage,
 } from '../core/skill-evaluation.ts'
 import { writeJson } from './private-json-response.ts'
 import { isTrustedReviewRequest, readReviewObject } from './run-feedback-route.ts'
@@ -30,6 +31,13 @@ export interface SkillEvaluationModel {
   }>
 }
 
+interface SkillEvaluationAutomation {
+  ready(): boolean
+  changed(): void
+}
+
+type EvaluationResult = SkillEvaluationResult & { automaticRelease?: SkillEvaluationAutomaticRelease }
+
 // An escaped JSON character can take six bytes, and each fixture has two texts.
 const bodyCap = SKILL_EVALUATION_MAX_CASES * SKILL_EVALUATION_MAX_TEXT * 2 * 6 + 2048
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -50,17 +58,29 @@ function providerUsage(usage: SkillEvaluationUsage | undefined): SkillEvaluation
 async function runEvaluation(
   store: HostTaskStoreV3, model: SkillEvaluationModel, input: SkillEvaluationInput,
   principal: string, owner: () => string | undefined, candidate: SkillCandidate, baseline: SkillCandidate | undefined,
-  signal: AbortSignal,
-) {
+  signal: AbortSignal, automation?: SkillEvaluationAutomation,
+): Promise<EvaluationResult> {
   const plan: SkillEvaluationPlan = {
     name: candidate.name, version: candidate.version, candidateDigest: candidate.digest,
     baselineVersion: input.baselineVersion, baselineDigest: baseline?.digest ?? null,
     provider: input.provider, model: input.model, repetitions: input.repetitions,
     maxOutputTokens: SKILL_EVALUATION_MAX_OUTPUT_TOKENS,
     caseDigests: caseDigests(input.cases),
+    ...(input.automaticTrial ? { automaticTrial: input.automaticTrial } : {}),
+  }
+  const finish = async (result: SkillEvaluationResult, evaluated: AbortSignal): Promise<EvaluationResult> => {
+    if (!input.automaticTrial || !automation || result.kind !== 'report' || result.report.status !== 'completed') return result
+    const releaseOwner = () => !evaluated.aborted && automation.ready() ? owner() : undefined
+    const activation = await store.skillReleases(releaseOwner, { kind: 'auto-start', evaluationId: result.report.id })
+      .catch(() => ({ kind: 'unavailable' as const }))
+    const { kind } = activation
+    if (kind === 'transitioned') automation.changed()
+    return { ...result, automaticRelease: {
+      kind: kind === 'transitioned' || kind === 'replayed' || kind === 'conflict' || kind === 'evidence-required' ? kind : 'unavailable',
+    } }
   }
   const reservation = await store.skillEvaluations(owner, { kind: 'begin', id: input.id, plan, holdout: input.holdout })
-  if (reservation.kind !== 'created') return reservation
+  if (reservation.kind !== 'created') return finish(reservation, signal)
 
   // Recording an already admitted call survives cancellation. New calls still
   // check live access, connection state and the worker's persistent reservation.
@@ -74,6 +94,18 @@ async function runEvaluation(
   let run = signal
   try {
     if (prepareSignal.aborted || owner() === undefined) return await interrupt()
+    if (input.automaticTrial) {
+      const release = await store.skillReleases(
+        () => !prepareSignal.aborted && automation?.ready() ? owner() : undefined,
+        { kind: 'state', name: candidate.name, version: candidate.version },
+      )
+      if (release.kind !== 'state' || release.state.revision !== input.automaticTrial.expectedRevision
+        || release.state.current?.version !== input.baselineVersion || release.state.current.digest !== baseline?.digest
+        || candidate.latestVersion !== candidate.version) {
+        return { ...await interrupt(), automaticRelease: { kind: release.kind === 'state' ? 'conflict' : 'unavailable' } }
+      }
+    }
+    if (prepareSignal.aborted || owner() === undefined) return await interrupt()
     const prepared = await model.prepare(input.provider, input.model, plan.maxOutputTokens, prepareSignal)
     prepareSignal.removeEventListener('abort', onAbort)
     if (prepareSignal.aborted) return await interrupt()
@@ -86,7 +118,7 @@ async function runEvaluation(
       const trial = evaluationTrial(plan, ordinal)
       const fixture = input.cases[trial.caseIndex]!
       const admitted = await store.skillEvaluations(dispatchOwner, { kind: 'dispatch', id: input.id, ordinal })
-      if (admitted.kind === 'report') return admitted
+      if (admitted.kind === 'report') return await finish(admitted, run)
       if (admitted.kind !== 'admitted' || dispatchOwner() === undefined) break
 
       const timer = performance.now()
@@ -107,7 +139,7 @@ async function runEvaluation(
         durationMs: Math.round(performance.now() - timer), ...(usage === undefined ? {} : { usage }),
       } })
       if (observed.kind !== 'report') break
-      if (observed.report.status !== 'running') return observed
+      if (observed.report.status !== 'running') return await finish(observed, attempt)
     }
   } catch { /* A committed run remains visible even when its provider cannot start. */ }
   finally {
@@ -121,6 +153,7 @@ export function makeTaskBoardSkillEvaluationRoute(
   store: HostTaskStoreV3,
   reviewOwner: () => string | undefined,
   resolveModel: () => SkillEvaluationModel | undefined,
+  automation?: SkillEvaluationAutomation,
 ): WebRoute {
   return {
     kind: 'exact', path: TASK_SKILL_EVALUATIONS_PATH,
@@ -179,6 +212,7 @@ export function makeTaskBoardSkillEvaluationRoute(
       }
       const input = parseSkillEvaluationInput(payload)
       if (input === undefined) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+      if (input.automaticTrial && !automation?.ready()) return writeJson(response, 503, { code: 'skill-runtime-unavailable' })
       const model = resolveModel()
       if (model === undefined) return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
       if (!model.providers().includes(input.provider)) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
@@ -198,10 +232,11 @@ export function makeTaskBoardSkillEvaluationRoute(
       response.once('close', disconnect)
       try {
         const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(SKILL_EVALUATION_LEASE_MS)])
-        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal)
+        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal, automation)
         if (response.destroyed || connection.signal.aborted) return
         if (owner() === undefined) return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
-        if (result.kind === 'report') return writeJson(response, 200, { report: result.report })
+        if (result.kind === 'report') return writeJson(response, 200, { report: result.report,
+          ...(result.automaticRelease ? { automaticRelease: result.automaticRelease } : {}) })
         if (result.kind === 'busy') return writeJson(response, 409, { code: 'skill-evaluation-busy' })
         if (result.kind === 'budget-exhausted') {
           return writeJson(response, 429, { code: 'skill-evaluation-budget-exhausted', budget: result.budget })

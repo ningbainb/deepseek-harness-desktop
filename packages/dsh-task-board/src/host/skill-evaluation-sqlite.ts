@@ -155,6 +155,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
       if (command.kind === 'begin') {
         const verified = { ...command.plan }
         delete verified.holdout
+        if (verified.automaticTrial && command.holdout !== true) return { kind: 'holdout-conflict' }
         const { name, version, candidateDigest, baselineVersion, baselineDigest, caseDigests } = verified
         if (command.holdout === true) {
           const saved = suite.get(principal, name, baselineVersion)

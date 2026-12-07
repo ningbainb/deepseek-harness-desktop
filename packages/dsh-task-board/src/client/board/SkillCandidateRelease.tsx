@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
-import { TASK_SKILL_RELEASES_PATH, type SkillReleaseAction, type SkillReleaseInput, type SkillReleaseState } from '../../core/skill-releases.ts'
+import {
+  TASK_SKILL_RELEASES_PATH, type SkillReleaseAction, type SkillReleaseEvent, type SkillReleaseInput, type SkillReleaseState,
+} from '../../core/skill-releases.ts'
 import css from '../board.module.css'
 import { t, type TaskBoardKey } from '../locales.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
@@ -12,6 +14,16 @@ interface Props {
   reload: number
   onState: (state: SkillReleaseState | undefined) => void
   onReload: () => void
+}
+
+function automaticEventText(event: SkillReleaseEvent): string | undefined {
+  const { automatic, fromVersion, toVersion } = event
+  if (automatic === 'trial' && toVersion !== null) return t('skillRelease.automaticActivation', { version: String(toVersion) })
+  if (automatic === 'rollback' && fromVersion !== null && toVersion !== null) {
+    return t('skillRelease.automaticRollback', { version: String(fromVersion), previous: String(toVersion) })
+  }
+  if (automatic === 'pause' && fromVersion !== null) return t('skillRelease.automaticPause', { version: String(fromVersion) })
+  return undefined
 }
 
 export function SkillCandidateRelease({ candidate, state, reload, onState, onReload }: Props) {
@@ -78,9 +90,20 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
   if (available === false) return null
   const isCurrent = state?.current?.version === candidate.version
   const activeVersion = state?.current?.version
+  const automatic = state?.automatic
+  const activeLabel = automatic?.status === 'stable' ? 'skillRelease.automaticStable'
+    : automatic ? 'skillRelease.automaticTrial' : 'skillRelease.active'
+  const latest = state?.history[0]
+  const reversal = latest && latest.revision === state?.revision && (latest.automatic === 'rollback' || latest.automatic === 'pause')
+    ? automaticEventText(latest) : undefined
   return <section className={css.skillDraftForm} aria-label={t('skillRelease.title')}>
     {state && <>
-      <p className={css.detailText} role="status">{activeVersion === undefined ? t('skillRelease.inactive') : t('skillRelease.active', { version: String(activeVersion) })}</p>
+      <p className={css.detailText} role="status">{activeVersion === undefined ? t('skillRelease.inactive') : t(activeLabel, { version: String(activeVersion) })}</p>
+      {automatic && activeVersion !== undefined && <p className={css.fieldHint}>
+        {t('skillRelease.automaticReviews', { version: String(activeVersion), accepted: String(automatic.accepted), needsWork: String(automatic.needsWork) })}
+      </p>}
+      {automatic?.status === 'stable' && <p className={css.fieldHint}>{t('skillRelease.automaticStableReason')}</p>}
+      {reversal && <p className={css.detailText}>{reversal}</p>}
       {isCurrent && <p className={css.fieldHint}>{t('skillRelease.invoke', { name: candidate.name })}</p>}
       {!isCurrent && !state.eligibleEvaluationId && !state.activatedBefore && <p className={css.fieldHint}>{t('skillRelease.evidenceRequired')}</p>}
       {state.usage && (state.usage.recording || state.usage.calls > 0) && <p className={css.fieldHint}>
@@ -99,8 +122,10 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
       {state.history.length > 0 && <details>
         <summary>{t('skillRelease.history')}</summary>
         <ul className={css.reviewTasks}>{state.history.map(event => <li key={event.revision}>
-          {formatTime(event.createdAt)} · {t(`skillRelease.${event.action}`)} v{event.version}
-          {event.fromVersion !== null && event.toVersion !== null && ` · v${event.fromVersion} → v${event.toVersion}`}
+          {formatTime(event.createdAt)} · {automaticEventText(event) ?? <>
+            {t(`skillRelease.${event.action}`)} v{event.version}
+            {event.fromVersion !== null && event.toVersion !== null && ` · v${event.fromVersion} → v${event.toVersion}`}
+          </>}
         </li>)}</ul>
       </details>}
     </>}

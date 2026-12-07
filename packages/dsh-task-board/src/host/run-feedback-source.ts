@@ -8,7 +8,8 @@ export interface RunFeedbackSource extends RunFeedbackKey, RunFeedbackExecution 
 
 export type RunFeedbackResult =
   | { status: 'unavailable' }
-  | { status: 'ok' | 'conflict'; receipt: RunFeedbackReceipt }
+  | { status: 'ok'; receipt: RunFeedbackReceipt; skillReleaseChanged?: true }
+  | { status: 'conflict'; receipt: RunFeedbackReceipt }
 
 export function resolveRunFeedbackSource(tasks: readonly TaskRecord[], key: RunFeedbackKey): RunFeedbackSource | undefined {
   const matches = tasks.filter(task => task.id === key.taskId)

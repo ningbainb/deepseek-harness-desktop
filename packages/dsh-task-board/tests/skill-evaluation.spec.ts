@@ -612,3 +612,63 @@ it('charges an unresolved admitted call after restart and ages legacy attempts f
     } finally { await restarted.close() }
   } finally { await store.close() }
 })
+
+it('requires live owner consent before automatic trial and replays a finished activation without provider calls', async () => {
+  const { store, owner, input, body, previous } = await fixture()
+  let matchingBody = body
+  const nextBody = 'Use the separately validated worksheet check.'
+  const prepared = vi.fn(async () => ({
+    invalidated: new AbortController().signal,
+    complete: async ({ prompt, skill }: { prompt: string; skill?: string }) => ({
+      outcome: 'stop' as const,
+      text: skill === matchingBody ? input.cases.find(sample => sample.input === prompt)!.expected : 'Different',
+      usage: { inputTokens: 9, outputTokens: 3, totalTokens: 12 },
+      controlsDigest: 'a'.repeat(64),
+    }),
+  }))
+  const model = { providers: () => ['provider'], models: async () => ['configured-model'], prepare: prepared }
+  let ready = true
+  const changed = vi.fn()
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model, { ready: () => ready, changed })
+  const release = makeTaskBoardSkillReleaseRoute(store, owner, () => true, () => {})
+  try {
+    expect(await request(route, input)).toMatchObject({ status: 200 })
+    expect(await request(release, { id: 'activate-approved-baseline', action: 'enable', name: input.name,
+      version: 1, digest: input.digest, expectedRevision: 0, approved: true })).toMatchObject({ status: 200 })
+    expect(await request(route, { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+      cases: input.cases, approved: true })).toMatchObject({ status: 200 })
+    expect(await store.skillCandidates(owner, { kind: 'save', taskId: 'task', revision: 1, baseVersion: 1, name: input.name,
+      description: 'Review totals', manifest: previous + nextBody + '\n', bodyOffset: previous.length,
+      reason: 'Improve verified worksheet results' })).toMatchObject({ status: 'saved' })
+    const next = await store.skillCandidates(owner, { kind: 'read', name: input.name, version: 2 })
+    if (next.status !== 'detail') throw new Error('Missing validated trial candidate')
+    const authorized = { ...input, id: 'authorized-auto-trial', version: 2, digest: next.candidate.digest,
+      baselineVersion: 1, repetitions: 2, holdout: true, automaticTrial: { expectedRevision: 1 } }
+    prepared.mockClear()
+    ready = false
+    expect(await request(route, authorized)).toMatchObject({ status: 503 })
+    ready = true
+    expect(await request(route, authorized, { ownerPeer: false })).toMatchObject({ status: 403 })
+    const stale = { ...authorized, id: 'stale-auto-trial', automaticTrial: { expectedRevision: 2 } }
+    expect(await request(route, stale)).toMatchObject({ status: 200, body: {
+      report: { status: 'interrupted' }, automaticRelease: { kind: 'conflict' },
+    } })
+    expect(prepared).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+
+    matchingBody = nextBody
+    const applied = await request(route, authorized)
+    expect(applied).toMatchObject({ status: 200, body: { report: { status: 'completed',
+      plan: { automaticTrial: { expectedRevision: 1 } } }, automaticRelease: { kind: 'transitioned' } } })
+    expect(prepared).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(await request(route, authorized)).toEqual({ ...applied, body: {
+      ...applied.body, automaticRelease: { kind: 'replayed' },
+    } })
+    expect(prepared).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(await store.skillReleases(owner, { kind: 'state', name: input.name, version: 2 })).toMatchObject({
+      state: { revision: 2, current: { version: 2 }, automatic: { status: 'trial', accepted: 0, needsWork: 0 } },
+    })
+  } finally { await store.close() }
+})

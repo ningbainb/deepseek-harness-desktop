@@ -68,7 +68,7 @@ export function openSkillTrialObservations(db: DatabaseSync) {
   const trim = db.prepare(`DELETE FROM task_skill_trial_observations_v1 WHERE principal_id = ? AND id IN (
     SELECT id FROM task_skill_trial_observations_v1 WHERE principal_id = ? ORDER BY finished_at DESC, id DESC LIMIT -1 OFFSET ?
   )`)
-  const findTaskUses = db.prepare(`SELECT id, started_at, finished_at, outcome FROM task_skill_trial_observations_v1
+  const findTaskUses = db.prepare(`SELECT id, started_at, finished_at, outcome, active_references FROM task_skill_trial_observations_v1
     WHERE principal_id = ? AND task_request_digest = ? LIMIT 2`)
   const findReview = db.prepare(`SELECT task_id, source_version FROM task_run_feedback
     WHERE principal_id = ? AND execution_id = ? AND decision IS NOT NULL LIMIT 2`)
@@ -86,18 +86,34 @@ export function openSkillTrialObservations(db: DatabaseSync) {
       AND f.execution_id = l.execution_id AND f.source_version = l.source_version
     WHERE o.principal_id = ? AND json_extract(r.value, '$.name') = ?
       AND json_extract(r.value, '$.version') = ? AND json_extract(r.value, '$.digest') = ?`)
+  const currentDecisions = db.prepare(`SELECT coalesce(sum(decision = 'accepted'), 0) AS accepted,
+      coalesce(sum(decision = 'needs-work'), 0) AS needs_work FROM (
+      SELECT DISTINCT f.task_id, f.execution_id, f.decision
+      FROM task_skill_trial_observations_v1 o JOIN json_each(o.active_references) r
+      JOIN task_skill_trial_feedback_links_v1 l ON l.principal_id = o.principal_id AND l.observation_id = o.id
+      JOIN task_run_feedback f ON f.principal_id = l.principal_id AND f.task_id = l.task_id
+        AND f.execution_id = l.execution_id AND f.source_version = l.source_version
+      WHERE o.principal_id = ? AND o.provider = ? AND o.model = ? AND o.started_at >= ?
+        AND o.outcome = 'completed' AND f.decision IS NOT NULL
+        AND json_extract(r.value, '$.name') = ? AND json_extract(r.value, '$.version') = ?
+        AND json_extract(r.value, '$.digest') = ? AND json_extract(r.value, '$.revision') = ?
+        AND NOT EXISTS (SELECT 1 FROM task_skill_trial_observations_v1 other
+          WHERE other.principal_id = o.principal_id AND other.task_request_digest = o.task_request_digest AND other.id <> o.id)
+    )`)
 
   function isRecording(principal: string, name: string, revision: number): boolean {
     return granted.get(principal, name, revision) !== undefined
   }
 
-  function linkReview(principal: string, source: RunFeedbackSource): void {
+  function linkReview(principal: string, source: RunFeedbackSource, hasDecision: boolean): Reference[] {
     const rows = findTaskUses.all(principal, scopedId(source.sessionId, source.executionId))
     unlinkReview.run(principal, source.taskId, source.executionId)
-    if (rows.length !== 1) return
-    const row = rows[0]!
-    if (row.outcome !== 'completed' || Number(row.started_at) < source.startedAt || Number(row.finished_at) > source.finishedAt) return
-    insertLink.run(principal, row.id, source.taskId, source.executionId, source.sourceVersion)
+    const applicable = rows.filter(row => row.outcome === 'completed'
+      && Number(row.started_at) >= source.startedAt && Number(row.finished_at) <= source.finishedAt)
+    if (hasDecision && rows.length === 1 && applicable.length === 1) {
+      insertLink.run(principal, applicable[0]!.id, source.taskId, source.executionId, source.sourceVersion)
+    }
+    return applicable.flatMap(row => JSON.parse(String(row.active_references)) as Reference[])
   }
 
   function linkReviewedRequest(principal: string, sessionId: string, executionId: string): void {
@@ -108,7 +124,7 @@ export function openSkillTrialObservations(db: DatabaseSync) {
     const tasks = readTask.all(JSON.stringify([taskId, 0]), JSON.stringify([taskId, 1]))
       .map(item => JSON.parse(String(item.payload)) as TaskRecord)
     const source = resolveRunFeedbackSource(tasks, { taskId, executionId })
-    if (source?.sessionId === sessionId && source.sourceVersion === row.source_version) linkReview(principal, source)
+    if (source?.sessionId === sessionId && source.sourceVersion === row.source_version) linkReview(principal, source, true)
   }
 
   return {
@@ -119,23 +135,28 @@ export function openSkillTrialObservations(db: DatabaseSync) {
       return { recording, calls: Number(row.calls), completed: Number(row.completed), failed: Number(row.failed),
         cancelled: Number(row.cancelled), accepted: Number(row.accepted), needsWork: Number(row.needs_work) }
     },
-    observe(principal: string, sessionId: string, evidence: SkillTrialUseEvidence, now: number, current: (ref: Reference) => boolean): boolean {
-      if (!isEvaluationKey(sessionId) || !admissible(evidence, now)) return false
+    decisions(principal: string, ref: Reference, provider: string, model: string, releasedAt: number) {
+      const row = currentDecisions.get(principal, provider, model, releasedAt, ref.name, ref.version, ref.digest, ref.revision)!
+      return { accepted: Number(row.accepted), needsWork: Number(row.needs_work) }
+    },
+    observe(principal: string, sessionId: string, evidence: SkillTrialUseEvidence, now: number, current: (ref: Reference) => boolean): Reference[] | undefined {
+      if (!isEvaluationKey(sessionId) || !admissible(evidence, now)) return undefined
       const refs = evidence.references.filter(ref => current(ref) && isRecording(principal, ref.name, ref.revision))
         .map(({ name, version, digest, revision }) => ({ name, version, digest, revision }))
-      if (!refs.length) return false
+      if (!refs.length) return undefined
       // A result cannot be attributed if more than one skill or admitted input
       // could have produced it. Keep these observations for request counts only.
       const taskRequest = evidence.references.length === 1 && evidence.inputIds.length === 1 && evidence.inputRequestIds.length === 1
         ? scopedId(sessionId, evidence.inputRequestIds[0]!) : null
-      insert.run(principal, evidence.id, digest(sessionId), JSON.stringify(evidence.inputIds.map(id => scopedId(sessionId, id))),
+      const inserted = insert.run(principal, evidence.id, digest(sessionId), JSON.stringify(evidence.inputIds.map(id => scopedId(sessionId, id))),
         taskRequest, JSON.stringify(refs), evidence.startedAt, evidence.finishedAt, evidence.provider, evidence.model,
         evidence.outcome, evidence.references.length === 1 ? counters(evidence.usage) : null)
+      if (inserted.changes === 0) return []
       trim.run(principal, principal, MAX_RETAINED)
       // The settled provider receipt and the explicit task review can reach
       // the worker in either order.
       if (taskRequest !== null) linkReviewedRequest(principal, sessionId, evidence.inputRequestIds[0]!)
-      return true
+      return taskRequest === null ? [] : refs
     },
     linkReview,
   }

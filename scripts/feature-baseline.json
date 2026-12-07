@@ -566,6 +566,7 @@
         "enables-owner-approved-skill-trials-with-matching-baseline-evidence-and-restores-immutable-versions-through-the-sdk",
         "keeps-private-trial-instructions-out-of-history-and-rechecks-authorization-for-requests-in-the-same-session",
         "records-opted-in-trial-outcomes-and-attributes-task-reviews-to-the-exact-sdk-request",
+        "activates-owner-approved-trials-from-frozen-comparable-evaluations-and-reconciles-stability-with-exact-task-reviews",
         "lists-enabled-trial-metadata-on-the-first-owned-cold-session-catalog-read",
         "keeps-queued-edits-when-a-host-refresh-returns-the-already-saved-revision",
         "keeps-host-verified-run-reviews-available-during-unrelated-task-draft-conflicts",

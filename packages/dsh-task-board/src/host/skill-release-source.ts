@@ -25,6 +25,11 @@ export function privateSkillTrialOwner(
 
 export function createSkillReleaseSource(store: Pick<HostTaskStoreV3, 'skillReleases'>, sessionOwner: SkillTrialOwner) {
   const listeners = new Set<() => void>()
+  const changed = () => {
+    for (const listener of [...listeners]) {
+      try { listener() } catch { /* The durable revision is already committed. */ }
+    }
+  }
   return {
     async hasActiveTrial(sessionId: string) {
       const result = await store.skillReleases(() => sessionOwner(sessionId, 'cold-catalog'), { kind: 'catalog' })
@@ -39,16 +44,13 @@ export function createSkillReleaseSource(store: Pick<HostTaskStoreV3, 'skillRele
       return result.kind === 'definition' ? { skill: result.skill, body: result.body } : undefined
     },
     async recordTrialUse(sessionId: string, evidence: SkillTrialUseEvidence) {
-      await store.skillReleases(() => sessionOwner(sessionId), { kind: 'observe', sessionId, evidence })
+      const result = await store.skillReleases(() => sessionOwner(sessionId), { kind: 'observe', sessionId, evidence })
+      if (result.kind === 'observed' && result.skillReleaseChanged) changed()
     },
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    changed() {
-      for (const listener of [...listeners]) {
-        try { listener() } catch { /* The durable revision is already committed. */ }
-      }
-    },
+    changed,
   }
 }

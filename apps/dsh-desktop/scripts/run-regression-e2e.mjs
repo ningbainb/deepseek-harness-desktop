@@ -363,7 +363,12 @@ const CORE_SUITES = [
     name: 'Task Board Repeated Review and Revocation',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: SOURCE_ONLY || IS_FULL ? ['--verify-evaluation-budget'] : ['--verify-repeated-reviews'],
-  }, {
+  }, ...(SOURCE_ONLY || IS_FULL ? [{
+    name: 'Task Board Automatic Skill Trial and Rollback',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-automatic-skill'],
+    durationHint: 95,
+  }] : []), {
     name: 'Local Utility Output and Owner-scoped Downloads',
     script: 'scripts/verify-utility-kit.mjs',
     args: [],

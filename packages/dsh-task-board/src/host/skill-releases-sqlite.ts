@@ -1,17 +1,25 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { evaluationCallCount, type SkillEvaluationObservation, type SkillEvaluationPlan } from '../core/skill-evaluation.ts'
+import { qualifiesForAutomaticTrial } from '../core/skill-automatic-gates.ts'
+import { isSkillDraftName } from '../core/skill-candidates.ts'
+import { evaluationCallCount, isEvaluationKey, isEvaluationVersion, type SkillEvaluationObservation, type SkillEvaluationPlan } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseReference, SkillReleaseResult } from '../core/skill-releases.ts'
 import { transaction } from './private-sqlite.ts'
+import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openSkillTrialObservations } from './skill-trial-observations-sqlite.ts'
 
 type Row = Record<string, SQLOutputValue>
+type Reference = Omit<SkillReleaseReference, 'description'>
+
+const REVIEW_THRESHOLD = 2
 
 function event(row: Row): SkillReleaseEvent {
+  const automatic = row.automatic_kind
   return { id: String(row.id), action: row.action as SkillReleaseEvent['action'], revision: Number(row.revision),
     version: Number(row.subject_version), fromVersion: row.from_version === null ? null : Number(row.from_version),
     toVersion: row.to_version === null ? null : Number(row.to_version),
-    evaluationId: row.evaluation_id === null ? null : String(row.evaluation_id), createdAt: Number(row.created_at) }
+    evaluationId: row.evaluation_id === null ? null : String(row.evaluation_id), createdAt: Number(row.created_at),
+    ...(automatic === 'trial' || automatic === 'rollback' || automatic === 'pause' ? { automatic } : {}) }
 }
 
 function reference(row: Row): SkillReleaseReference {
@@ -29,6 +37,34 @@ function qualifies(row: Row): boolean {
       && (sample.variant === 'baseline' || sample.matched))
 }
 
+function manifestMatches(row: Row | undefined, digest: string): row is Row {
+  return row?.digest === digest && typeof row.manifest === 'string'
+    && createHash('sha256').update(row.manifest).digest('hex') === digest
+}
+
+function hasPrivateManifestStructure(row: Row): boolean {
+  const text = String(row.manifest)
+  const description = String(row.description)
+  if (description.trim() === '' || /[\p{Cc}\p{Cs}\u2028\u2029]/u.test(description)) return false
+  // The saved private draft has only name and description metadata.
+  const header = "---\nname: '" + row.name + "'\ndescription: '" + description.replaceAll("'", "''") + "'\n---\n\n"
+  return row.body_offset === header.length && text.startsWith(header) && text.endsWith('\n')
+    && text.slice(header.length, -1).trim() !== ''
+}
+
+function verifiedPrivateManifest(row: Row | undefined, digest: string): boolean {
+  return manifestMatches(row, digest) && hasPrivateManifestStructure(row)
+}
+
+function activeTrial(row: Row | undefined) {
+  if (row?.automatic_kind !== 'trial' || row.version === null) return undefined
+  return {
+    ref: { name: String(row.name), version: Number(row.version), digest: String(row.candidate_digest), revision: Number(row.revision) },
+    evaluationId: String(row.evaluation_id), releasedAt: Number(row.created_at), provider: String(row.provider), model: String(row.model),
+    baselineVersion: Number(row.from_version), baselineDigest: String(row.baseline_digest),
+  }
+}
+
 export function openSkillReleasesSqlite(db: DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_skill_release_events_v1 (
@@ -44,26 +80,49 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       PRIMARY KEY (principal_id, name),
       FOREIGN KEY (principal_id, name, revision) REFERENCES task_skill_release_events_v1
     ) WITHOUT ROWID, STRICT;
+    CREATE TABLE IF NOT EXISTS task_skill_release_automatic_v1 (
+      principal_id TEXT NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('trial', 'rollback', 'pause')),
+      candidate_digest TEXT, baseline_digest TEXT, provider TEXT, model TEXT,
+      PRIMARY KEY (principal_id, name, revision),
+      FOREIGN KEY (principal_id, name, revision) REFERENCES task_skill_release_events_v1 ON DELETE CASCADE,
+      CHECK ((kind = 'trial') = (candidate_digest IS NOT NULL AND baseline_digest IS NOT NULL
+        AND provider IS NOT NULL AND model IS NOT NULL))
+    ) WITHOUT ROWID, STRICT;
   `)
   const observations = openSkillTrialObservations(db)
   const candidate = db.prepare('SELECT digest FROM task_skill_candidates_v1 WHERE principal_id = ? AND name = ? AND version = ?')
-  const previous = db.prepare('SELECT * FROM task_skill_release_events_v1 WHERE principal_id = ? AND name = ? AND id = ?')
-  const recent = db.prepare('SELECT * FROM task_skill_release_events_v1 WHERE principal_id = ? AND name = ? ORDER BY revision DESC LIMIT 8')
+  const candidateManifest = db.prepare('SELECT * FROM task_skill_candidates_v1 WHERE principal_id = ? AND name = ? AND version = ?')
+  const latest = db.prepare('SELECT max(version) AS version FROM task_skill_candidates_v1 WHERE principal_id = ? AND name = ?')
+  const fromEvent = `FROM task_skill_release_events_v1 r
+    LEFT JOIN task_skill_release_automatic_v1 a USING (principal_id, name, revision)`
+  const previous = db.prepare(`SELECT r.*, a.kind AS automatic_kind ${fromEvent} WHERE r.principal_id = ? AND r.name = ? AND r.id = ?`)
+  const recent = db.prepare(`SELECT r.*, a.kind AS automatic_kind ${fromEvent}
+    WHERE r.principal_id = ? AND r.name = ? ORDER BY r.revision DESC LIMIT 8`)
   const seen = db.prepare('SELECT 1 FROM task_skill_release_events_v1 WHERE principal_id = ? AND name = ? AND to_version = ? LIMIT 1')
-  const head = db.prepare(`SELECT h.revision, h.name, t.version, t.digest, t.description
+  const historicalTarget = db.prepare('SELECT to_version FROM task_skill_release_events_v1 WHERE principal_id = ? AND name = ? AND revision = ?')
+  const head = db.prepare(`SELECT h.revision, h.name, t.version, t.digest, t.description, r.from_version, r.evaluation_id, r.created_at,
+      a.kind AS automatic_kind, a.candidate_digest, a.baseline_digest, a.provider, a.model
     FROM task_skill_release_current_v1 h JOIN task_skill_release_events_v1 r USING (principal_id, name, revision)
+    LEFT JOIN task_skill_release_automatic_v1 a USING (principal_id, name, revision)
     LEFT JOIN task_skill_candidates_v1 t ON t.principal_id = h.principal_id AND t.name = h.name AND t.version = r.to_version
     WHERE h.principal_id = ? AND h.name = ?`)
   const active = `FROM task_skill_release_current_v1 h JOIN task_skill_release_events_v1 r USING (principal_id, name, revision)
+    LEFT JOIN task_skill_release_automatic_v1 a USING (principal_id, name, revision)
     JOIN task_skill_candidates_v1 t ON t.principal_id = h.principal_id AND t.name = h.name AND t.version = r.to_version`
-  const catalog = db.prepare(`SELECT h.revision, t.name, t.version, t.digest, t.description ${active} WHERE h.principal_id = ? ORDER BY h.name`)
-  const resolve = db.prepare(`SELECT h.revision, t.* ${active}
-    WHERE h.principal_id = ? AND h.name = ? AND h.revision = ? AND t.version = ? AND t.digest = ?`)
+  const currentDigestMatches = '(a.candidate_digest IS NULL OR a.candidate_digest = t.digest)'
+  const catalog = db.prepare(`SELECT h.revision, t.name, t.version, t.digest, t.description ${active}
+    WHERE h.principal_id = ? AND ${currentDigestMatches} ORDER BY h.name`)
+  const resolve = db.prepare(`SELECT h.revision, t.*, a.kind AS automatic_kind ${active}
+    WHERE h.principal_id = ? AND h.name = ? AND h.revision = ? AND t.version = ? AND t.digest = ? AND ${currentDigestMatches}`)
   const evaluations = db.prepare(`SELECT id, plan, observations FROM task_skill_evaluations_v1
     WHERE principal_id = ? AND name = ? AND version = ? AND status = 'completed'
       AND json_extract(plan, '$.candidateDigest') = ? AND json_extract(plan, '$.baselineVersion') = ?
       AND json_extract(plan, '$.baselineDigest') IS ? ORDER BY created_at DESC, id DESC`)
+  const completed = db.prepare(`SELECT name, version, created_at, expires_at, plan, observations FROM task_skill_evaluations_v1
+    WHERE principal_id = ? AND id = ? AND status = 'completed' AND in_flight IS NULL`)
   const insert = db.prepare('INSERT INTO task_skill_release_events_v1 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *')
+  const insertAutomatic = db.prepare('INSERT INTO task_skill_release_automatic_v1 VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   const setHead = db.prepare(`INSERT INTO task_skill_release_current_v1 VALUES (?, ?, ?)
     ON CONFLICT (principal_id, name) DO UPDATE SET revision = excluded.revision`)
 
@@ -75,22 +134,96 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
     return null
   }
 
+  function autoStart(principal: string, now: number, evaluationId: string): SkillReleaseResult {
+    if (!isEvaluationKey(evaluationId)) return { kind: 'unavailable' }
+    const receipt = completed.get(principal, evaluationId)
+    if (!receipt) return { kind: 'unavailable' }
+    const { name, version } = receipt
+    if (!isSkillDraftName(name) || !isEvaluationVersion(version)) return { kind: 'unavailable' }
+    // Reserve IDs outside the alphabet accepted by the manual release API.
+    const id = 'auto-trial/' + evaluationId
+    const committed = previous.get(principal, name, id)
+    if (committed) {
+      return committed.automatic_kind === 'trial' && committed.evaluation_id === evaluationId && committed.subject_version === version
+        ? { kind: 'replayed', event: event(committed) } : { kind: 'conflict' }
+    }
+    if (Number(receipt.created_at) > now || Number(receipt.expires_at) <= now) return { kind: 'conflict' }
+
+    const plan = JSON.parse(String(receipt.plan)) as SkillEvaluationPlan
+    const expectedRevision = plan.automaticTrial?.expectedRevision
+    if (!isEvaluationVersion(expectedRevision)) return { kind: 'evidence-required' }
+    const samples = JSON.parse(String(receipt.observations)) as SkillEvaluationObservation[]
+    if (plan.name !== name || plan.version !== version || !qualifiesForAutomaticTrial(plan, samples)) {
+      return { kind: 'evidence-required' }
+    }
+    const current = head.get(principal, name)
+    const { candidateDigest, baselineVersion, baselineDigest, provider, model } = plan
+    if (baselineDigest === null || baselineVersion >= version || current?.revision !== expectedRevision
+      || current.version !== baselineVersion || current.digest !== baselineDigest || latest.get(principal, name)?.version !== version
+      || (current.automatic_kind === 'trial' && current.candidate_digest !== baselineDigest)
+      || !verifiedPrivateManifest(candidateManifest.get(principal, name, baselineVersion), baselineDigest)
+      || !verifiedPrivateManifest(candidateManifest.get(principal, name, version), candidateDigest)) return { kind: 'conflict' }
+
+    const next = expectedRevision + 1
+    const row = insert.get(principal, name, next, id, 'enable', version, baselineVersion, version, evaluationId, now)
+    if (!row) throw new Error('Automatic skill trial was not recorded')
+    insertAutomatic.run(principal, name, next, 'trial', candidateDigest, baselineDigest, provider, model)
+    observations.allow(principal, name, next)
+    setHead.run(principal, name, next)
+    return { kind: 'transitioned', event: event({ ...row, automatic_kind: 'trial' }) }
+  }
+
+  function trialDecisions(principal: string, trial: NonNullable<ReturnType<typeof activeTrial>>) {
+    return observations.decisions(principal, trial.ref, trial.provider, trial.model, trial.releasedAt)
+  }
+
+  // Called within the transaction that makes the new task evidence visible.
+  function reconcile(principal: string, now: number, refs: Reference[]): boolean {
+    let changed = false
+    for (const ref of refs) {
+      const trial = activeTrial(head.get(principal, ref.name))
+      if (!trial || trial.ref.revision !== ref.revision || trial.ref.version !== ref.version || trial.ref.digest !== ref.digest) continue
+      const { accepted, needsWork } = trialDecisions(principal, trial)
+      if (needsWork < REVIEW_THRESHOLD || needsWork < accepted) continue
+      const { name, version, revision } = ref
+      const { baselineVersion, baselineDigest, evaluationId } = trial
+      const restored = historicalTarget.get(principal, name, revision - 1)?.to_version === baselineVersion
+        && verifiedPrivateManifest(candidateManifest.get(principal, name, baselineVersion), baselineDigest)
+      const next = revision + 1
+      const reason = restored ? 'rollback' : 'pause'
+      const inserted = insert.get(principal, name, next, 'auto-' + reason + '/' + revision, restored ? 'restore' : 'disable',
+        restored ? baselineVersion : version, version, restored ? baselineVersion : null, evaluationId, now)
+      if (!inserted) throw new Error('Automatic skill trial degradation was not recorded')
+      insertAutomatic.run(principal, name, next, reason, null, null, null, null)
+      setHead.run(principal, name, next)
+      changed = true
+    }
+    return changed
+  }
+
+  function linkReview(principal: string, source: RunFeedbackSource, now: number, hasDecision: boolean): boolean {
+    return reconcile(principal, now, observations.linkReview(principal, source, hasDecision))
+  }
+
   function release(principal: string, now: number, command: SkillReleaseCommand): SkillReleaseResult {
+    if (command.kind === 'auto-start') return transaction(db, () => autoStart(principal, now, command.evaluationId))
     if (command.kind === 'observe') return transaction(db, () => {
       const recorded = observations.observe(principal, command.sessionId, command.evidence, now, ref => {
         const current = head.get(principal, ref.name)
         return current?.revision === ref.revision && current.version === ref.version && current.digest === ref.digest
+          && (current.automatic_kind !== 'trial' || current.candidate_digest === ref.digest)
       })
-      return { kind: recorded ? 'observed' : 'unavailable' }
+      if (!recorded) return { kind: 'unavailable' }
+      return reconcile(principal, now, recorded) ? { kind: 'observed', skillReleaseChanged: true } : { kind: 'observed' }
     })
     if (command.kind === 'catalog') return { kind: 'catalog', skills: catalog.all(principal).map(reference) }
     if (command.kind === 'resolve') {
       const { name, revision, version, digest } = command.reference
       const row = resolve.get(principal, name, revision, version, digest)
-      if (row === undefined) return { kind: 'unavailable' }
-      const text = String(row.manifest)
-      if (createHash('sha256').update(text).digest('hex') !== digest) return { kind: 'unavailable' }
-      return { kind: 'definition', skill: reference(row), body: text.slice(Number(row.body_offset), -1) }
+      if (!manifestMatches(row, digest) || (row.automatic_kind === 'trial' && !hasPrivateManifestStructure(row))) {
+        return { kind: 'unavailable' }
+      }
+      return { kind: 'definition', skill: reference(row), body: String(row.manifest).slice(Number(row.body_offset), -1) }
     }
     const { name, version } = command.kind === 'transition' ? command.input : command
     if (command.kind === 'state') {
@@ -99,6 +232,8 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
         const target = candidate.get(principal, name, version)
         const saved = head.get(principal, name)
         const current = saved?.version == null ? null : reference(saved)
+        const trial = activeTrial(saved)
+        const decisions = trial && trialDecisions(principal, trial)
         const result: SkillReleaseResult = target === undefined ? { kind: 'unavailable' } : { kind: 'state', state: {
           revision: Number(saved?.revision ?? 0), current,
           activatedBefore: seen.get(principal, name, version) !== undefined,
@@ -106,6 +241,10 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
           history: recent.all(principal, name).map(event),
           usage: observations.summary(principal, name, version, String(target.digest),
             current?.version === version && observations.isRecording(principal, name, current.revision)),
+          automaticTrialSupported: true,
+          ...(decisions && { automatic: {
+            ...decisions, status: decisions.accepted >= REVIEW_THRESHOLD && decisions.needsWork === 0 ? 'stable' : 'trial',
+          } }),
         } }
         db.exec('COMMIT')
         return result
@@ -119,7 +258,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       const committed = previous.get(principal, name, id)
       if (committed) {
         const prior = event(committed)
-        return prior.version === version && prior.action === action && prior.revision === expectedRevision + 1
+        return prior.automatic === undefined && prior.version === version && prior.action === action && prior.revision === expectedRevision + 1
           && observations.isRecording(principal, name, prior.revision) === (trackUsage === true)
           ? { kind: 'replayed', event: prior } : { kind: 'conflict' }
       }
@@ -141,5 +280,5 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       return { kind: 'transitioned', event: event(row) }
     })
   }
-  return Object.assign(release, { linkReview: observations.linkReview })
+  return Object.assign(release, { linkReview })
 }

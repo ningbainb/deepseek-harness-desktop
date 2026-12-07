@@ -42,13 +42,16 @@ const initialEvaluationPrompt = 'Return the evaluation marker for the original s
 const evaluationPrompt = 'Return the paired evaluation marker for the synthetic report.'
 const initialAnswer = 'Verified the approved total.'
 const heldOutAnswer = 'Independently verified subtotal.'
+const secondEvaluationPrompt = evaluationPrompt + ' Check a second independently selected worksheet.'
 const originalSkillLine = 'Verify its total.'
 const updatedSkillLine = 'Verify the subtotal independently.'
 const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withRecap = withDeviceGate || process.argv.includes('--local-recap')
 const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
-const withRepeatedReviews = withEvaluationBudget || process.argv.includes('--verify-repeated-reviews')
+const withAutomaticSkill = process.argv.includes('--verify-automatic-skill')
+if (withEvaluationBudget && withAutomaticSkill) throw new Error('Run the allowance and automatic lifecycle cases separately')
+const withRepeatedReviews = withEvaluationBudget || withAutomaticSkill || process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
 let providerRequests = 0
@@ -75,7 +78,10 @@ const server = createServer(async (request, response) => {
       assert.ok(!JSON.stringify(body).includes(prompt))
       const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
       const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
-      assert.deepEqual(userMessages.map(message => contentText(message.content)), [initial ? initialEvaluationPrompt : evaluationPrompt])
+      const evaluationInputs = userMessages.map(message => contentText(message.content))
+      assert.equal(evaluationInputs.length, 1)
+      assert.ok(initial ? evaluationInputs[0] === initialEvaluationPrompt
+        : evaluationInputs[0] === evaluationPrompt || withAutomaticSkill && evaluationInputs[0] === secondEvaluationPrompt)
       evaluationCalls.push(system)
       const marker = initial ? originalSkillLine : updatedSkillLine
       const answer = system.some(text => text.includes(marker)) ? (initial ? initialAnswer : heldOutAnswer) : 'Review complete.'
@@ -367,7 +373,17 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
   for (const [index, baselineVersion] of baselineVersions.entries()) {
     stage = `candidate paired evaluation, baseline v${baselineVersion}: user confirmation`
     await panel.getByRole('combobox', { name: '基线', exact: true }).selectOption(String(baselineVersion))
+    const automatic = withAutomaticSkill && baselineVersion !== 0
     if (baselineVersion !== 0) await panel.getByRole('checkbox', { name: '使用该基线的冻结用例' }).check()
+    if (automatic) {
+      await panel.getByRole('button', { name: '添加用例', exact: true }).click()
+      await panel.getByRole('textbox', { name: '评测输入' }).nth(1).fill(secondEvaluationPrompt)
+      await panel.getByRole('textbox', { name: '预期答案' }).nth(1).fill(heldOutAnswer)
+      await panel.getByRole('combobox', { name: '每个用例的配对次数' }).selectOption('2')
+      const consent = panel.getByRole('checkbox', { name: /自动试用/u })
+      assert.equal(await consent.isChecked(), false)
+      await consent.check()
+    }
     assert.equal(await start.isDisabled(), true)
     assert.equal(evaluationCalls.length, firstRequest + index * 2)
     await consent.check()
@@ -380,7 +396,7 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     assert.equal(reply.status(), 200)
     stage = `candidate paired evaluation, baseline v${baselineVersion}: response body`
     let timer
-    const { report } = await Promise.race([
+    const { report, automaticRelease } = await Promise.race([
       reply.json(),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Evaluation response body did not finish')), 10_000) }),
     ]).finally(() => clearTimeout(timer))
@@ -388,31 +404,41 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     assert.equal(report.plan.candidateDigest, candidate.digest)
     assert.equal(report.plan.baselineVersion, baselineVersion)
     assert.equal(report.plan.baselineDigest, baselineVersion === 0 ? null : baseline.digest)
+    assert.deepEqual(automaticRelease, automatic ? { kind: 'transitioned' } : undefined)
     if (baselineVersion !== 0) {
       const frozen = report.plan.holdout
       assert.ok(frozen && frozen.frozenAt > 0)
       assert.deepEqual([frozen.baselineVersion, frozen.baselineDigest, frozen.frozenAfterVersion, frozen.caseCount],
-        [baseline.version, baseline.digest, 1, 1])
+        [baseline.version, baseline.digest, 1, automatic ? 2 : 1])
     } else assert.equal(report.plan.holdout, undefined)
     assert.equal(report.unsettled, false)
-    assert.deepEqual(report.observations.map(({ variant, outcome, matched, usage }) => [variant, outcome, matched, usage.totalTokens]),
-      [['baseline', 'stop', false, 17], ['candidate', 'stop', true, 17]])
+    const observed = report.observations.map(({ variant, outcome, matched, usage }) => [variant, outcome, matched, usage.totalTokens])
+    const pairedCount = automatic ? 4 : 1
+    assert.deepEqual(observed.filter(([variant]) => variant === 'baseline'), Array(pairedCount).fill(['baseline', 'stop', false, 17]))
+    assert.deepEqual(observed.filter(([variant]) => variant === 'candidate'), Array(pairedCount).fill(['candidate', 'stop', true, 17]))
     assert.ok(/^[a-f0-9]{64}$/u.test(report.observations[0].controlsDigest))
     assert.equal(report.observations[0].controlsDigest, report.observations[1].controlsDigest)
     assert.ok(!JSON.stringify(report).includes(fixtureAnswer) && !JSON.stringify(report).includes(fixtureInput))
   }
   const expectedCalls = [[], [candidate.body]]
-  if (baseline) expectedCalls.push([baseline.body], [candidate.body])
-  assert.deepEqual(evaluationCalls.slice(firstRequest), expectedCalls)
+  if (baseline && !withAutomaticSkill) expectedCalls.push([baseline.body], [candidate.body])
+  if (baseline && withAutomaticSkill) {
+    const additional = evaluationCalls.slice(firstRequest + 2)
+    assert.equal(additional.length, 8)
+    assert.deepEqual(additional.filter(system => system.includes(baseline.body)), Array(4).fill([baseline.body]))
+    assert.deepEqual(additional.filter(system => system.includes(candidate.body)), Array(4).fill([candidate.body]))
+  }
+  assert.deepEqual(evaluationCalls.slice(firstRequest, firstRequest + expectedCalls.length), expectedCalls)
   stage = 'candidate paired evaluation: rendered receipts'
   const summaries = panel.locator('summary').filter({ hasText: '评测已完成' })
   await summaries.nth(baselineVersions.length - 1).waitFor()
   assert.equal(await summaries.count(), baselineVersions.length)
-  for (const summary of await summaries.all()) {
+  for (const [index, summary] of (await summaries.all()).entries()) {
     await summary.click()
     const receipt = summary.locator('..')
-    await receipt.getByText('基线匹配 0 / 1，候选匹配 1 / 1', { exact: true }).waitFor()
-    await receipt.getByText('已报告输入 22 / 输出 12 Token', { exact: true }).waitFor()
+    const sample = withAutomaticSkill && baseline && index === 0 ? 4 : 1
+    await receipt.getByText('基线匹配 0 / ' + sample + '，候选匹配 ' + sample + ' / ' + sample, { exact: true }).waitFor()
+    await receipt.getByText('已报告输入 ' + (22 * sample) + ' / 输出 ' + (12 * sample) + ' Token', { exact: true }).waitFor()
   }
   stage = 'repeated task acceptance and revocation'
 }
@@ -481,6 +507,11 @@ async function freezeSkillHoldout(page, history, baseline) {
   await panel.getByRole('button', { name: '冻结用例供后续版本使用', exact: true }).click()
   await panel.getByRole('textbox', { name: '评测输入' }).fill(evaluationPrompt)
   await panel.getByRole('textbox', { name: '预期答案' }).fill(heldOutAnswer)
+  if (withAutomaticSkill) {
+    await panel.getByRole('button', { name: '添加用例', exact: true }).click()
+    await panel.getByRole('textbox', { name: '评测输入' }).nth(1).fill(secondEvaluationPrompt)
+    await panel.getByRole('textbox', { name: '预期答案' }).nth(1).fill(heldOutAnswer)
+  }
   await panel.getByRole('checkbox', { name: '同意冻结这些用例' }).check()
   const [reply] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname === evaluationPath && item.request().method() === 'POST'),
@@ -489,7 +520,7 @@ async function freezeSkillHoldout(page, history, baseline) {
   assert.equal(reply.status(), 200)
   const { holdout } = await reply.json()
   assert.deepEqual([holdout.baselineVersion, holdout.baselineDigest, holdout.frozenAfterVersion, holdout.caseCount],
-    [baseline.version, baseline.digest, 1, 1])
+    [baseline.version, baseline.digest, 1, withAutomaticSkill ? 2 : 1])
   assert.equal(providerRequests, requests, 'Freezing the existing suite must not call a provider')
 }
 
@@ -563,10 +594,9 @@ async function waitForTrialUsage(page, expected) {
   }, { path: `${releasePath}?name=${trialName}&version=1`, expected }, { timeout: 10_000, polling: 150 })
 }
 
-async function verifyObservedBoardTask(page, board) {
-  stage = 'trial evidence from one actual Task Board execution'
-  const observedTitle = 'Synthetic observed trial task'
-  const observedPrompt = `/${trialName} Check the authorized worksheet for this task execution.`
+async function executeObservedBoardTask(page, board, observedTitle, expectedInstructions) {
+  stage = 'trial evidence from Task Board execution ' + observedTitle
+  const observedPrompt = `/${trialName} Check the authorized worksheet for ${observedTitle}.`
   await board.getByRole('button', { name: /新建任务/u }).click()
   const create = board.getByRole('dialog', { name: '新建任务' })
   await create.getByRole('textbox', { name: '标题', exact: true }).fill(observedTitle)
@@ -589,12 +619,17 @@ async function verifyObservedBoardTask(page, board) {
       const evidenceId = task?.runs?.at(-1)?.evidenceId
       return run?.result === 'succeeded' && doc.evidences.some(row => row.evidenceId === evidenceId) ? run : undefined
     }, observedTitle)
-    assert.deepEqual(trialCalls.slice(offset), [[originalSkillLine]])
+    assert.deepEqual(trialCalls.slice(offset), [expectedInstructions])
   } finally { trialPrompt = undefined }
   const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 48 })
   const inputs = history.records.filter(({ event }) => event.type === 'user/message' && event.data.source.kind === 'user')
   assert.ok(inputs.some(({ event }) => event.data.source.rpcId === execution.id && JSON.stringify(event.data.content).includes(observedPrompt)))
-  assert.ok(!JSON.stringify(history).includes(originalSkillLine))
+  assert.ok(!JSON.stringify(history).includes(originalSkillLine) && !JSON.stringify(history).includes(updatedSkillLine))
+  return { execution, completed }
+}
+
+async function verifyObservedBoardTask(page, board) {
+  const { execution, completed } = await executeObservedBoardTask(page, board, 'Synthetic observed trial task', [originalSkillLine])
   await waitForTrialUsage(page, { recording: true, calls: 4, completed: 4, accepted: 0, needsWork: 0 })
   await completed.click()
   const review = board.getByRole('region', { name: '成果验收' })
@@ -605,6 +640,52 @@ async function verifyObservedBoardTask(page, board) {
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
   await verifyTrialInvocation(page, [originalSkillLine], { sessionId: execution.sessionId })
   await waitForTrialUsage(page, { calls: 5, accepted: 1, needsWork: 0 })
+}
+
+const trialVersionPath = version => `${releasePath}?name=${trialName}&version=${version}`
+
+async function waitForAutomaticState(page, expected, status) {
+  return waitForAsyncPageFunction(page, async ({ path, expected, status }) => {
+    const reply = await fetch(path, { cache: 'no-store' })
+    if (!reply.ok) return undefined
+    const { state } = await reply.json()
+    if (state.current?.version !== expected) return undefined
+    if (status === 'rollback') return state.history.find(event => event.automatic === 'rollback' && event.fromVersion === 2 && event.toVersion === expected)
+    return state.automatic?.status === status ? state : undefined
+  }, { path: trialVersionPath(expected), expected, status }, { timeout: 10_000, polling: 150 })
+}
+
+async function openTrialDetails(page, board, version) {
+  const settings = await openReviewSettings(board, 'off')
+  await settings.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
+  const history = settings.dialog.getByRole('region', { name: '技能候选版本', exact: true })
+  await history.getByRole('button', { name: trialName + ' v' + version, exact: true }).click()
+  return { settings, history }
+}
+
+async function verifyAutomaticSkillLifecycle(page, board, sessionId) {
+  const outcomes = ['accepted', 'accepted', 'needs-work', 'needs-work']
+  for (const [index, decision] of outcomes.entries()) {
+    const { completed } = await executeObservedBoardTask(page, board, 'Synthetic automatic trial task ' + (index + 1),
+      [originalSkillLine, updatedSkillLine])
+    await completed.click()
+    const review = board.getByRole('region', { name: '成果验收' })
+    await postDecision(page, review, decision === 'accepted' ? '验收通过' : '仍需修改',
+      decision === 'accepted' ? '已验收通过' : '待修改', decision, 1)
+    await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    if (index === 1) {
+      stage = 'automatic trial becomes stable after its second accepted execution'
+      const stable = await waitForAutomaticState(page, 2, 'stable')
+      assert.deepEqual([stable.automatic.accepted, stable.automatic.needsWork], [2, 0])
+      const { settings, history } = await openTrialDetails(page, board, 2)
+      await history.getByRole('status').getByText('已启用稳定版 v2', { exact: true }).waitFor()
+      await settings.dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    }
+  }
+  stage = 'automatic rollback after the second separate needs-work execution'
+  const rollback = await waitForAutomaticState(page, 1, 'rollback')
+  assert.equal(rollback.revision, 3)
+  await verifyTrialInvocation(page, [originalSkillLine], { sessionId })
 }
 
 async function verifySkillCandidateVersions(page, dialog, repeats, executions, sessionId) {
@@ -662,7 +743,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   await history.getByRole('link', { name: '导出草案 ZIP', exact: true }).click()
   assert.equal(await readDownloadedSkill(destination, name), manifest)
   await assert.rejects(readFile(join(home, 'skills', name, 'SKILL.md')), { code: 'ENOENT' })
-  await changeTrial(page, history, 'enable', 2, 1, 2)
+  if (!withAutomaticSkill) await changeTrial(page, history, 'enable', 2, 1, 2)
   await verifyTrialInvocation(page, [originalSkillLine, updatedSkillLine], { sessionId: trialSessionId })
   const collisionWorkspace = join(root, 'existing-skill-workspace')
   const skillDirectory = join(collisionWorkspace, '.dsh', 'skills', name)
@@ -671,6 +752,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   await writeFile(join(skillDirectory, 'SKILL.md'), collisionManifest)
   await verifyTrialInvocation(page, [collisionLine], { cwd: collisionWorkspace })
   assert.equal(await readFile(join(skillDirectory, 'SKILL.md'), 'utf8'), collisionManifest)
+  if (withAutomaticSkill) return { name, trialSessionId }
   await history.getByRole('button', { name: `${name} v1`, exact: true }).click()
   await changeTrial(page, history, 'restore', 3, 2, 1, true)
   await verifyTrialInvocation(page, [originalSkillLine], { sessionId: trialSessionId })
@@ -939,8 +1021,8 @@ try {
     const restored = await openReviewSettings(board, 'off')
     await restored.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
     const history = restored.dialog.getByRole('region', { name: '技能候选版本', exact: true })
-    await history.getByRole('button', { name: `${trialName} v1`, exact: true }).click()
-    await history.getByRole('status').getByText('正在试用 v1', { exact: true }).waitFor()
+    await history.getByRole('button', { name: trialName + (withAutomaticSkill ? ' v2' : ' v1'), exact: true }).click()
+    await history.getByRole('status').getByText(withAutomaticSkill ? '已自动启用试用版 v2' : '正在试用 v1', { exact: true }).waitFor()
     if (budgetProbe) {
       stage = 'candidate evaluation: read the exhausted allowance after restart'
       await assertExhaustedEvaluationBudget(page, budgetProbe.probe, budgetProbe.replay, budgetProbe.receipt)
@@ -951,18 +1033,24 @@ try {
     assert.ok(catalog.skills.some(skill => skill.name === trialName), 'The first official catalog must include the restored trial')
     assert.ok(!JSON.stringify(catalog).includes(originalSkillLine), 'The catalog must return metadata only')
     assert.equal(providerRequests, beforeCatalog, 'Listing skills must not call a model')
-    await verifyTrialInvocation(page, [originalSkillLine], { sessionId: result.trialSessionId, checkBefore: false })
-    await waitForTrialUsage(page, { recording: true, calls: 3, completed: 3, accepted: 0, needsWork: 0 })
+    await verifyTrialInvocation(page, withAutomaticSkill ? [originalSkillLine, updatedSkillLine] : [originalSkillLine],
+      { sessionId: result.trialSessionId, checkBefore: false })
     await restored.dialog.getByRole('button', { name: '关闭', exact: true }).click()
-    await verifyObservedBoardTask(page, board)
-    const updated = await openReviewSettings(board, 'off')
-    await updated.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
-    const updatedHistory = updated.dialog.getByRole('region', { name: '技能候选版本', exact: true })
-    await updatedHistory.getByRole('button', { name: trialName + ' v1', exact: true }).click()
-    await updatedHistory.getByText('关联任务验收通过 1，待修改 0。', { exact: false }).waitFor()
+    if (withAutomaticSkill) {
+      await verifyAutomaticSkillLifecycle(page, board, result.trialSessionId)
+    } else {
+      await waitForTrialUsage(page, { recording: true, calls: 3, completed: 3, accepted: 0, needsWork: 0 })
+      await verifyObservedBoardTask(page, board)
+    }
+    const { history: updatedHistory } = await openTrialDetails(page, board, 1)
+    if (withAutomaticSkill) {
+      const release = updatedHistory.getByRole('region', { name: '技能试用' })
+      await release.getByText('启用与回滚记录', { exact: true }).click()
+      await release.getByText('v2 达到待修改回滚阈值，已自动恢复 v1。', { exact: false }).waitFor()
+    } else await updatedHistory.getByText('关联任务验收通过 1，待修改 0。', { exact: false }).waitFor()
     await changeTrial(page, updatedHistory, 'disable', 4, 1, null)
     await verifyTrialInvocation(page, [], { sessionId: result.trialSessionId })
-    await waitForTrialUsage(page, { recording: false, calls: 5, accepted: 1, needsWork: 0 })
+    if (!withAutomaticSkill) await waitForTrialUsage(page, { recording: false, calls: 5, accepted: 1, needsWork: 0 })
   }
   assert.deepEqual(rendererErrors, [])
   assert.equal(modelTurns, 1 + (repeatedReviews ?? 0))
@@ -992,23 +1080,25 @@ try {
     finally { db.close() }
   }
   assert.deepEqual(rows.filter(row => row.decision === null).map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
-  assert.equal(rows.length, 1 + (repeatedReviews ?? 0) + Number(withRepeatedReviews))
-  const reviewed = rows.filter(row => row.decision !== null)
-  assert.ok(reviewed.every(row => row.decision === 'accepted' && row.reviewed_at > 0))
-  assert.deepEqual(reviewed.map(row => row.revision).sort(), withRepeatedReviews ? [1, 2, 2] : [])
+  assert.equal(rows.length, 1 + (repeatedReviews ?? 0) + (withAutomaticSkill ? 4 : Number(withRepeatedReviews)))
+  const reviewed = rows.filter(row => row.decision === 'accepted')
+  const rejected = rows.filter(row => row.decision === 'needs-work')
+  assert.ok([...reviewed, ...rejected].every(row => row.reviewed_at > 0))
+  assert.deepEqual(reviewed.map(row => row.revision).sort(), withAutomaticSkill ? [1, 1, 1, 2] : withRepeatedReviews ? [1, 2, 2] : [])
+  assert.deepEqual(rejected.map(row => row.revision).sort(), withAutomaticSkill ? [1, 1] : [])
   assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: withRepeatedReviews ? 5 : 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
   const expectedBaselines = withEvaluationBudget ? [0, 0, 0, 1, 1] : withRepeatedReviews ? [0, 0, 1] : []
-  const expectedObservations = withEvaluationBudget ? [2, 2, 2, 18, 24] : withRepeatedReviews ? [2, 2, 2] : []
+  const expectedObservations = withEvaluationBudget ? [2, 2, 2, 18, 24] : withAutomaticSkill ? [2, 2, 8] : withRepeatedReviews ? [2, 2, 2] : []
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort((a, b) => a - b), expectedBaselines)
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.observations).length).sort((a, b) => a - b), expectedObservations)
   assert.ok(evaluationRows.every(row => row.status === 'completed'))
   assert.ok(!JSON.stringify(evaluationRows).includes(heldOutAnswer) && !JSON.stringify(evaluationRows).includes(evaluationPrompt))
   assert.deepEqual(releaseRows.map(row => [row.action, row.from_version, row.to_version, row.evaluation_id !== null]),
-    withRepeatedReviews ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, false], ['disable', 1, null, false]] : [])
+    withRepeatedReviews ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, withAutomaticSkill], ['disable', 1, null, false]] : [])
   assert.equal(settlementWrites.length, 1)
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', outcome: run.result, modelTurns,
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
@@ -1020,6 +1110,7 @@ try {
       configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true,
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
       trialReadAfterRestart: true, firstColdTrialCatalog: true, privateTrialInstructionsRequestOnly: true, frozenHoldout: true, exactTrialReview: true } : {}),
+    ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1 } } : {}),
     ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {

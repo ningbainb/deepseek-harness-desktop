@@ -32,6 +32,7 @@ export interface SkillReleaseEvent {
   toVersion: number | null
   evaluationId: string | null
   createdAt: number
+  automatic?: 'trial' | 'rollback' | 'pause'
 }
 
 export interface SkillTrialUseEvidence {
@@ -64,11 +65,14 @@ export interface SkillReleaseState {
   eligibleEvaluationId: string | null
   history: SkillReleaseEvent[]
   usage?: SkillTrialUseSummary
+  automaticTrialSupported?: true
+  automatic?: { status: 'trial' | 'stable'; accepted: number; needsWork: number }
 }
 
 export type SkillReleaseCommand =
   | { kind: 'state'; name: string; version: number }
   | { kind: 'transition'; input: SkillReleaseInput }
+  | { kind: 'auto-start'; evaluationId: string }
   | { kind: 'observe'; sessionId: string; evidence: SkillTrialUseEvidence }
   | { kind: 'catalog' }
   | { kind: 'resolve'; reference: Omit<SkillReleaseReference, 'description'> }
@@ -78,7 +82,8 @@ export type SkillReleaseResult =
   | { kind: 'transitioned' | 'replayed'; event: SkillReleaseEvent }
   | { kind: 'catalog'; skills: SkillReleaseReference[] }
   | { kind: 'definition'; skill: SkillReleaseReference; body: string }
-  | { kind: 'observed' | 'conflict' | 'evidence-required' | 'unavailable' }
+  | { kind: 'observed'; skillReleaseChanged?: true }
+  | { kind: 'conflict' | 'evidence-required' | 'unavailable' }
 
 export function parseSkillReleaseInput(value: Record<string, unknown> | undefined): SkillReleaseInput | undefined {
   if (!value) return undefined

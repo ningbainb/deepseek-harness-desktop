@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import {
-  evaluationCallCount, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS,
+  evaluationCallCount, evaluationText, SKILL_AUTOMATIC_MIN_CASES, SKILL_AUTOMATIC_MIN_REPETITIONS,
+  SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS,
   SKILL_EVALUATION_MAX_TEXT, SKILL_EVALUATION_PAGE_SIZE, TASK_SKILL_EVALUATIONS_PATH,
-  type SkillEvaluationBudget, type SkillEvaluationFreezeInput, type SkillEvaluationHoldout, type SkillEvaluationInput,
+  type SkillEvaluationAutomaticRelease, type SkillEvaluationBudget, type SkillEvaluationFreezeInput,
+  type SkillEvaluationHoldout, type SkillEvaluationInput,
   type SkillEvaluationPage, type SkillEvaluationReport,
 } from '../../core/skill-evaluation.ts'
+import type { SkillReleaseState } from '../../core/skill-releases.ts'
 import css from '../board.module.css'
 import { t, type TaskBoardKey } from '../locales.ts'
 import { formatTime } from './TaskCard.tsx'
@@ -52,13 +55,15 @@ function EvaluationReceipt({ report }: { report: SkillEvaluationReport }) {
   </li>
 }
 
-export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated }: {
-  candidate: SkillCandidate; activeVersion?: number; onEvaluated: () => void
+export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
+  candidate: SkillCandidate; release?: SkillReleaseState; onEvaluated: () => void
 }) {
+  const automaticHelpId = useId()
   const [providers, setProviders] = useState<string[] | null>()
   const [models, setModels] = useState<string[] | null>()
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
+  const activeVersion = release?.current?.version
   const comparableActive = activeVersion !== undefined && activeVersion < candidate.version ? activeVersion : 0
   const [baselineVersion, setBaselineVersion] = useState(comparableActive)
   const [repetitions, setRepetitions] = useState(1)
@@ -66,18 +71,33 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
   const [freezeMode, setFreezeMode] = useState(false)
   const [useHoldout, setUseHoldout] = useState(false)
   const [approved, setApproved] = useState(false)
+  const [automaticConsent, setAutomaticConsent] = useState<string>()
   const [active, setActive] = useState(false)
   const [error, setError] = useState<{ key: TaskBoardKey; params?: Record<string, string> }>()
+  const [result, setResult] = useState<{ status: SkillEvaluationReport['status']; automaticRelease?: SkillEvaluationAutomaticRelease['kind'] }>()
   const [offset, setOffset] = useState(0)
   const [reload, setReload] = useState(0)
   const [receipts, setReceipts] = useState<SkillEvaluationPage | null>()
   const pending = useRef<AbortController | undefined>(undefined)
-  const retryId = useRef<string | undefined>(undefined)
+  const retryRequest = useRef<{ id: string; automaticRevision?: number } | undefined>(undefined)
   const frozen = receipts?.holdout
   const eligibleHoldouts = receipts?.eligibleHoldouts ?? []
   const selectedHoldout = eligibleHoldouts.find(suite => suite.baselineVersion === baselineVersion)
   const caseReady = cases.every(fixture => fixture.input.trim() && fixture.expected.trim())
     && (freezeMode || !useHoldout || selectedHoldout?.caseCount === cases.length)
+  const trialRelease = !freezeMode && useHoldout && selectedHoldout && release?.automaticTrialSupported === true
+    && candidate.version === candidate.latestVersion && candidate.version > selectedHoldout.frozenAfterVersion
+    && release.current?.name === candidate.name && release.current.version === baselineVersion
+    && release.current.revision === release.revision && release.current.digest === selectedHoldout.baselineDigest
+    && release.current.digest !== candidate.digest ? release : undefined
+  const automaticMinimumMet = selectedHoldout !== undefined && selectedHoldout.caseCount >= SKILL_AUTOMATIC_MIN_CASES
+    && repetitions >= SKILL_AUTOMATIC_MIN_REPETITIONS
+    && new Set(cases.map(fixture => evaluationText(fixture.input))).size === cases.length
+  const automaticScope = trialRelease && provider && model && caseReady && automaticMinimumMet
+    ? JSON.stringify([candidate.name, candidate.version, candidate.digest, trialRelease.revision, selectedHoldout]) : undefined
+  const automaticChecked = automaticScope !== undefined && automaticConsent === automaticScope
+
+  useEffect(() => { setAutomaticConsent(undefined) }, [automaticScope])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -110,8 +130,10 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
 
   function reviseForm(): void {
     setApproved(false)
+    setAutomaticConsent(undefined)
     setError(undefined)
-    retryId.current = undefined
+    setResult(undefined)
+    retryRequest.current = undefined
   }
 
   function updateCase(index: number, field: 'input' | 'expected', value: string): void {
@@ -127,13 +149,24 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     if (!approved || pending.current || !caseReady || (freezeMode ? !receipts || frozen : !provider || !model)) return
-    const input: SkillEvaluationFreezeInput | SkillEvaluationInput = freezeMode
-      ? { kind: 'freeze-holdout', name: candidate.name, baselineVersion: candidate.version, baselineDigest: candidate.digest, cases, approved: true }
-      : { id: retryId.current ??= crypto.randomUUID(), provider, model, name: candidate.name, version: candidate.version, digest: candidate.digest,
-          baselineVersion, repetitions, cases, approved: true, ...(useHoldout ? { holdout: true } : {}) }
+    const automaticTrial = automaticChecked && trialRelease ? { expectedRevision: trialRelease.revision } : undefined
+    let input: SkillEvaluationFreezeInput | SkillEvaluationInput
+    if (freezeMode) {
+      input = { kind: 'freeze-holdout', name: candidate.name, baselineVersion: candidate.version, baselineDigest: candidate.digest, cases, approved: true }
+    } else {
+      const automaticRevision = automaticTrial?.expectedRevision
+      let request = retryRequest.current
+      if (!request || request.automaticRevision !== automaticRevision) {
+        request = { id: crypto.randomUUID(), automaticRevision }
+        retryRequest.current = request
+      }
+      input = { id: request.id, provider, model, name: candidate.name, version: candidate.version, digest: candidate.digest,
+        baselineVersion, repetitions, cases, approved: true, ...(useHoldout ? { holdout: true } : {}), ...(automaticTrial ? { automaticTrial } : {}) }
+    }
     const controller = new AbortController()
     pending.current = controller
     setError(undefined)
+    setResult(undefined)
     setApproved(false)
     setActive(true)
     try {
@@ -156,14 +189,19 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
           setError({ key: failure?.code === 'skill-evaluation-busy' ? 'skillEvaluation.busy' : 'skillEvaluation.failedToStart' })
         }
       } else {
-        const data = await response.json() as { holdout?: SkillEvaluationHoldout }
+        const data = await response.json() as {
+          holdout?: SkillEvaluationHoldout; report?: SkillEvaluationReport; automaticRelease?: SkillEvaluationAutomaticRelease
+        }
         if (controller.signal.aborted) return
         if (freezeMode) {
           if (!data.holdout) throw new Error('Missing frozen skill evaluation suite')
           setReceipts(current => current && { ...current, holdout: data.holdout })
           setCases([{ input: '', expected: '' }])
         } else {
-          retryId.current = undefined
+          retryRequest.current = undefined
+          setAutomaticConsent(undefined)
+          if (data.report) setResult({ status: data.report.status, automaticRelease: data.automaticRelease?.kind
+            ?? (automaticTrial && data.report.status === 'completed' ? 'unavailable' : undefined) })
           onEvaluated()
         }
       }
@@ -281,6 +319,19 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
           <input type="checkbox" checked={approved} disabled={active || (!freezeMode && !model) || !caseReady} onChange={event => setApproved(event.target.checked)} />{' '}
           {t(freezeMode ? 'skillEvaluation.holdoutApprove' : 'skillEvaluation.approve')}
         </label>
+        {trialRelease && <div>
+          <label className={css.fieldHint}>
+            <input type="checkbox" aria-describedby={automaticHelpId} checked={automaticChecked} disabled={active || !automaticScope}
+              onChange={event => setAutomaticConsent(event.target.checked ? automaticScope : undefined)} />{' '}
+            {t('skillEvaluation.automaticApprove', { version: String(candidate.version) })}
+          </label>
+          <p id={automaticHelpId} className={css.fieldHint}>
+            {t('skillEvaluation.automaticExplain', { version: String(candidate.version) })}{' '}{t('skillEvaluation.automaticPolicy')}
+          </p>
+          {!automaticMinimumMet && <p className={css.fieldHint}>{t('skillEvaluation.automaticMinimum', {
+            cases: String(SKILL_AUTOMATIC_MIN_CASES), repetitions: String(SKILL_AUTOMATIC_MIN_REPETITIONS),
+          })}</p>}
+        </div>}
         <div className={css.modalFooter}>
           <button type="submit" className={css.primaryButton} disabled={active || !approved || !caseReady}>
             {t(freezeMode ? 'skillEvaluation.holdoutSave' : 'skillEvaluation.start')}
@@ -291,6 +342,12 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
     </form>
     {active && <p role="status">{t(freezeMode ? 'skillEvaluation.holdoutFreezing' : 'skillEvaluation.running')}</p>}
     {error && <p className={css.executionError} role="alert">{t(error.key, error.params)}</p>}
+    {result && <div role="status">
+      <p className={css.detailText}>{t(`skillEvaluation.${result.status}`)}</p>
+      {result.automaticRelease && <p className={css.detailText}>{t(`skillEvaluation.automatic.${result.automaticRelease}`, {
+        version: String(candidate.version),
+      })}</p>}
+    </div>}
     <h4 className={css.fieldLabel}>{t('skillEvaluation.history')}</h4>
     {receipts?.reports.length ? <ul className={css.reviewTasks}>{receipts.reports.map(report => <EvaluationReceipt key={report.id} report={report} />)}</ul>
       : <p className={css.fieldHint}>{t(receipts === undefined ? 'taskReview.loading' : receipts === null ? 'skillEvaluation.historyFailed' : 'taskReview.candidatePending')}</p>}

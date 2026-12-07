@@ -171,7 +171,11 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const ownsRun = userScope.snapshot().sessions.some(session => session.sessionId === sessionId && session.createdByPrincipalId === scope.principalId)
       return ownsRun ? scope.principalId : undefined
     }
-    const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionOwner)
+    let releaseSource: ReturnType<typeof createSkillReleaseSource> | undefined
+    const releaseChanged = () => { releaseSource?.changed() }
+    const releaseRuntimeReady = () => releaseSource !== undefined
+      && feedbackCtx.get('desktopSkillReleaseRuntime' as never, false) === true
+    const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionOwner, releaseChanged)
     const owner = () => localScope()?.principalId
     taskReviewOwner = owner
     const skillDraftArchive = () => {
@@ -190,18 +194,23 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const model = feedbackCtx.get('desktopSkillEvaluationModel' as never, false) as SkillEvaluationModel | undefined
       return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
         ? model : undefined
-    })
+    }, { ready: releaseRuntimeReady, changed: releaseChanged })
     feedbackCtx.inject(['agents'] as never, trialCtx => {
       const agents = trialCtx.get('agents' as never, false) as { get(sessionId: SessionId): unknown } | undefined
       if (!agents || typeof agents.get !== 'function') return
       const trialOwner = privateSkillTrialOwner(userScope, sessionId => agents.get(sessionId) != null)
       const source = createSkillReleaseSource(v3Store, (sessionId, use) =>
         fieldValue(config?.enabled, true) ? trialOwner(sessionId, use) : undefined)
+      releaseSource = source
       const disposeSource = trialCtx.provide('taskBoardSkillReleaseSource' as never, source as never)
       const skillReleases = makeTaskBoardSkillReleaseRoute(v3Store, owner,
         () => trialCtx.get('desktopSkillReleaseRuntime' as never, false) === true, source.changed)
       const disposeRoute = trialCtx.webServer.register(skillReleases)
-      return () => { disposeRoute(); disposeSource() }
+      return () => {
+        if (releaseSource === source) releaseSource = undefined
+        disposeRoute()
+        disposeSource()
+      }
     })
     const disposers = [feedback, statistics, skillDraft, skillCandidates, skillEvaluations]
       .map(route => feedbackCtx.webServer.register(route))

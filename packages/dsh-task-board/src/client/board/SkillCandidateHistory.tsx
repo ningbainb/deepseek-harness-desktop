@@ -99,7 +99,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
     </div>}
     {selected && (candidate == null
       ? <p role="status">{t(candidate === null ? 'taskReview.candidateReadFailed' : 'taskReview.loading')}</p>
-      : <article aria-label={`${candidate.name} v${candidate.version}`} className={css.skillDraftForm}>
+      : <article key={`${candidate.name}:${candidate.version}:${candidate.digest}`} aria-label={`${candidate.name} v${candidate.version}`} className={css.skillDraftForm}>
         <p className={css.detailText}>{candidate.reason}</p>
         <details>
           <summary>{t('taskReview.candidateSources')} {candidate.sourceCount}</summary>
@@ -119,9 +119,9 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
           {candidate.latestVersion === candidate.version && canRevise(candidate.taskId)
             && <button className={css.ghostButton} type="button" onClick={() => onRevise(candidate)}>{t('taskReview.reviseCandidate')}</button>}
         </div>
-        <SkillCandidateRelease key={candidate.digest + '-release'} candidate={candidate} state={release} onState={setRelease}
+        <SkillCandidateRelease candidate={candidate} state={release} onState={setRelease}
           reload={releaseReload} onReload={() => setReleaseReload(value => value + 1)} />
-        {evaluate && <SkillCandidateEvaluation key={candidate.digest} candidate={candidate} activeVersion={release?.current?.version}
+        {evaluate && <SkillCandidateEvaluation candidate={candidate} release={release}
           onEvaluated={() => setReleaseReload(value => value + 1)} />}
       </article>)}
   </section>
