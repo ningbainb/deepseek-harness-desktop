@@ -16,6 +16,8 @@
 
 同一提示词在同一工作区通过两次验收后，可选 **从已验收记录生成草案**。支持本机实用工具生成的日历、EPUB 和 ZIP 附件。生成在本机读取少量工具回执，使用操作类型、顺序和成功重试生成步骤及验收条件。打开草案后，可以检查和编辑正文，再保存候选版本或导出 ZIP。
 
+启用桌面后台运行后，可在 **本机任务复盘** 单独勾选 **空闲时自动生成技能草案**。空闲时生成的内容保存在本机。重新打开复盘或点 **刷新建议**，然后选择 **查看自动草案** 或 **忽略建议**。查看后仍可编辑正文，再确认保存为候选版本。
+
 在 **技能中心 → 本地技能** 选择 **导入草案 ZIP**，选择刚保存的文件。导入成功后可在会话的技能菜单中查找该技能。编辑中的草案可以留在当前复盘窗口，离开前可选择保留编辑或放弃草案。
 
 若要保留多个版本，在草案中填写保存说明并选 **保存候选版本**。到 **技能候选版本** 打开某一版，查看原文和有效验收来源，或下载该版本的 ZIP。选 **修订此版本** 可在当前任务仍满足验收条件时从最新版继续编辑。关闭复盘会清除验收来源，已保存的草案仍可查看。
@@ -43,6 +45,8 @@ In **Memory → Pending suggestions**, choose **Confirm save** or **Dismiss**. *
 In **Task Board → Local task review**, select **Enabled**. Review an execution in **Result review** and choose **Accept result** or **Request changes**. After two distinct executions of the same task have been accepted, choose **Create skill draft** under **Tasks accepted more than once**. Enter the skill name, when to use it, its steps, and acceptance criteria, then select **Export draft ZIP**.
 
 When the same prompt passes review twice in the same workspace, choose **Draft from accepted records**. This works with calendar, EPUB, and ZIP attachments made by the local Utility Kit. The desktop reads a limited set of local tool receipts and turns the operation types, order, and successful retries into steps and acceptance criteria. Review and edit the draft before saving a candidate version or exporting a ZIP.
+
+With Desktop background activity enabled, you can separately opt in to **Generate skill drafts while idle** in **Local task review**. The desktop saves the suggestions locally. Reopen the review or select **Refresh suggestions**, then choose to view or dismiss an automatic draft. Review and edit it before confirming a candidate version.
 
 Go to **技能中心 → 本地技能** (Skill Center → Local skills). Select **导入草案 ZIP** (Import draft ZIP) and choose the archive you exported. Find the skill in the conversation’s skill menu after import. If you try to leave a draft you have edited, the confirmation lets you keep editing or discard it.
 

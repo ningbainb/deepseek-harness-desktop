@@ -62,3 +62,5 @@
 源码 `fd90b299` 的两条 Windows 定向回归均通过。两次真实执行并通过验收后，任务看板提示技能机会，保存草案后收起提示。原生设置与内嵌成长概览均显示 v2 稳定时的验收计数和恢复到 v1 的记录。手动试用及 48 次评测额度的重启验收继续通过。两轮付费请求与页面错误均为零。回执分别为 `windows-automatic-skill-growth-fd90b299.json` 和 `windows-skill-opportunity-and-budget-fd90b299.json`。 [任务验收来源](phase-3.md#多次通过验收的任务) · [本机成长概览](phase-6.md#本机成长概览)
 
 源码 `446f248b` 的两条 Windows 定向回归均通过。任务看板从重启前两次已验收的真实日历导出提炼正文，确认保存私有 v1。生成和保存期间模型请求为零。复验涵盖手写草案、手动试用、回滚和重启后的 48 次评测额度。回执为 `windows-skill-distillation-446f248b.json`、`windows-skill-distillation-sqlite-446f248b.json` 和 `windows-skill-manual-and-budget-446f248b.json`。 [从任务验收生成草案](phase-3.md#从任务验收建立技能草案) · [中英文操作说明](preview-workflows.md)
+
+源码 `0bc17ec4` 的两条 Windows 定向回归均通过。后台草案由所有者单独授权，活跃设备推迟处理，接电空闲时增量生成，重启与关闭授权后仍可确认已生成的草案。两条验收来源及一次后台认领在 SQLite 中核对一致。手动生成路径在同一源码独立通过。回执为 `windows-automatic-skill-drafts-0bc17ec4.json`、`windows-automatic-skill-drafts-sqlite-0bc17ec4.json` 和 `windows-manual-distillation-with-automation-0bc17ec4.json`。 [自动技能草案](phase-3.md#从任务验收建立技能草案)
