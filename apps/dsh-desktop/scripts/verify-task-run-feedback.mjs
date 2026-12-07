@@ -1044,9 +1044,12 @@ try {
     }
     const { history: updatedHistory } = await openTrialDetails(page, board, 1)
     if (withAutomaticSkill) {
+      stage = 'automatic rollback shown in the summary and release history'
       const release = updatedHistory.getByRole('region', { name: '技能试用' })
+      const reason = 'v2 达到待修改回滚阈值，已自动恢复 v1。'
+      await release.getByText(reason, { exact: true }).waitFor()
       await release.getByText('启用与回滚记录', { exact: true }).click()
-      await release.getByText('v2 达到待修改回滚阈值，已自动恢复 v1。', { exact: false }).waitFor()
+      await release.locator('details li').filter({ hasText: reason }).waitFor()
     } else await updatedHistory.getByText('关联任务验收通过 1，待修改 0。', { exact: false }).waitFor()
     await changeTrial(page, updatedHistory, 'disable', 4, 1, null)
     await verifyTrialInvocation(page, [], { sessionId: result.trialSessionId })
