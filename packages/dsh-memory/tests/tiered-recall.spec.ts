@@ -401,4 +401,39 @@ describe('tiered memory recall', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('remembers an explicit dismissal after restart and rejects a stale suggestion from another window', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-turn-dismissal-'))
+    const writer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const editor = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const reopenedStore = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const first = new MemoryService({ userScope: authority(), store: writer, now: () => 100 })
+    const second = new MemoryService({ userScope: authority(), store: editor, now: () => 200 })
+    const reopened = new MemoryService({ userScope: authority(), store: reopenedStore, now: () => 300 })
+    const sessionId = sessions[0].id
+    const context = (service: MemoryService) => service.contextForCurrentSession(sessionId)!
+    const evidence = { seq: 31, time: 83 }
+    const content = 'Use the locally retained checklist.'
+    try {
+      const stale = await first.suggestFromTurn(context(first), content, evidence, () => true)
+      expect(stale).toBeDefined()
+      await second.setTurnRetention(second.localContext()!, true)
+      const retained = await second.suggestFromTurn(context(second), content, evidence, () => true)
+      expect(retained).toBeDefined()
+      await expect(second.cancelReviewableSuggestion(context(second), retained!.id)).resolves.toBe(true)
+      await editor.close()
+
+      expect(await reopened.suggestFromTurn(context(reopened), content, evidence, () => true)).toBeUndefined()
+      await reopened.setTurnRetention(reopened.localContext()!, false)
+      expect(await reopened.suggestFromTurn(context(reopened), content, evidence, () => true)).toBeUndefined()
+      await expect(first.confirm(context(first), stale!.id)).rejects.toMatchObject({ code: 'conflict' })
+      expect((await reopenedStore.load(ownerA)).items).toEqual([])
+      expect(await reopened.suggestFromTurn(context(reopened), content, { ...evidence, seq: 32 }, () => true)).toBeDefined()
+    } finally {
+      await writer.close()
+      await editor.close()
+      await reopenedStore.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

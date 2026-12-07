@@ -40,9 +40,12 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       if (operation === 'read-turn-queue') return turnQueue.snapshot(Number(args[0]))
       if (operation === 'retain-turn-candidate') return turnQueue.retain(...args as [MemoryItem, string, number, number])
       if (operation === 'discard-turn-candidate') return turnQueue.discard(String(args[0]))
-      if (operation === 'has-confirmed-turn') {
-        if (!readRevision.get()) return undefined
+      if (operation === 'dismiss-turn-candidate') return turnQueue.dismiss(...args as [string, string, number])
+      if (operation === 'has-confirmed-turn' || operation === 'has-reviewed-turn') {
         const [digest] = args as [string]
+        // A user can dismiss a suggestion before creating their first memory.
+        if (operation === 'has-reviewed-turn' && turnQueue.wasDismissed(digest)) return { value: true }
+        if (!readRevision.get()) return undefined
         return { value: confirmation.get(digest) !== undefined }
       }
       if (operation === 'read' || operation === 'recall' || operation === 'read-record') {
@@ -77,6 +80,9 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
         }
         for (const digest of deletedDigests) recordDeletion.run(digest)
         for (const digest of confirmedTurnDigests) {
+          if (turnQueue.wasDismissed(digest)) {
+            throw Object.assign(new Error('Turn suggestion is unavailable'), { code: 'turn-candidate-unavailable' })
+          }
           if (recordConfirmation.run(digest).changes === 0) {
             throw Object.assign(new Error('Turn suggestion already confirmed'), { code: 'turn-already-confirmed' })
           }

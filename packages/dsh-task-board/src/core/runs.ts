@@ -124,6 +124,7 @@ export interface ReviewResult {
 }
 
 const SAFE_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/u
+const MAX_AUDIT_ENTRIES = 100
 
 export function isSafeRunId(value: unknown): value is string {
   return typeof value === 'string' && SAFE_ID.test(value)
@@ -327,7 +328,7 @@ export function normalizeEvidence(value: unknown): Evidence | undefined {
   if (!isSafeRunId(raw.evidenceId) || !isSafeRunId(raw.runId) || typeof raw.workspaceId !== 'string' || raw.workspaceId.length === 0 || raw.workspaceId.length > 256) return undefined
   if (!Array.isArray(raw.changedFiles) || raw.changedFiles.length > 500 || !finiteNumber(raw.additions) || !finiteNumber(raw.deletions)
     || typeof raw.clean !== 'boolean' || typeof raw.dirty !== 'boolean' || !isTaskRunResultStatus(raw.resultStatus)
-    || !finiteNumber(raw.startedAt) || !Array.isArray(raw.audit) || raw.audit.length > 100) return undefined
+    || !finiteNumber(raw.startedAt) || !Array.isArray(raw.audit) || raw.audit.length > MAX_AUDIT_ENTRIES) return undefined
   const changedFiles = raw.changedFiles.map(normalizeEvidenceFile)
   const audit = raw.audit.map(normalizeAuditEntry)
   if (changedFiles.some((item) => item === undefined) || audit.some((item) => item === undefined)) return undefined
@@ -366,7 +367,13 @@ export function createEvidence(input: Omit<Evidence, 'audit'> & { audit?: AuditE
 }
 
 export function appendAudit(evidence: Evidence, entry: AuditEntry): Evidence {
-  return createEvidence({ ...evidence, audit: [...evidence.audit, entry] })
+  const audit = [...evidence.audit]
+  if (audit.length >= MAX_AUDIT_ENTRIES) {
+    // Preserve completed actions ahead of failed attempts when the log fills.
+    const firstIncomplete = audit.findIndex(candidate => candidate.status !== 'ok')
+    audit.splice(Math.max(0, firstIncomplete), 1)
+  }
+  return createEvidence({ ...evidence, audit: [...audit, entry] })
 }
 
 export function reviewTransition(current: TaskRunResultStatus, action: ReviewAction): { status?: TaskRunResultStatus; blocked?: string } {

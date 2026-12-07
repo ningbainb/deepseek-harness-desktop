@@ -5,6 +5,7 @@ import { type RetainedTurnCandidate, type TurnRetention } from '../core/turn-que
 export declare function initializeTurnQueue(db: DatabaseSync): void;
 export declare function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirmed: (digest: string) => boolean): {
     policy: () => TurnRetention;
+    wasDismissed: (digest: string) => boolean;
     setRetention(enabled: boolean): TurnRetention;
     snapshot(now: number): {
         enabled: boolean;
@@ -12,6 +13,7 @@ export declare function openTurnQueue(db: DatabaseSync, principal: PrincipalId, 
         candidates: RetainedTurnCandidate[];
     };
     retain(item: MemoryItem, key: string, revision: number, now: number): RetainedTurnCandidate | undefined;
+    dismiss(id: string, digest: string, now: number): boolean;
     discard(id: string): boolean;
     discardOrigin(digest: string): void;
     take(id: string, digest: string, now: number): boolean;

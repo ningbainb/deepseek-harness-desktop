@@ -762,7 +762,7 @@ export class MemoryService {
             || !canPublish() || !this.authorizedContext(context))
             return undefined;
         const key = JSON.stringify([sessionId, evidence.seq, evidence.time]);
-        if (await this.store.hasConfirmedTurn(context.scope.principalId, key))
+        if (await this.store.hasReviewedTurn(context.scope.principalId, key))
             return undefined;
         const retention = await this.store.readTurnRetention(context.scope.principalId);
         if (!canPublish() || !this.authorizedContext(context))
@@ -882,8 +882,10 @@ export class MemoryService {
             return false;
         if (this.cancel(context, id))
             return true;
-        return await this.retainedSuggestion(context, id) !== undefined
-            && await this.store.discardTurnCandidate(context.scope.principalId, id);
+        const retained = await this.retainedSuggestion(context, id);
+        if (!retained || !this.authorizedContext(context))
+            return false;
+        return this.store.dismissTurnCandidate(context.scope.principalId, id, retained.key, this.now());
     }
     pendingDecision(owner, id) {
         const item = this.pending.get(owner)?.get(id);

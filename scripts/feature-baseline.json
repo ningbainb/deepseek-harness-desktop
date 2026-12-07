@@ -331,6 +331,7 @@
         "deferred-passive-memory-suggestions-revalidate-consent-owner-and-exact-session-evidence",
         "confirmed-turn-receipts-prevent-replaying-approved-passive-memory-after-deletion",
         "owner-consented-turn-candidates-survive-restart-with-bounded-retention-and-source-validation",
+        "dismissed-retained-turns-suppress-replay-and-stale-confirmations",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
@@ -530,7 +531,8 @@
         "folder-watch-preserves-restored-exclusions-and-follows-rebound-directories",
         "folder-watch-native-state-refresh-follows-atomic-restores-without-idle-polling",
         "webpage-watch-late-results-preserve-newer-baselines",
-        "webpage-watch-approval-compares-cordis-provider-identity"
+        "webpage-watch-approval-compares-cordis-provider-identity",
+        "full-evidence-audit-keeps-successful-review-receipts"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",

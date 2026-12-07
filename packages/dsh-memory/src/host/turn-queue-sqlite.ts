@@ -16,6 +16,9 @@ export function initializeTurnQueue(db: DatabaseSync): void {
       origin_digest TEXT NOT NULL UNIQUE,
       expires_at INTEGER NOT NULL,
       payload TEXT NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS memory_turn_dismissal_v1 (
+      digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
     ) STRICT, WITHOUT ROWID;`)
 }
 
@@ -34,6 +37,8 @@ export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirme
   const remove = db.prepare('DELETE FROM memory_turn_candidate_v1 WHERE id = ?')
   const removeOrigin = db.prepare('DELETE FROM memory_turn_candidate_v1 WHERE origin_digest = ?')
   const take = db.prepare('DELETE FROM memory_turn_candidate_v1 WHERE id = ? AND origin_digest = ? AND expires_at > ?')
+  const selectDismissal = db.prepare('SELECT 1 FROM memory_turn_dismissal_v1 WHERE digest = ?')
+  const recordDismissal = db.prepare('INSERT INTO memory_turn_dismissal_v1 (digest) VALUES (?)')
 
   function policy(): TurnRetention {
     const row = selectPolicy.get()
@@ -59,8 +64,13 @@ export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirme
     return candidate
   }
 
+  function wasDismissed(digest: string): boolean {
+    return selectDismissal.get(digest) !== undefined
+  }
+
   return {
     policy,
+    wasDismissed,
     setRetention(enabled: boolean): TurnRetention {
       return transaction(db, () => {
         const current = policy()
@@ -85,13 +95,20 @@ export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirme
       const digest = createHash('sha256').update(key).digest('hex')
       return transaction(db, () => {
         const current = policy()
-        if (!current.enabled || current.revision !== revision || confirmed(digest)) return undefined
+        if (!current.enabled || current.revision !== revision || confirmed(digest) || wasDismissed(digest)) return undefined
         expire.run(now)
         const existing = selectOrigin.get(digest)
         if (existing) return read(existing.payload)
         if (Number(count.get()?.count) >= MAX_PENDING_MEMORY_SUGGESTIONS) return undefined
         insert.run(item.id, digest, now + TURN_CANDIDATE_RETENTION_MS, JSON.stringify(candidate))
         return candidate
+      })
+    },
+    dismiss(id: string, digest: string, now: number): boolean {
+      return transaction(db, () => {
+        if (take.run(id, digest, now).changes === 0) return false
+        recordDismissal.run(digest)
+        return true
       })
     },
     discard(id: string): boolean { return remove.run(id).changes > 0 },

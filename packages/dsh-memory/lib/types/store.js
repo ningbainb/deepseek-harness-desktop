@@ -85,8 +85,14 @@ export class MemoryStore {
         return this.readProjected(query.principalId, 'read-record', [query, id, updatedAt], ({ snapshot }) => findRecallRecord(snapshot.items, query, id, updatedAt));
     }
     async hasConfirmedTurn(principalId, key) {
+        return this.readTurnReceipt(principalId, key, 'has-confirmed-turn');
+    }
+    async hasReviewedTurn(principalId, key) {
+        return this.readTurnReceipt(principalId, key, 'has-reviewed-turn');
+    }
+    async readTurnReceipt(principalId, key, operation) {
         const digest = digestMemoryId(key);
-        return this.readProjected(principalId, 'has-confirmed-turn', [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
+        return this.readProjected(principalId, operation, [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
     }
     async readTurnRetention(principalId) {
         return await this.turnQueueCall(principalId, 'turn-retention') ?? { enabled: false, revision: 0 };
@@ -105,6 +111,9 @@ export class MemoryStore {
     }
     async discardTurnCandidate(principalId, id) {
         return await this.turnQueueCall(principalId, 'discard-turn-candidate', id) === true;
+    }
+    async dismissTurnCandidate(principalId, id, key, now) {
+        return await this.turnQueueCall(principalId, 'dismiss-turn-candidate', id, digestMemoryId(key), now) === true;
     }
     async turnQueueCall(principalId, operation, ...args) {
         if (!this.useSqlite)

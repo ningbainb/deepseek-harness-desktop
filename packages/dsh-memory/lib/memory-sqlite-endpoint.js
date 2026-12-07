@@ -79,6 +79,9 @@ function initializeTurnQueue(db) {
       origin_digest TEXT NOT NULL UNIQUE,
       expires_at INTEGER NOT NULL,
       payload TEXT NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS memory_turn_dismissal_v1 (
+      digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
     ) STRICT, WITHOUT ROWID;`);
 }
 function openTurnQueue(db, principal, confirmed) {
@@ -96,6 +99,8 @@ function openTurnQueue(db, principal, confirmed) {
 	const remove = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE id = ?");
 	const removeOrigin = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE origin_digest = ?");
 	const take = db.prepare("DELETE FROM memory_turn_candidate_v1 WHERE id = ? AND origin_digest = ? AND expires_at > ?");
+	const selectDismissal = db.prepare("SELECT 1 FROM memory_turn_dismissal_v1 WHERE digest = ?");
+	const recordDismissal = db.prepare("INSERT INTO memory_turn_dismissal_v1 (digest) VALUES (?)");
 	function policy() {
 		const row = selectPolicy.get();
 		return {
@@ -114,8 +119,12 @@ function openTurnQueue(db, principal, confirmed) {
 		validateCandidate(candidate);
 		return candidate;
 	}
+	function wasDismissed(digest) {
+		return selectDismissal.get(digest) !== void 0;
+	}
 	return {
 		policy,
+		wasDismissed,
 		setRetention(enabled) {
 			return transaction(db, () => {
 				const current = policy();
@@ -146,13 +155,20 @@ function openTurnQueue(db, principal, confirmed) {
 			const digest = createHash("sha256").update(key).digest("hex");
 			return transaction(db, () => {
 				const current = policy();
-				if (!current.enabled || current.revision !== revision || confirmed(digest)) return void 0;
+				if (!current.enabled || current.revision !== revision || confirmed(digest) || wasDismissed(digest)) return void 0;
 				expire.run(now);
 				const existing = selectOrigin.get(digest);
 				if (existing) return read(existing.payload);
 				if (Number(count.get()?.count) >= 32) return void 0;
 				insert.run(item.id, digest, now + TURN_CANDIDATE_RETENTION_MS, JSON.stringify(candidate));
 				return candidate;
+			});
+		},
+		dismiss(id, digest, now) {
+			return transaction(db, () => {
+				if (take.run(id, digest, now).changes === 0) return false;
+				recordDismissal.run(digest);
+				return true;
 			});
 		},
 		discard(id) {
@@ -202,9 +218,11 @@ function openSqliteEndpoint({ path, principal }) {
 			if (operation === "read-turn-queue") return turnQueue.snapshot(Number(args[0]));
 			if (operation === "retain-turn-candidate") return turnQueue.retain(...args);
 			if (operation === "discard-turn-candidate") return turnQueue.discard(String(args[0]));
-			if (operation === "has-confirmed-turn") {
-				if (!readRevision.get()) return void 0;
+			if (operation === "dismiss-turn-candidate") return turnQueue.dismiss(...args);
+			if (operation === "has-confirmed-turn" || operation === "has-reviewed-turn") {
 				const [digest] = args;
+				if (operation === "has-reviewed-turn" && turnQueue.wasDismissed(digest)) return { value: true };
+				if (!readRevision.get()) return void 0;
 				return { value: confirmation.get(digest) !== void 0 };
 			}
 			if (operation === "read" || operation === "recall" || operation === "read-record") {
@@ -239,6 +257,7 @@ function openSqliteEndpoint({ path, principal }) {
 				if (pendingTurn && (!confirmedTurnDigests[0] || !turnQueue.take(pendingTurn.id, confirmedTurnDigests[0], pendingTurn.now))) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion is unavailable"), { code: "turn-candidate-unavailable" });
 				for (const digest of deletedDigests) recordDeletion.run(digest);
 				for (const digest of confirmedTurnDigests) {
+					if (turnQueue.wasDismissed(digest)) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion is unavailable"), { code: "turn-candidate-unavailable" });
 					if (recordConfirmation.run(digest).changes === 0) throw Object.assign(/* @__PURE__ */ new Error("Turn suggestion already confirmed"), { code: "turn-already-confirmed" });
 					turnQueue.discardOrigin(digest);
 				}

@@ -213,8 +213,14 @@ var MemoryStore = class {
 		], ({ snapshot }) => findRecallRecord(snapshot.items, query, id, updatedAt));
 	}
 	async hasConfirmedTurn(principalId, key) {
+		return this.readTurnReceipt(principalId, key, "has-confirmed-turn");
+	}
+	async hasReviewedTurn(principalId, key) {
+		return this.readTurnReceipt(principalId, key, "has-reviewed-turn");
+	}
+	async readTurnReceipt(principalId, key, operation) {
 		const digest = digestMemoryId(key);
-		return this.readProjected(principalId, "has-confirmed-turn", [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
+		return this.readProjected(principalId, operation, [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true);
 	}
 	async readTurnRetention(principalId) {
 		return await this.turnQueueCall(principalId, "turn-retention") ?? {
@@ -239,6 +245,9 @@ var MemoryStore = class {
 	}
 	async discardTurnCandidate(principalId, id) {
 		return await this.turnQueueCall(principalId, "discard-turn-candidate", id) === true;
+	}
+	async dismissTurnCandidate(principalId, id, key, now) {
+		return await this.turnQueueCall(principalId, "dismiss-turn-candidate", id, digestMemoryId(key), now) === true;
 	}
 	async turnQueueCall(principalId, operation, ...args) {
 		if (!this.useSqlite) return void 0;
@@ -1271,7 +1280,7 @@ var MemoryService = class {
 			evidence.seq,
 			evidence.time
 		]);
-		if (await this.store.hasConfirmedTurn(context.scope.principalId, key)) return void 0;
+		if (await this.store.hasReviewedTurn(context.scope.principalId, key)) return void 0;
 		const retention = await this.store.readTurnRetention(context.scope.principalId);
 		if (!canPublish() || !this.authorizedContext(context)) return void 0;
 		const draft = {
@@ -1374,7 +1383,9 @@ var MemoryService = class {
 	async cancelReviewableSuggestion(context, id) {
 		if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false;
 		if (this.cancel(context, id)) return true;
-		return await this.retainedSuggestion(context, id) !== void 0 && await this.store.discardTurnCandidate(context.scope.principalId, id);
+		const retained = await this.retainedSuggestion(context, id);
+		if (!retained || !this.authorizedContext(context)) return false;
+		return this.store.dismissTurnCandidate(context.scope.principalId, id, retained.key, this.now());
 	}
 	pendingDecision(owner, id) {
 		const item = this.pending.get(owner)?.get(id);

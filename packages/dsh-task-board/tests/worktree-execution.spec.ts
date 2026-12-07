@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { collectEvidence, InMemoryEvidenceStore } from '../src/core/evidence.ts'
 import { EvidenceReviewService } from '../src/core/review.ts'
@@ -375,5 +375,35 @@ describe('EvidenceReviewService', () => {
 
     expect((await review.keep('ev-keep')).status).toBe('kept')
     expect(evidence.get('ev-keep')?.audit.at(-1)).toMatchObject({ action: 'keep', status: 'ok' })
+  })
+
+  it('records a successful review when earlier blocked attempts filled its audit history', async () => {
+    const evidence = new InMemoryEvidenceStore()
+    const existing = { action: 'commit', status: 'ok', summary: 'committed fixture-revision', at: 2 } as const
+    evidence.put({
+      evidenceId: 'ev-full-audit', runId: 'run-full-audit', workspaceId: 'workspace-1', worktreeId: 'wt-1',
+      changedFiles: [], additions: 0, deletions: 0, clean: true, dirty: false,
+      resultStatus: 'accepted', startedAt: 1, diffSource: 'git-graph', runtimeProviderEvidence: {},
+      audit: [existing, ...Array.from({ length: 99 }, (_, index) => ({
+        action: 'merge' as const, status: 'blocked' as const, summary: 'unavailable target', at: index + 3,
+      }))],
+    })
+    const mergeWorktree = vi.fn(async () => ({ ok: true as const, value: { revision: 'merged-revision' } }))
+    const review = new EvidenceReviewService({
+      store: evidence,
+      worktrees: {
+        commitWorktree: async () => ({ ok: true, value: { revision: 'commit' } }),
+        mergeWorktree,
+        removeWorktree: async () => ({ ok: true, value: {} }),
+      },
+      now: () => 200,
+    })
+    await expect(review.merge('ev-full-audit', 'main')).resolves.toMatchObject({ ok: true, status: 'accepted' })
+    expect(mergeWorktree).toHaveBeenCalledExactlyOnceWith('wt-1', 'main')
+    const entries = evidence.get('ev-full-audit')!.audit
+    expect(entries).toHaveLength(100)
+    expect(entries[0]).toEqual(existing)
+    expect(entries[1]?.at).toBe(4)
+    expect(entries.at(-1)).toMatchObject({ action: 'merge', status: 'ok', at: 200 })
   })
 })

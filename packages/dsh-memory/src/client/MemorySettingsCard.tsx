@@ -308,6 +308,10 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   }
 
   const requestReload = (): void => load('settings.refreshed')
+  const selectMemoryTab = (tab: 'items' | 'pending'): void => {
+    setMemoryTab(tab)
+    if (tab === 'pending' && memoryTab !== tab && !saving && catalog.status !== 'loading') load()
+  }
   const activityStatus = saving ? 'settings.saving' : dirty ? 'settings.unsaved' : saved ? 'settings.saved' : undefined
   const readStatus = catalog.status === 'loading'
     ? <p className={styles.muted} role="status">{t('settings.loading')}</p>
@@ -354,11 +358,11 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         const next = event.key === 'Home' ? 'items' : event.key === 'End' ? 'pending' : memoryTab === 'items' ? 'pending' : 'items'
-        setMemoryTab(next)
+        selectMemoryTab(next)
         event.currentTarget.querySelectorAll<HTMLButtonElement>('button')[next === 'items' ? 0 : 1]?.focus()
       }}>
         <button type="button" id={panelId + '-items-tab'} role="tab" aria-controls={panelId + '-items'} tabIndex={memoryTab === 'items' ? 0 : -1} aria-selected={memoryTab === 'items'} onClick={() => setMemoryTab('items')}>{t('settings.items')}{ready && ` · ${items.length}`}</button>
-        <button type="button" id={panelId + '-pending-tab'} role="tab" aria-controls={panelId + '-pending'} tabIndex={memoryTab === 'pending' ? 0 : -1} aria-selected={memoryTab === 'pending'} onClick={() => setMemoryTab('pending')}>{t('settings.pending')}{ready && ` · ${pending.length}`}</button>
+        <button type="button" id={panelId + '-pending-tab'} role="tab" aria-controls={panelId + '-pending'} tabIndex={memoryTab === 'pending' ? 0 : -1} aria-selected={memoryTab === 'pending'} onClick={() => selectMemoryTab('pending')}>{t('settings.pending')}{ready && ` · ${pending.length}`}</button>
       </div>}
       <section className={styles.section} id={panelId + '-items'} role={dock ? 'tabpanel' : undefined} aria-labelledby={dock ? panelId + '-items-tab' : undefined} hidden={dock && memoryTab !== 'items'}>
         <header className={styles.sectionHeader}>
@@ -394,7 +398,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
         <header className={styles.sectionHeader}>{!dock && <strong>{t('settings.pending')}</strong>}{!dock && ready && <span>{pending.length} {t('settings.count')}</span>}{dock && <button type="button" className={styles.button} disabled={saving || catalog.status === 'loading'} onClick={requestReload}>{t('settings.reload')}</button>}</header>
         {dock && readStatus}
         {ready && pending.length === 0 && <p className={styles.empty}>{t('settings.noPending')}</p>}
-        {ready && pending.length > 0 && <p className={styles.muted}>{t('settings.pendingHint')}</p>}
+        {ready && pending.length > 0 && <p className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</p>}
         <div className={styles.pendingList}>
           {pending.map(entry => (
             <article className={styles.pendingItem} key={entry.id}>

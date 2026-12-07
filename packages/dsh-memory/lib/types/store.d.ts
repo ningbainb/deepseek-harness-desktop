@@ -36,11 +36,14 @@ export declare class MemoryStore {
     recall(query: MemoryRecallQuery): Promise<MemoryRecallMatch[]>;
     readRecall(query: MemoryQuery, id: string, updatedAt: number): Promise<MemoryItem | undefined>;
     hasConfirmedTurn(principalId: PrincipalId, key: string): Promise<boolean>;
+    hasReviewedTurn(principalId: PrincipalId, key: string): Promise<boolean>;
+    private readTurnReceipt;
     readTurnRetention(principalId: PrincipalId): Promise<TurnRetention>;
     readTurnQueue(principalId: PrincipalId, now: number): Promise<TurnQueueState>;
     setTurnRetention(principalId: PrincipalId, enabled: boolean): Promise<TurnRetention>;
     retainTurnCandidate(principalId: PrincipalId, item: MemoryItem, key: string, revision: number, now: number): Promise<RetainedTurnCandidate | undefined>;
     discardTurnCandidate(principalId: PrincipalId, id: string): Promise<boolean>;
+    dismissTurnCandidate(principalId: PrincipalId, id: string, key: string, now: number): Promise<boolean>;
     private turnQueueCall;
     private readProjected;
     close(): Promise<void>;

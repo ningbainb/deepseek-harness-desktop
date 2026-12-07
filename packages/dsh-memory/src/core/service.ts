@@ -801,7 +801,7 @@ export class MemoryService {
       || !Number.isSafeInteger(evidence.time) || evidence.time < 0
       || !canPublish() || !this.authorizedContext(context)) return undefined
     const key = JSON.stringify([sessionId, evidence.seq, evidence.time])
-    if (await this.store.hasConfirmedTurn(context.scope.principalId, key)) return undefined
+    if (await this.store.hasReviewedTurn(context.scope.principalId, key)) return undefined
     const retention = await this.store.readTurnRetention(context.scope.principalId)
     if (!canPublish() || !this.authorizedContext(context)) return undefined
     const draft = { scope: 'session', sessionId, content } as const
@@ -908,8 +908,9 @@ export class MemoryService {
   async cancelReviewableSuggestion(context: MemoryRequestContext, id: string): Promise<boolean> {
     if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false
     if (this.cancel(context, id)) return true
-    return await this.retainedSuggestion(context, id) !== undefined
-      && await this.store.discardTurnCandidate(context.scope.principalId, id)
+    const retained = await this.retainedSuggestion(context, id)
+    if (!retained || !this.authorizedContext(context)) return false
+    return this.store.dismissTurnCandidate(context.scope.principalId, id, retained.key, this.now())
   }
 
   private pendingDecision(owner: PrincipalId, id: string): PendingMemoryItem | undefined {

@@ -35,7 +35,7 @@ The host-only Cordis `memorySync` service exports or imports a single global or 
 
 Local files have no application-level encryption. The configured model provider receives the selected summaries and any explicitly requested L2 record. The panel reports context prepared during request construction, including whether an injected summary was truncated. Vector search requires an explicitly configured provider. Turn suggestions use direct user text and require the same confirmation as model proposals.
 
-The local store records a digest of each confirmed automatic turn source. Replaying the same source after a restart or memory deletion keeps the previous decision effective.
+The local store records a source digest when you confirm an automatic suggestion or dismiss one from the retained queue. The decision stays effective when the same turn is replayed after a restart or a memory deletion.
 
 Session ignoring affects subsequent retrieval and lasts only for this process; recent context and ignored sessions are each limited to 64 sessions. Workspace/session targets require authorized IDs. Legacy clients retain compatible APIs; the new management UI uses version checks and explicit deletion sets.
 

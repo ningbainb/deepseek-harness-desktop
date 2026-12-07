@@ -36,6 +36,8 @@ const knowledgeCallId = 'local_knowledge_search'
 const knowledgeReadId = 'local_knowledge_read'
 const observedPreference = '以后请用纯文本记录这个偏好。'
 const preferenceReply = 'The local preference fixture was received.'
+const dismissedPreference = '以后请按名称排列这里的条目。'
+const dismissedReply = 'The optional ordering preference was received.'
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const timeout = 60_000
 const launchTimeout = 600_000
@@ -64,6 +66,9 @@ const model = createServer(async (request, response) => {
     const latestUser = body.messages.findLast(message => message.role === 'user')
     if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(observedPreference)) {
       return writeFixtureCompletion(response, completion, { role: 'assistant', content: preferenceReply }, 'stop')
+    }
+    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(dismissedPreference)) {
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: dismissedReply }, 'stop')
     }
     if (body.tools?.length && userText.includes(knowledgePrompt)) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
@@ -136,18 +141,34 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     await page.bringToFront()
   }
   await send(sessionId, observedPreference, preferenceReply)
-  const findSuggestion = () => waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
+  const findSuggestion = content => waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
     const response = await fetch('/api/dsh-memory/pending?' + new URLSearchParams({ sessionId }))
     const body = await response.json()
     if (!response.ok || !body.ok) throw new Error('Pending memory is unavailable')
     return body.items.find(entry => entry.item.sessionId === sessionId && entry.item.content === content)
-  }, { sessionId, content: observedPreference }, { timeout, polling: 250 })
-  const suggestion = await findSuggestion()
+  }, { sessionId, content }, { timeout, polling: 250 })
+  const suggestion = await findSuggestion(observedPreference)
   if (verifyRetainedTurn) {
+    await send(sessionId, dismissedPreference, dismissedReply)
+    const dismissed = await findSuggestion(dismissedPreference)
+    settings = (await openDockSetting(app, page, 'memory')).settings
+    await settings.getByRole('tab', { name: /^待确认建议/u }).click({ timeout })
+    const list = settings.getByRole('tabpanel', { name: /^待确认建议/u })
+    await list.getByText('部分自动建议会在本机保留到重启后。建议经确认才成为记忆。').waitFor({ timeout })
+    const card = list.locator('article').filter({ hasText: dismissedPreference })
+    await card.getByRole('button', { name: '忽略', exact: true }).click({ timeout })
+    await card.waitFor({ state: 'detached', timeout })
     await closeIsolatedElectron(app, { child: app.process() })
     settings = undefined
     await relaunch()
-    assert.equal((await findSuggestion()).id, suggestion.id, 'restart must restore the same pending suggestion')
+    assert.equal((await findSuggestion(observedPreference)).id, suggestion.id, 'restart must restore the same pending suggestion')
+    const pending = await page.evaluate(async sessionId => {
+      const response = await fetch('/api/dsh-memory/pending?' + new URLSearchParams({ sessionId }))
+      if (!response.ok) throw new Error('Pending memory is unavailable')
+      return response.json()
+    }, sessionId)
+    assert.equal(pending.items.some(item => item.id === dismissed.id || item.item.content === dismissedPreference), false)
+    console.log('PASS Desktop explicit dismissal and restart recovery')
   }
   const saved = await page.evaluate(async ({ sessionId, suggestionId }) => {
     const query = new URLSearchParams({ sessionId })

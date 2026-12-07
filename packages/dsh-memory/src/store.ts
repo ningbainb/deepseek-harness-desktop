@@ -128,9 +128,16 @@ export class MemoryStore {
   }
 
   async hasConfirmedTurn(principalId: PrincipalId, key: string): Promise<boolean> {
+    return this.readTurnReceipt(principalId, key, 'has-confirmed-turn')
+  }
+
+  async hasReviewedTurn(principalId: PrincipalId, key: string): Promise<boolean> {
+    return this.readTurnReceipt(principalId, key, 'has-reviewed-turn')
+  }
+
+  private async readTurnReceipt(principalId: PrincipalId, key: string, operation: 'has-confirmed-turn' | 'has-reviewed-turn'): Promise<boolean> {
     const digest = digestMemoryId(key)
-    return this.readProjected(principalId, 'has-confirmed-turn', [digest],
-      ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true)
+    return this.readProjected(principalId, operation, [digest], ({ confirmedTurnDigests }) => confirmedTurnDigests?.includes(digest) === true)
   }
 
   async readTurnRetention(principalId: PrincipalId): Promise<TurnRetention> {
@@ -153,6 +160,10 @@ export class MemoryStore {
 
   async discardTurnCandidate(principalId: PrincipalId, id: string): Promise<boolean> {
     return await this.turnQueueCall<boolean>(principalId, 'discard-turn-candidate', id) === true
+  }
+
+  async dismissTurnCandidate(principalId: PrincipalId, id: string, key: string, now: number): Promise<boolean> {
+    return await this.turnQueueCall<boolean>(principalId, 'dismiss-turn-candidate', id, digestMemoryId(key), now) === true
   }
 
   private async turnQueueCall<T>(principalId: PrincipalId, operation: string, ...args: unknown[]): Promise<T | undefined> {

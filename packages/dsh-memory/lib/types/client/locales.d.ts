@@ -48,6 +48,7 @@ export declare const zh: {
     readonly "settings.savedTo": "已保存到";
     readonly "settings.targetHint": "工作区和会话记忆仅对对应目标生效；目标 ID 必须属于当前用户。";
     readonly "settings.pendingHint": "建议暂存于本次运行，重启后消失；确认前不会写入记忆文件。";
+    readonly "settings.retainedPendingHint": "部分自动建议会在本机保留到重启后。建议经确认才成为记忆。";
     readonly "settings.newMemory": "新增记忆";
     readonly "settings.replaceMemory": "更新已有记忆";
     readonly "settings.replacement": "保存方式";
