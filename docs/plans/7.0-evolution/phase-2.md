@@ -28,7 +28,13 @@ Windows 源码 `08451728` 通过真实会话、建议确认、有效期调整与
 
 待确认队列只保存来源引用、内容摘要和该次发布身份。Memory 界面按需读取原事件，在确认时再次校验。正式保存继续采用现有记忆事务及来源回执。忽略决定和已确认回执抑制重放。暂时读不到来源时采用有界重试。暂停观察保留已生成的建议，关闭观察或复盘会撤销候选。
 
+空闲复盘、待确认列表和确认动作共用官方只读 SDK 句柄。每次核对仅按序号与时间读取结束事件及直接输入。授权复核贯穿读取和关闭句柄，列表返回前从同一份账本快照复核已读候选。只提供查询服务的 Host 沿用查询入口。
+
+Windows Electron 44.7.0 对 100,001 条事件运行复盘组件对照。查询入口在冷启动发出两次会话列表查询及两次全量事件读取，在热会话复制 200,002 条事件。持久化入口打开一次句柄，各读取一条结束与输入事件。命中缓存时无新增解码，也无需复制实时会话快照。两条读法的记忆正文与摘要一致。SDK 追加五条事件后冷重启，从新的两个定位符读取新请求的正文与摘要。默认 Zstd JSONL 的首次解码仍分别覆盖 100,001 和 100,006 条事件。回执和复验脚本为 `sdk-growth-review-range-evidence.json`、`sdk-growth-review-range-probe.mjs`。
+
 SQLite v1 隔离复验覆盖两个实际旧编译 Worker。源码 `4bf691ad` 的旧 Worker 重写记忆快照后，新版读回同一候选和来源并记录忽略。源码 `9466335c` 的前一版成长 Worker 写入记忆后保留候选，走其原有关闭观察入口时清除复盘授权和引用。回执为 `conversation-memory-review-pre-growth-worker-roundtrip.json`、`growth-memory-review-old-worker-9466335c.json`。 [中英文操作说明](preview-workflows.md)
+
+Windows 源码 `b1b33c83` 通过空闲复盘原生回归，核对设备门禁、冷重启读回候选、确认、忽略和撤权后拒绝旧候选。成长模型、付费和标题请求均为零，页面错误为零。Memory 254 项测试及构建通过。原生回执为 `windows-growth-review-exact-source-b1b33c83.json`。
 
 Windows 源码 Electron `ad477ecc` 验证活跃和电池供电时推迟本机复盘，接电空闲后生成建议。冷重启保留同一候选。原生记忆界面确认一项、忽略一项，关闭观察撤销第三项并拒绝它的旧确认 ID。3 次环回请求来自显式对话，隔离夹具关闭了独立的 Prompt Pilot 预测。复盘额外请求、付费请求和页面错误均为零。记忆、任务看板与设置包共 1,297 项测试通过。原生回执为 `windows-idle-conversation-review-ad477ecc.json`、`windows-conversation-growth-for-idle-review-ad477ecc.json` 和 `windows-local-search-for-idle-conversation-review-26269ed0.json`。
 

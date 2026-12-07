@@ -33,6 +33,12 @@
 
 首次读取能从 JSONL 前向导入并保留原文件摘要。官方导出包含迁移后追加的事件，也能恢复分支的精确继承边界。旧 JSONL 读取仍停在迁移前的序号，复制包含绝对路由标记的数据目录会触发 `SESSION_STORAGE_IDENTITY`。发布前还需验证新增事件的回退可见性及数据根搬迁。回执为 `sqlite-session-persistence-evidence.json`，复验脚本为 `sqlite-session-persistence-probe.mjs`。
 
+### 会话存储逆向复验
+
+Windows 使用 6.2.2 发布依赖中的官方 JSONL 后端验证离线逆向恢复。通过 SDK 导出和回放，完整读回五个原会话 ID、追加的回合和切点 6、9，并在回到 JSONL 后继续追加。逐条写入旧根时可见混合状态。完整暂存后改名到此前不存在的目录，从目标根首次冷读即可取得全部会话。回放后的普通分支使用新分配的独立存储段。回执为 `sdk-storage-reversal-evidence.json`，复验脚本为 `sdk-storage-reversal-probe.mjs`。
+
+独立补充试验使用正式 WorkspaceRegistry、本地附件 SDK 和会话 ZIP。仅恢复日志会重新生成工作区 ID，并丢失归档、置顶、顺序和附件读回。连同原工作区存储域、ZIP 附件恢复后，工作区身份与状态及附件 SHA-256 均一致。发布前还需验证 Desktop 对已有根的切换和中断恢复。回执为 `sdk-storage-reversal-cohort-evidence.json`。
+
 ### 已确认来源的重放保护
 
 - [x] 在 `packages/dsh-memory/tests/tiered-recall.spec.ts` 验证同一会话、序号和时间的观察在确认后只接收一次。用替换已有条目再删除的路径验证来源与资产 ID 解耦。覆盖 JSON、SQLite 重开和并发确认。
@@ -47,11 +53,13 @@
 
 SQLite 事务检查授权代次、开始时间与来源唯一性。暂停保留有效记录，关闭在同一事务清空记录。近期统计覆盖 30 天，账本最多 128 条引用。待核验队列限 32 条，按会话顺序处理。
 
-有官方持久化服务的 Host 在刷新会话日志前提交待核验引用。恢复时重新核对当前主体、工作区和授权版本，用一个只读 SDK 句柄在准确的三个序号查证回合起点、用户输入和正常结束。引用的摘要绑定 SDK 输入身份和原始文本。确认、推进会话游标和移除引用同时提交。短暂读取或结算失败采用有界退避。来源不符时移除引用，授权变化撤销旧待处理项。
+有官方持久化服务的 Host 先提交待核验引用，再唤醒核验队列。来源仍在本机运行时，核验器等 SDK 刷盘完成才打开来源。核验逐步复查当前主体、工作区和授权版本，用一个只读句柄按三个准确序号查证回合起点、用户输入和正常结束。引用摘要绑定 SDK 输入身份和原始文本。确认、推进会话游标和移除引用同时提交。短暂检查点、读取或结算失败采用有界退避。来源不符时移除引用，授权变化撤销旧待处理项。
 
 Windows 源码 `18ecddec` 在实际对话中让 SQLite 结算写入失败，确认引用和失败重试已落盘，再强制终止已核验的隔离进程树。重启后从确切原始来源补记一条并推进游标，再次冷启动保持一条。撤销后证据与游标清除。全程仅发出一次显式环回对话，恢复模型请求、标题请求和页面错误均为零。回执为 `windows-conversation-growth-recovery-18ecddec.json` 和 `windows-conversation-growth-recovery-proof-18ecddec.json`。同一产品路径的正常采集回执为 `windows-conversation-growth-live-35966b05.json`，Memory 237 项测试及构建通过。
 
 Windows 源码 `fc2424d9` 的空闲复盘回归验证了前台活跃和电池状态下延后处理、接通电源空闲时生成建议、冷启动保留同一候选，以及原生确认、忽略、撤回授权和拒绝旧候选。三次显式环回对话之外，成长模型、付费和标题请求均为零。回执为 `windows-conversation-idle-after-growth-recovery-fc2424d9.json`。
+
+Windows 源码 `b1b33c83` 通过正常采集和待结算时的进程中断恢复。正常回归核对四条原始来源。中断回归确认重启后只补记一条，再次启动保持一条，关闭后清理记录和游标。恢复期间模型调用和页面错误均为零。回执为 `windows-conversation-growth-checkpoint-b1b33c83.json`、`windows-growth-checkpoint-recovery-b1b33c83.json` 与 `windows-growth-checkpoint-recovery-proof-b1b33c83.json`。当前编译 Worker 与 `c9332ec6` 的同一七阶段往返也通过，回执为 `windows-growth-capture-v1-roundtrip-b1b33c83/report.json`。
 
 实际 `c9332ec6` 旧编译 Memory Worker 与 `18ecddec` 完成七阶段 SQLite v1 往返。旧版读取已验证的证据，暂停和恢复时清除旧待处理项并保留已验证的证据与游标，关闭时清空三类记录。新版重新授权后拒绝重放三个旧引用。每阶段的 SQLite 版本与完整性校验通过。回执为 `windows-growth-capture-v1-roundtrip-18ecddec/report.json`。
 

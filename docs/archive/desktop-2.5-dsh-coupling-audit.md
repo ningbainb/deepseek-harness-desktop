@@ -1342,6 +1342,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 3 | get |
 | session | packages/dsh-doc-ingest/src/host/media-tools.ts | 1 | get |
 | session | packages/dsh-live-stats/tests/projection.spec.ts | 1 | create |
+| session | packages/dsh-memory/src/index.ts | 1 | get |
 | session | packages/dsh-memory/src/index.ts | 1 | list |
 | session | packages/dsh-mode-switcher/src/client/mode-controller.ts | 1 | create |
 | session | packages/dsh-mode-switcher/src/client/runtime-adapter.ts | 1 | create |

@@ -10416,6 +10416,12 @@
     {
       "category": "session",
       "path": "packages/dsh-memory/src/index.ts",
+      "operation": "get",
+      "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-memory/src/index.ts",
       "operation": "list",
       "count": 1
     },
