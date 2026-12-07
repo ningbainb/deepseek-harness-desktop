@@ -1,4 +1,5 @@
 import { isSafeMemoryId } from "../core/schema.js";
+import { isMemoryReviewMode } from "../core/review-stats.js";
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -34,11 +35,23 @@ export async function readMemoryCatalog(signal) {
     if (!Array.isArray(saved.items) || !saved.items.every(isMemoryItem)
         || !Array.isArray(suggestions.items) || !suggestions.items.every((value) => (isRecord(value) && typeof value.id === 'string' && typeof value.createdAt === 'number' && isMemoryItem(value.item))))
         throw new Error('invalid memory response');
+    const reviewStats = parseReviewStats(suggestions.review);
     return {
         items: saved.items,
         pending: suggestions.items,
         ...(typeof suggestions.retainTurnSuggestions === 'boolean' ? { retainTurnSuggestions: suggestions.retainTurnSuggestions } : {}),
+        ...(reviewStats === undefined ? {} : { reviewStats }),
     };
+}
+function parseReviewStats(value) {
+    if (!isRecord(value) || !isMemoryReviewMode(value.mode))
+        return undefined;
+    const { mode, revision, confirmed, dismissed } = value;
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0
+        || typeof confirmed !== 'number' || !Number.isSafeInteger(confirmed) || confirmed < 0
+        || typeof dismissed !== 'number' || !Number.isSafeInteger(dismissed) || dismissed < 0)
+        return undefined;
+    return { mode, revision, confirmed, dismissed };
 }
 export async function readMemoryTurnSource(id, updatedAt, signal) {
     const params = new URLSearchParams({ id, updatedAt: String(updatedAt) });

@@ -133,6 +133,12 @@ async function send(sessionId, prompt, answer) {
 }
 
 async function verifyPassiveMemory(sessionId, relaunch) {
+  const waitForReviewMode = mode => waitForAsyncPageFunction(page, async mode => {
+    const response = await fetch('/api/dsh-memory/review-stats')
+    if (!response.ok) throw new Error('Memory review stats are unavailable')
+    const { review } = await response.json()
+    return review?.mode === mode ? review : undefined
+  }, mode, { timeout, polling: 250 })
   if (verifyRetainedTurn) {
     settings = (await openDockSetting(app, page, 'memory')).settings
     const retention = settings.getByRole('checkbox', { name: '重启后保留自动建议', exact: true })
@@ -143,6 +149,10 @@ async function verifyPassiveMemory(sessionId, relaunch) {
       return response.ok && (await response.json()).retainTurnSuggestions === true
     }, undefined, { timeout })
     await settings.getByRole('checkbox', { name: '重启后保留自动建议', exact: true, checked: true }).waitFor({ timeout })
+    const reviewMode = settings.getByRole('combobox', { name: '本机记忆复盘', exact: true })
+    assert.equal(await reviewMode.inputValue({ timeout }), 'off')
+    await reviewMode.selectOption('active', { timeout })
+    assert.deepEqual(await waitForReviewMode('active'), { mode: 'active', revision: 1, confirmed: 0, dismissed: 0 })
     await page.bringToFront()
     await send(sessionId, quotedPreference, quotedReply)
   }
@@ -219,6 +229,15 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     await settings.getByRole('list', { name: '已保存的记忆', exact: true }).getByRole('button').filter({ hasText: observedPreference }).click({ timeout })
     await settings.getByText(/来源轮次.*事件序号/u).waitFor({ timeout })
     console.log('PASS Desktop saved memory displays its verified originating turn')
+    assert.deepEqual(await waitForReviewMode('active'), { mode: 'active', revision: 1, confirmed: 1, dismissed: 1 })
+    await settings.getByText('已确认 1 · 已忽略 1', { exact: true }).waitFor({ timeout })
+    const reviewMode = settings.getByRole('combobox', { name: '本机记忆复盘', exact: true })
+    await reviewMode.selectOption('paused', { timeout })
+    assert.deepEqual(await waitForReviewMode('paused'), { mode: 'paused', revision: 2, confirmed: 1, dismissed: 1 })
+    await reviewMode.selectOption('off', { timeout })
+    assert.deepEqual(await waitForReviewMode('off'), { mode: 'off', revision: 3, confirmed: 0, dismissed: 0 })
+    await settings.getByRole('list', { name: '已保存的记忆', exact: true }).getByText(observedPreference).waitFor({ timeout })
+    console.log('PASS Desktop local review consent, counts, pause and revocation')
   }
 }
 

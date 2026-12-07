@@ -462,4 +462,48 @@ describe('tiered memory recall', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('collects only memory decisions made under the independent active review grant', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-review-grant-'))
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const userScope = authority()
+    let now = 100
+    const service = new MemoryService({ userScope, store, now: () => now, validateRetainedTurn: async () => true })
+    const owner = service.localContext()!
+    const session = service.contextForCurrentSession(sessions[0].id)!
+    const create = async (seq: number, content: string) => {
+      const candidate = await service.suggestFromTurn(session, content, { seq, time: now }, () => true)
+      expect(candidate).toBeDefined()
+      return candidate!.id
+    }
+    try {
+      await service.setTurnRetention(owner, true)
+      await service.confirm(session, await create(1, 'Use four-digit dates.'))
+      await expect(service.readReviewStats(owner)).resolves.toEqual({ mode: 'off', revision: 0, confirmed: 0, dismissed: 0 })
+      await service.setReviewMode(owner, 'active', 0)
+      await service.confirm(session, await create(2, 'Use the blue template.'))
+      await service.setReviewMode(owner, 'paused', 1)
+      await expect(service.setReviewMode(owner, 'active', 1)).rejects.toMatchObject({ code: 'conflict' })
+      await service.confirm(session, await create(3, 'Use the short template.'))
+      await service.setReviewMode(owner, 'active', 2)
+      await service.cancelReviewableSuggestion(session, await create(4, 'Use the large template.'))
+      await store.close()
+      await expect(service.readReviewStats(owner)).resolves.toEqual({ mode: 'active', revision: 3, confirmed: 1, dismissed: 1 })
+      await expect(service.readReviewStats(session)).rejects.toThrow()
+
+      userScope.switchOwner(ownerB)
+      await expect(service.readReviewStats(service.localContext()!)).resolves.toEqual({ mode: 'off', revision: 0, confirmed: 0, dismissed: 0 })
+      await expect(service.readReviewStats(owner)).rejects.toThrow()
+      userScope.switchOwner(ownerA)
+      now += 30 * 24 * 60 * 60 * 1_000
+      await expect(service.readReviewStats(owner)).resolves.toMatchObject({ mode: 'active', confirmed: 0, dismissed: 0 })
+      await service.confirm(session, await create(5, 'Use the new template.'))
+      await expect(service.readReviewStats(owner)).resolves.toMatchObject({ confirmed: 1, dismissed: 0 })
+      await expect(service.setReviewMode(owner, 'off', 3)).resolves.toEqual({ mode: 'off', revision: 4, confirmed: 0, dismissed: 0 })
+      expect((await store.load(ownerA)).items).toHaveLength(4)
+    } finally {
+      await store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

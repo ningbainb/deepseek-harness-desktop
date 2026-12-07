@@ -3,6 +3,7 @@ import { findRecallRecord, summarizeRecall } from "../core/recall.js";
 import { memoryIndexGeneration } from "../memory-index-generation.js";
 import { openPrivateSqlite, transaction } from "./private-sqlite.js";
 import { initializeTurnQueue, openTurnQueue } from "./turn-queue-sqlite.js";
+import { initializeMemoryReview, openMemoryReview } from "./review-stats-sqlite.js";
 export function openSqliteEndpoint({ path, principal }) {
     const db = openPrivateSqlite(path);
     try {
@@ -28,6 +29,7 @@ export function openSqliteEndpoint({ path, principal }) {
         event_time INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;`);
             initializeTurnQueue(db);
+            initializeMemoryReview(db);
         });
     }
     catch (error) {
@@ -49,7 +51,8 @@ export function openSqliteEndpoint({ path, principal }) {
     WHERE o.id = json_extract(j.value, '$.id') AND o.updated_at = json_extract(j.value, '$.updatedAt')
       AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`);
     const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)');
-    const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined);
+    const review = openMemoryReview(db);
+    const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined, now => review.record(now, 'dismissed'));
     return {
         dispatch(operation, args) {
             if (operation === 'turn-retention')
@@ -58,6 +61,10 @@ export function openSqliteEndpoint({ path, principal }) {
                 return turnQueue.setRetention(args[0] === true);
             if (operation === 'read-turn-queue')
                 return turnQueue.snapshot(Number(args[0]));
+            if (operation === 'read-review-stats')
+                return review.read(Number(args[0]));
+            if (operation === 'set-review-mode')
+                return review.setMode(...args);
             if (operation === 'retain-turn-candidate')
                 return turnQueue.retain(...args);
             if (operation === 'discard-turn-candidate')
@@ -135,6 +142,7 @@ export function openSqliteEndpoint({ path, principal }) {
                     if (!saved)
                         throw new Error('Missing confirmed memory for turn source');
                     recordSource.run(saved.id, saved.updatedAt, source.seq, source.time);
+                    review.record(saved.updatedAt, 'confirmed');
                 }
                 db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, payload);
                 return revision;

@@ -1,4 +1,4 @@
-import { A as assertMemorySnapshot, C as MAX_MEMORY_TAG_LENGTH, D as MEMORY_SETTINGS_NAMESPACE, E as MEMORY_SENSITIVE_MESSAGE, F as isMemorySource, I as isSafeMemoryId, L as normalizeMemorySnapshot, M as createMemoryItem, N as emptyMemorySnapshot, O as MemoryValidationError, P as isMemoryScope, R as toPublicMemoryItem, S as MAX_MEMORY_TAGS, T as MEMORY_SCHEMA_VERSION, _ as MAX_MEMORY_ID_LENGTH, a as MAX_MEMORY_L0_SUMMARY_LENGTH, b as MAX_MEMORY_ITEMS, c as matchesRecallScope, d as summarizeRecall, f as MEMORY_PROMPT_SECTION_TEMPLATE, g as MAX_MEMORY_CONTENT_LENGTH, h as renderMemoryItems, i as MAX_MEMORY_L0_INJECTION_LENGTH, j as containsSensitiveMemoryContent, k as assertMemoryItem, l as rankIndexedMemories, m as rankMemories, n as parseTurnSource, o as MAX_MEMORY_L1_SUMMARY_LENGTH, p as memoryScopeMatches, r as memoryIndexGeneration, s as findRecallRecord, u as renderMemoryRecall, v as MAX_MEMORY_INJECTION_ITEMS, w as MAX_PENDING_MEMORY_SUGGESTIONS, x as MAX_MEMORY_QUERY_LENGTH, y as MAX_MEMORY_INJECTION_LENGTH } from "./turn-queue-DC2vsD_X.js";
+import { A as MemoryValidationError, B as toPublicMemoryItem, C as MAX_MEMORY_QUERY_LENGTH, D as MEMORY_SCHEMA_VERSION, E as MAX_PENDING_MEMORY_SUGGESTIONS, F as emptyMemorySnapshot, I as isMemoryScope, L as isMemorySource, M as assertMemorySnapshot, N as containsSensitiveMemoryContent, O as MEMORY_SENSITIVE_MESSAGE, P as createMemoryItem, R as isSafeMemoryId, S as MAX_MEMORY_ITEMS, T as MAX_MEMORY_TAG_LENGTH, _ as renderMemoryItems, a as memoryIndexGeneration, b as MAX_MEMORY_INJECTION_ITEMS, c as MAX_MEMORY_L1_SUMMARY_LENGTH, d as rankIndexedMemories, f as renderMemoryRecall, g as rankMemories, h as memoryScopeMatches, i as parseTurnSource, j as assertMemoryItem, k as MEMORY_SETTINGS_NAMESPACE, l as findRecallRecord, m as MEMORY_PROMPT_SECTION_TEMPLATE, n as isMemoryReviewMode, o as MAX_MEMORY_L0_INJECTION_LENGTH, p as summarizeRecall, s as MAX_MEMORY_L0_SUMMARY_LENGTH, t as DEFAULT_MEMORY_REVIEW_STATS, u as matchesRecallScope, v as MAX_MEMORY_CONTENT_LENGTH, w as MAX_MEMORY_TAGS, x as MAX_MEMORY_INJECTION_LENGTH, y as MAX_MEMORY_ID_LENGTH, z as normalizeMemorySnapshot } from "./review-stats-J2j8eoc1.js";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
 import z from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
@@ -252,6 +252,14 @@ var MemoryStore = class {
 	async readTurnSource(principalId, id, updatedAt) {
 		return this.turnQueueCall(principalId, "read-turn-source", id, updatedAt);
 	}
+	async readReviewStats(principalId, now) {
+		return await this.turnQueueCall(principalId, "read-review-stats", now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS };
+	}
+	async setReviewMode(principalId, mode, revision, now) {
+		const result = await this.turnQueueCall(principalId, "set-review-mode", mode, revision, now);
+		if (!result) throw new MemoryStoreError("memory review is unavailable", "io");
+		return result;
+	}
 	async turnQueueCall(principalId, operation, ...args) {
 		if (!this.useSqlite) return void 0;
 		const filename = this.filenameForPrincipal(principalId);
@@ -259,8 +267,9 @@ var MemoryStore = class {
 		await this.ensureOwnerDirectory(principalId);
 		try {
 			return await this.sqlite(principalId).call(operation, ...args);
-		} catch {
-			throw new MemoryStoreError("unable to access memory turn queue", "io", filename);
+		} catch (error) {
+			if (errorCode(error) === "memory-review-conflict") throw new MemoryValidationError("memory review settings changed", "conflict");
+			throw new MemoryStoreError("unable to access memory turn data", "io", filename);
 		}
 	}
 	async readProjected(principalId, operation, args, project) {
@@ -1188,6 +1197,23 @@ var MemoryService = class {
 	isLocalManager(context) {
 		return this.authorizedContext(context) && context.scope.source === "desktop" && context.scope.principalId === this.desktopScope()?.principalId;
 	}
+	requireLocalSettings(context) {
+		if (!this.isLocalManager(context)) throw new MemoryAccessError();
+		if (context.sessionId !== void 0 || context.workspaceId !== void 0) throw new MemoryAccessError("invalid-target");
+	}
+	async readReviewStats(context) {
+		this.requireLocalSettings(context);
+		const stats = await this.store.readReviewStats(context.scope.principalId, this.now());
+		this.requireLocalSettings(context);
+		return stats;
+	}
+	async setReviewMode(context, mode, revision) {
+		this.requireLocalSettings(context);
+		if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) throw new MemoryValidationError("invalid memory review settings");
+		const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now());
+		this.requireLocalSettings(context);
+		return stats;
+	}
 	async findTurnSource(context, id, updatedAt) {
 		if (!this.isLocalManager(context)) throw new MemoryAccessError();
 		if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return void 0;
@@ -1374,8 +1400,7 @@ var MemoryService = class {
 		};
 	}
 	async setTurnRetention(context, enabled) {
-		if (!this.isLocalManager(context)) throw new MemoryAccessError();
-		if (context.sessionId !== void 0 || context.workspaceId !== void 0) throw new MemoryAccessError("invalid-target");
+		this.requireLocalSettings(context);
 		return this.store.setTurnRetention(context.scope.principalId, enabled);
 	}
 	async retainedSuggestion(context, id) {
@@ -1986,6 +2011,7 @@ function isLoopbackRequest(request) {
 //#endregion
 //#region src/routes.ts
 const MEMORY_API_PREFIX = "/api/dsh-memory";
+const MEMORY_REVIEW_PATH = "/api/dsh-memory/review-stats";
 const MAX_BODY_BYTES = 256 * 1024;
 async function readBody(request) {
 	const chunks = [];
@@ -2088,9 +2114,25 @@ function makeMemoryRoutes(options) {
 		}
 		if (request.method === "GET" && pathname === "/api/dsh-memory/pending") {
 			try {
+				const [pending, review] = await Promise.all([service.listReviewableSuggestions(context), context.sessionId === void 0 && context.workspaceId === void 0 ? service.readReviewStats(context) : void 0]);
 				writeJson(response, 200, {
 					ok: true,
-					...await service.listReviewableSuggestions(context)
+					...pending,
+					...review === void 0 ? {} : { review }
+				});
+			} catch (error) {
+				writeJson(response, 503, {
+					ok: false,
+					code: genericErrorCode(error)
+				});
+			}
+			return;
+		}
+		if (request.method === "GET" && pathname === MEMORY_REVIEW_PATH) {
+			try {
+				writeJson(response, 200, {
+					ok: true,
+					review: await service.readReviewStats(context)
 				});
 			} catch (error) {
 				writeJson(response, 503, {
@@ -2157,6 +2199,21 @@ function makeMemoryRoutes(options) {
 				if (body.operation !== "ignore" || body.id !== null && typeof body.id !== "string") throw new MemoryAccessError("invalid-target");
 				service.ignoreForSession(context, body.id);
 				writeJson(response, 200, { ok: true });
+			} catch (error) {
+				writeJson(response, 400, {
+					ok: false,
+					code: genericErrorCode(error)
+				});
+			}
+			return;
+		}
+		if (pathname === MEMORY_REVIEW_PATH) {
+			try {
+				if (!isMemoryReviewMode(body.mode) || typeof body.revision !== "number") throw new MemoryValidationError("invalid memory review settings");
+				writeJson(response, 200, {
+					ok: true,
+					review: await service.setReviewMode(context, body.mode, body.revision)
+				});
 			} catch (error) {
 				writeJson(response, 400, {
 					ok: false,

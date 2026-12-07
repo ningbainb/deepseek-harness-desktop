@@ -1,4 +1,4 @@
-import { A as assertMemorySnapshot, L as normalizeMemorySnapshot, d as summarizeRecall, k as assertMemoryItem, n as parseTurnSource, r as memoryIndexGeneration, s as findRecallRecord, t as TURN_CANDIDATE_RETENTION_MS } from "./turn-queue-DC2vsD_X.js";
+import { M as assertMemorySnapshot, a as memoryIndexGeneration, i as parseTurnSource, j as assertMemoryItem, l as findRecallRecord, n as isMemoryReviewMode, p as summarizeRecall, r as TURN_CANDIDATE_RETENTION_MS, t as DEFAULT_MEMORY_REVIEW_STATS, z as normalizeMemorySnapshot } from "./review-stats-J2j8eoc1.js";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -81,7 +81,7 @@ function initializeTurnQueue(db) {
       digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
     ) STRICT, WITHOUT ROWID;`);
 }
-function openTurnQueue(db, principal, confirmed) {
+function openTurnQueue(db, principal, confirmed, onDismissed) {
 	const selectPolicy = db.prepare("SELECT enabled, revision FROM memory_turn_retention_v1 WHERE id = 1");
 	const savePolicy = db.prepare("INSERT OR REPLACE INTO memory_turn_retention_v1 VALUES (1, ?, ?)");
 	const clear = db.prepare("DELETE FROM memory_turn_candidate_v1");
@@ -164,6 +164,7 @@ function openTurnQueue(db, principal, confirmed) {
 			return transaction(db, () => {
 				if (take.run(id, digest, now).changes === 0) return false;
 				recordDismissal.run(digest);
+				onDismissed(now);
 				return true;
 			});
 		},
@@ -175,6 +176,73 @@ function openTurnQueue(db, principal, confirmed) {
 		},
 		take(id, digest, now) {
 			return take.run(id, digest, now).changes > 0;
+		}
+	};
+}
+//#endregion
+//#region src/host/review-stats-sqlite.ts
+const DAY_MS = 864e5;
+const REVIEW_DAYS = 30;
+function initializeMemoryReview(db) {
+	db.exec(`CREATE TABLE IF NOT EXISTS memory_review_mode_v1 (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    mode TEXT NOT NULL CHECK (mode IN ('off', 'active', 'paused')),
+    revision INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS memory_review_daily_v1 (
+    day INTEGER PRIMARY KEY,
+    confirmed INTEGER NOT NULL,
+    dismissed INTEGER NOT NULL
+  ) STRICT;`);
+}
+function openMemoryReview(db) {
+	const readMode = db.prepare("SELECT mode, revision FROM memory_review_mode_v1 WHERE id = 1");
+	const saveMode = db.prepare("INSERT OR REPLACE INTO memory_review_mode_v1 VALUES (1, ?, ?)");
+	const recount = db.prepare(`SELECT p.mode, p.revision,
+    coalesce(sum(d.confirmed), 0) AS confirmed, coalesce(sum(d.dismissed), 0) AS dismissed
+    FROM memory_review_mode_v1 p LEFT JOIN memory_review_daily_v1 d
+      ON p.mode <> 'off' AND d.day BETWEEN ? AND ?
+    WHERE p.id = 1 GROUP BY p.mode, p.revision`);
+	const record = db.prepare(`INSERT INTO memory_review_daily_v1 VALUES (?, ?, ?)
+    ON CONFLICT(day) DO UPDATE SET confirmed = confirmed + excluded.confirmed, dismissed = dismissed + excluded.dismissed`);
+	const expire = db.prepare("DELETE FROM memory_review_daily_v1 WHERE day NOT BETWEEN ? AND ?");
+	const clear = db.prepare("DELETE FROM memory_review_daily_v1");
+	function config() {
+		const row = readMode.get();
+		return {
+			mode: isMemoryReviewMode(row?.mode) ? row.mode : "off",
+			revision: Number(row?.revision ?? 0)
+		};
+	}
+	function read(now) {
+		const day = Math.floor(now / DAY_MS);
+		const row = recount.get(day - REVIEW_DAYS + 1, day);
+		if (!isMemoryReviewMode(row?.mode)) return { ...DEFAULT_MEMORY_REVIEW_STATS };
+		return {
+			mode: row.mode,
+			revision: Number(row.revision),
+			confirmed: Number(row.confirmed),
+			dismissed: Number(row.dismissed)
+		};
+	}
+	return {
+		read,
+		setMode(mode, expectedRevision, now) {
+			return transaction(db, () => {
+				const current = config();
+				if (current.revision !== expectedRevision) throw Object.assign(/* @__PURE__ */ new Error("Memory review settings changed"), { code: "memory-review-conflict" });
+				if (current.mode !== mode) {
+					saveMode.run(mode, current.revision + 1);
+					if (mode === "off") clear.run();
+				}
+				return read(now);
+			});
+		},
+		record(now, decision) {
+			if (config().mode !== "active") return;
+			const day = Math.floor(now / DAY_MS);
+			record.run(day, Number(decision === "confirmed"), Number(decision === "dismissed"));
+			expire.run(day - REVIEW_DAYS + 1, day);
 		}
 	};
 }
@@ -201,6 +269,7 @@ function openSqliteEndpoint({ path, principal }) {
         event_time INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;`);
 			initializeTurnQueue(db);
+			initializeMemoryReview(db);
 		});
 	} catch (error) {
 		db.close();
@@ -221,12 +290,15 @@ function openSqliteEndpoint({ path, principal }) {
     WHERE o.id = json_extract(j.value, '$.id') AND o.updated_at = json_extract(j.value, '$.updatedAt')
       AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`);
 	const recordSource = db.prepare("INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)");
-	const turnQueue = openTurnQueue(db, principal, (digest) => confirmation.get(digest) !== void 0);
+	const review = openMemoryReview(db);
+	const turnQueue = openTurnQueue(db, principal, (digest) => confirmation.get(digest) !== void 0, (now) => review.record(now, "dismissed"));
 	return {
 		dispatch(operation, args) {
 			if (operation === "turn-retention") return turnQueue.policy();
 			if (operation === "set-turn-retention") return turnQueue.setRetention(args[0] === true);
 			if (operation === "read-turn-queue") return turnQueue.snapshot(Number(args[0]));
+			if (operation === "read-review-stats") return review.read(Number(args[0]));
+			if (operation === "set-review-mode") return review.setMode(...args);
 			if (operation === "retain-turn-candidate") return turnQueue.retain(...args);
 			if (operation === "discard-turn-candidate") return turnQueue.discard(String(args[0]));
 			if (operation === "dismiss-turn-candidate") return turnQueue.dismiss(...args);
@@ -294,6 +366,7 @@ function openSqliteEndpoint({ path, principal }) {
 					const saved = snapshot.items.find((item) => item.id === id && item.source === "confirmed-suggestion" && item.sessionId === source.sessionId);
 					if (!saved) throw new Error("Missing confirmed memory for turn source");
 					recordSource.run(saved.id, saved.updatedAt, source.seq, source.time);
+					review.record(saved.updatedAt, "confirmed");
 				}
 				db.prepare("INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)").run(revision, payload);
 				return revision;

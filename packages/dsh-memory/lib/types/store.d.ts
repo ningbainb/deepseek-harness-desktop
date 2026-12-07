@@ -3,6 +3,7 @@ import { type MemoryRecallMatch, type MemoryRecallQuery } from './core/recall.ts
 import type { MemoryQuery } from './core/rank.ts';
 import type { PrincipalId } from '@ningbainb/dsh-user-scope';
 import { type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts';
+import { type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts';
 export declare const MEMORY_DIR_MODE = 448;
 export declare const MEMORY_FILE_MODE = 384;
 export declare class MemoryStoreError extends Error {
@@ -49,6 +50,8 @@ export declare class MemoryStore {
         item: MemoryItem;
         source: MemoryTurnSource;
     } | undefined>;
+    readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats>;
+    setReviewMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<MemoryReviewStats>;
     private turnQueueCall;
     private readProjected;
     close(): Promise<void>;

@@ -4,7 +4,7 @@ export declare function openSqliteEndpoint({ path, principal }: {
     path: string;
     principal: PrincipalId;
 }): {
-    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/turn-queue.ts").TurnRetention | {
+    dispatch(operation: string, args: readonly unknown[]): number | boolean | import("../core/turn-queue.ts").RetainedTurnCandidate | import("../core/turn-queue.ts").TurnRetention | import("../core/review-stats.ts").MemoryReviewStats | {
         item: MemoryItem;
         source: {
             sessionId: import("@ningbainb/dsh-user-scope").SessionId;

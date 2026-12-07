@@ -392,4 +392,15 @@ function parseTurnSource(key) {
 	};
 }
 //#endregion
-export { assertMemorySnapshot as A, MAX_MEMORY_TAG_LENGTH as C, MEMORY_SETTINGS_NAMESPACE as D, MEMORY_SENSITIVE_MESSAGE as E, isMemorySource as F, isSafeMemoryId as I, normalizeMemorySnapshot as L, createMemoryItem as M, emptyMemorySnapshot as N, MemoryValidationError as O, isMemoryScope as P, toPublicMemoryItem as R, MAX_MEMORY_TAGS as S, MEMORY_SCHEMA_VERSION as T, MAX_MEMORY_ID_LENGTH as _, MAX_MEMORY_L0_SUMMARY_LENGTH as a, MAX_MEMORY_ITEMS as b, matchesRecallScope as c, summarizeRecall as d, MEMORY_PROMPT_SECTION_TEMPLATE as f, MAX_MEMORY_CONTENT_LENGTH as g, renderMemoryItems as h, MAX_MEMORY_L0_INJECTION_LENGTH as i, containsSensitiveMemoryContent as j, assertMemoryItem as k, rankIndexedMemories as l, rankMemories as m, parseTurnSource as n, MAX_MEMORY_L1_SUMMARY_LENGTH as o, memoryScopeMatches as p, memoryIndexGeneration as r, findRecallRecord as s, TURN_CANDIDATE_RETENTION_MS as t, renderMemoryRecall as u, MAX_MEMORY_INJECTION_ITEMS as v, MAX_PENDING_MEMORY_SUGGESTIONS as w, MAX_MEMORY_QUERY_LENGTH as x, MAX_MEMORY_INJECTION_LENGTH as y };
+//#region src/core/review-stats.ts
+const DEFAULT_MEMORY_REVIEW_STATS = {
+	mode: "off",
+	revision: 0,
+	confirmed: 0,
+	dismissed: 0
+};
+function isMemoryReviewMode(value) {
+	return value === "off" || value === "active" || value === "paused";
+}
+//#endregion
+export { MemoryValidationError as A, toPublicMemoryItem as B, MAX_MEMORY_QUERY_LENGTH as C, MEMORY_SCHEMA_VERSION as D, MAX_PENDING_MEMORY_SUGGESTIONS as E, emptyMemorySnapshot as F, isMemoryScope as I, isMemorySource as L, assertMemorySnapshot as M, containsSensitiveMemoryContent as N, MEMORY_SENSITIVE_MESSAGE as O, createMemoryItem as P, isSafeMemoryId as R, MAX_MEMORY_ITEMS as S, MAX_MEMORY_TAG_LENGTH as T, renderMemoryItems as _, memoryIndexGeneration as a, MAX_MEMORY_INJECTION_ITEMS as b, MAX_MEMORY_L1_SUMMARY_LENGTH as c, rankIndexedMemories as d, renderMemoryRecall as f, rankMemories as g, memoryScopeMatches as h, parseTurnSource as i, assertMemoryItem as j, MEMORY_SETTINGS_NAMESPACE as k, findRecallRecord as l, MEMORY_PROMPT_SECTION_TEMPLATE as m, isMemoryReviewMode as n, MAX_MEMORY_L0_INJECTION_LENGTH as o, summarizeRecall as p, TURN_CANDIDATE_RETENTION_MS as r, MAX_MEMORY_L0_SUMMARY_LENGTH as s, DEFAULT_MEMORY_REVIEW_STATS as t, matchesRecallScope as u, MAX_MEMORY_CONTENT_LENGTH as v, MAX_MEMORY_TAGS as w, MAX_MEMORY_INJECTION_LENGTH as x, MAX_MEMORY_ID_LENGTH as y, normalizeMemorySnapshot as z };

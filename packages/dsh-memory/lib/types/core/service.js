@@ -7,6 +7,7 @@ import { memoryIndexGeneration } from "../memory-index-generation.js";
 import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord } from "./memory-sync.js";
 import { renderMemoryItems } from "./rank.js";
 import { MAX_MEMORY_INJECTION_LENGTH } from "./schema.js";
+import { isMemoryReviewMode } from "./review-stats.js";
 export class MemoryAccessError extends Error {
     code;
     constructor(code = 'access-denied') {
@@ -662,6 +663,27 @@ export class MemoryService {
     isLocalManager(context) {
         return this.authorizedContext(context) && context.scope.source === 'desktop' && context.scope.principalId === this.desktopScope()?.principalId;
     }
+    requireLocalSettings(context) {
+        if (!this.isLocalManager(context))
+            throw new MemoryAccessError();
+        if (context.sessionId !== undefined || context.workspaceId !== undefined)
+            throw new MemoryAccessError('invalid-target');
+    }
+    async readReviewStats(context) {
+        this.requireLocalSettings(context);
+        const stats = await this.store.readReviewStats(context.scope.principalId, this.now());
+        this.requireLocalSettings(context);
+        return stats;
+    }
+    async setReviewMode(context, mode, revision) {
+        this.requireLocalSettings(context);
+        if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) {
+            throw new MemoryValidationError('invalid memory review settings');
+        }
+        const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now());
+        this.requireLocalSettings(context);
+        return stats;
+    }
     async findTurnSource(context, id, updatedAt) {
         if (!this.isLocalManager(context))
             throw new MemoryAccessError();
@@ -848,10 +870,7 @@ export class MemoryService {
         };
     }
     async setTurnRetention(context, enabled) {
-        if (!this.isLocalManager(context))
-            throw new MemoryAccessError();
-        if (context.sessionId !== undefined || context.workspaceId !== undefined)
-            throw new MemoryAccessError('invalid-target');
+        this.requireLocalSettings(context);
         return this.store.setTurnRetention(context.scope.principalId, enabled);
     }
     async retainedSuggestion(context, id) {

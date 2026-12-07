@@ -1,5 +1,6 @@
 import { type MemoryPublicItem, type MemoryScope } from '../core/schema.ts';
 import type { MemoryTurnSource } from '../core/turn-queue.ts';
+import { type MemoryReviewStats } from '../core/review-stats.ts';
 export interface PendingMemoryItem {
     id: string;
     item: MemoryPublicItem;
@@ -9,6 +10,7 @@ export interface MemoryCatalog {
     items: MemoryPublicItem[];
     pending: PendingMemoryItem[];
     retainTurnSuggestions?: boolean;
+    reviewStats?: MemoryReviewStats;
 }
 export declare function isMemoryItem(value: unknown): value is MemoryPublicItem;
 export declare function memoryRequestErrorCode(reason: unknown): unknown;

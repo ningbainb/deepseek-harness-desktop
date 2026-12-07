@@ -34,6 +34,7 @@ import { renderMemoryItems } from './rank.ts'
 import { MAX_MEMORY_INJECTION_LENGTH } from './schema.ts'
 import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
+import { isMemoryReviewMode, type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts'
 
 export interface MemoryDraft {
   id?: string
@@ -709,6 +710,28 @@ export class MemoryService {
     return this.authorizedContext(context) && context.scope.source === 'desktop' && context.scope.principalId === this.desktopScope()?.principalId
   }
 
+  private requireLocalSettings(context: MemoryRequestContext): void {
+    if (!this.isLocalManager(context)) throw new MemoryAccessError()
+    if (context.sessionId !== undefined || context.workspaceId !== undefined) throw new MemoryAccessError('invalid-target')
+  }
+
+  async readReviewStats(context: MemoryRequestContext): Promise<MemoryReviewStats> {
+    this.requireLocalSettings(context)
+    const stats = await this.store.readReviewStats(context.scope.principalId, this.now())
+    this.requireLocalSettings(context)
+    return stats
+  }
+
+  async setReviewMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<MemoryReviewStats> {
+    this.requireLocalSettings(context)
+    if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) {
+      throw new MemoryValidationError('invalid memory review settings')
+    }
+    const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now())
+    this.requireLocalSettings(context)
+    return stats
+  }
+
   async findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined> {
     if (!this.isLocalManager(context)) throw new MemoryAccessError()
     if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return undefined
@@ -876,8 +899,7 @@ export class MemoryService {
   }
 
   async setTurnRetention(context: MemoryRequestContext, enabled: boolean): Promise<TurnRetention> {
-    if (!this.isLocalManager(context)) throw new MemoryAccessError()
-    if (context.sessionId !== undefined || context.workspaceId !== undefined) throw new MemoryAccessError('invalid-target')
+    this.requireLocalSettings(context)
     return this.store.setTurnRetention(context.scope.principalId, enabled)
   }
 

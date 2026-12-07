@@ -1,5 +1,6 @@
 import { isSafeMemoryId, type MemoryPublicItem, type MemoryScope } from '../core/schema.ts'
 import type { MemoryTurnSource } from '../core/turn-queue.ts'
+import { isMemoryReviewMode, type MemoryReviewStats } from '../core/review-stats.ts'
 
 export interface PendingMemoryItem {
   id: string
@@ -11,6 +12,7 @@ export interface MemoryCatalog {
   items: MemoryPublicItem[]
   pending: PendingMemoryItem[]
   retainTurnSuggestions?: boolean
+  reviewStats?: MemoryReviewStats
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -52,11 +54,22 @@ export async function readMemoryCatalog(signal: AbortSignal): Promise<MemoryCata
     || !Array.isArray(suggestions.items) || !suggestions.items.every((value): value is PendingMemoryItem => (
       isRecord(value) && typeof value.id === 'string' && typeof value.createdAt === 'number' && isMemoryItem(value.item)
     ))) throw new Error('invalid memory response')
+  const reviewStats = parseReviewStats(suggestions.review)
   return {
     items: saved.items,
     pending: suggestions.items,
     ...(typeof suggestions.retainTurnSuggestions === 'boolean' ? { retainTurnSuggestions: suggestions.retainTurnSuggestions } : {}),
+    ...(reviewStats === undefined ? {} : { reviewStats }),
   }
+}
+
+function parseReviewStats(value: unknown): MemoryReviewStats | undefined {
+  if (!isRecord(value) || !isMemoryReviewMode(value.mode)) return undefined
+  const { mode, revision, confirmed, dismissed } = value
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0
+    || typeof confirmed !== 'number' || !Number.isSafeInteger(confirmed) || confirmed < 0
+    || typeof dismissed !== 'number' || !Number.isSafeInteger(dismissed) || dismissed < 0) return undefined
+  return { mode, revision, confirmed, dismissed }
 }
 
 export async function readMemoryTurnSource(id: string, updatedAt: number, signal: AbortSignal): Promise<MemoryTurnSource | undefined> {

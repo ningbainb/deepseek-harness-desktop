@@ -1,0 +1,9 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { type MemoryReviewMode, type MemoryReviewStats } from '../core/review-stats.ts';
+export declare function initializeMemoryReview(db: DatabaseSync): void;
+export declare function openMemoryReview(db: DatabaseSync): {
+    read: (now: number) => MemoryReviewStats;
+    setMode(mode: MemoryReviewMode, expectedRevision: number, now: number): MemoryReviewStats;
+    record(now: number, decision: "confirmed" | "dismissed"): void;
+};
+//# sourceMappingURL=review-stats-sqlite.d.ts.map

@@ -7,6 +7,7 @@ import { memoryIndexGeneration } from '../memory-index-generation.ts';
 import { type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts';
 import type { MemoryActivity } from './activity.ts';
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts';
+import { type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts';
 export interface MemoryDraft {
     id?: string;
     scope: MemoryScope;
@@ -160,6 +161,9 @@ export declare class MemoryService {
         updatedAt: number;
     }[]): Promise<void>;
     private isLocalManager;
+    private requireLocalSettings;
+    readReviewStats(context: MemoryRequestContext): Promise<MemoryReviewStats>;
+    setReviewMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<MemoryReviewStats>;
     findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined>;
     /** Host-only export of one authenticated desktop owner's selected scope. */
     exportMemory(selection: MemorySyncSelection): Promise<MemorySyncPayload>;

@@ -3,9 +3,11 @@ import { assertMemorySnapshot, normalizeMemorySnapshot, type MemoryItem, type Me
 import { findRecallRecord, summarizeRecall, type MemoryRecallQuery } from '../core/recall.ts'
 import type { MemoryQuery } from '../core/rank.ts'
 import type { MemoryTurnSource } from '../core/turn-queue.ts'
+import type { MemoryReviewMode } from '../core/review-stats.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import { initializeTurnQueue, openTurnQueue } from './turn-queue-sqlite.ts'
+import { initializeMemoryReview, openMemoryReview } from './review-stats-sqlite.ts'
 
 export function openSqliteEndpoint({ path, principal }: { path: string; principal: PrincipalId }) {
   const db = openPrivateSqlite(path)
@@ -30,6 +32,7 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
         event_time INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;`)
       initializeTurnQueue(db)
+      initializeMemoryReview(db)
     })
   } catch (error) { db.close(); throw error }
 
@@ -48,12 +51,16 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
     WHERE o.id = json_extract(j.value, '$.id') AND o.updated_at = json_extract(j.value, '$.updatedAt')
       AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`)
   const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)')
-  const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined)
+  const review = openMemoryReview(db)
+  const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined,
+    now => review.record(now, 'dismissed'))
   return {
     dispatch(operation: string, args: readonly unknown[]) {
       if (operation === 'turn-retention') return turnQueue.policy()
       if (operation === 'set-turn-retention') return turnQueue.setRetention(args[0] === true)
       if (operation === 'read-turn-queue') return turnQueue.snapshot(Number(args[0]))
+      if (operation === 'read-review-stats') return review.read(Number(args[0]))
+      if (operation === 'set-review-mode') return review.setMode(...args as [MemoryReviewMode, number, number])
       if (operation === 'retain-turn-candidate') return turnQueue.retain(...args as [MemoryItem, string, number, number])
       if (operation === 'discard-turn-candidate') return turnQueue.discard(String(args[0]))
       if (operation === 'dismiss-turn-candidate') return turnQueue.dismiss(...args as [string, string, number])
@@ -121,6 +128,7 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
           const saved = snapshot.items.find(item => item.id === id && item.source === 'confirmed-suggestion' && item.sessionId === source.sessionId)
           if (!saved) throw new Error('Missing confirmed memory for turn source')
           recordSource.run(saved.id, saved.updatedAt, source.seq, source.time)
+          review.record(saved.updatedAt, 'confirmed')
         }
         db.prepare('INSERT OR REPLACE INTO memory_snapshot VALUES (1, ?, ?)').run(revision, payload)
         return revision

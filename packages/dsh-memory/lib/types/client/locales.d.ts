@@ -89,6 +89,13 @@ export declare const zh: {
     readonly 'settings.pending': "待确认建议";
     readonly 'settings.retainTurnSuggestions': "重启后保留自动建议";
     readonly 'settings.retainTurnSuggestionsNotice': "本机最多保留 32 条待确认的自动建议，7 天后到期。关闭会清除这些待确认建议。";
+    readonly 'settings.localMemoryReview': "本机记忆复盘";
+    readonly 'settings.localMemoryReviewNotice': "只统计近 30 天确认的自动建议和忽略的保留建议。暂停时保留统计。";
+    readonly 'settings.reviewOff': "关闭并清除统计";
+    readonly 'settings.reviewActive': "启用";
+    readonly 'settings.reviewPaused': "暂停";
+    readonly 'settings.reviewConfirmed': "已确认";
+    readonly 'settings.reviewDismissed': "已忽略";
     readonly 'settings.new': "新建";
     readonly 'settings.search': "搜索记忆";
     readonly 'settings.searchPlaceholder': "搜索内容、标签或目标 ID";

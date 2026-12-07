@@ -3,9 +3,11 @@ import { isLoopbackRequest } from "./loopback-request.js";
 import { MemoryAccessError, MemoryNotFoundError, } from "./core/service.js";
 import { MemoryValidationError, isMemoryScope, isSafeMemoryId, toPublicMemoryItem, } from "./core/schema.js";
 import { MemoryStoreError } from "./store.js";
+import { isMemoryReviewMode } from "./core/review-stats.js";
 export const MEMORY_API_PREFIX = '/api/dsh-memory';
 export const MEMORY_ITEMS_PATH = MEMORY_API_PREFIX + '/items';
 export const MEMORY_PENDING_PATH = MEMORY_API_PREFIX + '/pending';
+const MEMORY_REVIEW_PATH = MEMORY_API_PREFIX + '/review-stats';
 const MAX_BODY_BYTES = 256 * 1024;
 export { isLoopbackRequest as isTrustedMemoryRequest };
 async function readBody(request) {
@@ -119,8 +121,20 @@ export function makeMemoryRoutes(options) {
         }
         if (request.method === 'GET' && pathname === MEMORY_PENDING_PATH) {
             try {
-                const pending = await service.listReviewableSuggestions(context);
-                writeJson(response, 200, { ok: true, ...pending });
+                const [pending, review] = await Promise.all([
+                    service.listReviewableSuggestions(context),
+                    context.sessionId === undefined && context.workspaceId === undefined ? service.readReviewStats(context) : undefined,
+                ]);
+                writeJson(response, 200, { ok: true, ...pending, ...(review === undefined ? {} : { review }) });
+            }
+            catch (error) {
+                writeJson(response, 503, { ok: false, code: genericErrorCode(error) });
+            }
+            return;
+        }
+        if (request.method === 'GET' && pathname === MEMORY_REVIEW_PATH) {
+            try {
+                writeJson(response, 200, { ok: true, review: await service.readReviewStats(context) });
             }
             catch (error) {
                 writeJson(response, 503, { ok: false, code: genericErrorCode(error) });
@@ -167,6 +181,18 @@ export function makeMemoryRoutes(options) {
                     throw new MemoryAccessError('invalid-target');
                 service.ignoreForSession(context, body.id);
                 writeJson(response, 200, { ok: true });
+            }
+            catch (error) {
+                writeJson(response, 400, { ok: false, code: genericErrorCode(error) });
+            }
+            return;
+        }
+        if (pathname === MEMORY_REVIEW_PATH) {
+            try {
+                if (!isMemoryReviewMode(body.mode) || typeof body.revision !== 'number')
+                    throw new MemoryValidationError('invalid memory review settings');
+                const review = await service.setReviewMode(context, body.mode, body.revision);
+                writeJson(response, 200, { ok: true, review });
             }
             catch (error) {
                 writeJson(response, 400, { ok: false, code: genericErrorCode(error) });

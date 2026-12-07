@@ -334,6 +334,7 @@
         "dismissed-retained-turns-suppress-replay-and-stale-confirmations",
         "passive-memory-excludes-quoted-or-fenced-material-and-explanatory-questions",
         "confirmed-memory-source-links-follow-the-authorized-record-version",
+        "owner-consented-memory-review-counts-can-pause-and-revoke",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",

@@ -19,6 +19,7 @@ import { memoryIndexGeneration } from './memory-index-generation.ts'
 import type { PrincipalId } from '@ningbainb/dsh-user-scope'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
 import { parseTurnSource, type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts'
+import { DEFAULT_MEMORY_REVIEW_STATS, type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts'
 
 export const MEMORY_DIR_MODE = 0o700
 export const MEMORY_FILE_MODE = 0o600
@@ -176,13 +177,26 @@ export class MemoryStore {
     return this.turnQueueCall(principalId, 'read-turn-source', id, updatedAt)
   }
 
+  async readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats> {
+    return await this.turnQueueCall<MemoryReviewStats>(principalId, 'read-review-stats', now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS }
+  }
+
+  async setReviewMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<MemoryReviewStats> {
+    const result = await this.turnQueueCall<MemoryReviewStats>(principalId, 'set-review-mode', mode, revision, now)
+    if (!result) throw new MemoryStoreError('memory review is unavailable', 'io')
+    return result
+  }
+
   private async turnQueueCall<T>(principalId: PrincipalId, operation: string, ...args: unknown[]): Promise<T | undefined> {
     if (!this.useSqlite) return undefined
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
     await this.ensureOwnerDirectory(principalId)
     try { return await this.sqlite(principalId)!.call<T | undefined>(operation, ...args) }
-    catch { throw new MemoryStoreError('unable to access memory turn queue', 'io', filename) }
+    catch (error) {
+      if (errorCode(error) === 'memory-review-conflict') throw new MemoryValidationError('memory review settings changed', 'conflict')
+      throw new MemoryStoreError('unable to access memory turn data', 'io', filename)
+    }
   }
 
   private async readProjected<T>(principalId: PrincipalId, operation: string, args: readonly unknown[], project: (stored: StoredMemory) => T): Promise<T> {

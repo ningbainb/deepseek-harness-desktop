@@ -41,6 +41,8 @@ Automatic suggestions look for direct requests and preferences. Questions about 
 
 Select a confirmed automatic session memory in Settings to see its verified source turn. The local reference identifies the saved version and remains available while the source is accessible. Editing or removing that version clears its reference.
 
+Local memory review is off by default. It counts future confirmations of automatic suggestions and dismissals from the retained queue over the most recent 30 days. Pausing keeps the counts. Turning the feature off clears the review counts. This analysis runs locally without model requests.
+
 Session ignoring affects subsequent retrieval and lasts only for this process; recent context and ignored sessions are each limited to 64 sessions. Workspace/session targets require authorized IDs. Legacy clients retain compatible APIs; the new management UI uses version checks and explicit deletion sets.
 
 ## Attribution

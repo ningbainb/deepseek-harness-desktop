@@ -8,6 +8,7 @@ import { findRecallRecord, summarizeRecall } from "./core/recall.js";
 import { memoryIndexGeneration } from "./memory-index-generation.js";
 import { SqliteWorkerClient } from "./sqlite-worker.js";
 import { parseTurnSource } from "./core/turn-queue.js";
+import { DEFAULT_MEMORY_REVIEW_STATS } from "./core/review-stats.js";
 export const MEMORY_DIR_MODE = 0o700;
 export const MEMORY_FILE_MODE = 0o600;
 export class MemoryStoreError extends Error {
@@ -119,6 +120,15 @@ export class MemoryStore {
     async readTurnSource(principalId, id, updatedAt) {
         return this.turnQueueCall(principalId, 'read-turn-source', id, updatedAt);
     }
+    async readReviewStats(principalId, now) {
+        return await this.turnQueueCall(principalId, 'read-review-stats', now) ?? { ...DEFAULT_MEMORY_REVIEW_STATS };
+    }
+    async setReviewMode(principalId, mode, revision, now) {
+        const result = await this.turnQueueCall(principalId, 'set-review-mode', mode, revision, now);
+        if (!result)
+            throw new MemoryStoreError('memory review is unavailable', 'io');
+        return result;
+    }
     async turnQueueCall(principalId, operation, ...args) {
         if (!this.useSqlite)
             return undefined;
@@ -128,8 +138,10 @@ export class MemoryStore {
         try {
             return await this.sqlite(principalId).call(operation, ...args);
         }
-        catch {
-            throw new MemoryStoreError('unable to access memory turn queue', 'io', filename);
+        catch (error) {
+            if (errorCode(error) === 'memory-review-conflict')
+                throw new MemoryValidationError('memory review settings changed', 'conflict');
+            throw new MemoryStoreError('unable to access memory turn data', 'io', filename);
         }
     }
     async readProjected(principalId, operation, args, project) {

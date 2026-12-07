@@ -22,7 +22,7 @@ export function initializeTurnQueue(db: DatabaseSync): void {
     ) STRICT, WITHOUT ROWID;`)
 }
 
-export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirmed: (digest: string) => boolean) {
+export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirmed: (digest: string) => boolean, onDismissed: (time: number) => void) {
   const selectPolicy = db.prepare('SELECT enabled, revision FROM memory_turn_retention_v1 WHERE id = 1')
   const savePolicy = db.prepare('INSERT OR REPLACE INTO memory_turn_retention_v1 VALUES (1, ?, ?)')
   const clear = db.prepare('DELETE FROM memory_turn_candidate_v1')
@@ -106,6 +106,7 @@ export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirme
       return transaction(db, () => {
         if (take.run(id, digest, now).changes === 0) return false
         recordDismissal.run(digest)
+        onDismissed(now)
         return true
       })
     },

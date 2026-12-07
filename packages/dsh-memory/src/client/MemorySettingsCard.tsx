@@ -9,6 +9,7 @@ import {
 } from '../core/schema.ts'
 import { normalizeMemoryConfig, type MemoryConfig } from '../core/config.ts'
 import type { MemoryTurnSource } from '../core/turn-queue.ts'
+import { isMemoryReviewMode } from '../core/review-stats.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
 import { MemoryActivityPanel } from './MemoryActivityPanel.tsx'
@@ -145,7 +146,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [focusRequest, setFocusRequest] = useState(0)
   const panelId = useId()
   const ready = catalog.status === 'ready'
-  const { items, pending, retainTurnSuggestions } = ready ? catalog.value : emptyCatalog
+  const { items, pending, retainTurnSuggestions, reviewStats } = ready ? catalog.value : emptyCatalog
   const mayWrite = ready && settingsSnapshot.writable && !saving
   const editorVisible = ready && editorOpen && (!dock || memoryTab === 'items')
   const dirty = editorOpen && JSON.stringify(draft) !== cleanDraft
@@ -367,6 +368,21 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
           {t('settings.retainTurnSuggestions')}
         </label>
         <p className={styles.muted}>{t('settings.retainTurnSuggestionsNotice')}</p>
+      </div>}
+      {reviewStats && <div className={styles.enableRow}>
+        <label className={styles.field}>
+          <span>{t('settings.localMemoryReview')}</span>
+          <select value={reviewStats.mode} disabled={!mayWrite} onChange={event => {
+            const mode = event.target.value
+            if (isMemoryReviewMode(mode)) mutate('/api/dsh-memory/review-stats', { mode, revision: reviewStats.revision }, () => {})
+          }}>
+            <option value="off">{t('settings.reviewOff')}</option>
+            <option value="active">{t('settings.reviewActive')}</option>
+            <option value="paused">{t('settings.reviewPaused')}</option>
+          </select>
+        </label>
+        <p className={styles.muted}>{t('settings.localMemoryReviewNotice')}</p>
+        {reviewStats.mode !== 'off' && <p className={styles.muted}>{t('settings.reviewConfirmed')} {reviewStats.confirmed} · {t('settings.reviewDismissed')} {reviewStats.dismissed}</p>}
       </div>}
 
       {dock && <div className={styles.tabs} role="tablist" aria-label={t('settings.title')} onKeyDown={event => {
