@@ -135,7 +135,7 @@ async function showBoard(page) {
   return board
 }
 
-async function verifyGrowthContents(growth, taskStatus, recap) {
+async function verifyGrowthContents(growth, taskStatus, recap, firstPass) {
   const summary = growth.locator('summary')
   if (await growth.evaluate(element => element.open)) await growth.getByRole('button', { name: '刷新成长概览' }).click()
   else await summary.press('Enter')
@@ -150,11 +150,15 @@ async function verifyGrowthContents(growth, taskStatus, recap) {
     assert.deepEqual(await latest.locator('dd').allTextContents(), ['0', '1'])
   } else {
     assert.equal(await latest.count(), 0)
-    assert.equal(await tasks.locator('dl').count(), 0)
+    if (firstPass === undefined) assert.equal(await tasks.locator('dl').count(), 0)
+  }
+  if (firstPass !== undefined) {
+    const metric = tasks.locator('dl > div').filter({ hasText: '首次验收通过' })
+    await metric.getByText(firstPass, { exact: true }).waitFor()
   }
 }
 
-async function verifyLocalGrowth(page, taskStatus, recap) {
+async function verifyLocalGrowth(page, taskStatus, recap, firstPass) {
   const opened = await page.evaluate(() => window.dshDesktop.openExtensionDock())
   assert.equal(opened.opened, true)
   const { dock, settings } = await openDockSetting(app, page, 'personal-prompt')
@@ -162,7 +166,7 @@ async function verifyLocalGrowth(page, taskStatus, recap) {
   await nativeDock.evaluate(window => window.setSize(680, 530))
   await settings.waitForFunction(() => innerWidth < 600, undefined, { polling: 100 })
   const growth = settings.locator('[data-dsh-local-growth]')
-  await verifyGrowthContents(growth, taskStatus, recap)
+  await verifyGrowthContents(growth, taskStatus, recap, firstPass)
   const layout = await growth.evaluate(element => ({
     width: innerWidth,
     overflow: element.scrollWidth > element.clientWidth,
@@ -171,7 +175,7 @@ async function verifyLocalGrowth(page, taskStatus, recap) {
   if (recap && process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
     await settings.screenshot({ path: join(root, 'local-growth-narrow.png') })
   }
-  if (recap) {
+  if (recap || firstPass !== undefined) {
     await dock.locator('#dock-search').fill('记忆')
     const personal = page.locator('[data-dsh-native-settings="personal"]')
     await Promise.all([
@@ -182,7 +186,7 @@ async function verifyLocalGrowth(page, taskStatus, recap) {
     ])
     await personal.locator('[data-memory-card]').waitFor()
     const nativeGrowth = personal.locator('[data-dsh-local-growth]')
-    await verifyGrowthContents(nativeGrowth, taskStatus, recap)
+    await verifyGrowthContents(nativeGrowth, taskStatus, recap, firstPass)
     if (process.env.DSH_DESKTOP_KEEP_E2E_ARTIFACTS === '1') {
       await nativeGrowth.screenshot({ path: join(root, 'local-growth-native.png') })
     }
@@ -300,7 +304,8 @@ async function verifyRepeatedReviews(page, board, completed, task) {
     await completed().click()
     const review = board.getByRole('region', { name: '成果验收' })
     await review.getByText('待验收', { exact: true }).waitFor()
-    const decision = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
+    if (index === 2) await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 1)
+    const decision = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', index)
     assert.equal(decision.sessionId, next.sessionId)
     assert.equal(decision.startedAt, next.startedAt)
     assert.equal(decision.finishedAt, next.finishedAt ?? next.endedAt)
@@ -309,15 +314,19 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   }
   assert.equal(new Set(freshExecutions).size, 2)
   const active = await openReviewSettings(board, 'active')
+  await active.dialog.getByText('首次验收通过 1/2', { exact: true }).waitFor()
   const candidates = active.dialog.getByRole('region', { name: '多次获验收的任务', exact: true })
   await candidates.getByText('验收通过 2', { exact: true }).waitFor()
   await verifySkillDraftArchive(page, candidates)
   await candidates.getByRole('button', { name: task.title, exact: true }).click()
   await board.getByRole('region', { name: '成果验收' }).getByText('已验收通过', { exact: true }).waitFor()
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-  await setReviewMode(page, await openReviewSettings(board, 'active'), 'off', 5, 0, 0)
-  const revoked = await openReviewSettings(board, 'off')
+  await verifyLocalGrowth(page, '已启用', undefined, '1/2')
+  const currentBoard = await showBoard(page)
+  await setReviewMode(page, await openReviewSettings(currentBoard, 'active'), 'off', 5, 0, 0)
+  const revoked = await openReviewSettings(currentBoard, 'off')
   assert.equal(await revoked.dialog.getByRole('region', { name: '多次获验收的任务' }).count(), 0)
+  assert.equal(await revoked.dialog.getByText(/首次验收通过/u).count(), 0)
   await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
   return freshExecutions.length
 }
@@ -477,7 +486,9 @@ try {
   }
   assert.deepEqual(rows.filter(row => row.decision === null).map(row => ({ ...row })), [{ revision: 3, decision: null, reviewed_at: null }])
   assert.equal(rows.length, 1 + (repeatedReviews ?? 0))
-  assert.ok(rows.filter(row => row.decision !== null).every(row => row.decision === 'accepted' && row.revision === 1 && row.reviewed_at > 0))
+  const reviewed = rows.filter(row => row.decision !== null)
+  assert.ok(reviewed.every(row => row.decision === 'accepted' && row.reviewed_at > 0))
+  assert.deepEqual(reviewed.map(row => row.revision).sort(), withRepeatedReviews ? [1, 2] : [])
   assert.deepEqual(authorizations.map(row => ({ ...row })), [{ revision: withRepeatedReviews ? 5 : 3, mode: 'off' }])
   assert.equal(reviewSources, 0)
   assert.equal(reviewRecaps, 0)
@@ -486,7 +497,8 @@ try {
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
-    nativeGrowthSummary: withRecap, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0,
+    nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0,
+    ...(withRepeatedReviews ? { firstReviewRatio: '1/2' } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)

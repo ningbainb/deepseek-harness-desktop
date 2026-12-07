@@ -540,6 +540,7 @@
         "full-evidence-audit-keeps-successful-review-receipts",
         "owner-scoped-task-run-receipts-require-explicit-review",
         "local-task-review-captures-versioned-outcomes-only-during-consent",
+        "first-task-review-ratio-uses-current-owner-authorized-original-decisions-across-corrections",
         "lists-only-distinct-current-accepted-executions-for-the-authorized-task-reviewer",
         "exports-an-inactive-standard-skill-draft-only-from-current-owned-repeat-reviews",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",

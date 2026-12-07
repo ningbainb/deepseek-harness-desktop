@@ -93,6 +93,11 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                     {t('taskReview.accepted')} {stats.accepted} · {t('taskReview.needsWork')} {stats.needsWork}
                   </p>
                 )}
+                {stats.firstReviews && (
+                  <p className={css.detailText}>
+                    {t('taskReview.firstPass')} {stats.firstReviews.accepted}/{stats.firstReviews.accepted + stats.firstReviews.needsWork}
+                  </p>
+                )}
                 {stats.lastRecap && (
                   <p className={css.detailText}>
                     {t('taskReview.lastRecap')} {formatTime(stats.lastRecap.completedAt)}

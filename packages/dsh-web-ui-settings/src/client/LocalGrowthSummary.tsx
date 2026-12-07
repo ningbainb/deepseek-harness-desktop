@@ -16,6 +16,7 @@ interface TaskCounts {
 }
 interface TaskReview extends TaskCounts {
   mode: ReviewMode
+  firstPass?: string
   lastRecap?: TaskCounts & { completedAt: number }
 }
 
@@ -58,13 +59,18 @@ function parseTasks(payload: unknown): TaskReview | null {
   const counts = taskCounts(review)
   const mode = review?.mode
   if (!isReviewMode(mode) || counts === undefined) return null
+  const firstReviews = taskCounts(record(review?.firstReviews))
+  const firstTotal = firstReviews ? firstReviews.accepted + firstReviews.needsWork : 0
+  const firstPass = mode !== 'off' && firstReviews && isCount(firstTotal) && firstTotal > 0
+    ? `${firstReviews.accepted}/${firstTotal}`
+    : undefined
   const recap = record(review?.lastRecap)
   const completedAt = recap?.completedAt
   const recapCounts = taskCounts(recap)
   const lastRecap = isCount(completedAt) && Number.isFinite(new Date(completedAt).getTime()) && recapCounts
     ? { ...recapCounts, completedAt }
     : undefined
-  return { mode, ...counts, lastRecap }
+  return { mode, ...counts, firstPass, lastRecap }
 }
 
 async function readReview<T>(
@@ -83,7 +89,7 @@ async function readReview<T>(
   if (!signal.aborted) update(review)
 }
 
-function ReviewCounts({ counts }: { counts: ReadonlyArray<{ label: string; value: number }> }) {
+function ReviewCounts({ counts }: { counts: ReadonlyArray<{ label: string; value: number | string }> }) {
   return <dl className={css.growthCounts}>
     {counts.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
   </dl>
@@ -125,7 +131,10 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
       <section aria-label={t('dockGrowthTasks')} data-local-growth-source="tasks">
         <h2>{t('dockGrowthTasks')}</h2>
         <p role="status">{status(tasks)}</p>
-        {tasks && tasks.mode !== 'off' && <ReviewCounts counts={taskMetrics(tasks)} />}
+        {tasks && tasks.mode !== 'off' && <ReviewCounts counts={[
+          ...taskMetrics(tasks),
+          ...(tasks.firstPass === undefined ? [] : [{ label: t('dockGrowthFirstPass'), value: tasks.firstPass }]),
+        ]} />}
         {recap && recapTime && <section className={css.growthRecap} aria-label={t('dockGrowthLastRecap')}>
           <h3>{t('dockGrowthLastRecap')}</h3>
           <time dateTime={recapTime.toISOString()}>{recapTime.toLocaleString(document.documentElement.lang || undefined)}</time>

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { RunFeedbackReceipt } from '../core/run-feedback.ts'
+import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
 import {
   EMPTY_TASK_REVIEW_STATS, MAX_REPEATED_TASK_REVIEWS, isTaskReviewMode, type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
 } from '../core/task-review-stats.ts'
@@ -14,6 +14,14 @@ const RECEIPT_JOIN = `
   f.task_id = s.task_id AND f.execution_id = s.execution_id AND f.principal_id = s.principal_id
     AND f.source_version = s.source_version AND f.revision = s.feedback_revision
 `
+// A retained legacy reference at revision 1 also proves the initial review.
+const FIRST_DECISION = "coalesce(s.first_decision, CASE WHEN f.revision = 1 THEN f.decision END)"
+const FIRST_REVIEWED_AT = 'coalesce(s.first_reviewed_at, s.reviewed_at)'
+
+export interface FirstReview {
+  decision: Exclude<RunFeedbackDecision, null>
+  reviewedAt: number
+}
 
 export function openTaskReviewStats(db: DatabaseSync) {
   db.exec(`
@@ -25,6 +33,7 @@ export function openTaskReviewStats(db: DatabaseSync) {
       sequence INTEGER PRIMARY KEY AUTOINCREMENT, principal_id TEXT NOT NULL, task_id TEXT NOT NULL,
       execution_id TEXT NOT NULL, source_version TEXT NOT NULL,
       feedback_revision INTEGER NOT NULL, reviewed_at INTEGER NOT NULL,
+      first_decision TEXT CHECK (first_decision IN ('accepted', 'needs-work')), first_reviewed_at INTEGER,
       UNIQUE (principal_id, task_id, execution_id),
       FOREIGN KEY (task_id, execution_id, principal_id)
         REFERENCES task_run_feedback(task_id, execution_id, principal_id) ON DELETE CASCADE
@@ -40,15 +49,30 @@ export function openTaskReviewStats(db: DatabaseSync) {
       DELETE FROM task_review_recap_v1 WHERE principal_id = NEW.principal_id;
     END;
   `)
+  const columns = new Set(db.prepare('PRAGMA table_info(task_review_sources_v1)').all().map(row => row.name))
+  if (!columns.has('first_decision')) {
+    db.exec("ALTER TABLE task_review_sources_v1 ADD COLUMN first_decision TEXT CHECK (first_decision IN ('accepted', 'needs-work'))")
+  }
+  if (!columns.has('first_reviewed_at')) db.exec('ALTER TABLE task_review_sources_v1 ADD COLUMN first_reviewed_at INTEGER')
 
   const readStats = db.prepare(`
     SELECT m.mode, m.revision, count(*) FILTER (WHERE f.decision = 'accepted') AS accepted,
-      count(*) FILTER (WHERE f.decision = 'needs-work') AS needs_work
+      count(*) FILTER (WHERE f.decision = 'needs-work') AS needs_work,
+      count(*) FILTER (WHERE f.decision IS NOT NULL AND ${FIRST_DECISION} = 'accepted'
+        AND ${FIRST_REVIEWED_AT} BETWEEN $since AND $now) AS first_accepted,
+      count(*) FILTER (WHERE f.decision IS NOT NULL AND ${FIRST_DECISION} = 'needs-work'
+        AND ${FIRST_REVIEWED_AT} BETWEEN $since AND $now) AS first_needs_work
     FROM task_review_mode_v1 m LEFT JOIN task_review_sources_v1 s
-      ON s.principal_id = m.principal_id AND m.mode <> 'off' AND s.reviewed_at BETWEEN ? AND ?
+      ON s.principal_id = m.principal_id AND m.mode <> 'off' AND s.reviewed_at BETWEEN $since AND $now
     LEFT JOIN task_run_feedback f ON ${RECEIPT_JOIN}
-    WHERE m.principal_id = ?
+    WHERE m.principal_id = $owner
     GROUP BY m.principal_id
+  `)
+  const previousFirstReview = db.prepare(`
+    SELECT ${FIRST_DECISION} AS decision, ${FIRST_REVIEWED_AT} AS reviewed_at
+    FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
+    JOIN task_review_mode_v1 m ON m.principal_id = s.principal_id AND m.mode = 'active'
+    WHERE s.principal_id = ? AND s.task_id = ? AND s.execution_id = ? AND s.source_version = ? AND s.feedback_revision = ?
   `)
   const listRepeatedTasks = db.prepare(`
     SELECT s.task_id, count(*) AS accepted
@@ -75,9 +99,9 @@ export function openTaskReviewStats(db: DatabaseSync) {
   `)
   const add = db.prepare(`
     INSERT OR REPLACE INTO task_review_sources_v1 (
-      principal_id, task_id, execution_id, source_version, feedback_revision, reviewed_at
+      principal_id, task_id, execution_id, source_version, feedback_revision, reviewed_at, first_decision, first_reviewed_at
     )
-    SELECT principal_id, ?, ?, ?, ?, ? FROM task_review_mode_v1 WHERE principal_id = ? AND mode = 'active'
+    SELECT principal_id, ?, ?, ?, ?, ?, ?, ? FROM task_review_mode_v1 WHERE principal_id = ? AND mode = 'active'
   `)
   const trim = db.prepare(`
     DELETE FROM task_review_sources_v1 WHERE principal_id = ? AND (
@@ -88,10 +112,12 @@ export function openTaskReviewStats(db: DatabaseSync) {
   `)
 
   function read(principalId: string, now: number): TaskReviewStats {
-    const row = readStats.get(now - RETENTION_MS, now, principalId)
+    const row = readStats.get({ $since: now - RETENTION_MS, $now: now, $owner: principalId })
     if (!isTaskReviewMode(row?.mode)) return { ...EMPTY_TASK_REVIEW_STATS }
     const stats: TaskReviewStats = { mode: row.mode, revision: Number(row.revision), accepted: Number(row.accepted), needsWork: Number(row.needs_work) }
     if (stats.mode === 'off') return stats
+    const firstReviews = { accepted: Number(row.first_accepted), needsWork: Number(row.first_needs_work) }
+    if (firstReviews.accepted + firstReviews.needsWork > 0) stats.firstReviews = firstReviews
     if (stats.accepted >= 2) {
       const repeatedTasks = listRepeatedTasks.all(principalId, now - RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)
         .map(item => ({ taskId: String(item.task_id), accepted: Number(item.accepted) }))
@@ -134,11 +160,21 @@ export function openTaskReviewStats(db: DatabaseSync) {
         return { status: 'ok', stats: read(principalId, now) }
       })
     },
-    capture(source: RunFeedbackSource, principalId: string, receipt: RunFeedbackReceipt): void {
-      if (receipt.reviewedAt === null) return
+    readFirstReview(source: RunFeedbackSource, principalId: string, currentRevision: number): FirstReview | undefined {
+      const row = previousFirstReview.get(principalId, source.taskId, source.executionId, source.sourceVersion, currentRevision)
+      if ((row?.decision === 'accepted' || row?.decision === 'needs-work') && typeof row.reviewed_at === 'number') {
+        return { decision: row.decision, reviewedAt: row.reviewed_at }
+      }
+      return undefined
+    },
+    capture(source: RunFeedbackSource, principalId: string, receipt: RunFeedbackReceipt, previousFirst?: FirstReview): void {
+      if (receipt.reviewedAt === null || receipt.decision === null) return
+      const since = receipt.reviewedAt - RETENTION_MS
+      const first = receipt.revision === 1 ? { decision: receipt.decision, reviewedAt: receipt.reviewedAt } : previousFirst
+      const retainedFirst = first !== undefined && first.reviewedAt >= since ? first : undefined
       const added = add.run(source.taskId, source.executionId, source.sourceVersion,
-        receipt.revision, receipt.reviewedAt, principalId)
-      if (added.changes !== 0) trim.run(principalId, receipt.reviewedAt - RETENTION_MS, principalId, MAX_RETAINED_REVIEWS)
+        receipt.revision, receipt.reviewedAt, retainedFirst?.decision ?? null, retainedFirst?.reviewedAt ?? null, principalId)
+      if (added.changes !== 0) trim.run(principalId, since, principalId, MAX_RETAINED_REVIEWS)
     },
     dueRevision(principalId: string, now: number): number | undefined {
       return due(principalId, now)?.revision

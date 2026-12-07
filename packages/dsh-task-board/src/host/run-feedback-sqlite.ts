@@ -56,9 +56,13 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
           ...current, decision: change.decision, revision: current.revision + 1,
           reviewedAt: change.decision === null ? null : now,
         }
+        // The existing receipt replacement cascades its local review reference.
+        const firstReview = current.decision !== null && receipt.decision !== null
+          ? review.readFirstReview(source, principalId, current.revision)
+          : undefined
         saveFeedback.run(source.taskId, source.executionId, principalId, source.sourceVersion,
           receipt.revision, receipt.decision, receipt.reviewedAt)
-        review.capture(source, principalId, receipt)
+        review.capture(source, principalId, receipt, firstReview)
         return { status: 'ok', receipt }
       }
       return change === undefined ? operation() : transaction(db, operation)

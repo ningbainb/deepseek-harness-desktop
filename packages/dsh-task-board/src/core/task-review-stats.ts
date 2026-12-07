@@ -24,6 +24,7 @@ export interface RepeatedTaskReview {
 }
 
 export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
+  firstReviews?: TaskReviewCounts
   lastRecap?: TaskReviewRecap
   repeatedTasks?: RepeatedTaskReview[]
   canExportSkillDraft?: boolean
@@ -48,8 +49,12 @@ export function parseTaskReviewModeChange(value: unknown): TaskReviewModeChange 
 export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefined {
   const settings = parseTaskReviewModeChange(value)
   if (settings === undefined) return undefined
-  const { accepted, needsWork, lastRecap, repeatedTasks, canExportSkillDraft } = value as Partial<TaskReviewStats>
+  const { accepted, needsWork, firstReviews, lastRecap, repeatedTasks, canExportSkillDraft } = value as Partial<TaskReviewStats>
   if (!isCount(accepted) || !isCount(needsWork)) return undefined
+  const first = settings.mode !== 'off' && firstReviews && isCount(firstReviews.accepted) && isCount(firstReviews.needsWork)
+    && isCount(firstReviews.accepted + firstReviews.needsWork) && firstReviews.accepted + firstReviews.needsWork > 0
+    ? { accepted: firstReviews.accepted, needsWork: firstReviews.needsWork }
+    : undefined
   const recap = lastRecap && isCount(lastRecap.completedAt) && isCount(lastRecap.accepted) && isCount(lastRecap.needsWork)
     ? { completedAt: lastRecap.completedAt, accepted: lastRecap.accepted, needsWork: lastRecap.needsWork }
     : undefined
@@ -64,6 +69,7 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
     : []
   return {
     ...settings, accepted, needsWork,
+    ...(first === undefined ? {} : { firstReviews: first }),
     ...(recap === undefined ? {} : { lastRecap: recap }),
     ...(settings.mode === 'off' || repeats.length === 0 ? {} : { repeatedTasks: repeats, ...(canExportSkillDraft === true ? { canExportSkillDraft } : {}) }),
   }

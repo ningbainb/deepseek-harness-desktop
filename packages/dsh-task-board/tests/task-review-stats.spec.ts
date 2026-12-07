@@ -76,6 +76,96 @@ it('captures only explicit reviews during active consent and drops displaced evi
   }
 })
 
+it('keeps the first authorized review across corrections and expires it independently of the latest review', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-first-review-'))
+  const path = join(root, 'tasks-v3.json')
+  let now = day * 40
+  const store = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  const reopened = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => now })
+  try {
+    await store.save([completedTask('corrected'), completedTask('before-consent')])
+    await decide(store, 'before-consent', 'accepted')
+    await store.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await decide(store, 'before-consent', 'needs-work')
+    expect(await reopened.taskReviewStats(owner)).not.toHaveProperty('stats.firstReviews')
+
+    await decide(store, 'corrected', 'needs-work')
+    now += day * 20
+    await decide(reopened, 'corrected', 'accepted')
+    expect(await store.taskReviewStats(owner)).toMatchObject({
+      stats: { accepted: 1, needsWork: 1, firstReviews: { accepted: 0, needsWork: 1 } },
+    })
+    expect(await reopened.taskReviewStats(() => 'different-owner')).not.toHaveProperty('stats.firstReviews')
+
+    now += day * 11
+    const afterExpiry = await reopened.taskReviewStats(owner)
+    expect(afterExpiry).toMatchObject({ stats: { accepted: 1, needsWork: 0 } })
+    expect(afterExpiry).not.toHaveProperty('stats.firstReviews')
+  } finally {
+    await store.close()
+    await reopened.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('removes first-review evidence on revocation without treating reapproval as a first review', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-first-review-revoked-'))
+  const store = new HostTaskStoreV3({ path: join(root, 'tasks-v3.json'), storage: 'sqlite', now: () => day * 40 })
+  try {
+    await store.save([completedTask('revoked'), completedTask('still-eligible')])
+    await store.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await decide(store, 'revoked', 'accepted')
+    await decide(store, 'still-eligible', 'needs-work')
+    expect(await store.taskReviewStats(owner)).toMatchObject({ stats: { firstReviews: { accepted: 1, needsWork: 1 } } })
+    await decide(store, 'revoked', null)
+    await decide(store, 'revoked', 'accepted')
+    expect(await store.taskReviewStats(owner)).toMatchObject({
+      stats: { accepted: 1, needsWork: 1, firstReviews: { accepted: 0, needsWork: 1 } },
+    })
+    const disabled = await store.taskReviewStats(owner, { mode: 'off', revision: 1 })
+    expect(disabled).toMatchObject({ stats: { mode: 'off', accepted: 0, needsWork: 0 } })
+    expect(disabled).not.toHaveProperty('stats.firstReviews')
+  } finally {
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('opens a previous ledger schema and uses only legacy revision 1 receipts for first review', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-task-first-review-legacy-'))
+  const path = join(root, 'tasks-v3.json')
+  const original = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => day * 40 })
+  const reopened = new HostTaskStoreV3({ path, storage: 'sqlite', now: () => day * 40 })
+  try {
+    await original.save([completedTask('single'), completedTask('multiple')])
+    await original.taskReviewStats(owner, { mode: 'active', revision: 0 })
+    await decide(original, 'single', 'accepted')
+    await decide(original, 'multiple', 'needs-work')
+    await decide(original, 'multiple', 'accepted')
+    await original.close()
+
+    const previous = new DatabaseSync(join(root, 'tasks-v3.sqlite'))
+    try {
+      previous.exec(`
+        ALTER TABLE task_review_sources_v1 DROP COLUMN first_decision;
+        ALTER TABLE task_review_sources_v1 DROP COLUMN first_reviewed_at;
+      `)
+    } finally { previous.close() }
+
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({
+      stats: { accepted: 2, needsWork: 0, firstReviews: { accepted: 1, needsWork: 0 } },
+    })
+    await decide(reopened, 'single', 'needs-work')
+    expect(await reopened.taskReviewStats(owner)).toMatchObject({
+      stats: { accepted: 1, needsWork: 1, firstReviews: { accepted: 1, needsWork: 0 } },
+    })
+  } finally {
+    await original.close()
+    await reopened.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('lists repeated acceptance only for distinct current executions and the authorized reviewer', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-task-review-repeat-'))
   const path = join(root, 'tasks-v3.json')
