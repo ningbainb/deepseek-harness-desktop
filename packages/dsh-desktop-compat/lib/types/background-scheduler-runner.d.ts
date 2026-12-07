@@ -84,6 +84,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
     createSessionId?: (executionKey: string) => string;
     availableMemory?: () => number;
     sampleCpuBusyRatio?: () => Promise<number | undefined>;
+    canReviewOnDevice?: () => Promise<boolean>;
 }
 export declare function sampleMachineCpuBusyRatio(readCpus?: () => ReadonlyArray<Pick<CpuInfo, 'times'>>, betweenSamples?: () => Promise<void>): Promise<number | undefined>;
 /**

@@ -34,6 +34,7 @@ function fixture({
   agentStatus = 'idle',
   availableMemory = undefined as (() => number) | undefined,
   sampleCpuBusyRatio = async (): Promise<number | undefined> => 0.1,
+  canReviewOnDevice = undefined as (() => Promise<boolean>) | undefined,
   recoverOnResume = false,
   finishExistingTurn = false,
   skipUserMessage = false,
@@ -130,6 +131,7 @@ function fixture({
     preparePersonalPrompt,
     availableMemory,
     sampleCpuBusyRatio,
+    canReviewOnDevice,
     now: () => 500,
     createSessionId: () => 'task-board-session-1',
   })
@@ -162,6 +164,39 @@ describe('Desktop Task Board Host scheduler runner', () => {
       },
     })
     expect(await runner.canReviewLocally()).toBe(false)
+  })
+
+  it('does not sample CPU when the device denies review or its state is unavailable', async () => {
+    let sampled = 0
+    const preset = {
+      availableMemory: () => 512 * 1024 * 1024,
+      sampleCpuBusyRatio: async () => { sampled++; return 0.15 },
+    }
+    expect(await fixture({ ...preset, canReviewOnDevice: async () => false }).runner.canReviewLocally()).toBe(false)
+    expect(await fixture({ ...preset, canReviewOnDevice: async () => { throw new Error('Device check disconnected') } })
+      .runner.canReviewLocally()).toBe(false)
+    expect(sampled).toBe(0)
+  })
+
+  it('rechecks the device after sampling, then gives newly queued foreground work priority', async () => {
+    const queuedSteps: UserMessage[] = []
+    let checks = 0
+    const preset = { availableMemory: () => 512 * 1024 * 1024, queuedSteps }
+    const lastCheckOnBattery = fixture({ ...preset, canReviewOnDevice: async () => ++checks === 1 })
+    expect(await lastCheckOnBattery.runner.canReviewLocally()).toBe(false)
+    expect(checks).toBe(2)
+
+    const newForeground = fixture({
+      ...preset,
+      canReviewOnDevice: async () => {
+        if (++checks === 4) {
+          queuedSteps.push(createUserMessage({ content: [{ type: 'text', text: 'Foreground input' }], source: { kind: 'user' } }))
+        }
+        return true
+      },
+    })
+    expect(await newForeground.runner.canReviewLocally()).toBe(false)
+    expect(checks).toBe(4)
   })
 
   it('measures fresh busy time and rejects missing, reset and stalled system counters', async () => {

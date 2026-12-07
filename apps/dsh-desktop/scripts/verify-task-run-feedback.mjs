@@ -34,7 +34,8 @@ const provider = 'task-review-fixture'
 const key = 'synthetic-task-review-key'
 const feedbackPath = '/api/dsh-task-board/v3/run-feedback'
 const statsPath = '/api/dsh-task-board/v3/review-stats'
-const withRecap = process.argv.includes('--local-recap')
+const withDeviceGate = process.argv.includes('--verify-device-gate')
+const withRecap = withDeviceGate || process.argv.includes('--local-recap')
 const withRepeatedReviews = process.argv.includes('--verify-repeated-reviews')
 const rendererErrors = []
 let modelTurns = 0
@@ -56,6 +57,47 @@ const server = createServer(async (request, response) => {
     response.writeHead(400).end()
   }
 })
+
+async function setReviewDeviceState(idleState, onBattery) {
+  return app.evaluate(({ powerMonitor }, state) => {
+    let nativeState
+    if (!globalThis.reviewDeviceFixture) {
+      try { nativeState = { idle: powerMonitor.getSystemIdleState(15), onBattery: powerMonitor.isOnBatteryPower() } }
+      catch { nativeState = { unavailable: true } }
+      powerMonitor.isOnBatteryPower = () => {
+        const fixture = globalThis.reviewDeviceFixture
+        if (fixture.onBattery) fixture.read.resolve('battery')
+        return fixture.onBattery
+      }
+      powerMonitor.getSystemIdleState = seconds => {
+        const fixture = globalThis.reviewDeviceFixture
+        fixture.read.resolve(`${fixture.idleState}:${seconds}`)
+        return fixture.idleState
+      }
+    }
+    globalThis.reviewDeviceFixture = { ...state, read: Promise.withResolvers() }
+    return nativeState
+  }, { idleState, onBattery })
+}
+
+async function expectDeferredReview(page, reason) {
+  const decision = await app.evaluate(async () => {
+    let timer
+    try {
+      return await Promise.race([
+        globalThis.reviewDeviceFixture.read.promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('No local review device check')), 95_000) }),
+      ])
+    } finally { clearTimeout(timer) }
+  })
+  assert.equal(decision, reason)
+  const recap = await page.evaluate(async path => {
+    const response = await fetch(path)
+    if (!response.ok) throw new Error('Task review stats are unavailable')
+    return (await response.json()).lastRecap
+  }, statsPath)
+  assert.equal(recap, undefined)
+}
 
 async function launch() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
@@ -349,6 +391,7 @@ try {
 
   stage = 'restart and task review opt-in'
   page = await launch()
+  const nativeDevice = withDeviceGate ? await setReviewDeviceState('active', false) : undefined
   if (withRecap) await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
   board = await showBoard(page)
   const disabled = await openReviewSettings(board, 'off')
@@ -363,6 +406,15 @@ try {
   let growthWidth
   if (withRecap) {
     stage = 'automatic recap in background mode'
+    if (withDeviceGate) {
+      stage = 'recap deferred during system activity'
+      await expectDeferredReview(page, 'active:15')
+      stage = 'recap deferred on battery'
+      await setReviewDeviceState('idle', true)
+      await expectDeferredReview(page, 'battery')
+      stage = 'recap resumes when the device is idle on AC'
+      await setReviewDeviceState('idle', false)
+    }
     recap = await waitForAsyncPageFunction(page, async path => {
       const result = await fetch(path)
       return result.ok ? (await result.json()).lastRecap : undefined
@@ -434,7 +486,8 @@ try {
     paidRequests: 0, readAfterRestart: true, ledgerUnchanged: true, feedbackRevisions: [1, 2, 3],
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
-    nativeGrowthSummary: withRecap, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0 }))
+    nativeGrowthSummary: withRecap, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0,
+    ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
   throw error

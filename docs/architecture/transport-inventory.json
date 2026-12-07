@@ -326,6 +326,22 @@
       "owner": "desktop-shell"
     },
     {
+      "pluginId": "desktop-review-device-gate",
+      "sourcePath": "apps/dsh-desktop/src/runtime-review-device-gate.mjs; apps/dsh-desktop/src/runtime-launcher.mjs",
+      "endpoint": "Dedicated ephemeral local OS socket",
+      "method": "Authenticated one-shot read",
+      "requestSchema": "32-byte launch capability",
+      "responseSchema": "One-byte eligibility for local review",
+      "kind": "Desktop private pipe",
+      "authPrincipal": "Primary Desktop Runtime with its launch capability",
+      "workspaceScope": "Desktop device eligibility for already authorized local reviews",
+      "callerSurfaces": ["task-board-host-scheduler"],
+      "cancellationAndLimits": "750 ms on each peer; up to four connections; fresh native signals per accepted request",
+      "v4Target": "Desktop main native power and idle check over a private OS socket",
+      "migrationTest": "apps/dsh-desktop/test/runtime-review-device-gate.test.mjs",
+      "owner": "desktop-shell"
+    },
+    {
       "pluginId": "agent-inbox",
       "sourcePath": "packages/dsh-agent-inbox/src/index.ts",
       "endpoint": "/api/dsh-agent-inbox/{pending,pending-changes,activity,decision,changes,diff}",

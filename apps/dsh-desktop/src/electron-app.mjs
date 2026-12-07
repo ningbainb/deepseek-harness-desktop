@@ -52,6 +52,7 @@ import { createRuntimePresentationGuard } from './runtime-presentation.mjs'
 import { createDesktopInstallPreparation } from './install-preparation.mjs'
 import { ControlCenterStore } from './control-center.mjs'
 import { createDesktopCredentialHandoff } from './connectors/runtime-credential-storage.mjs'
+import { createDesktopReviewDeviceGate, RUNTIME_REVIEW_DEVICE_GATE_ENV } from './runtime-review-device-gate.mjs'
 import { registerExtensionIpc } from './extension-ipc.mjs'
 import { createCommunityMarketService } from './extensions/community-market.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
@@ -633,7 +634,7 @@ export async function startElectronApp(metadata) {
   const applicationStartedAt = performance.now()
   const bootId = randomUUID().replaceAll('-', '').slice(0, 16)
   const electron = await import('electron')
-  const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net: electronNet, Notification, protocol: electronProtocol, safeStorage, screen, session: electronSession, shell, Tray, WebContentsView } = electron
+  const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net: electronNet, Notification, powerMonitor, protocol: electronProtocol, safeStorage, screen, session: electronSession, shell, Tray, WebContentsView } = electron
   registerDesktopRuntimeScheme(electronProtocol)
   if (process.env.DSH_DESKTOP_USER_DATA) app.setPath('userData', process.env.DSH_DESKTOP_USER_DATA)
   const initialUpdateShutdownRequest = parseUpdateShutdownRequest(process.argv)
@@ -1817,7 +1818,11 @@ export async function startElectronApp(metadata) {
 
   const runtimeTransport = desktopRuntimeHost === undefined ? 'pipe' : 'http'
   const credentialHandoff = await createDesktopCredentialHandoff({ home: dshHome, safeStorage }).catch(() => undefined)
-  app.once('will-quit', () => { void credentialHandoff?.close() })
+  const reviewDeviceGate = await createDesktopReviewDeviceGate(powerMonitor).catch(() => undefined)
+  app.once('will-quit', () => {
+    void credentialHandoff?.close()
+    void reviewDeviceGate?.close()
+  })
   const createPrimaryRuntimeController = (profileName) => {
     const controller = new DshRuntimeController({
       cliPath: dshCliPath,
@@ -1837,7 +1842,10 @@ export async function startElectronApp(metadata) {
       transport: runtimeTransport,
       preferredPort: preferredRuntimePort,
       onReadyPort: (port) => persistRuntimePort(runtimePortStatePath, port),
-      environmentProvider: desktopRuntimeEnvironment,
+      environmentProvider: () => ({
+        ...desktopRuntimeEnvironment(),
+        [RUNTIME_REVIEW_DEVICE_GATE_ENV]: profileName === DESKTOP_PROFILE_NAME ? reviewDeviceGate?.value : undefined,
+      }),
       credentialHandoff: () => credentialHandoff?.issue(),
       preflight: () => assertRuntimeIntegrity({ resolvedFiles: runtimeCriticalFiles }),
     })

@@ -95,6 +95,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
   createSessionId?: (executionKey: string) => string
   availableMemory?: () => number
   sampleCpuBusyRatio?: () => Promise<number | undefined>
+  canReviewOnDevice?: () => Promise<boolean>
 }
 
 // Headroom for the shared SQLite worker's 192 MiB old and 24 MiB young heaps.
@@ -388,6 +389,10 @@ export function createDesktopTaskBoardHostScheduleRunner(
   const now = options.now ?? Date.now
   const availableMemory = options.availableMemory ?? (() => process.availableMemory())
   const sampleCpuBusyRatio = options.sampleCpuBusyRatio ?? sampleMachineCpuBusyRatio
+  const canReviewOnDevice = options.canReviewOnDevice ?? (() => Promise.resolve(true))
+  const readDevicePermission = async () => {
+    try { return await canReviewOnDevice() === true } catch { return false }
+  }
   const canReviewWithoutForegroundPressure = () => {
     const freeBytes = availableMemory()
     if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false
@@ -405,10 +410,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
     taskOwnership,
     canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, taskOwnership, options),
     async canReviewLocally() {
+      if (!canReviewWithoutForegroundPressure() || !await readDevicePermission()) return false
       if (!canReviewWithoutForegroundPressure()) return false
       const busyRatio = await sampleCpuBusyRatio().catch(() => undefined)
       return busyRatio !== undefined && busyRatio >= 0 && busyRatio <= MAX_LOCAL_REVIEW_CPU_BUSY_RATIO
-        && canReviewWithoutForegroundPressure()
+        && canReviewWithoutForegroundPressure() && await readDevicePermission() && canReviewWithoutForegroundPressure()
     },
     async run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult> {
       const project = input.project

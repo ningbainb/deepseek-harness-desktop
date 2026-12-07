@@ -34,6 +34,7 @@ import {
   consumeRuntimeShutdownControl, listenRuntimeShutdownControl, WINDOWS_RUNTIME_CLEANUP_TIMEOUT_MS,
 } from './runtime-shutdown-control.mjs'
 import { createRuntimeEventStreamDrain } from './runtime-stream-drain.mjs'
+import { consumeRuntimeReviewDeviceGate } from './runtime-review-device-gate.mjs'
 import { createRuntimeStartupTiming } from './runtime-startup-timing.mjs'
 import { createDesktopFrontendFetch } from './runtime-frontend-assets.mjs'
 import { finalizeRuntimeReadiness, RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
@@ -216,6 +217,7 @@ async function run() {
   // Consume before layered environment loading so plugins and their children
   // never inherit the Desktop's private stop capability.
   const shutdownControl = consumeRuntimeShutdownControl()
+  const reviewDeviceGate = consumeRuntimeReviewDeviceGate()
   const invocation = parseArguments(process.argv.slice(2))
   const markStartup = createRuntimeStartupTiming({
     enabled: !invocation.dumpConfig,
@@ -376,6 +378,7 @@ async function run() {
         await hostCtx.get('settings')?.describe?.()
       }, getProviderHosts)
       hostCtx.provide('desktopPrivacyShield', privacy.api)
+      hostCtx.provide('desktopReviewDeviceGate', reviewDeviceGate)
       if (credentialStorage !== undefined) hostCtx.provide(DESKTOP_CREDENTIAL_SERVICE, credentialStorage)
       installChildPrivacyBoundaries(hostCtx, privacy.api, () => ({ ...process.env, ...proxyEnvironmentForChild() }))
       hostCtx.provide('profileContext', profileContext)

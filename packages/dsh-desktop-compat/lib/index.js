@@ -279,6 +279,14 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 	const now = options.now ?? Date.now;
 	const availableMemory = options.availableMemory ?? (() => process.availableMemory());
 	const sampleCpuBusyRatio = options.sampleCpuBusyRatio ?? sampleMachineCpuBusyRatio;
+	const canReviewOnDevice = options.canReviewOnDevice ?? (() => Promise.resolve(true));
+	const readDevicePermission = async () => {
+		try {
+			return await canReviewOnDevice() === true;
+		} catch {
+			return false;
+		}
+	};
 	const canReviewWithoutForegroundPressure = () => {
 		const freeBytes = availableMemory();
 		if (!Number.isFinite(freeBytes) || freeBytes < MIN_LOCAL_REVIEW_MEMORY) return false;
@@ -295,9 +303,10 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		taskOwnership,
 		canOwnTask: (input) => canDesktopRunnerOwnTask(input, taskOwnership, options),
 		async canReviewLocally() {
+			if (!canReviewWithoutForegroundPressure() || !await readDevicePermission()) return false;
 			if (!canReviewWithoutForegroundPressure()) return false;
 			const busyRatio = await sampleCpuBusyRatio().catch(() => void 0);
-			return busyRatio !== void 0 && busyRatio >= 0 && busyRatio <= MAX_LOCAL_REVIEW_CPU_BUSY_RATIO && canReviewWithoutForegroundPressure();
+			return busyRatio !== void 0 && busyRatio >= 0 && busyRatio <= MAX_LOCAL_REVIEW_CPU_BUSY_RATIO && canReviewWithoutForegroundPressure() && await readDevicePermission() && canReviewWithoutForegroundPressure();
 		},
 		async run(input) {
 			const project = input.project;
@@ -13102,6 +13111,7 @@ function apply(ctx) {
 				sessionPersistence: schedulerCtx.sessionPersistence,
 				sessionQuery: schedulerCtx.sessionQuery,
 				workspaceRegistry: schedulerCtx.workspaceRegistry,
+				canReviewOnDevice: schedulerCtx.get("desktopReviewDeviceGate"),
 				personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
 				preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt)
 			});

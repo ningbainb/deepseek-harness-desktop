@@ -30,6 +30,7 @@ import {
   runtimeEntryPath,
   validateLoopbackUrl,
 } from '../src/runtime-controller.mjs'
+import { RUNTIME_REVIEW_DEVICE_GATE_ENV } from '../src/runtime-review-device-gate.mjs'
 import { listenRuntimeShutdownControl, RUNTIME_SHUTDOWN_CONTROL_ENV } from '../src/runtime-shutdown-control.mjs'
 
 const desktopRequire = createRequire(new URL('../package.json', import.meta.url))
@@ -559,7 +560,7 @@ test('Windows packaged controller preserves the private graceful shutdown channe
       await mkdir(sdkScope, { recursive: true })
       await symlink(dirname(desktopRequire.resolve('@deepseek-ai/dsh-atomic-write/package.json')), join(sdkScope, 'dsh-atomic-write'), 'junction')
       await mkdir(join(sourceRoot, 'connectors'))
-      for (const name of ['runtime-controller.mjs', 'desktop-profile-identity.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'file-lock-receipt.mjs', 'ordered-file-operation.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs', 'connectors/runtime-credential-storage.mjs', 'read-file-if-present.mjs', 'safe-storage-envelope.mjs']) {
+      for (const name of ['runtime-controller.mjs', 'desktop-profile-identity.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'file-lock-receipt.mjs', 'ordered-file-operation.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'runtime-review-device-gate.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs', 'connectors/runtime-credential-storage.mjs', 'read-file-if-present.mjs', 'safe-storage-envelope.mjs']) {
         await copyFile(new URL(`../src/${name}`, import.meta.url), join(sourceRoot, name))
       }
       const packaged = await import(pathToFileURL(join(sourceRoot, 'runtime-controller.mjs')).href)
@@ -781,6 +782,36 @@ test('runtime capability is redacted from child logs, errors, status, and line o
   assert.equal(observedLines.some((entry) => entry.line.includes(token)), false)
   assert.equal(JSON.stringify(observedStatuses).includes(token), false)
   assert.ok(observedStatuses.some((status) => status.error?.includes('[redacted]')))
+})
+
+test('the review device capability reaches only the primary Desktop Host from its explicit launch environment', async t => {
+  const previous = process.env[RUNTIME_REVIEW_DEVICE_GATE_ENV]
+  process.env[RUNTIME_REVIEW_DEVICE_GATE_ENV] = 'ambient-review-device-fixture'
+  t.after(() => {
+    if (previous === undefined) delete process.env[RUNTIME_REVIEW_DEVICE_GATE_ENV]
+    else process.env[RUNTIME_REVIEW_DEVICE_GATE_ENV] = previous
+  })
+  const explicit = 'explicit-review-device-fixture'
+  const officialCli = '/runtime/node_modules/@deepseek-ai/dsh/lib/bin.js'
+  for (const [cliPath, profileName, capability, expected] of [
+    [officialCli, undefined, explicit, explicit],
+    [officialCli, undefined, undefined, undefined],
+    [officialCli, 'desktop-builtins', explicit, undefined],
+    ['synthetic-cli.js', undefined, explicit, undefined],
+  ]) {
+    const child = new FakeChild()
+    let environment
+    const controller = new DshRuntimeController({
+      cliPath, profileName, cwd: process.cwd(), dshHome: '/isolated-home', platform: 'linux',
+      environmentProvider: () => ({ [RUNTIME_REVIEW_DEVICE_GATE_ENV]: capability }),
+      spawnProcess: (_executable, _arguments, options) => { environment = options.env; return child },
+      logStore: { append: async () => {} },
+    })
+    const ready = controller.start()
+    child.emit('error', new Error('Fixture complete'))
+    await assert.rejects(ready, /Fixture complete/u)
+    assert.equal(environment[RUNTIME_REVIEW_DEVICE_GATE_ENV], expected)
+  }
 })
 
 test('runtime restarts mint a fresh workspace-file capability and expose only the current ready token', async () => {

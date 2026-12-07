@@ -1258,7 +1258,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | apps/dsh-desktop/test/packaged-release-browser-readiness.test.mjs | 1 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/packaged-release-browser-readiness.test.mjs | 2 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 1 | stop |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-controller.test.mjs | 28 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-controller.test.mjs | 29 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-controller.test.mjs | 19 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 1 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 3 | start |

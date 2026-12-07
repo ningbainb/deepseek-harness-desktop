@@ -544,6 +544,7 @@
         "exports-an-inactive-standard-skill-draft-only-from-current-owned-repeat-reviews",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
         "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day",
+        "local-task-recap-defers-when-desktop-is-active-on-battery-or-device-state-is-unavailable",
         "defers-local-task-recap-for-measured-cpu-pressure-and-after-scheduler-disposal"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",

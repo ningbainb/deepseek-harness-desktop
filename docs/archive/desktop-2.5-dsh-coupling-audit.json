@@ -9831,7 +9831,7 @@
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
       "operation": "start",
-      "count": 28
+      "count": 29
     },
     {
       "category": "runtime-lifecycle",

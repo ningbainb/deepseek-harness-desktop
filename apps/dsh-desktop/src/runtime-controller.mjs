@@ -14,6 +14,7 @@ import { RUNTIME_CREDENTIAL_HANDOFF_ENV } from './connectors/runtime-credential-
 import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { createLogStreamSanitizer } from './log-redaction.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
+import { RUNTIME_REVIEW_DEVICE_GATE_ENV } from './runtime-review-device-gate.mjs'
 import { defaultPrivacyPolicy, preparePrivacyWorkerEnvironment } from './runtime-privacy-policy.mjs'
 import {
   createRuntimeShutdownControl, requestRuntimeShutdown, RUNTIME_SHUTDOWN_CONTROL_ENV,
@@ -744,11 +745,15 @@ export class DshRuntimeController extends EventEmitter {
       const desktopRuntimeEntry = isOfficialDshCliPath(this.cliPath)
         || materializeRuntimeLauncherPath(runtimeCliPath) === DESKTOP_RUNTIME_LAUNCHER_PATH
       delete environment[RUNTIME_CREDENTIAL_HANDOFF_ENV]
+      delete environment[RUNTIME_REVIEW_DEVICE_GATE_ENV]
       if (desktopRuntimeEntry) {
         // Repair and staged candidate Hosts receive the locked service. Only
         // the primary and builtins controllers are granted a key handoff.
         credentialTicket = this.credentialHandoff?.()
         environment[RUNTIME_CREDENTIAL_HANDOFF_ENV] = credentialTicket?.value ?? ''
+        if (this.profileName === DESKTOP_PROFILE_NAME && additionalEnvironment[RUNTIME_REVIEW_DEVICE_GATE_ENV]) {
+          environment[RUNTIME_REVIEW_DEVICE_GATE_ENV] = additionalEnvironment[RUNTIME_REVIEW_DEVICE_GATE_ENV]
+        }
       }
       if (desktopRuntimeEntry) preparePrivacyWorkerEnvironment(environment, defaultPrivacyPolicy())
       if (desktopRuntimeEntry) readReadyUrl = createDesktopReadyUrlReader()

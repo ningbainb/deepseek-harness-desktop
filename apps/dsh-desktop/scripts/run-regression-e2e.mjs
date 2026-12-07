@@ -354,7 +354,7 @@ const CORE_SUITES = [
   }, {
     name: 'Task Board Authorized Local Recap and Restart',
     script: 'scripts/verify-task-run-feedback.mjs',
-    args: ['--local-recap'],
+    args: ['--verify-device-gate'],
   }, {
     name: 'Task Board Repeated Review and Revocation',
     script: 'scripts/verify-task-run-feedback.mjs',
@@ -497,6 +497,7 @@ const CORE_SUITES = [
       'test/runtime-startup-timing.test.mjs',
       'test/runtime-readiness.test.mjs',
       'test/runtime-shutdown-control.test.mjs',
+      'test/runtime-review-device-gate.test.mjs',
       'test/runtime-stream-drain.test.mjs',
       'test/local-lan-gateway.test.mjs',
       'test/window-state.test.mjs',

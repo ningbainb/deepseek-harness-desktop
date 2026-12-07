@@ -42,6 +42,10 @@ export const name = 'desktop-compat'
 // the route persists titles through it.
 export const inject = ['llm', 'tools', 'webServer', 'workspaceRegistry', 'sessions']
 
+declare module '@deepseek-ai/cordis' {
+  interface Context { desktopReviewDeviceGate?: () => Promise<boolean> }
+}
+
 /** Install Desktop-only compatibility behavior through public DSH hooks. */
 export function apply(ctx: Context): void {
   new DesktopSkinStateService(ctx)
@@ -91,6 +95,7 @@ export function apply(ctx: Context): void {
         sessionPersistence: schedulerCtx.sessionPersistence,
         sessionQuery: schedulerCtx.sessionQuery,
         workspaceRegistry: schedulerCtx.workspaceRegistry,
+        canReviewOnDevice: schedulerCtx.get('desktopReviewDeviceGate'),
         personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
         preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt),
       })
