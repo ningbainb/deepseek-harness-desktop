@@ -46,3 +46,7 @@
 第七个源码快照 `6043d8a0c1de84e5205f76c26116475a6076d94d` 运行全部 65 项 Windows 核心套件，64 项通过，用时 3,089.1 秒。任务看板重复验收套件在重跑后等待验收状态时超时。同一源码隔离复测中，两次重跑的任务、验收来源和版本回执均核对一致。首次失败原因仍待确认。完整回执为 `windows-source-core-6043d8a0.json`，定向复测为 `task-review-6043d8a0-isolated-diagnostic.log`，受影响的运行文件记录在 `source-6043d8a0-candidate-runtime-files.json`。
 
 后续源码 `844d4bef18006535fb540d06ce27e5571900fbc1` 的任务看板重复验收和性价比模式定向回归均通过。回执为 `windows-candidate-shard-844d4bef.json` 和 `windows-value-mode-shard-844d4bef.json`。同一源码的官方 Runtime 执行 16 个冻结用例各三次，独立复算 48 次观察及 12 份日历文件的验收结果，详见 `skill-invocation-844d4bef-live-runtime/quality-verified.json`。 [技能评测范围](phase-3.md#评测与优化)
+
+源码 `db9938a21b7435c87cfbdf371a4b8574595d0110` 的 Windows 定向回归通过四个套件。覆盖性价比模式推理兼容、成果验收重启、设备门控复盘，以及重复验收后的两种候选基线。回执为 `windows-value-mode-db9938a2.json`、`windows-task-result-review-db9938a2.json`、`windows-task-review-device-db9938a2.json` 和 `windows-candidate-evaluation-db9938a2.json`。
+
+同版本刷新导致排队编辑误报冲突的用例已从失败转为通过，较新账本拒绝旧草稿的检查仍通过。对重跑验收的独立诊断也曾记录到界面冲突与 Host 中已保存的回执，原生偶发冲突和同版本刷新错误是否同源仍待证实。诊断及回归见 `skill-product-eval-native-trace.log` 和 `task-ledger-unchanged-refresh-{red,green}.log`。
