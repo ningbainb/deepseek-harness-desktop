@@ -369,6 +369,11 @@ const CORE_SUITES = [
     args: ['--verify-automatic-skill'],
     durationHint: 95,
   }, {
+    name: 'Task Board Frozen Calendar Artifact Evaluation',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-calendar-evaluation'],
+    durationHint: 100,
+  }, {
     name: 'Task Board Distillation from Verified Tool Outputs',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-skill-distillation'],

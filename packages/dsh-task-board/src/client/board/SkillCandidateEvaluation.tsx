@@ -1,17 +1,20 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { parseCalendarEvaluationEvents } from '../../core/skill-calendar-evaluation.ts'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import {
   evaluationCallCount, evaluationText, SKILL_AUTOMATIC_MIN_CASES, SKILL_AUTOMATIC_MIN_REPETITIONS,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS,
   SKILL_EVALUATION_MAX_TEXT, SKILL_EVALUATION_PAGE_SIZE, TASK_SKILL_EVALUATIONS_PATH,
   type SkillEvaluationAutomaticRelease, type SkillEvaluationBudget, type SkillEvaluationFreezeInput,
-  type SkillEvaluationHoldout, type SkillEvaluationInput,
+  type SkillEvaluationGrader, type SkillEvaluationHoldout, type SkillEvaluationInput,
   type SkillEvaluationPage, type SkillEvaluationReport,
 } from '../../core/skill-evaluation.ts'
 import type { SkillReleaseState } from '../../core/skill-releases.ts'
 import css from '../board.module.css'
 import { t, type TaskBoardKey } from '../locales.ts'
 import { formatTime } from './TaskCard.tsx'
+
+const calendarExample = '{"events": [{"summary": "Design review", "start": "2027-01-06T02:00:00Z", "end": "2027-01-06T03:00:00Z"}]}'
 
 async function readEvaluation<T>(query: Record<string, string>, signal: AbortSignal): Promise<T> {
   const response = await fetch(`${TASK_SKILL_EVALUATIONS_PATH}?${new URLSearchParams(query)}`, { cache: 'no-store', signal })
@@ -29,7 +32,10 @@ function EvaluationReceipt({ report }: { report: SkillEvaluationReport }) {
   const output = usage.reduce((total, sample) => total + sample.outputTokens, 0)
   return <li>
     <details>
-      <summary>{formatTime(report.createdAt)} · {t(`skillEvaluation.${report.status}`)}</summary>
+      <summary>
+        {formatTime(report.createdAt)} · {t(`skillEvaluation.${report.status}`)}
+        {plan.grader === 'calendar-ics' && ` · ${t('skillEvaluation.calendarFormat')}`}
+      </summary>
       <p className={css.detailText}>{plan.provider} / {plan.model} · {t('skillEvaluation.calls', {
         observed: String(observations.length), planned: String(pairs * 2),
       })}</p>
@@ -59,6 +65,7 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
   candidate: SkillCandidate; release?: SkillReleaseState; onEvaluated: () => void
 }) {
   const automaticHelpId = useId()
+  const calendarHelpId = useId()
   const [providers, setProviders] = useState<string[] | null>()
   const [models, setModels] = useState<string[] | null>()
   const [provider, setProvider] = useState('')
@@ -68,9 +75,10 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
   const [baselineVersion, setBaselineVersion] = useState(comparableActive)
   const [repetitions, setRepetitions] = useState(1)
   const [cases, setCases] = useState([{ input: '', expected: '' }])
+  const [chosenGrader, setChosenGrader] = useState<SkillEvaluationGrader>()
   const [freezeMode, setFreezeMode] = useState(false)
   const [useHoldout, setUseHoldout] = useState(false)
-  const [approved, setApproved] = useState(false)
+  const [approval, setApproval] = useState<string>()
   const [automaticConsent, setAutomaticConsent] = useState<string>()
   const [active, setActive] = useState(false)
   const [error, setError] = useState<{ key: TaskBoardKey; params?: Record<string, string> }>()
@@ -79,12 +87,18 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
   const [reload, setReload] = useState(0)
   const [receipts, setReceipts] = useState<SkillEvaluationPage | null>()
   const pending = useRef<AbortController | undefined>(undefined)
-  const retryRequest = useRef<{ id: string; automaticRevision?: number } | undefined>(undefined)
+  const retryRequest = useRef<{ id: string; approvalScope: string; automaticRevision?: number } | undefined>(undefined)
   const frozen = receipts?.holdout
   const eligibleHoldouts = receipts?.eligibleHoldouts ?? []
   const selectedHoldout = eligibleHoldouts.find(suite => suite.baselineVersion === baselineVersion)
-  const caseReady = cases.every(fixture => fixture.input.trim() && fixture.expected.trim())
-    && (freezeMode || !useHoldout || selectedHoldout?.caseCount === cases.length)
+  const lockedToHoldout = !freezeMode && useHoldout
+  const grader = lockedToHoldout ? selectedHoldout?.grader : chosenGrader
+  const calendar = grader === 'calendar-ics'
+  const approvalScope = JSON.stringify([candidate.name, candidate.version, candidate.digest, freezeMode, grader, lockedToHoldout && selectedHoldout])
+  const approved = approval === approvalScope
+  const expectedReady = cases.map(fixture => calendar ? Boolean(parseCalendarEvaluationEvents(fixture.expected)) : Boolean(fixture.expected.trim()))
+  const caseReady = cases.every((fixture, index) => fixture.input.trim() && expectedReady[index])
+    && (!lockedToHoldout || selectedHoldout?.caseCount === cases.length)
   const trialRelease = !freezeMode && useHoldout && selectedHoldout && release?.automaticTrialSupported === true
     && candidate.version === candidate.latestVersion && candidate.version > selectedHoldout.frozenAfterVersion
     && release.current?.name === candidate.name && release.current.version === baselineVersion
@@ -129,7 +143,7 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
   }, [candidate.name, candidate.version, offset, reload])
 
   function reviseForm(): void {
-    setApproved(false)
+    setApproval(undefined)
     setAutomaticConsent(undefined)
     setError(undefined)
     setResult(undefined)
@@ -152,22 +166,24 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
     const automaticTrial = automaticChecked && trialRelease ? { expectedRevision: trialRelease.revision } : undefined
     let input: SkillEvaluationFreezeInput | SkillEvaluationInput
     if (freezeMode) {
-      input = { kind: 'freeze-holdout', name: candidate.name, baselineVersion: candidate.version, baselineDigest: candidate.digest, cases, approved: true }
+      input = { kind: 'freeze-holdout', name: candidate.name, baselineVersion: candidate.version, baselineDigest: candidate.digest,
+        cases, approved: true, ...(grader ? { grader } : {}) }
     } else {
       const automaticRevision = automaticTrial?.expectedRevision
       let request = retryRequest.current
-      if (!request || request.automaticRevision !== automaticRevision) {
-        request = { id: crypto.randomUUID(), automaticRevision }
+      if (!request || request.approvalScope !== approvalScope || request.automaticRevision !== automaticRevision) {
+        request = { id: crypto.randomUUID(), approvalScope, automaticRevision }
         retryRequest.current = request
       }
       input = { id: request.id, provider, model, name: candidate.name, version: candidate.version, digest: candidate.digest,
-        baselineVersion, repetitions, cases, approved: true, ...(useHoldout ? { holdout: true } : {}), ...(automaticTrial ? { automaticTrial } : {}) }
+        baselineVersion, repetitions, cases, approved: true, ...(grader ? { grader } : {}),
+        ...(useHoldout ? { holdout: true } : {}), ...(automaticTrial ? { automaticTrial } : {}) }
     }
     const controller = new AbortController()
     pending.current = controller
     setError(undefined)
     setResult(undefined)
-    setApproved(false)
+    setApproval(undefined)
     setActive(true)
     try {
       const response = await fetch(TASK_SKILL_EVALUATIONS_PATH, {
@@ -228,10 +244,15 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
     }}>{t(freezeMode ? 'skillEvaluation.holdoutBack' : 'skillEvaluation.holdoutOpen')}</button>
     <form onSubmit={event => { void submit(event) }}>
       {freezeMode ? frozen
-        ? <p role="status" className={css.detailText}>{t('skillEvaluation.holdoutSaved', {
-          version: String(frozen.baselineVersion), watermark: String(frozen.frozenAfterVersion), cases: String(frozen.caseCount),
+        ? <p role="status" className={css.detailText}>
+          {t('skillEvaluation.holdoutSaved', {
+            version: String(frozen.baselineVersion), watermark: String(frozen.frozenAfterVersion), cases: String(frozen.caseCount),
+          })}
+          {frozen.grader === 'calendar-ics' && ` · ${t('skillEvaluation.calendarFormat')}`}
+        </p>
+        : <p className={css.fieldHint}>{t(calendar ? 'skillEvaluation.holdoutCalendarExplain' : 'skillEvaluation.holdoutExplain', {
+          version: String(candidate.version),
         })}</p>
-        : <p className={css.fieldHint}>{t('skillEvaluation.holdoutExplain', { version: String(candidate.version) })}</p>
       : providers?.length ? <>
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('skillEvaluation.provider')}</span>
@@ -288,35 +309,57 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
         </label>
       </> : <p role="status" className={css.fieldHint}>{t(providers === undefined ? 'taskReview.loading' : 'skillEvaluation.noProviders')}</p>}
       {(freezeMode ? receipts && !frozen : Boolean(providers?.length)) && <>
-        {cases.map((fixture, index) => <fieldset key={index} className={css.skillEvaluationCase} disabled={active}>
-          <legend>{t('skillEvaluation.case', { number: String(index + 1) })}</legend>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('skillEvaluation.input')}</span>
-            <textarea className={css.input} value={fixture.input} required rows={2} maxLength={SKILL_EVALUATION_MAX_TEXT}
-              onChange={event => updateCase(index, 'input', event.target.value)} />
-          </label>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('skillEvaluation.expected')}</span>
-            <textarea className={css.input} value={fixture.expected} required rows={2} maxLength={SKILL_EVALUATION_MAX_TEXT}
-              onChange={event => updateCase(index, 'expected', event.target.value)} />
-          </label>
-          {cases.length > 1 && <button type="button" className={css.ghostButton} onClick={() => {
-            setCases(current => current.filter((_, item) => item !== index))
+        <label className={css.field}>
+          <span className={css.fieldLabel}>{t('skillEvaluation.format')}</span>
+          <select className={css.input} value={grader ?? ''} disabled={active || lockedToHoldout} onChange={event => {
+            setChosenGrader(event.target.value === 'calendar-ics' ? 'calendar-ics' : undefined)
             reviseForm()
-          }}>{t('skillEvaluation.removeCase')}</button>}
-        </fieldset>)}
+          }}>
+            <option value="">{t('skillEvaluation.exactFormat')}</option>
+            <option value="calendar-ics">{t('skillEvaluation.calendarFormat')}</option>
+          </select>
+        </label>
+        {calendar && <div id={calendarHelpId}>
+          <p className={css.fieldHint}>{t('skillEvaluation.calendarHelp')}</p>
+          <p className={css.fieldHint}><code>{calendarExample}</code></p>
+        </div>}
+        {cases.map((fixture, index) => {
+          const invalidCalendar = calendar && Boolean(fixture.expected.trim()) && !expectedReady[index]
+          const errorId = `${calendarHelpId}-${index}`
+          const expectedHelp = invalidCalendar ? `${calendarHelpId} ${errorId}` : calendar ? calendarHelpId : undefined
+          return <fieldset key={index} className={css.skillEvaluationCase} disabled={active}>
+            <legend>{t('skillEvaluation.case', { number: String(index + 1) })}</legend>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('skillEvaluation.input')}</span>
+              <textarea className={css.input} value={fixture.input} required rows={2} maxLength={SKILL_EVALUATION_MAX_TEXT}
+                onChange={event => updateCase(index, 'input', event.target.value)} />
+            </label>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t(calendar ? 'skillEvaluation.expectedCalendar' : 'skillEvaluation.expected')}</span>
+              <textarea className={css.input} value={fixture.expected} required rows={2} maxLength={SKILL_EVALUATION_MAX_TEXT}
+                aria-describedby={expectedHelp} aria-invalid={invalidCalendar || undefined}
+                onChange={event => updateCase(index, 'expected', event.target.value)} />
+            </label>
+            {invalidCalendar && <p id={errorId} className={css.formError}>{t('skillEvaluation.calendarInvalid')}</p>}
+            {cases.length > 1 && <button type="button" className={css.ghostButton} onClick={() => {
+              setCases(current => current.filter((_, item) => item !== index))
+              reviseForm()
+            }}>{t('skillEvaluation.removeCase')}</button>}
+          </fieldset>
+        })}
         {cases.length < caseLimit && <button type="button" className={css.ghostButton} disabled={active} onClick={() => {
           setCases(current => [...current, { input: '', expected: '' }])
           reviseForm()
         }}>{t('skillEvaluation.addCase')}</button>}
-        {!freezeMode && <p className={css.fieldHint}>{t('skillEvaluation.consent', {
+        {!freezeMode && <p className={css.fieldHint}>{t(calendar ? 'skillEvaluation.calendarConsent' : 'skillEvaluation.consent', {
           calls: String(evaluationCallCount(cases.length, repetitions)), tokens: String(SKILL_EVALUATION_MAX_OUTPUT_TOKENS),
         })}</p>}
         {!freezeMode && budget && <p className={css.fieldHint}>{t('skillEvaluation.budget', {
           limit: String(budget.limit), remaining: String(budget.remaining), hours: String(budget.windowMs / 3_600_000),
         })}</p>}
         <label className={css.fieldHint}>
-          <input type="checkbox" checked={approved} disabled={active || (!freezeMode && !model) || !caseReady} onChange={event => setApproved(event.target.checked)} />{' '}
+          <input type="checkbox" checked={approved} disabled={active || (!freezeMode && !model) || !caseReady}
+            onChange={event => setApproval(event.target.checked ? approvalScope : undefined)} />{' '}
           {t(freezeMode ? 'skillEvaluation.holdoutApprove' : 'skillEvaluation.approve')}
         </label>
         {trialRelease && <div>

@@ -1,26 +1,23 @@
 import {
-  evaluationCallCount, evaluationTrial, isEvaluationKey, isEvaluationModel, isEvaluationVersion,
+  evaluationCallCount, evaluationTrial, isEvaluationDigest, isEvaluationKey, isEvaluationModel, isEvaluationVersion,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS, SKILL_EVALUATION_TRIAL_MS,
   type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationUsage,
 } from './skill-evaluation.ts'
-
-function isDigest(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
-}
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 function hasIndependentHoldout(plan: SkillEvaluationPlan): boolean {
-  const { holdout, caseDigests, baselineVersion, baselineDigest, version, candidateDigest, repetitions } = plan
+  const { holdout, caseDigests, baselineVersion, baselineDigest, version, candidateDigest, repetitions, grader } = plan
   return holdout != null && isEvaluationVersion(baselineVersion) && isEvaluationVersion(version)
-    && isDigest(baselineDigest) && isDigest(candidateDigest) && baselineDigest !== candidateDigest
+    && isEvaluationDigest(baselineDigest) && isEvaluationDigest(candidateDigest) && baselineDigest !== candidateDigest
     && holdout.baselineVersion === baselineVersion && holdout.baselineDigest === baselineDigest && isCount(holdout.frozenAt)
+    && (grader === undefined || grader === 'calendar-ics') && holdout.grader === grader
     && isEvaluationVersion(holdout.frozenAfterVersion) && holdout.frozenAfterVersion >= baselineVersion && holdout.frozenAfterVersion < version
     && Number.isSafeInteger(repetitions) && repetitions >= 2 && repetitions <= SKILL_EVALUATION_MAX_REPETITIONS
     && caseDigests.length >= 2 && caseDigests.length <= SKILL_EVALUATION_MAX_CASES && holdout.caseCount === caseDigests.length
-    && caseDigests.every(fixture => isDigest(fixture?.input) && isDigest(fixture?.expected))
+    && caseDigests.every(fixture => isEvaluationDigest(fixture?.input) && isEvaluationDigest(fixture?.expected) && fixture.grader === grader)
     && new Set(caseDigests.map(fixture => fixture.input)).size === caseDigests.length
 }
 
@@ -53,7 +50,7 @@ function latencyMargin(durationMs: number): number {
 export function qualifiesForAutomaticTrial(plan: SkillEvaluationPlan, observations: readonly SkillEvaluationObservation[]): boolean {
   const { provider, model, maxOutputTokens, caseDigests, repetitions } = plan
   const controls = observations[0]?.controlsDigest
-  if (!hasIndependentHoldout(plan) || !isEvaluationKey(provider) || !isEvaluationModel(model) || !isDigest(controls)
+  if (!hasIndependentHoldout(plan) || !isEvaluationKey(provider) || !isEvaluationModel(model) || !isEvaluationDigest(controls)
     || !isEvaluationVersion(maxOutputTokens) || maxOutputTokens > SKILL_EVALUATION_MAX_OUTPUT_TOKENS
     || observations.length !== evaluationCallCount(caseDigests.length, repetitions)) return false
 
@@ -61,7 +58,8 @@ export function qualifiesForAutomaticTrial(plan: SkillEvaluationPlan, observatio
     const sample = observations[ordinal]
     const { caseIndex, repetition, variant } = evaluationTrial(plan, ordinal)
     if (!sample || sample.caseIndex !== caseIndex || sample.repetition !== repetition || sample.variant !== variant
-      || sample.controlsDigest !== controls || sample.outcome !== 'stop' || !isDigest(sample.outputDigest)
+      || sample.controlsDigest !== controls || sample.outcome !== 'stop' || !isEvaluationDigest(sample.outputDigest)
+      || (plan.grader === 'calendar-ics' && !isEvaluationDigest(sample.artifactDigest))
       || sample.matched !== (sample.outputDigest === caseDigests[caseIndex]?.expected) || (variant === 'candidate' && !sample.matched)
       || !isCount(sample.durationMs) || sample.durationMs > SKILL_EVALUATION_TRIAL_MS) return false
   }

@@ -1,4 +1,5 @@
 import { isSkillDraftName } from './skill-candidates.ts'
+import { expectedCalendarEvaluationOutput, parseCalendarEvaluationEvents } from './skill-calendar-evaluation.ts'
 
 export const TASK_SKILL_EVALUATIONS_PATH = '/api/dsh-task-board/v3/skill-evaluations'
 export const SKILL_EVALUATION_MAX_CASES = 4
@@ -19,7 +20,11 @@ export interface SkillEvaluationCase {
   expected: string
 }
 
-export type SkillEvaluationCaseDigest = SkillEvaluationCase
+export type SkillEvaluationGrader = 'calendar-ics'
+
+export interface SkillEvaluationCaseDigest extends SkillEvaluationCase {
+  grader?: SkillEvaluationGrader
+}
 
 export interface SkillEvaluationHoldout {
   baselineVersion: number
@@ -27,6 +32,7 @@ export interface SkillEvaluationHoldout {
   frozenAfterVersion: number
   frozenAt: number
   caseCount: number
+  grader?: SkillEvaluationGrader
 }
 
 export interface SkillEvaluationFreezeInput {
@@ -36,6 +42,7 @@ export interface SkillEvaluationFreezeInput {
   baselineDigest: string
   cases: SkillEvaluationCase[]
   approved: true
+  grader?: SkillEvaluationGrader
 }
 
 export interface SkillEvaluationAutomaticTrial {
@@ -55,6 +62,7 @@ export interface SkillEvaluationInput {
   repetitions: number
   cases: SkillEvaluationCase[]
   approved: true
+  grader?: SkillEvaluationGrader
   holdout?: true
   automaticTrial?: SkillEvaluationAutomaticTrial
 }
@@ -70,6 +78,7 @@ export interface SkillEvaluationPlan {
   repetitions: number
   maxOutputTokens: number
   caseDigests: SkillEvaluationCaseDigest[]
+  grader?: SkillEvaluationGrader
   holdout?: SkillEvaluationHoldout
   automaticTrial?: SkillEvaluationAutomaticTrial
 }
@@ -93,6 +102,7 @@ export interface SkillEvaluationObservation {
   outcome: SkillEvaluationOutcome
   matched: boolean
   outputDigest?: string
+  artifactDigest?: string
   controlsDigest?: string
   durationMs: number
   usage?: SkillEvaluationUsage
@@ -140,6 +150,10 @@ export type SkillEvaluationResult =
 const keyPattern = /^[A-Za-z0-9._:-]{1,128}$/u
 const digestPattern = /^[0-9a-f]{64}$/u
 
+export function isEvaluationDigest(value: unknown): value is string {
+  return typeof value === 'string' && digestPattern.test(value)
+}
+
 export function isEvaluationKey(value: unknown): value is string {
   return typeof value === 'string' && keyPattern.test(value)
 }
@@ -161,51 +175,59 @@ function isCaseText(value: unknown): value is string {
     && !/[\u0000\p{Cs}]/u.test(value)
 }
 
-function evaluationCases(cases: unknown): SkillEvaluationCase[] | undefined {
+function evaluationCases(cases: unknown, grader: SkillEvaluationGrader | undefined): SkillEvaluationCase[] | undefined {
   if (!Array.isArray(cases) || cases.length < 1 || cases.length > SKILL_EVALUATION_MAX_CASES) return undefined
   const fixtures: SkillEvaluationCase[] = []
   for (const entry of cases as unknown[]) {
     if (typeof entry !== 'object' || entry === null || Object.keys(entry).length !== 2) return undefined
     const { input, expected } = entry as Partial<SkillEvaluationCase>
     if (!isCaseText(input) || !isCaseText(expected)) return undefined
-    fixtures.push({ input, expected: evaluationText(expected) })
+    if (grader === 'calendar-ics') {
+      const events = parseCalendarEvaluationEvents(expected)
+      if (events === undefined) return undefined
+      fixtures.push({ input, expected: expectedCalendarEvaluationOutput(events) })
+    } else {
+      fixtures.push({ input, expected: evaluationText(expected) })
+    }
   }
   return fixtures
 }
 
 export function parseSkillEvaluationFreezeInput(value: Record<string, unknown>): SkillEvaluationFreezeInput | undefined {
-  if (Object.keys(value).length !== 6) return undefined
-  const { kind, name, baselineVersion, baselineDigest, approved } = value
-  if (kind !== 'freeze-holdout' || !isSkillDraftName(name) || !isEvaluationVersion(baselineVersion)
-    || typeof baselineDigest !== 'string' || !digestPattern.test(baselineDigest) || approved !== true) return undefined
-  const cases = evaluationCases(value.cases)
-  return cases && { kind, name, baselineVersion, baselineDigest, cases, approved }
+  const { kind, name, baselineVersion, baselineDigest, approved, grader } = value
+  if ((grader !== undefined && grader !== 'calendar-ics') || Object.keys(value).length !== 6 + Number(grader !== undefined)
+    || kind !== 'freeze-holdout' || !isSkillDraftName(name) || !isEvaluationVersion(baselineVersion)
+    || !isEvaluationDigest(baselineDigest) || approved !== true) return undefined
+  const cases = evaluationCases(value.cases, grader)
+  return cases && { kind, name, baselineVersion, baselineDigest, cases, approved, ...(grader ? { grader } : {}) }
 }
 
 export function parseSkillEvaluationInput(value: Record<string, unknown> | undefined): SkillEvaluationInput | undefined {
   if (!value) return undefined
-  const { id, name, version, digest, baselineVersion, provider, model, repetitions, approved, holdout, automaticTrial } = value
+  const { id, name, version, digest, baselineVersion, provider, model, repetitions, approved, holdout, automaticTrial, grader } = value
   const hasAutomaticTrial = automaticTrial !== undefined
   if ((holdout !== undefined && holdout !== true)
-    || Object.keys(value).length !== 10 + Number(holdout === true) + Number(hasAutomaticTrial)) return undefined
+    || (grader !== undefined && grader !== 'calendar-ics')
+    || Object.keys(value).length !== 10 + Number(holdout === true) + Number(hasAutomaticTrial) + Number(grader !== undefined)) return undefined
   if (!isEvaluationKey(id) || !isSkillDraftName(name) || !isEvaluationVersion(version)
-    || typeof digest !== 'string' || !digestPattern.test(digest)
+    || !isEvaluationDigest(digest)
     || (baselineVersion !== 0 && (!isEvaluationVersion(baselineVersion) || baselineVersion >= version))
     || (holdout && baselineVersion === 0)
     || !isEvaluationKey(provider) || !isEvaluationModel(model) || approved !== true
     || !isEvaluationVersion(repetitions) || repetitions > SKILL_EVALUATION_MAX_REPETITIONS) return undefined
-  const cases = evaluationCases(value.cases)
+  const cases = evaluationCases(value.cases, grader)
   if (!cases) return undefined
   let granted: SkillEvaluationAutomaticTrial | undefined
   if (hasAutomaticTrial) {
     if (!holdout || !automaticTrial || typeof automaticTrial !== 'object' || Object.keys(automaticTrial).length !== 1
       || !('expectedRevision' in automaticTrial) || !isEvaluationVersion(automaticTrial.expectedRevision)
-      || new Set(cases.map(({ input }) => input)).size < SKILL_AUTOMATIC_MIN_CASES
+      || new Set(cases.map(({ input }) => evaluationText(input))).size !== cases.length
+      || cases.length < SKILL_AUTOMATIC_MIN_CASES
       || repetitions < SKILL_AUTOMATIC_MIN_REPETITIONS) return undefined
     granted = { expectedRevision: automaticTrial.expectedRevision }
   }
   return { id, name, version, digest, baselineVersion: baselineVersion as number, provider, model, repetitions, cases, approved,
-    ...(holdout ? { holdout } : {}), ...(granted ? { automaticTrial: granted } : {}) }
+    ...(holdout ? { holdout } : {}), ...(granted ? { automaticTrial: granted } : {}), ...(grader ? { grader } : {}) }
 }
 
 export function evaluationTrial(plan: SkillEvaluationPlan, ordinal: number): Pick<SkillEvaluationObservation, 'caseIndex' | 'repetition' | 'variant'> {

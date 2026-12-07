@@ -1,6 +1,9 @@
 import { Session, SessionId, type SessionEvent, type SessionEventInput } from '@deepseek-ai/dsh-session'
 
-export { createUserMessage, markAgentLoopRequest, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
+export {
+  LlmAdapter, LlmRuntime, ToolCallId, createUserMessage, markAgentLoopRequest,
+  type GenerateOptions, type StreamChunk, type UserMessage,
+} from '@deepseek-ai/dsh-llm'
 export { renderSkillContent } from '@deepseek-ai/dsh-skill'
 export { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 export { Session, SessionId }

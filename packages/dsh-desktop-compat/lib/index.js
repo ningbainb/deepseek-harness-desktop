@@ -13169,6 +13169,62 @@ function createDesktopSkillDistillationSource({ sessionQuery, sessions, workspac
 }
 //#endregion
 //#region src/skill-evaluation-model.ts
+const CALENDAR_PREVIEW_MAX_BYTES = 16 * 1024;
+const CALENDAR_PREVIEW_MAX_EVENTS = 4;
+const CALENDAR_PREVIEW_MAX_FILENAME = 240;
+const calendarEventFields = {
+	summary: {
+		type: "string",
+		maxLength: 512
+	},
+	start: {
+		type: "string",
+		maxLength: 32
+	},
+	end: {
+		type: "string",
+		maxLength: 32
+	},
+	description: {
+		type: "string",
+		maxLength: 4096
+	},
+	location: {
+		type: "string",
+		maxLength: 512
+	}
+};
+const calendarPreview = {
+	name: "utility_kit",
+	description: "Create an ICS calendar preview in one call. The local evaluation captures the ICS content and ends with that call. Use YYYY-MM-DD for all-day dates (end is exclusive) or a timezone-aware ISO date-time with Z or an explicit UTC offset.",
+	parameters: {
+		type: "object",
+		additionalProperties: false,
+		required: ["operation", "events"],
+		properties: {
+			operation: {
+				type: "string",
+				enum: ["ics"]
+			},
+			filename: {
+				type: "string",
+				maxLength: CALENDAR_PREVIEW_MAX_FILENAME,
+				description: "A single filename ending in .ics."
+			},
+			events: {
+				type: "array",
+				minItems: 1,
+				maxItems: CALENDAR_PREVIEW_MAX_EVENTS,
+				items: {
+					type: "object",
+					additionalProperties: false,
+					required: ["summary", "start"],
+					properties: calendarEventFields
+				}
+			}
+		}
+	}
+};
 function supportsText(inputModalities) {
 	return inputModalities === void 0 || inputModalities.includes("text");
 }
@@ -13194,6 +13250,22 @@ async function waitForCatalog(listing, signal) {
 		if (onAbort) signal.removeEventListener("abort", onAbort);
 	}
 }
+function evaluationStream(prepared, sample, signal, tools) {
+	return prepared.stream({
+		...prepared.config,
+		...sample.skill === void 0 ? {} : { system: sample.skill },
+		messages: [{
+			role: "user",
+			content: [{
+				type: "text",
+				text: sample.prompt
+			}]
+		}],
+		tools,
+		signal,
+		purpose: "community-skill-evaluation"
+	});
+}
 async function collectEvaluation(prepared, sample, signal, controlsDigest) {
 	let text = "";
 	let usage;
@@ -13201,20 +13273,7 @@ async function collectEvaluation(prepared, sample, signal, controlsDigest) {
 	let outcome = "failed";
 	try {
 		signal.throwIfAborted();
-		for await (const chunk of prepared.stream({
-			...prepared.config,
-			...sample.skill === void 0 ? {} : { system: sample.skill },
-			messages: [{
-				role: "user",
-				content: [{
-					type: "text",
-					text: sample.prompt
-				}]
-			}],
-			tools: [],
-			signal,
-			purpose: "community-skill-evaluation"
-		})) {
+		for await (const chunk of evaluationStream(prepared, sample, signal, [])) {
 			if (chunk.type === "usage") usage = chunk.usage;
 			signal.throwIfAborted();
 			if (chunk.type === "text-delta" && !invalidOutput) if (text.length + chunk.text.length > 12e3) invalidOutput = true;
@@ -13232,6 +13291,116 @@ async function collectEvaluation(prepared, sample, signal, controlsDigest) {
 	return {
 		outcome,
 		text: invalidOutput ? void 0 : text,
+		usage,
+		controlsDigest
+	};
+}
+function hasCalendarCallShape(value) {
+	if (typeof value !== "object" || value === null || !("operation" in value) || value.operation !== "ics" || !("events" in value) || Object.keys(value).some((key) => key !== "operation" && key !== "events" && key !== "filename")) return false;
+	if ("filename" in value && (typeof value.filename !== "string" || Buffer.byteLength(value.filename) > CALENDAR_PREVIEW_MAX_FILENAME)) return false;
+	const { events } = value;
+	return Array.isArray(events) && events.length >= 1 && events.length <= CALENDAR_PREVIEW_MAX_EVENTS && events.every((event) => typeof event === "object" && event !== null && Object.hasOwn(event, "summary") && Object.hasOwn(event, "start") && Object.entries(event).every(([key, field]) => Object.hasOwn(calendarEventFields, key) && typeof field === "string" && field.length <= calendarEventFields[key].maxLength));
+}
+function calendarCallArguments(completed, deltas) {
+	if (Buffer.byteLength(completed) > CALENDAR_PREVIEW_MAX_BYTES) return void 0;
+	try {
+		const value = JSON.parse(completed);
+		if (!hasCalendarCallShape(value)) return void 0;
+		if (deltas === "") return completed;
+		return isDeepStrictEqual(JSON.parse(deltas), value) ? deltas : void 0;
+	} catch {
+		return;
+	}
+}
+function evaluationBlockType(chunk) {
+	switch (chunk.type) {
+		case "block-start": return chunk.blockType;
+		case "block-end": return chunk.block.type;
+		case "tool-call-delta": return "tool-call";
+		case "text-delta": return "text";
+		case "reasoning-delta": return "reasoning";
+	}
+}
+async function collectCalendarEvaluation(prepared, sample, signal, controlsDigest) {
+	let usage;
+	let finish;
+	let invalidOutput = false;
+	let call;
+	const otherIndexes = /* @__PURE__ */ new Set();
+	try {
+		signal.throwIfAborted();
+		for await (const chunk of evaluationStream(prepared, sample, signal, [structuredClone(calendarPreview)])) {
+			if (chunk.type === "usage") usage = chunk.usage;
+			signal.throwIfAborted();
+			if (finish !== void 0) {
+				invalidOutput = true;
+				continue;
+			}
+			if (chunk.type === "finish") {
+				finish = chunk.reason.kind;
+				continue;
+			}
+			if (chunk.type === "usage" || invalidOutput) continue;
+			const { index } = chunk;
+			const blockType = evaluationBlockType(chunk);
+			if (!Number.isSafeInteger(index) || index < 0 || blockType === void 0) {
+				invalidOutput = true;
+				continue;
+			}
+			if (blockType !== "tool-call") {
+				if (call?.index === index || blockType !== "text" && blockType !== "reasoning") invalidOutput = true;
+				else otherIndexes.add(index);
+				continue;
+			}
+			if (otherIndexes.has(index) || call !== void 0 && (call.index !== index || call.completed !== void 0 || chunk.type === "block-start")) {
+				invalidOutput = true;
+				continue;
+			}
+			call ??= {
+				index,
+				deltas: ""
+			};
+			if (chunk.type === "tool-call-delta") {
+				if (chunk.name !== void 0 && chunk.name !== calendarPreview.name || call.id !== void 0 && chunk.id !== "" && call.id !== chunk.id || call.deltas.length + chunk.argumentsDelta.length > CALENDAR_PREVIEW_MAX_BYTES) {
+					invalidOutput = true;
+					continue;
+				}
+				if (chunk.id !== "") call.id = chunk.id;
+				call.deltas += chunk.argumentsDelta;
+				if (Buffer.byteLength(call.deltas) > CALENDAR_PREVIEW_MAX_BYTES) invalidOutput = true;
+			} else if (chunk.type === "block-end" && chunk.block.type === "tool-call") {
+				const { block } = chunk;
+				if (block.name !== calendarPreview.name || !block.id || call.id !== void 0 && call.id !== block.id) invalidOutput = true;
+				else call.completed = calendarCallArguments(block.arguments, call.deltas);
+				if (call.completed === void 0) invalidOutput = true;
+			}
+		}
+		signal.throwIfAborted();
+	} catch {
+		return {
+			outcome: signal.aborted ? "cancelled" : "failed",
+			usage,
+			controlsDigest
+		};
+	}
+	if (finish === "aborted") return {
+		outcome: "cancelled",
+		usage,
+		controlsDigest
+	};
+	if (finish === "max-tokens") return {
+		outcome: "truncated",
+		usage,
+		controlsDigest
+	};
+	if (invalidOutput || finish !== "tool-calls" || call?.completed === void 0) return {
+		outcome: "failed",
+		usage,
+		controlsDigest
+	};
+	return {
+		outcome: "stop",
+		calendarArguments: call.completed,
 		usage,
 		controlsDigest
 	};
@@ -13280,12 +13449,19 @@ function createSkillEvaluationModel(ctx) {
 		preparing.throwIfAborted();
 		if (!supportsText(first.inputModalities) || first.config.maxTokens === void 0 || first.config.maxTokens > maxTokens) throw new Error("skill-evaluation-model-unavailable");
 		const frozenControls = controlDigest(first.config);
+		let calendarMode;
 		return {
 			invalidated,
 			async complete(sample) {
 				const active = AbortSignal.any([sample.signal, invalidated]);
 				try {
 					active.throwIfAborted();
+					const calendar = sample.grader === "calendar-ics";
+					if (calendarMode !== void 0 && calendar !== calendarMode) {
+						changed.abort();
+						return { outcome: "failed" };
+					}
+					calendarMode = calendar;
 					const prepared = first ?? await llm.prepareCall(config, active);
 					first = void 0;
 					active.throwIfAborted();
@@ -13293,6 +13469,7 @@ function createSkillEvaluationModel(ctx) {
 						changed.abort();
 						return { outcome: "failed" };
 					}
+					if (calendar) return await collectCalendarEvaluation(prepared, sample, active, createHash("sha256").update(JSON.stringify([frozenControls, calendarPreview])).digest("hex"));
 					return await collectEvaluation(prepared, sample, active, frozenControls);
 				} catch {
 					return { outcome: active.aborted ? "cancelled" : "failed" };

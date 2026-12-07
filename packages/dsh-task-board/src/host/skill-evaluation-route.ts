@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
+import { parseCalendarEvaluationToolArguments, readCalendarEvaluationOutput, type CalendarEvent } from '../core/skill-calendar-evaluation.ts'
 import { isSkillDraftName, type SkillCandidate } from '../core/skill-candidates.ts'
 import {
   evaluationCallCount, evaluationText, evaluationTrial, isEvaluationKey, isEvaluationModel, isEvaluationVersion,
   parseSkillEvaluationFreezeInput, parseSkillEvaluationInput,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_TEXT,
   SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_TRIAL_MS, TASK_SKILL_EVALUATIONS_PATH,
-  type SkillEvaluationAutomaticRelease, type SkillEvaluationCase, type SkillEvaluationInput, type SkillEvaluationOutcome,
-  type SkillEvaluationPlan, type SkillEvaluationResult, type SkillEvaluationUsage,
+  type SkillEvaluationAutomaticRelease, type SkillEvaluationCase, type SkillEvaluationCaseDigest, type SkillEvaluationGrader,
+  type SkillEvaluationInput, type SkillEvaluationOutcome, type SkillEvaluationPlan, type SkillEvaluationResult, type SkillEvaluationUsage,
 } from '../core/skill-evaluation.ts'
 import { writeJson } from './private-json-response.ts'
 import { isTrustedReviewRequest, readReviewObject } from './run-feedback-route.ts'
@@ -16,11 +17,16 @@ import type { WebRoute } from './v3-routes.ts'
 export interface SkillEvaluationCompletion {
   outcome: SkillEvaluationOutcome
   text?: string
+  calendarArguments?: string
   usage?: SkillEvaluationUsage
   controlsDigest?: string
 }
 
-export type SkillEvaluationCall = (sample: { prompt: string; skill?: string; signal: AbortSignal }) => Promise<SkillEvaluationCompletion>
+export type SkillEvaluationCall = (sample: {
+  prompt: string; skill?: string; signal: AbortSignal; grader?: SkillEvaluationGrader
+}) => Promise<SkillEvaluationCompletion>
+
+export type SkillEvaluationCalendarPreview = (events: readonly CalendarEvent[], filename?: string) => string
 
 export interface SkillEvaluationModel {
   providers(): string[]
@@ -43,8 +49,20 @@ const bodyCap = SKILL_EVALUATION_MAX_CASES * SKILL_EVALUATION_MAX_TEXT * 2 * 6 +
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const validCounter = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-function caseDigests(cases: SkillEvaluationCase[]) {
-  return cases.map(fixture => ({ input: digest(fixture.input), expected: digest(fixture.expected) }))
+function caseDigests(cases: SkillEvaluationCase[], grader?: SkillEvaluationGrader): SkillEvaluationCaseDigest[] {
+  return cases.map(fixture => ({ input: digest(fixture.input), expected: digest(fixture.expected), ...(grader ? { grader } : {}) }))
+}
+
+function gradeCalendar(args: string | undefined, preview: SkillEvaluationCalendarPreview | undefined) {
+  if (typeof args !== 'string' || !preview) return undefined
+  const input = parseCalendarEvaluationToolArguments(args)
+  if (!input) return undefined
+  try {
+    const ics = preview(input.events, input.filename)
+    const output = readCalendarEvaluationOutput(ics)
+    if (output !== undefined) return { output, artifactDigest: digest(ics) }
+  } catch { /* A failed preview is unmatched and cannot authorize a release. */ }
+  return undefined
 }
 
 function providerUsage(usage: SkillEvaluationUsage | undefined): SkillEvaluationUsage | undefined {
@@ -58,14 +76,15 @@ function providerUsage(usage: SkillEvaluationUsage | undefined): SkillEvaluation
 async function runEvaluation(
   store: HostTaskStoreV3, model: SkillEvaluationModel, input: SkillEvaluationInput,
   principal: string, owner: () => string | undefined, candidate: SkillCandidate, baseline: SkillCandidate | undefined,
-  signal: AbortSignal, automation?: SkillEvaluationAutomation,
+  signal: AbortSignal, automation: SkillEvaluationAutomation | undefined, calendarPreview: SkillEvaluationCalendarPreview | undefined,
 ): Promise<EvaluationResult> {
   const plan: SkillEvaluationPlan = {
     name: candidate.name, version: candidate.version, candidateDigest: candidate.digest,
     baselineVersion: input.baselineVersion, baselineDigest: baseline?.digest ?? null,
     provider: input.provider, model: input.model, repetitions: input.repetitions,
     maxOutputTokens: SKILL_EVALUATION_MAX_OUTPUT_TOKENS,
-    caseDigests: caseDigests(input.cases),
+    caseDigests: caseDigests(input.cases, input.grader),
+    ...(input.grader ? { grader: input.grader } : {}),
     ...(input.automaticTrial ? { automaticTrial: input.automaticTrial } : {}),
   }
   const finish = async (result: SkillEvaluationResult, evaluated: AbortSignal): Promise<EvaluationResult> => {
@@ -127,14 +146,19 @@ async function runEvaluation(
       timeout.addEventListener('abort', onAbort, { once: true })
       let result: SkillEvaluationCompletion
       try {
-        result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body, signal: attempt })
+        result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body,
+          signal: attempt, ...(input.grader ? { grader: input.grader } : {}) })
       } catch { result = { outcome: attempt.aborted ? 'cancelled' : 'failed' } }
       finally { timeout.removeEventListener('abort', onAbort) }
-      const output = typeof result.text === 'string' ? evaluationText(result.text) : undefined
+      const calendar = input.grader === 'calendar-ics' && result.outcome === 'stop' && !attempt.aborted && owner() !== undefined
+        ? gradeCalendar(result.calendarArguments, calendarPreview) : undefined
+      const output = input.grader === 'calendar-ics' ? calendar?.output
+        : typeof result.text === 'string' ? evaluationText(result.text) : undefined
       const usage = providerUsage(result.usage)
       const observed = await store.skillEvaluations(ledgerOwner, { kind: 'observe', id: input.id, observation: {
         ...trial, outcome: result.outcome, matched: result.outcome === 'stop' && output === fixture.expected,
         ...(output === undefined ? {} : { outputDigest: digest(output) }),
+        ...(calendar ? { artifactDigest: calendar.artifactDigest } : {}),
         ...(result.controlsDigest === undefined ? {} : { controlsDigest: result.controlsDigest }),
         durationMs: Math.round(performance.now() - timer), ...(usage === undefined ? {} : { usage }),
       } })
@@ -154,6 +178,7 @@ export function makeTaskBoardSkillEvaluationRoute(
   reviewOwner: () => string | undefined,
   resolveModel: () => SkillEvaluationModel | undefined,
   automation?: SkillEvaluationAutomation,
+  resolveCalendarPreview?: () => SkillEvaluationCalendarPreview | undefined,
 ): WebRoute {
   return {
     kind: 'exact', path: TASK_SKILL_EVALUATIONS_PATH,
@@ -203,7 +228,7 @@ export function makeTaskBoardSkillEvaluationRoute(
         if (!input) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
         if (request.aborted || response.destroyed) return
         const result = await store.skillEvaluations(owner, { kind: 'freeze-holdout', name: input.name,
-          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: caseDigests(input.cases) })
+          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: caseDigests(input.cases, input.grader) })
         if (response.destroyed) return
         if (result.kind === 'holdout') return writeJson(response, 200, { holdout: result.holdout })
         if (result.kind === 'version-changed') return writeJson(response, 409, { code: 'skill-evaluation-version-changed' })
@@ -213,8 +238,11 @@ export function makeTaskBoardSkillEvaluationRoute(
       const input = parseSkillEvaluationInput(payload)
       if (input === undefined) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
       if (input.automaticTrial && !automation?.ready()) return writeJson(response, 503, { code: 'skill-runtime-unavailable' })
+      const calendarPreview = input.grader === 'calendar-ics' ? resolveCalendarPreview?.() : undefined
       const model = resolveModel()
-      if (model === undefined) return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
+      if (model === undefined || (input.grader === 'calendar-ics' && !calendarPreview)) {
+        return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
+      }
       if (!model.providers().includes(input.provider)) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
       const selected = await store.skillCandidates(owner, { kind: 'read', name: input.name, version: input.version })
       if (selected.status !== 'detail') return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
@@ -232,7 +260,7 @@ export function makeTaskBoardSkillEvaluationRoute(
       response.once('close', disconnect)
       try {
         const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(SKILL_EVALUATION_LEASE_MS)])
-        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal, automation)
+        const result = await runEvaluation(store, model, input, principal, owner, selected.candidate, baseline, signal, automation, calendarPreview)
         if (response.destroyed || connection.signal.aborted) return
         if (owner() === undefined) return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
         if (result.kind === 'report') return writeJson(response, 200, { report: result.report,

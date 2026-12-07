@@ -566,6 +566,7 @@
         "keeps-new-acceptance-sources-when-the-skill-body-is-unchanged",
         "requires-the-admitted-host-owner-for-private-skill-candidate-requests",
         "pairs-owner-approved-candidate-evaluations-through-configured-sdk-models-with-local-grading-and-durable-usage",
+        "grades-paired-calendar-evaluations-from-utility-kit-ics-outputs-and-binds-the-frozen-artifact-standard",
         "freezes-owner-heldout-cases-before-a-later-skill-version-and-binds-comparison-provenance",
         "reserves-and-reconciles-the-owner-evaluation-request-allowance-across-versions-and-host-restarts",
         "enables-owner-approved-skill-trials-with-matching-baseline-evidence-and-restores-immutable-versions-through-the-sdk",

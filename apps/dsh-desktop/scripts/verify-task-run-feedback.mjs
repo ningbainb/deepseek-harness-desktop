@@ -45,14 +45,33 @@ const evaluationPrompt = 'Return the paired evaluation marker for the synthetic 
 const initialAnswer = 'Verified the approved total.'
 const heldOutAnswer = 'Independently verified subtotal.'
 const secondEvaluationPrompt = evaluationPrompt + ' Check a second independently selected worksheet.'
+const calendarEventDetails = { description: 'Bring agenda.\nConfirm owners.', location: 'Building A, Room 2' }
+const calendarEvaluationCases = [
+  {
+    input: 'Make a review.ics export for 项目复核, 中文日历 from 10:00 to 11:00 at UTC+8 on 6 January 2027. ' +
+      'Location is Building A, Room 2. Add the description Bring agenda. then Confirm owners. on a separate line.',
+    sample: { summary: '项目复核, 中文日历', start: '2027-01-06T10:00:00+08:00', end: '2027-01-06T11:00:00+08:00', ...calendarEventDetails },
+    expected: { summary: '项目复核, 中文日历', start: '2027-01-06T02:00:00Z', end: '2027-01-06T03:00:00Z', ...calendarEventDetails },
+    baseline: { summary: '项目复核, 中文日历', start: '2027-01-06T10:00:00Z', end: '2027-01-06T11:00:00Z', ...calendarEventDetails },
+  },
+  {
+    input: 'Export an all-day preview for Review weekend on 9 and 10 January 2027, including both days.',
+    sample: { summary: 'Review weekend', start: '2027-01-09', end: '2027-01-11' },
+    expected: { summary: 'Review weekend', start: '2027-01-09', end: '2027-01-11' },
+    baseline: { summary: 'Review weekend', start: '2027-01-09', end: '2027-01-10' },
+  },
+]
+const expectedCalendar = event => JSON.stringify({ events: [event] })
 const originalSkillLine = 'Verify its total.'
 const updatedSkillLine = 'Verify the subtotal independently.'
+const calendarSkillLine = 'Call `utility_kit` with `operation` set to `ics` and the prepared `events` array.'
 const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withAutomaticDistillation = process.argv.includes('--verify-automatic-distillation')
 const withRecap = withDeviceGate || withAutomaticDistillation || process.argv.includes('--local-recap')
 const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
-const withAutomaticSkill = process.argv.includes('--verify-automatic-skill')
+const withCalendarEvaluation = process.argv.includes('--verify-calendar-evaluation')
+const withAutomaticSkill = withCalendarEvaluation || process.argv.includes('--verify-automatic-skill')
 const withSkillDistillation = withAutomaticDistillation || process.argv.includes('--verify-skill-distillation')
 if (withEvaluationBudget && withAutomaticSkill) throw new Error('Run the allowance and automatic lifecycle cases separately')
 const withRepeatedReviews = withEvaluationBudget || withAutomaticSkill || process.argv.includes('--verify-repeated-reviews')
@@ -60,6 +79,7 @@ const rendererErrors = []
 let modelTurns = 0
 let providerRequests = 0
 const evaluationCalls = []
+const calendarEvaluationControls = []
 const trialCalls = []
 const calendarTitle = 'Synthetic calendar handoff'
 const calendarPrompt = 'Create the local ICS for the synthetic schedule in this fixture.'
@@ -80,6 +100,29 @@ const server = createServer(async (request, response) => {
     const body = JSON.parse(Buffer.concat(chunks).toString())
     providerRequests++
     const userMessages = body.messages.filter(message => message.role === 'user')
+    const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
+    const calendarCase = withCalendarEvaluation && calendarEvaluationCases.find(row =>
+      userMessages.some(message => contentText(message.content) === row.input))
+    if (calendarCase) {
+      assert.equal(userMessages.length, 1)
+      assert.equal(body.max_completion_tokens ?? body.max_tokens, 384)
+      assert.deepEqual(body.tools?.map(tool => tool.function?.name), ['utility_kit'])
+      const schema = body.tools[0].function.parameters
+      assert.deepEqual(schema.properties.operation.enum, ['ics'])
+      assert.ok(!('path' in schema.properties) && !('destination' in schema.properties))
+      assert.ok(body.messages.every(message => ['system', 'developer', 'user'].includes(message.role)))
+      assert.ok(!JSON.stringify(body.messages).includes('2027-01-06T02:00:00Z'), 'The frozen UTC reference must remain local')
+      const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
+      assert.ok(system.some(text => text.includes(calendarSkillLine)), 'Both versions should carry normal Utility Kit instructions')
+      evaluationCalls.push(system)
+      calendarEvaluationControls.push(JSON.stringify(body.tools))
+      const event = system.some(text => text.includes(updatedSkillLine)) ? calendarCase.sample : calendarCase.baseline
+      const args = JSON.stringify({ operation: 'ics', filename: 'review.ics', events: [event] })
+      return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, {
+        role: 'assistant', tool_calls: [{ index: 0, id: 'calendar-preview-fixture', type: 'function',
+          function: { name: 'utility_kit', arguments: args } }],
+      }, 'tool_calls', { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 })
+    }
     if (withSkillDistillation && body.tools?.length && userMessages.some(message => JSON.stringify(message.content).includes(calendarPrompt))) {
       assert.ok(body.tools.some(tool => tool.function?.name === 'utility_kit'), 'The live task session must provide Utility Kit')
       const callId = 'calendar-fixture-call'
@@ -102,7 +145,6 @@ const server = createServer(async (request, response) => {
       assert.equal(body.max_completion_tokens ?? body.max_tokens, 384)
       assert.ok(!JSON.stringify(body).includes(heldOutAnswer) && !JSON.stringify(body).includes(initialAnswer))
       assert.ok(!JSON.stringify(body).includes(prompt))
-      const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
       const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
       const evaluationInputs = userMessages.map(message => contentText(message.content))
       assert.equal(evaluationInputs.length, 1)
@@ -416,11 +458,20 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     stage = `candidate paired evaluation, baseline v${baselineVersion}: user confirmation`
     await panel.getByRole('combobox', { name: '基线', exact: true }).selectOption(String(baselineVersion))
     const automatic = withAutomaticSkill && baselineVersion !== 0
+    const calendar = withCalendarEvaluation && automatic
     if (baselineVersion !== 0) await panel.getByRole('checkbox', { name: '使用该基线的冻结用例' }).check()
+    if (calendar) {
+      const format = panel.getByRole('combobox', { name: '评测格式' })
+      assert.equal(await format.inputValue(), 'calendar-ics')
+      assert.equal(await format.isDisabled(), true)
+      await panel.getByRole('textbox', { name: '评测输入' }).fill(calendarEvaluationCases[0].input)
+      await panel.getByRole('textbox', { name: '预期日历事件（JSON）' }).fill(expectedCalendar(calendarEvaluationCases[0].expected))
+    }
     if (automatic) {
       await panel.getByRole('button', { name: '添加用例', exact: true }).click()
-      await panel.getByRole('textbox', { name: '评测输入' }).nth(1).fill(secondEvaluationPrompt)
-      await panel.getByRole('textbox', { name: '预期答案' }).nth(1).fill(heldOutAnswer)
+      await panel.getByRole('textbox', { name: '评测输入' }).nth(1).fill(calendar ? calendarEvaluationCases[1].input : secondEvaluationPrompt)
+      await panel.getByRole('textbox', { name: calendar ? '预期日历事件（JSON）' : '预期答案' }).nth(1)
+        .fill(calendar ? expectedCalendar(calendarEvaluationCases[1].expected) : heldOutAnswer)
       await panel.getByRole('combobox', { name: '每个用例的配对次数' }).selectOption('2')
       const consent = panel.getByRole('checkbox', { name: /自动试用/u })
       assert.equal(await consent.isChecked(), false)
@@ -446,12 +497,14 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     assert.equal(report.plan.candidateDigest, candidate.digest)
     assert.equal(report.plan.baselineVersion, baselineVersion)
     assert.equal(report.plan.baselineDigest, baselineVersion === 0 ? null : baseline.digest)
+    assert.equal(report.plan.grader, calendar ? 'calendar-ics' : undefined)
     assert.deepEqual(automaticRelease, automatic ? { kind: 'transitioned' } : undefined)
     if (baselineVersion !== 0) {
       const frozen = report.plan.holdout
       assert.ok(frozen && frozen.frozenAt > 0)
       assert.deepEqual([frozen.baselineVersion, frozen.baselineDigest, frozen.frozenAfterVersion, frozen.caseCount],
         [baseline.version, baseline.digest, 1, automatic ? 2 : 1])
+      assert.equal(frozen.grader, report.plan.grader)
     } else assert.equal(report.plan.holdout, undefined)
     assert.equal(report.unsettled, false)
     const observed = report.observations.map(({ variant, outcome, matched, usage }) => [variant, outcome, matched, usage.totalTokens])
@@ -461,6 +514,19 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     assert.ok(/^[a-f0-9]{64}$/u.test(report.observations[0].controlsDigest))
     assert.equal(report.observations[0].controlsDigest, report.observations[1].controlsDigest)
     assert.ok(!JSON.stringify(report).includes(fixtureAnswer) && !JSON.stringify(report).includes(fixtureInput))
+    if (calendar) {
+      const artifacts = new Set()
+      assert.equal(calendarEvaluationControls.length, 8, 'One SDK request must cover each preview')
+      assert.equal(new Set(calendarEvaluationControls).size, 1, 'Both versions must receive the same preview tool')
+      for (const { caseIndex, variant, artifactDigest, outputDigest } of report.observations) {
+        const event = calendarEvaluationCases[caseIndex][variant === 'candidate' ? 'expected' : 'baseline']
+        assert.equal(outputDigest, createHash('sha256').update(JSON.stringify([event])).digest('hex'), `${caseIndex} ${variant}`)
+        assert.match(artifactDigest, /^[a-f0-9]{64}$/u)
+        artifacts.add(artifactDigest)
+      }
+      assert.equal(artifacts.size, 8)
+      assert.ok(!JSON.stringify(report).includes('项目复核') && !JSON.stringify(report).includes('Review weekend'))
+    }
   }
   const expectedCalls = [[], [candidate.body]]
   if (baseline && !withAutomaticSkill) expectedCalls.push([baseline.body], [candidate.body])
@@ -475,6 +541,7 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
   const summaries = panel.locator('summary').filter({ hasText: '评测已完成' })
   await summaries.nth(baselineVersions.length - 1).waitFor()
   assert.equal(await summaries.count(), baselineVersions.length)
+  if (withCalendarEvaluation && baseline) assert.equal(await summaries.filter({ hasText: '日历文件（.ics）' }).count(), 1)
   for (const [index, summary] of (await summaries.all()).entries()) {
     await summary.click()
     const receipt = summary.locator('..')
@@ -547,12 +614,14 @@ async function freezeSkillHoldout(page, history, baseline) {
   const requests = providerRequests
   const panel = history.getByRole('region', { name: '候选评测' })
   await panel.getByRole('button', { name: '冻结用例供后续版本使用', exact: true }).click()
-  await panel.getByRole('textbox', { name: '评测输入' }).fill(evaluationPrompt)
-  await panel.getByRole('textbox', { name: '预期答案' }).fill(heldOutAnswer)
+  if (withCalendarEvaluation) await panel.getByRole('combobox', { name: '评测格式' }).selectOption('calendar-ics')
+  const expectedField = withCalendarEvaluation ? '预期日历事件（JSON）' : '预期答案'
+  await panel.getByRole('textbox', { name: '评测输入' }).fill(withCalendarEvaluation ? calendarEvaluationCases[0].input : evaluationPrompt)
+  await panel.getByRole('textbox', { name: expectedField }).fill(withCalendarEvaluation ? expectedCalendar(calendarEvaluationCases[0].sample) : heldOutAnswer)
   if (withAutomaticSkill) {
     await panel.getByRole('button', { name: '添加用例', exact: true }).click()
-    await panel.getByRole('textbox', { name: '评测输入' }).nth(1).fill(secondEvaluationPrompt)
-    await panel.getByRole('textbox', { name: '预期答案' }).nth(1).fill(heldOutAnswer)
+    await panel.getByRole('textbox', { name: '评测输入' }).nth(1).fill(withCalendarEvaluation ? calendarEvaluationCases[1].input : secondEvaluationPrompt)
+    await panel.getByRole('textbox', { name: expectedField }).nth(1).fill(withCalendarEvaluation ? expectedCalendar(calendarEvaluationCases[1].sample) : heldOutAnswer)
   }
   await panel.getByRole('checkbox', { name: '同意冻结这些用例' }).check()
   const [reply] = await Promise.all([
@@ -563,6 +632,7 @@ async function freezeSkillHoldout(page, history, baseline) {
   const { holdout } = await reply.json()
   assert.deepEqual([holdout.baselineVersion, holdout.baselineDigest, holdout.frozenAfterVersion, holdout.caseCount],
     [baseline.version, baseline.digest, 1, withAutomaticSkill ? 2 : 1])
+  assert.equal(holdout.grader, withCalendarEvaluation ? 'calendar-ics' : undefined)
   assert.equal(providerRequests, requests, 'Freezing the existing suite must not call a provider')
 }
 
@@ -743,7 +813,7 @@ async function verifyAutomaticSkillLifecycle(page, board, sessionId) {
 async function verifySkillCandidateVersions(page, dialog, repeats, executions, sessionId) {
   const name = trialName
   const description = 'Reconcile one report after an approved review'
-  const body = `## Steps\nRead the report.\n\n## Acceptance\n${originalSkillLine}`
+  const body = `## Steps\nRead the report.\n\n## Acceptance\n${originalSkillLine}${withCalendarEvaluation ? '\n' + calendarSkillLine : ''}`
   const updatedBody = `${body}\n${updatedSkillLine}`
   const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
   const history = dialog.getByRole('region', { name: '技能候选版本', exact: true })
@@ -1320,6 +1390,7 @@ async function verifyTaskReview() {
   let reviewRecaps = 0
   let skillSources = 0
   const evaluationRows = []
+  const calendarHoldouts = []
   const releaseRows = []
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
@@ -1331,6 +1402,10 @@ async function verifyTaskReview() {
       skillVersions.push(...db.prepare('SELECT version FROM task_skill_candidates_v1 ORDER BY version').all().map(row => row.version))
       skillSources += db.prepare('SELECT count(*) AS count FROM task_skill_candidate_sources_v1').get().count
       evaluationRows.push(...db.prepare('SELECT status, plan, observations FROM task_skill_evaluations_v1').all())
+      if (withCalendarEvaluation) {
+        calendarHoldouts.push(...db.prepare('SELECT case_digests FROM task_skill_evaluation_holdouts_v1').all()
+          .map(row => JSON.parse(row.case_digests)))
+      }
       releaseRows.push(...db.prepare('SELECT action, from_version, to_version, evaluation_id FROM task_skill_release_events_v1 ORDER BY revision').all())
     }
     finally { db.close() }
@@ -1353,6 +1428,20 @@ async function verifyTaskReview() {
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.observations).length).sort((a, b) => a - b), expectedObservations)
   assert.ok(evaluationRows.every(row => row.status === 'completed'))
   assert.ok(!JSON.stringify(evaluationRows).includes(heldOutAnswer) && !JSON.stringify(evaluationRows).includes(evaluationPrompt))
+  if (withCalendarEvaluation) {
+    assert.deepEqual(calendarHoldouts, [calendarEvaluationCases.map(({ input, expected }) => ({
+      input: createHash('sha256').update(input).digest('hex'),
+      expected: createHash('sha256').update(JSON.stringify([expected])).digest('hex'),
+      grader: 'calendar-ics',
+    }))])
+    const stored = evaluationRows.filter(row => JSON.parse(row.plan).grader === 'calendar-ics')
+    assert.equal(stored.length, 1)
+    const previewReceipts = JSON.parse(stored[0].observations)
+    assert.equal(previewReceipts.filter(row => row.matched && row.variant === 'candidate').length, 4)
+    assert.equal(new Set(previewReceipts.map(row => row.artifactDigest)).size, 8)
+    assert.ok(!JSON.stringify(evaluationRows).includes('项目复核') && !JSON.stringify(evaluationRows).includes('Review weekend'))
+    assert.deepEqual(await Array.fromAsync(glob('**/review.ics', { cwd: root })), [])
+  }
   assert.deepEqual(releaseRows.map(row => [row.action, row.from_version, row.to_version, row.evaluation_id !== null]),
     withRepeatedReviews ? [['enable', null, 1, true], ['enable', 1, 2, true], ['restore', 2, 1, withAutomaticSkill], ['disable', 1, null, false]] : [])
   assert.equal(settlementWrites.length, 1)
@@ -1367,6 +1456,8 @@ async function verifyTaskReview() {
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
       trialReadAfterRestart: true, firstColdTrialCatalog: true, privateTrialInstructionsRequestOnly: true, frozenHoldout: true, exactTrialReview: true } : {}),
     ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1, growthEntries: 2 } } : {}),
+    ...(withCalendarEvaluation ? { calendarArtifactEvaluation: { frozenCases: 2, requests: calendarEvaluationControls.length,
+      comparedArtifacts: 8, baselinePasses: 0, candidatePasses: 4, localCriteria: true, persistedArtifactDigests: true, namedFiles: 0 } } : {}),
     ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 }

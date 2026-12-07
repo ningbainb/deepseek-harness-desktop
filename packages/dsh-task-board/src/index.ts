@@ -28,7 +28,7 @@ import {
   makeTaskBoardRunFeedbackRoute, makeTaskBoardSkillCandidateRoute, makeTaskBoardSkillDraftRoute, makeTaskBoardTaskReviewRoute,
   type SkillDraftArchive, type SkillDraftArtifacts,
 } from './host/run-feedback-route.ts'
-import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
+import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationCalendarPreview, type SkillEvaluationModel } from './host/skill-evaluation-route.ts'
 import { makeTaskBoardSkillDistillationRoute, type SkillDistillationSource } from './host/skill-distillation-route.ts'
 import { makeTaskBoardSkillAutomationRoute } from './host/skill-automation-route.ts'
 import { runSkillAutomationWhenIdle } from './host/skill-automation-runtime.ts'
@@ -218,7 +218,10 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       const model = feedbackCtx.get('desktopSkillEvaluationModel' as never, false) as SkillEvaluationModel | undefined
       return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
         ? model : undefined
-    }, { ready: releaseRuntimeReady, changed: releaseChanged })
+    }, { ready: releaseRuntimeReady, changed: releaseChanged }, () => {
+      const preview: unknown = feedbackCtx.get('utilityKitCalendarPreview' as never, false)
+      return typeof preview === 'function' ? preview as SkillEvaluationCalendarPreview : undefined
+    })
     feedbackCtx.inject(['agents'] as never, trialCtx => {
       const agents = trialCtx.get('agents' as never, false) as { get(sessionId: SessionId): unknown } | undefined
       if (!agents || typeof agents.get !== 'function') return

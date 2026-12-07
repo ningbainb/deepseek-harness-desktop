@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SkillCandidateEvaluation } from '../src/client/board/SkillCandidateEvaluation.tsx'
 import { SkillCandidateHistory } from '../src/client/board/SkillCandidateHistory.tsx'
 import type { SkillCandidate } from '../src/core/skill-candidates.ts'
-import type { SkillEvaluationAutomaticRelease, SkillEvaluationInput, SkillEvaluationReport } from '../src/core/skill-evaluation.ts'
+import type { SkillEvaluationAutomaticRelease, SkillEvaluationHoldout, SkillEvaluationInput, SkillEvaluationReport } from '../src/core/skill-evaluation.ts'
 import type { SkillReleaseState } from '../src/core/skill-releases.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -81,10 +81,24 @@ async function fillCases(values: string[]): Promise<void> {
   })
 }
 
-it('can freeze cases without a configured provider after the owner approves', async () => {
+const timedCalendar = '{"events":[{"summary":"Design review","start":"2027-01-06T02:00:00Z","end":"2027-01-06T03:00:00Z"}]}'
+const allDayCalendar = '{"events":[{"summary":"Offsite","start":"2027-01-06","end":"2027-01-07"}]}'
+
+function formatControl(label = 'Evaluation format'): HTMLSelectElement {
+  const field = Array.from(document.querySelectorAll('label')).find(item => item.querySelector('span')?.textContent === label)
+  const select = field?.querySelector('select')
+  if (!select) throw new Error(`Missing format selector: ${label}`)
+  return select
+}
+
+it.each([
+  { format: 'Exact answer', expected: 'Private reference A' },
+  { format: 'Calendar file (.ics)', grader: 'calendar-ics', expected: timedCalendar },
+] as const)('can freeze $format cases without a configured provider after the owner approves', async testCase => {
   document.documentElement.lang = 'en'
   const candidate = { ...comparisonCandidate, version: 1, digest: 'b'.repeat(64) }
-  const holdout = { baselineVersion: candidate.version, baselineDigest: candidate.digest, frozenAfterVersion: 3, frozenAt: 100, caseCount: 1 }
+  const grader = testCase.grader ? { grader: testCase.grader } : {}
+  const holdout = { baselineVersion: candidate.version, baselineDigest: candidate.digest, frozenAfterVersion: 3, frozenAt: 100, caseCount: 1, ...grader }
   const posts: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
     if (options?.method === 'POST') {
@@ -98,12 +112,18 @@ it('can freeze cases without a configured provider after the owner approves', as
   root = createRoot(document.body.appendChild(document.createElement('div')))
   await act(async () => { root!.render(<SkillCandidateEvaluation candidate={candidate} onEvaluated={onEvaluated} />) })
   await act(async () => { action('Freeze cases for a later version').click() })
-  await fillCases(['Use row A', 'Private reference A'])
+  expect(Array.from(formatControl().options, option => option.textContent)).toContain(testCase.format)
+  if (testCase.grader) {
+    await selectControl(formatControl(), testCase.grader)
+    await fillCases(['Create a calendar event', '{"events":[]}'])
+    expect(checkbox('Approve freezing these cases')?.disabled).toBe(true)
+  }
+  await fillCases(['Use row A', testCase.expected])
   expect(action('Freeze this suite').disabled).toBe(true)
   await act(async () => { document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click() })
   await act(async () => { action('Freeze this suite').click() })
   expect(posts).toEqual([{ kind: 'freeze-holdout', name: candidate.name, baselineVersion: candidate.version,
-    baselineDigest: candidate.digest, cases: [{ input: 'Use row A', expected: 'Private reference A' }], approved: true }])
+    baselineDigest: candidate.digest, cases: [{ input: 'Use row A', expected: testCase.expected }], approved: true, ...grader }])
   expect(document.body.textContent).toContain('Eligible comparisons start after v3')
   expect(document.querySelector('textarea')).toBeNull()
   expect(onEvaluated).not.toHaveBeenCalled()
@@ -135,7 +155,10 @@ it('lets a later candidate select an older frozen baseline and requires the orig
   await choose(1, 'model')
   expect(Array.from(document.querySelectorAll('select')[2]!.options, option => option.value)).toContain('1')
   await choose(2, '1')
+  await selectControl(formatControl(), 'calendar-ics')
   await act(async () => { document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click() })
+  expect(formatControl().value).toBe('')
+  expect(formatControl().disabled).toBe(true)
   await fillCases(['Use row A', 'Private reference A'])
   expect(action('Start paired evaluation').disabled).toBe(true)
   await act(async () => { action('Add case').click() })
@@ -145,6 +168,7 @@ it('lets a later candidate select an older frozen baseline and requires the orig
   expect(posts).toEqual([expect.objectContaining({ holdout: true, baselineVersion: 1, version: 3, approved: true,
     cases: [{ input: 'Use row A', expected: 'Private reference A' }, { input: 'Use row B', expected: 'Private reference B' }],
   })])
+  expect(posts[0]).not.toHaveProperty('grader')
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('the original cases')
 })
 
@@ -159,16 +183,17 @@ function checkbox(label: string): HTMLInputElement | undefined {
     ?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? undefined
 }
 
-async function selectControl(index: number, value: string): Promise<void> {
+async function selectControl(control: number | HTMLSelectElement, value: string): Promise<void> {
   await act(async () => {
-    const select = document.querySelectorAll('select')[index]!
+    const select = typeof control === 'number' ? document.querySelectorAll('select')[control]! : control
     select.value = value
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
 }
 
-function mockEvaluation(automaticOutcome: SkillEvaluationAutomaticRelease['kind'] = 'transitioned', holdout = automaticHoldout, disconnect = false): SkillEvaluationInput[] {
+function mockEvaluation(automaticOutcome: SkillEvaluationAutomaticRelease['kind'] = 'transitioned', holdout: SkillEvaluationHoldout = automaticHoldout, disconnect = false): SkillEvaluationInput[] {
   const posts: SkillEvaluationInput[] = []
+  const reports: SkillEvaluationReport[] = []
   vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
     const path = new URL(url, 'http://localhost')
     if (path.pathname.endsWith('/skill-candidates')) {
@@ -182,12 +207,14 @@ function mockEvaluation(automaticOutcome: SkillEvaluationAutomaticRelease['kind'
       const report: SkillEvaluationReport = { id: input.id, status: 'completed', createdAt: 100, unsettled: false, observations: [],
         plan: { name: input.name, version: input.version, candidateDigest: input.digest, baselineVersion: input.baselineVersion,
           baselineDigest: holdout.baselineDigest, provider: input.provider, model: input.model, repetitions: input.repetitions,
-          maxOutputTokens: 384, caseDigests: input.cases.map(() => ({ input: 'c'.repeat(64), expected: 'd'.repeat(64) })), holdout } }
+          maxOutputTokens: 384, caseDigests: input.cases.map(() => ({ input: 'c'.repeat(64), expected: 'd'.repeat(64) })),
+          ...(input.holdout && { holdout }), ...(input.grader && { grader: input.grader }) } }
+      reports.push(report)
       return Response.json({ report, ...(input.automaticTrial && { automaticRelease: { kind: automaticOutcome } }) })
     }
     if (path.searchParams.has('catalog')) return Response.json({ providers: ['provider'] })
     if (path.searchParams.has('provider')) return Response.json({ models: ['model', 'other-model'] })
-    return Response.json({ reports: [], hasMore: false, budget: { limit: 48, remaining: 48, windowMs: 86_400_000 }, eligibleHoldouts: [holdout] })
+    return Response.json({ reports, hasMore: false, budget: { limit: 48, remaining: 48, windowMs: 86_400_000 }, eligibleHoldouts: [holdout] })
   })
   return posts
 }
@@ -199,6 +226,10 @@ const english = {
   automatic: 'Allow automatic trial for v3',
   paid: 'Approve these requests to the selected model',
   start: 'Start paired evaluation',
+  format: 'Evaluation format',
+  calendar: 'Calendar file (.ics)',
+  expectedEvents: 'Expected calendar events (JSON)',
+  localEvents: 'Expected events stay local',
 }
 const chinese = {
   panel: '候选评测',
@@ -207,7 +238,110 @@ const chinese = {
   automatic: '允许自动试用 v3',
   paid: '同意向所选模型发起以上请求',
   start: '开始配对评测',
+  format: '评测格式',
+  calendar: '日历文件（.ics）',
+  expectedEvents: '预期日历事件（JSON）',
+  localEvents: '预期事件留在本机',
 }
+
+it.each([
+  ['en', english],
+  ['zh', chinese],
+] as const)('validates local calendar criteria and labels calendar receipts in %s', async (language, labels) => {
+  document.documentElement.lang = language
+  const posts = mockEvaluation()
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => { root!.render(<SkillCandidateEvaluation candidate={comparisonCandidate} onEvaluated={() => {}} />) })
+  await selectControl(0, 'provider')
+  await selectControl(1, 'model')
+  await fillCases(['Check the totals', 'Exact text'])
+  await act(async () => { checkbox(labels.paid)!.click() })
+  await act(async () => { action(labels.start).click() })
+  expect(posts[0]).not.toHaveProperty('grader')
+
+  const format = formatControl(labels.format)
+  expect(format.selectedOptions[0]?.textContent).not.toBe(labels.calendar)
+  await selectControl(format, 'calendar-ics')
+  expect(format.selectedOptions[0]?.textContent).toBe(labels.calendar)
+  expect(document.body.textContent).toContain(labels.expectedEvents)
+  expect(document.body.textContent).toContain(labels.localEvents)
+  expect(document.body.textContent).toContain('2027-01-06T02:00:00Z')
+  await fillCases(['Create a calendar event', '{"events":[]}'])
+  expect(document.querySelectorAll('textarea')[1]?.getAttribute('aria-invalid')).toBe('true')
+  expect(checkbox(labels.paid)?.disabled).toBe(true)
+  expect(action(labels.start).disabled).toBe(true)
+  await fillCases(['Create a calendar event', timedCalendar])
+  expect(checkbox(labels.paid)?.disabled).toBe(false)
+  await act(async () => { checkbox(labels.paid)!.click() })
+  await act(async () => { action(labels.start).click() })
+  expect(posts).toHaveLength(2)
+  expect(posts[1]).toMatchObject({ grader: 'calendar-ics', approved: true,
+    cases: [{ input: 'Create a calendar event', expected: timedCalendar }],
+  })
+  const receipts = Array.from(document.querySelectorAll('summary'), item => item.textContent)
+  expect(receipts).toHaveLength(2)
+  expect(receipts.filter(item => item?.includes(labels.calendar))).toHaveLength(1)
+})
+
+it('clears paid approval and the retry ID after changing evaluation formats', async () => {
+  document.documentElement.lang = 'en'
+  const posts = mockEvaluation('transitioned', automaticHoldout, true)
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => { root!.render(<SkillCandidateEvaluation candidate={comparisonCandidate} onEvaluated={() => {}} />) })
+  await selectControl(0, 'provider')
+  await selectControl(1, 'model')
+  await fillCases(['Create an event', timedCalendar])
+  await act(async () => { checkbox(english.paid)!.click() })
+  await act(async () => { action(english.start).click() })
+  await act(async () => { checkbox(english.paid)!.click() })
+  await selectControl(formatControl(), 'calendar-ics')
+  expect(checkbox(english.paid)?.checked).toBe(false)
+  expect(action(english.start).disabled).toBe(true)
+  await act(async () => { checkbox(english.paid)!.click() })
+  await act(async () => { action(english.start).click() })
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).not.toHaveProperty('grader')
+  expect(posts[1]?.grader).toBe('calendar-ics')
+  expect(posts[1]?.id).not.toBe(posts[0]!.id)
+})
+
+it('locks the format to a calendar holdout and allows either manual or automatic evaluation', async () => {
+  document.documentElement.lang = 'en'
+  const posts = mockEvaluation('transitioned', { ...automaticHoldout, grader: 'calendar-ics' }, true)
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => { root!.render(<SkillCandidateEvaluation candidate={comparisonCandidate} release={release} onEvaluated={() => {}} />) })
+  await selectControl(0, 'provider')
+  await selectControl(1, 'model')
+  await selectControl(2, '1')
+  await selectControl(3, '2')
+  await act(async () => { action(english.addCase).click() })
+  await fillCases(['Create a review event', timedCalendar, 'Create an all-day offsite', allDayCalendar])
+  await act(async () => { checkbox(english.paid)!.click() })
+  await act(async () => { checkbox(english.holdout)!.click() })
+  expect(formatControl().value).toBe('calendar-ics')
+  expect(formatControl().disabled).toBe(true)
+  expect(checkbox(english.paid)?.checked).toBe(false)
+  expect(checkbox(english.automatic)?.disabled).toBe(false)
+  await act(async () => { checkbox(english.automatic)!.click() })
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await act(async () => { checkbox(english.paid)!.click() })
+    await act(async () => { action(english.start).click() })
+  }
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).toMatchObject({ holdout: true, grader: 'calendar-ics', automaticTrial: { expectedRevision: 7 } })
+  expect(posts[1]).toEqual(posts[0])
+  await act(async () => { checkbox(english.holdout)!.click() })
+  expect(formatControl().value).toBe('')
+  expect(formatControl().disabled).toBe(false)
+  await act(async () => { checkbox(english.holdout)!.click() })
+  expect(checkbox(english.automatic)?.checked).toBe(false)
+  await act(async () => { checkbox(english.paid)!.click() })
+  await act(async () => { action(english.start).click() })
+  expect(posts).toHaveLength(3)
+  expect(posts[2]).toMatchObject({ holdout: true, grader: 'calendar-ics' })
+  expect(posts[2]).not.toHaveProperty('automaticTrial')
+  expect(posts[2]?.id).not.toBe(posts[0]!.id)
+})
 
 async function prepareFrozenEvaluation(labels = english): Promise<void> {
   await selectControl(0, 'provider')

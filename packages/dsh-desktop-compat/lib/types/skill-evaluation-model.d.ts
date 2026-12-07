@@ -8,11 +8,13 @@ declare module '@deepseek-ai/dsh-llm/types' {
 interface EvaluationSample {
     prompt: string;
     skill?: string;
+    grader?: 'calendar-ics';
     signal: AbortSignal;
 }
 interface EvaluationCompletion {
     outcome: 'stop' | 'truncated' | 'failed' | 'cancelled';
     text?: string;
+    calendarArguments?: string;
     usage?: TokenUsage;
     controlsDigest?: string;
 }

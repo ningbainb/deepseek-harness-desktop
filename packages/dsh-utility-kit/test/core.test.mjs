@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
 import { calendar, skillDraft } from '../src/calendar-skill.ts'
 import * as utilityKit from '../src/index.ts'
 import { requireDistinctPaths, safePath } from '../src/paths.ts'
@@ -22,6 +23,28 @@ async function fixture(t) {
   t.after(() => rm(directory, { recursive: true, force: true }))
   return realpath(directory)
 }
+
+test('the calendar preview service serializes events without workspace services', async t => {
+  const ctx = new Context()
+  const plugin = ctx.plugin({ apply: utilityKit.apply })
+  t.after(() => plugin.dispose())
+  await plugin
+
+  const preview = ctx.get('utilityKitCalendarPreview', false)
+  assert.equal(typeof preview, 'function')
+  const ics = preview([
+    { summary: '会议,复核', start: '2027-01-01T01:03+08:00', description: 'Bring agenda.\r\nConfirm owners.', location: 'Building A, Room 2' },
+    { summary: '休假', start: '2028-02-29', end: '2028-03-01' },
+  ], '项目复核.ICS')
+  assert.match(ics, /SUMMARY:会议\\,复核\r\n/u)
+  assert.match(ics, /DTSTART:20261231T170300Z\r\n/u)
+  assert.match(ics, /DESCRIPTION:Bring agenda\.\\nConfirm owners\.\r\n/u)
+  assert.match(ics, /LOCATION:Building A\\, Room 2\r\n/u)
+  assert.match(ics, /DTSTART;VALUE=DATE:20280229\r\nDTEND;VALUE=DATE:20280301\r\n/u)
+  for (const filename of ['../review.ics', 'dir\\review.ics', 'review.txt', 'NUL.ics', '所'.repeat(79) + '.ics']) {
+    assert.throws(() => preview([{ summary: '会议', start: '2027-01-01' }], filename), /filename|path/u)
+  }
+})
 
 test('ICS emits RFC 5545 UTC and DATE values, UTF-8 folding and escaped text', () => {
   const summary = '中文会议'.repeat(15)

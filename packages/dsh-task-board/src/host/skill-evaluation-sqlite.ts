@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import {
   evaluationCallCount, evaluationTrial, SKILL_EVALUATION_BUDGET_WINDOW_MS, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
-  SKILL_EVALUATION_REQUEST_LIMIT, type SkillEvaluationBudget, type SkillEvaluationCommand,
+  SKILL_EVALUATION_REQUEST_LIMIT, type SkillEvaluationBudget, type SkillEvaluationCaseDigest, type SkillEvaluationCommand,
   type SkillEvaluationHoldout, type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
 } from '../core/skill-evaluation.ts'
 import { transaction } from './private-sqlite.ts'
@@ -20,8 +20,10 @@ function plannedCalls(plan: SkillEvaluationPlan): number {
 }
 
 function frozenHoldout(row: EvaluationRow): SkillEvaluationHoldout {
+  const [first] = JSON.parse(String(row.case_digests)) as SkillEvaluationCaseDigest[]
   return { baselineVersion: Number(row.baseline_version), baselineDigest: String(row.baseline_digest),
-    frozenAfterVersion: Number(row.frozen_after_version), frozenAt: Number(row.frozen_at), caseCount: Number(row.case_count) }
+    frozenAfterVersion: Number(row.frozen_after_version), frozenAt: Number(row.frozen_at), caseCount: Number(row.case_count),
+    ...(first?.grader === 'calendar-ics' ? { grader: first.grader } : {}) }
 }
 
 export function openSkillEvaluationsSqlite(db: DatabaseSync) {
@@ -164,6 +166,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
             || candidate.get(principal, name, baselineVersion)?.digest !== baselineDigest
             || candidate.get(principal, name, version)?.digest !== candidateDigest) return { kind: 'holdout-conflict' }
           verified.holdout = frozenHoldout(saved)
+          if (verified.grader !== verified.holdout.grader) return { kind: 'holdout-conflict' }
         }
         const plan = JSON.stringify(verified)
         if (row !== undefined) return row.plan === plan ? { kind: 'report', report: report(row, now) } : { kind: 'conflict' }

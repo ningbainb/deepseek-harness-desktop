@@ -1,7 +1,8 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { EventEmitter } from 'node:events'
 import { expect, it, vi } from 'vitest'
 import { createSkillEvaluationModel } from '../src/skill-evaluation-model.ts'
+import { LlmAdapter, LlmRuntime, ToolCallId, type GenerateOptions, type StreamChunk } from './session-sdk-fixture.ts'
 
 type PrepareCall = Context['llm']['prepareCall']
 type CallConfig = Parameters<PrepareCall>[0]
@@ -36,7 +37,8 @@ it('uses one prepared SDK request per text sample with common controls and witho
   const evaluation = await model.prepare('configured', 'chosen', 384, signal)
   const baseline = await evaluation.complete({ prompt: 'Frozen input', signal })
   const candidate = await evaluation.complete({ prompt: 'Frozen input', skill: 'Exact saved body', signal })
-  expect(baseline).toMatchObject({ outcome: 'stop', text: 'Verified.', usage, controlsDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+  expect(baseline).toMatchObject({ outcome: 'stop', text: 'Verified.', usage,
+    controlsDigest: '0b72e2fe381582fe6ae1c59816e320afa776a365e4c6727d013173757b202caa' })
   expect(candidate).toEqual(baseline)
   expect(prepareCall).toHaveBeenCalledTimes(2)
   const [withoutSkill, withSkill] = stream.mock.calls.map(([options]) => options)
@@ -62,4 +64,135 @@ it('stops a prepared comparison when its configured provider or effective contro
   await expect(next.complete({ prompt: 'Frozen input', signal })).resolves.toEqual({ outcome: 'failed' })
   expect(next.invalidated.aborted).toBe(true)
   expect(stream).toHaveBeenCalledTimes(1)
+})
+
+const calendarEvent = {
+  summary: 'Release review', start: '2026-12-09', end: '2026-12-10', description: 'Review the release notes.', location: 'Meeting room',
+}
+const calendarInput = { operation: 'ics', events: [calendarEvent], filename: 'release-review.ics' }
+const calendarArguments = JSON.stringify(calendarInput)
+const savedCalendarSkill = `---
+name: release-calendar
+description: Export a verified calendar attachment.
+---
+
+# Release calendar
+
+Prepare the requested events. Use YYYY-MM-DD and an exclusive end date for all-day events.
+Call \`utility_kit\` with \`operation\` set to \`ics\` and the prepared \`events\` array.
+Include any requested description and location. Expect one .ics attachment and verify its events.`
+const calendarUsage = { inputTokens: 10, outputTokens: 20, cacheReadTokens: 7, totalTokens: 37 }
+const callId = ToolCallId('calendar-call')
+const toolStart = { type: 'block-start', index: 1, blockType: 'tool-call' } as const
+const toolFinish = { type: 'finish', reason: { kind: 'tool-calls' } } as const
+
+function toolEnd(raw: string, index = 1): StreamChunk {
+  return { type: 'block-end', index, block: { type: 'tool-call', id: callId, name: 'utility_kit', arguments: raw } }
+}
+
+async function calendarFixture(chunks: readonly StreamChunk[], compare = false) {
+  const requests: GenerateOptions[] = []
+  class FixtureAdapter extends LlmAdapter {
+    async listModels(provider: string) { return [{ provider, id: 'chosen', name: 'Fixture model' }] }
+    async *stream(options: GenerateOptions) {
+      requests.push(options)
+      yield* chunks
+    }
+  }
+  const ctx = new Context()
+  const signal = new AbortController().signal
+  try {
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['configured'], new FixtureAdapter())
+    const model = createSkillEvaluationModel(ctx)
+    const evaluation = await model.prepare('configured', 'chosen', 384, signal)
+    const sample = { prompt: 'Plan release review', grader: 'calendar-ics', signal } as const
+    const baseline = await evaluation.complete(sample)
+    const candidate = compare ? await evaluation.complete({ ...sample, skill: savedCalendarSkill }) : undefined
+    return { requests, baseline, candidate }
+  } finally {
+    await ctx.fiber.dispose()
+  }
+}
+
+it('captures the saved calendar skill’s Utility Kit call through the SDK with identical tools and provider controls', async () => {
+  const { baseline, candidate, requests } = await calendarFixture([
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 0, text: 'Private reasoning' },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'Private reasoning' } },
+    toolStart,
+    { type: 'tool-call-delta', index: 1, id: callId, name: 'utility_kit', argumentsDelta: ` ${calendarArguments.slice(0, 30)}` },
+    { type: 'tool-call-delta', index: 1, id: callId, argumentsDelta: calendarArguments.slice(30) },
+    toolEnd(calendarArguments),
+    { type: 'usage', usage: calendarUsage },
+    toolFinish,
+  ], true)
+  expect(baseline).toEqual({ outcome: 'stop', calendarArguments: ` ${calendarArguments}`, usage: calendarUsage,
+    controlsDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+  expect(candidate).toEqual(baseline)
+  expect(requests).toHaveLength(2)
+  const [withoutSkill, withSkill] = requests
+  expect(withoutSkill).toMatchObject({ provider: 'configured', model: 'chosen', maxTokens: 384,
+    purpose: 'community-skill-evaluation', messages: [{ role: 'user', content: [{ type: 'text', text: 'Plan release review' }] }],
+    tools: [{ name: 'utility_kit', description: expect.stringMatching(/YYYY-MM-DD.*exclusive.*timezone-aware/u), parameters: {
+      type: 'object', required: ['operation', 'events'], additionalProperties: false,
+      properties: {
+        operation: { type: 'string', enum: ['ics'] }, filename: { type: 'string', maxLength: 240 },
+        events: { type: 'array', minItems: 1, maxItems: 4, items: {
+          type: 'object', required: ['summary', 'start'], additionalProperties: false,
+          properties: {
+            summary: { type: 'string', maxLength: 512 }, start: { type: 'string' }, end: { type: 'string' },
+            description: { type: 'string', maxLength: 4096 }, location: { type: 'string', maxLength: 512 },
+          },
+        } },
+      },
+    } }],
+  })
+  expect(withoutSkill).not.toHaveProperty('system')
+  expect(withoutSkill).not.toHaveProperty('sessionId')
+  expect(withoutSkill).not.toHaveProperty('toolHistory')
+  expect(withSkill).toEqual({ ...withoutSkill, system: savedCalendarSkill, signal: expect.any(AbortSignal) })
+})
+
+it.each<[string, readonly StreamChunk[]]>([
+  ['assistant text in place of a tool call', [{ type: 'text-delta', index: 0, text: calendarArguments }, { type: 'finish', reason: { kind: 'stop' } }]],
+  ['an extra tool call', [toolEnd(calendarArguments), toolEnd(calendarArguments, 2), toolFinish]],
+  ['an undeclared tool name in a delta', [{ type: 'tool-call-delta', index: 1, id: callId, name: 'other_tool', argumentsDelta: '' }, toolEnd(calendarArguments), toolFinish]],
+  ['an undeclared completed tool', [{ type: 'block-end', index: 1, block: { type: 'tool-call', id: callId, name: 'other_tool', arguments: calendarArguments } }, toolFinish]],
+  ['a changed call identity', [{ type: 'tool-call-delta', index: 1, id: ToolCallId('other-call'), argumentsDelta: '' }, toolEnd(calendarArguments), toolFinish]],
+  ['a reused reasoning index', [{ type: 'reasoning-delta', index: 1, text: 'Private reasoning' }, toolEnd(calendarArguments), toolFinish]],
+  ['finished deltas without a completed block', [toolStart, { type: 'tool-call-delta', index: 1, id: callId, name: 'utility_kit', argumentsDelta: calendarArguments }, toolFinish]],
+  ['a completed block without a terminal finish', [toolEnd(calendarArguments)]],
+  ['a completed block with an ordinary stop', [toolEnd(calendarArguments), { type: 'finish', reason: { kind: 'stop' } }]],
+  ['a tool block after finish', [toolEnd(calendarArguments), toolFinish, toolEnd(calendarArguments, 2)]],
+  ['a completed block with malformed JSON', [toolEnd('{"operation":"ics","events":[{"summary":"Private event"'), toolFinish]],
+  ['an undeclared Utility Kit operation', [toolEnd(JSON.stringify({ ...calendarInput, operation: 'zip' })), toolFinish]],
+  ['a missing operation', [toolEnd(JSON.stringify({ events: [calendarEvent] })), toolFinish]],
+  ['workspace arguments in an ICS call', [toolEnd(JSON.stringify({ ...calendarInput, destination: 'workspace-dir' })), toolFinish]],
+  ['a non-string filename', [toolEnd(JSON.stringify({ ...calendarInput, filename: 123 })), toolFinish]],
+  ['an overlong filename', [toolEnd(JSON.stringify({ ...calendarInput, filename: `${'a'.repeat(237)}.ics` })), toolFinish]],
+  ['malformed events in a tool payload', [toolEnd(JSON.stringify({ ...calendarInput, events: [{ ...calendarEvent, start: 1 }] })), toolFinish]],
+  ['a non-string location', [toolEnd(JSON.stringify({ ...calendarInput, events: [{ ...calendarEvent, location: ['private'] }] })), toolFinish]],
+  ['too many events in a tool payload', [toolEnd(JSON.stringify({ ...calendarInput, events: Array(5).fill(calendarEvent) })), toolFinish]],
+  ['an overlong summary', [toolEnd(JSON.stringify({ ...calendarInput, events: [{ ...calendarEvent, summary: 's'.repeat(513) }] })), toolFinish]],
+  ['an overlong description', [toolEnd(JSON.stringify({ ...calendarInput, events: [{ ...calendarEvent, description: 'd'.repeat(4097) }] })), toolFinish]],
+  ['an oversized completed block', [toolEnd(calendarArguments.padEnd(16_385)), toolFinish]],
+  ['oversized deltas', [{ type: 'tool-call-delta', index: 1, id: callId, name: 'utility_kit', argumentsDelta: calendarArguments.padEnd(16_385) }, toolEnd(calendarArguments), toolFinish]],
+  ['different streamed and completed payloads', [{ type: 'tool-call-delta', index: 1, id: callId, name: 'utility_kit', argumentsDelta: calendarArguments.replace('Release review', 'Private event') }, toolEnd(calendarArguments), toolFinish]],
+])('rejects %s without returning calendar arguments or assistant text', async (_label, chunks) => {
+  const { baseline, requests } = await calendarFixture([{ type: 'usage', usage: calendarUsage }, ...chunks])
+  expect(baseline).toEqual({ outcome: 'failed', usage: calendarUsage, controlsDigest: expect.any(String) })
+  expect(requests).toHaveLength(1)
+})
+
+it('accepts Utility Kit calendar arguments with only the required fields', async () => {
+  const minimal = '{"operation":"ics","events":[{"summary":"Review","start":"2026-12-09"}]}'
+  const { baseline } = await calendarFixture([toolEnd(minimal), toolFinish])
+  expect(baseline).toMatchObject({ outcome: 'stop', calendarArguments: minimal })
+})
+
+it('preserves the truncated outcome and usage without returning a completed block', async () => {
+  const { baseline } = await calendarFixture([toolEnd(calendarArguments), { type: 'usage', usage: calendarUsage },
+    { type: 'finish', reason: { kind: 'max-tokens' } }])
+  expect(baseline).toEqual({ outcome: 'truncated', usage: calendarUsage, controlsDigest: expect.any(String) })
 })

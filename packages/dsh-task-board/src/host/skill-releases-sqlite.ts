@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { qualifiesForAutomaticTrial } from '../core/skill-automatic-gates.ts'
 import { isSkillDraftName } from '../core/skill-candidates.ts'
-import { evaluationCallCount, isEvaluationKey, isEvaluationVersion, type SkillEvaluationObservation, type SkillEvaluationPlan } from '../core/skill-evaluation.ts'
+import {
+  evaluationCallCount, isEvaluationDigest, isEvaluationKey, isEvaluationVersion,
+  type SkillEvaluationObservation, type SkillEvaluationPlan,
+} from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseGrowth, SkillReleaseReference, SkillReleaseResult } from '../core/skill-releases.ts'
 import { transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
@@ -39,9 +42,11 @@ function qualifies(row: Row): boolean {
   const observations = JSON.parse(String(row.observations)) as SkillEvaluationObservation[]
   const controls = observations[0]?.controlsDigest
   return observations.length === evaluationCallCount(plan.caseDigests.length, plan.repetitions)
-    && controls !== undefined && /^[a-f0-9]{64}$/u.test(controls)
-    && observations.every(sample => sample.controlsDigest === controls && sample.outcome === 'stop'
-      && (sample.variant === 'baseline' || sample.matched))
+    && isEvaluationDigest(controls)
+    && observations.every(sample => {
+      if (sample.controlsDigest !== controls || sample.outcome !== 'stop') return false
+      return sample.variant === 'baseline' || (sample.matched && (plan.grader !== 'calendar-ics' || isEvaluationDigest(sample.artifactDigest)))
+    })
 }
 
 function manifestMatches(row: Row | undefined, digest: string): row is Row {

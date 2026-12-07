@@ -202,6 +202,77 @@ async function saveEvaluationRevision(
   return result.candidate
 }
 
+it('uses the local preview output for calendar grades and keeps the expected events out of model calls and receipts', async () => {
+  const { store, owner, input, body } = await fixture()
+  const proof = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Fixture//Calendar//EN\r\nBEGIN:VEVENT\r\nUID:grade-1\r\nDTSTAMP:20270101T000000Z\r\n'
+  const expected = JSON.stringify({ events: [{ summary: 'Private calendar reference', start: '2027-01-06T10:00+08:00' }] })
+  const args = JSON.stringify({ operation: 'ics', filename: 'review.ics',
+    events: [{ summary: 'Calendar request', start: '2027-01-06T02:00Z' }] })
+  const grade = { ...input, grader: 'calendar-ics', cases: [{ input: 'Run a calendar preview', expected }] }
+  const complete = vi.fn<SkillEvaluationCall>().mockResolvedValue({ outcome: 'stop', calendarArguments: args,
+    text: expected, controlsDigest: 'a'.repeat(64), usage: { inputTokens: 20, outputTokens: 12 } })
+  const model: SkillEvaluationModel = { providers: () => ['provider'], models: async () => ['configured-model'],
+    prepare: async () => ({ invalidated: new AbortController().signal, complete }) }
+  const render = vi.fn().mockReturnValueOnce(proof + 'SUMMARY:Wrong label\r\nDTSTART:20270106T020000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n')
+    .mockReturnValueOnce(proof + 'SUMMARY:Private calendar reference\r\nDTSTART:20270106T020000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n')
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model, undefined, () => render)
+  try {
+    const noPreview = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
+    expect(await request(noPreview, grade)).toMatchObject({ status: 503 })
+    expect(await request(route, { ...grade, approved: false })).toMatchObject({ status: 400 })
+    expect(await request(route, { ...grade, grader: 'unknown' })).toMatchObject({ status: 400 })
+    expect(await request(route, { ...grade, cases: [{ input: 'Run a calendar preview', expected: '2027-01-06' }] })).toMatchObject({ status: 400 })
+    expect(complete).not.toHaveBeenCalled()
+
+    const result = await request(route, grade)
+    expect(result).toMatchObject({ status: 200, body: { report: { status: 'completed', plan: { grader: 'calendar-ics' }, observations: [
+      { variant: 'baseline', matched: false, artifactDigest: expect.stringMatching(/^[0-9a-f]{64}$/u) },
+      { variant: 'candidate', matched: true, artifactDigest: expect.stringMatching(/^[0-9a-f]{64}$/u) },
+    ] } } })
+    expect(complete.mock.calls.map(([{ signal: _, ...sample }]) => sample)).toEqual([
+      { prompt: grade.cases[0]!.input, grader: 'calendar-ics', skill: undefined },
+      { prompt: grade.cases[0]!.input, grader: 'calendar-ics', skill: body },
+    ])
+    expect(render.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+      [{ summary: 'Calendar request', start: '2027-01-06T02:00Z' }], 'review.ics',
+    ]))
+    expect(JSON.stringify(result.body)).not.toContain('Private calendar reference')
+    expect(JSON.stringify(result.body)).not.toContain('Wrong label')
+    expect(await request(route, grade)).toEqual(result)
+    expect(complete).toHaveBeenCalledTimes(2)
+  } finally { await store.close() }
+})
+
+it('binds frozen calendar standards to their grader and their normalized event criteria', async () => {
+  const { store, owner, input, previous } = await fixture()
+  const withCases = (start: string) => [{ input: 'Calendar preview', expected: JSON.stringify({ events: [{ summary: 'Review', start }] }) }]
+  const freeze = { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+    cases: withCases('2027-01-06T10:00+08:00'), approved: true, grader: 'calendar-ics' }
+  const complete = vi.fn<SkillEvaluationCall>()
+    .mockResolvedValueOnce({ outcome: 'stop', text: 'An ICS claim' })
+    .mockResolvedValueOnce({ outcome: 'stop', calendarArguments: JSON.stringify({ operation: 'zip', paths: ['reports'] }) })
+  const model: SkillEvaluationModel = { providers: () => ['provider'], models: async () => ['configured-model'],
+    prepare: async () => ({ invalidated: new AbortController().signal, complete }) }
+  const render = vi.fn()
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model, undefined, () => render)
+  try {
+    const frozen = await request(route, freeze)
+    expect(frozen).toMatchObject({ status: 200, body: { holdout: { grader: 'calendar-ics', caseCount: 1, frozenAfterVersion: 1 } } })
+    expect(await request(route, { ...freeze, cases: withCases('2027-01-06T02:00:00Z') })).toEqual(frozen)
+    expect(await request(route, { ...freeze, grader: undefined })).toMatchObject({ status: 409 })
+    const next = await saveEvaluationRevision(store, owner, input.name, 1, previous, 'Check calendar time zones.')
+    const run = { ...input, ...pickEvaluationVersion(next), baselineVersion: 1, holdout: true, grader: 'calendar-ics' }
+    expect(await request(route, { ...run, cases: withCases('2027-01-06T10:00:00Z') })).toMatchObject({ status: 409 })
+    expect(await request(route, { ...run, cases: freeze.cases, grader: undefined })).toMatchObject({ status: 409 })
+    expect(complete).not.toHaveBeenCalled()
+    const result = await request(route, { ...run, cases: withCases('2027-01-06T02:00:00Z') })
+    expect(result).toMatchObject({ status: 200, body: { report: { plan: { holdout: { grader: 'calendar-ics' } },
+      observations: [{ matched: false }, { matched: false }] } } })
+    expect(result.body.report.observations.every((sample: Record<string, unknown>) => !('outputDigest' in sample) && !('artifactDigest' in sample))).toBe(true)
+    expect(render).not.toHaveBeenCalled()
+  } finally { await store.close() }
+})
+
 it('freezes one owner-approved set of digests per baseline across concurrent hosts and restart', async () => {
   const { store, storeOptions, input, owner, seedCandidate, changeOwner } = await fixture()
   const second = new HostTaskStoreV3(storeOptions)
@@ -649,6 +720,9 @@ it('requires live owner consent before automatic trial and replays a finished ac
     expect(await request(route, authorized)).toMatchObject({ status: 503 })
     ready = true
     expect(await request(route, authorized, { ownerPeer: false })).toMatchObject({ status: 403 })
+    expect(await request(route, { ...authorized, cases: [
+      input.cases[0], { input: `\r\n${input.cases[0]!.input} `, expected: input.cases[0]!.expected },
+    ] })).toMatchObject({ status: 400 })
     const stale = { ...authorized, id: 'stale-auto-trial', automaticTrial: { expectedRevision: 2 } }
     expect(await request(route, stale)).toMatchObject({ status: 200, body: {
       report: { status: 'interrupted' }, automaticRelease: { kind: 'conflict' },

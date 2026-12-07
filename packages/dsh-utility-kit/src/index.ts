@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, posix, relative } from 'node:path'
 import type { Context, FileAttachmentRef, ToolDefinition, ToolRunContext } from './sdk-adapter.ts'
 import type { SessionId, WorkspaceId } from '@ningbainb/dsh-user-scope'
-import { calendar, skillDraft, textValue, type SkillDraft } from './calendar-skill.ts'
+import { calendar, skillDraft, textValue, type CalendarEvent, type SkillDraft } from './calendar-skill.ts'
 import { strToU8, zipSync } from 'fflate'
 import { leaf, MAX_ARCHIVE_BYTES, MAX_ENTRIES, safePath, type ArtifactEntry } from './paths.ts'
 import { MAX_QR_IMAGE_BYTES } from './qr.ts'
@@ -60,6 +60,11 @@ function optional(value: unknown, label: string, max: number, multiline = false)
 
 function outputName(value: unknown, fallback: string, extension: string): string {
   return leaf(value === undefined ? fallback : textValue(value, 'output filename', 240), extension)
+}
+
+function calendarPreview(events: readonly CalendarEvent[], filename?: string): string {
+  outputName(filename, 'events.ics', '.ics')
+  return calendar(events)
 }
 
 function bookValue(value: unknown): Book {
@@ -298,12 +303,14 @@ export async function readSkillDraftArchive(path: string): Promise<{ name: strin
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
+    utilityKitCalendarPreview?: typeof calendarPreview
     utilityKitSkillDraftArchive?: typeof buildSkillDraftArchive
     utilityKitSkillDraftArtifacts?: typeof skillDraftArtifacts
   }
 }
 
 export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.provide('utilityKitCalendarPreview', calendarPreview), 'utility-kit: local calendar preview')
   ctx.effect(() => ctx.provide('utilityKitSkillDraftArchive', buildSkillDraftArchive), 'utility-kit: local skill draft archive')
   ctx.effect(() => ctx.provide('utilityKitSkillDraftArtifacts', skillDraftArtifacts), 'utility-kit: local skill draft artifacts')
   ctx.inject(['tools', 'sessions', 'workspaceRegistry', 'sandboxPolicy', 'userScope', 'attachments'], scope => {
