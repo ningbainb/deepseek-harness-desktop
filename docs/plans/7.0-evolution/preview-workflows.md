@@ -1,0 +1,33 @@
+# 本机成长预览操作说明
+
+## 中文
+
+### 在个人偏好里查看成长概览
+
+打开拓展坞，进入 **桌面设置 → 个人偏好**，展开 **本机成长概览**。查看自己启用的记忆和任务复盘。调整复盘设置后，可点击 **刷新成长概览** 读取当前结果。任务的首次验收通过率分母只包含有首次验收记录的执行。耗时基于当前可核对的验收通过记录。
+
+### 确认和管理本机记忆
+
+在 **记忆 → 待确认建议** 查看候选，选择 **确认保存** 或 **忽略**。开启 **重启后保留自动建议** 后，本机最多保留 32 条待确认的自动建议，每条保留七天。已确认的内容可以在 **已保存的记忆** 中查看。启用 **使用已保存的记忆** 后，相关内容可随当前请求发送给选定模型。
+
+### 从已验收任务导出技能草案
+
+在 **任务看板 → 本机任务复盘** 选择 **启用**。执行任务后，在 **成果验收** 中检查结果并标记 **验收通过** 或 **仍需修改**。同一任务有两次不同执行通过后，可在 **多次获验收的任务** 中打开 **创建技能草案**。填写技能名称、触发描述、执行步骤和验收条件，再选 **导出草案 ZIP**。
+
+在 **技能中心 → 本地技能** 选择 **导入草案 ZIP**，选择刚保存的文件。导入成功后可在会话的技能菜单中查找该技能。编辑中的草案可以留在当前复盘窗口，离开前可选择保留编辑或放弃草案。
+
+## English
+
+### Read your local growth summary
+
+Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop settings → Personal preferences). Expand **Local growth summary**. Select **Refresh growth summary** after changing a review setting. The first-review acceptance rate counts runs with an actual first decision. The duration statistic uses verifiable accepted runs.
+
+### Review suggested memories
+
+In **Memory → Pending suggestions**, choose **Confirm save** or **Dismiss**. **Keep automatic suggestions after restart** retains up to 32 pending automatic suggestions locally for seven days. Confirmed items appear under **Saved memories**. With **Allow memory in model requests** enabled, relevant saved content can be sent to the selected model as part of your request.
+
+### Export and import a skill draft
+
+In **Task Board → Local task review**, select **Enabled**. Review an execution in **Result review** and choose **Accept result** or **Request changes**. After two distinct executions of the same task have been accepted, choose **Create skill draft** under **Tasks accepted more than once**. Enter the skill name, when to use it, its steps, and acceptance criteria, then select **Export draft ZIP**.
+
+Go to **技能中心 → 本地技能** (Skill Center → Local skills). Select **导入草案 ZIP** (Import draft ZIP) and choose the archive you exported. Find the skill in the conversation’s skill menu after import. If you try to leave a draft you have edited, the confirmation lets you keep editing or discard it.
