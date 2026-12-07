@@ -68,6 +68,8 @@ const DATA_DOMAINS = Object.freeze([
   'acp-workbench-state', 'document-parse-cache', 'model-provider-egress', 'desktop-market-skin-state',
   'personal-routines-and-folder-watch', 'webpage-watch-rules', 'file-organizer-journal', 'private-app-storage',
   'desktop-agent-wsl-policy', 'desktop-runtime-port-hint', 'office-connector-credentials', 'office-connector-configuration',
+  'task-run-feedback', 'local-task-review', 'private-skill-candidate-versions',
+  'private-skill-evaluation-receipts', 'private-skill-trial-versions',
 ])
 
 function parse(root, path) {

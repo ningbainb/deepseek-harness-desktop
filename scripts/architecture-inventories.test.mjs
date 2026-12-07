@@ -10,7 +10,7 @@ import { validateArchitectureInventories } from './verify-architecture-inventori
 test('4.0 architecture inventories are complete and point to executable evidence', () => {
   const result = validateArchitectureInventories()
   assert.equal(result.transports >= 13, true)
-  assert.equal(result.dataDomains, 42)
+  assert.equal(result.dataDomains, 47)
   assert.equal(result.nativeDependencies >= 7, true)
 })
 
@@ -40,6 +40,8 @@ for (const domain of [
   'acp-workbench-state', 'document-parse-cache', 'model-provider-egress', 'desktop-market-skin-state',
   'personal-routines-and-folder-watch', 'webpage-watch-rules', 'file-organizer-journal', 'private-app-storage',
   'desktop-agent-wsl-policy', 'desktop-runtime-port-hint', 'office-connector-credentials', 'office-connector-configuration',
+  'task-run-feedback', 'local-task-review', 'private-skill-candidate-versions',
+  'private-skill-evaluation-receipts', 'private-skill-trial-versions',
 ]) {
   test('a count-preserving rename cannot erase ownership of ' + domain, t => {
     const root = inventoryFixture(t)

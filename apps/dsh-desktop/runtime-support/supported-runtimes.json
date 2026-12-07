@@ -76,7 +76,7 @@
         "peers": {},
         "lockfile": {
           "path": "pnpm-lock.yaml",
-          "sha256": "96864e34f8b897906a3d8f7c9b0c147620e892b038bef88e2734c3a07b9f9d7b"
+          "sha256": "ea13ef2ddf63bda4f49be5f352cd2ca255cbd3bf72f7fb7bc21566a648d0a7f0"
         },
         "slots": [
           "conversation.chat.assistant-actions",
