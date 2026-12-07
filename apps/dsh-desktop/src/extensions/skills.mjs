@@ -1,8 +1,9 @@
-import { cp, lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import { parse } from 'yaml'
+import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
 import { pathExists } from '../profile-files.mjs'
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -124,6 +125,9 @@ export async function discoverSkills({ roots }) {
 }
 
 async function assertSafeBundle(path, budget = { files: 0, bytes: 0 }) {
+  const directory = await lstat(path)
+  if (directory.isSymbolicLink()) throw new Error('skill bundles containing symbolic links are not accepted')
+  if (!directory.isDirectory()) throw new Error('skill import requires a directory')
   for (const entry of await readdir(path, { withFileTypes: true })) {
     const entryPath = join(path, entry.name)
     const metadata = await lstat(entryPath)
@@ -132,26 +136,60 @@ async function assertSafeBundle(path, budget = { files: 0, bytes: 0 }) {
     if (budget.files > 2_000) throw new Error('skill bundle contains too many files')
     if (metadata.isDirectory()) await assertSafeBundle(entryPath, budget)
     else {
+      if (!metadata.isFile()) throw new Error('skill bundles must contain only regular files and directories')
       budget.bytes += metadata.size
       if (budget.bytes > 50 * 1024 * 1024) throw new Error('skill bundle exceeds 50 MB')
     }
   }
-  return budget
+}
+
+async function createSkillStagingDirectory(installRoot) {
+  const parent = dirname(installRoot)
+  const [rootInfo, parentInfo] = await Promise.all([stat(installRoot), stat(parent)])
+  if (parent !== installRoot && rootInfo.dev === parentInfo.dev) {
+    try { return await mkdtemp(join(parent, '.dsh-skill-import-')) }
+    catch (error) {
+      if (!['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) throw error
+    }
+  }
+  // A redirected skills root can be writable even when its parent is on another
+  // volume or read-only. Its staged bundle remains nested below the catalog.
+  return mkdtemp(join(installRoot, '.dsh-skill-import-'))
 }
 
 export async function importSkill({ sourceDirectory, targetRoot }) {
-  const metadata = parseSkillFrontmatter(await readFile(join(sourceDirectory, 'SKILL.md'), 'utf8'))
   await assertSafeBundle(sourceDirectory)
+  const source = await realpath(sourceDirectory)
+  const metadata = await readSkillFrontmatter(join(source, 'SKILL.md'))
   await mkdir(targetRoot, { recursive: true })
-  const target = join(targetRoot, metadata.name)
-  if (await pathExists(target)) throw new Error(`skill ${metadata.name} already exists`)
-  const temporary = join(targetRoot, `.import-${metadata.name}-${process.pid}-${Date.now()}`)
-  try {
-    await cp(sourceDirectory, temporary, { recursive: true, dereference: false, errorOnExist: true, force: false })
-    await rename(temporary, target)
-  } catch (error) {
-    await rm(temporary, { recursive: true, force: true })
-    throw error
+  const installRoot = await realpath(targetRoot)
+  const relativeRoot = relative(source, installRoot)
+  if (relativeRoot === '' || (!isAbsolute(relativeRoot) && relativeRoot.split(/[\\/]/u)[0] !== '..')) {
+    throw new Error('skill import source must not contain the installation directory')
   }
-  return { ...metadata, path: join(target, 'SKILL.md'), container: target, sourceName: basename(sourceDirectory) }
+  const target = join(installRoot, metadata.name)
+  const alreadyExists = cause => new Error("skill " + metadata.name + " already exists", { cause })
+  if (await pathExists(target)) throw alreadyExists()
+  const staging = await createSkillStagingDirectory(installRoot)
+  const candidate = join(staging, 'bundle')
+  try {
+    await cp(source, candidate, { recursive: true, dereference: false, errorOnExist: true, force: false })
+    await assertSafeBundle(candidate)
+    const copied = await readSkillFrontmatter(join(candidate, 'SKILL.md'))
+    if (copied.name !== metadata.name || copied.description !== metadata.description) {
+      throw new Error('skill manifest changed during import')
+    }
+    await runOrderedFileOperation(target, async () => {
+      if (await pathExists(target)) throw alreadyExists()
+      try { await rename(candidate, target) }
+      catch (error) {
+        if (await pathExists(target)) throw alreadyExists(error)
+        throw error
+      }
+    })
+    const container = join(targetRoot, metadata.name)
+    return { ...metadata, path: join(container, 'SKILL.md'), container, sourceName: basename(sourceDirectory) }
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => {})
+  }
 }

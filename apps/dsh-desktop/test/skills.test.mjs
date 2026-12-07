@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -110,6 +110,38 @@ test('skill import copies a valid bundle without overwriting and rejects symboli
     await mkdir(outside)
     await symlink(outside, join(unsafe, 'escape'), 'junction')
     await assert.rejects(importSkill({ sourceDirectory: unsafe, targetRoot: target }), /symbolic links/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('skill import rejects a linked source and publishes one complete concurrent copy', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-skill-stage-'))
+  try {
+    const active = join(root, 'skills')
+    const sources = ['first', 'second']
+    const skill = 'shared-fixture-skill'
+    for (const name of sources) {
+      const sourceDirectory = join(root, name)
+      await mkdir(sourceDirectory)
+      await writeFile(join(sourceDirectory, 'SKILL.md'), validSkill(skill, name))
+      await writeFile(join(sourceDirectory, 'reference.md'), name)
+    }
+    const alias = join(root, 'folder-alias')
+    await symlink(join(root, sources[0]), alias, process.platform === 'win32' ? 'junction' : 'dir')
+    await assert.rejects(importSkill({ sourceDirectory: alias, targetRoot: active }), /symbolic links/u)
+    const attempts = await Promise.allSettled(sources.map(name => importSkill({ sourceDirectory: join(root, name), targetRoot: active })))
+    const completed = attempts.filter(result => result.status === 'fulfilled')
+    const rejected = attempts.filter(result => result.status === 'rejected')
+    assert.equal(completed.length, 1)
+    assert.equal(rejected.length, 1)
+    assert.match(rejected[0].reason.message, /already exists/u)
+    const winner = completed[0].value
+    assert.equal(await readFile(join(winner.container, 'reference.md'), 'utf8'), winner.sourceName)
+    const discovered = await discoverSkills({ roots: [{ path: active, rank: 100, source: 'fixture' }] })
+    assert.deepEqual(discovered.skills.map(item => item.name), [skill])
+    assert.deepEqual(discovered.diagnostics, [])
+    assert.deepEqual((await readdir(root)).sort(), ['first', 'folder-alias', 'second', 'skills'])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

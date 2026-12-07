@@ -206,7 +206,7 @@ const CORE_SUITES = [
   {
     name: 'Conversation Skill Menu, Search & Keyboard Selection',
     script: 'scripts/verify-conversation-skills.mjs',
-    args: [],
+    args: ['--verify-local-import'],
   },
   {
     name: 'Selected Model Balance & Provider Credential Isolation',

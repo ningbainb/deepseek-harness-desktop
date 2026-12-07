@@ -7,6 +7,11 @@
 - [x] Windows 源码 Electron 枚举 512 项，桌面清单、拓展坞和宿主 API 的单次用时分别为 930.7、707.8 和 819.6 毫秒。清单响应只有摘要。回执为 `skill-inventory-512-bounded-source.log`。
 - [x] 用公开 NPM SDK 的技能注册表和文件提供者验证，摘要可用于发现，按名读取返回准确全文。目录缓存仍生效时更新正文，下一次完整读取返回新版本。回执为 `official-skill-progressive-loading.json`。
 
+## 本地技能导入
+
+- [x] 先验证用户选择的真实目录及其普通文件。复制到独占暂存目录后复核目录、文件类型、配额及清单。暂存时移开可被 SDK 发现的清单层级，随后一次发布完整目录。并发同名导入只保留一个完整版本，已有目录和悬空链接保留。
+- [x] 20 项技能单测通过。Windows 源码 Electron 通过拓展坞导入隔离样本，清单和随附文件逐字节一致。运行中的官方 SDK 从当前会话的 `skills/list` 读到了该技能。原会话技能菜单与导航仍通过，回归用例已加入后续核心套件。回执为 `skill-bundle-owned-staging-unit.log` 和 `skill-import-native-source.log`。
+
 ## 评测与优化
 
 - [x] 使用独立的技能目录语料先冻结用例摘要，再进行七组交替运行。混合工作区根的耗时中位数为 39.76 与 18.19 毫秒。大正文与重名遮蔽用例为 93.39 与 29.37 毫秒。两组均逐项核验清单、归属、正文缺席和文件内容。证据为 `skill-catalog-holdout-v1/manifest.json`、`evidence.json` 和 `comparison.json`。

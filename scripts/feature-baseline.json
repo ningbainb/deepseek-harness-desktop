@@ -1077,6 +1077,7 @@
         "market-role-replay-preserves-durable-persona-model-and-queued-input-with-exact-activation-cleanup-boundary",
         "extension-dock-and-skill-center-share-dsh-home-skills",
         "bounded-skill-manifest-reads-preserve-catalog-order-and-shadowing",
+        "validated-local-skill-staging-publishes-one-complete-bundle-and-reloads-the-live-sdk-catalog",
         "conversation-skills-mount-on-rc2-plus-and-legacy-command-controls",
         "native-plus-command-menu-preserves-commands-and-opens-shared-skills",
         "native-slash-and-desktop-skill-inventory-share-isolated-roots",

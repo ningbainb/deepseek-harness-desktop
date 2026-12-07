@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
-import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, visitDockDestination } from './dock-settings-fixture.mjs'
+import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const screenshotArgument = process.argv.find((argument) => argument.toLowerCase().endsWith('.png'))
@@ -22,9 +23,34 @@ const agentsHome = resolve(temporary, 'agents-home')
 const workspacePath = resolve(temporary, 'conversation-skills-workspace')
 const skillName = 'desktop-conversation-check'
 const sharedSkillName = 'desktop-conversation-secondary'
+const verifyImport = process.argv.includes('--verify-local-import')
 let electronApp
 let page
 let verified = false
+
+async function importFixtureSkill(app, dock) {
+  const source = resolve(temporary, 'fixture-skill-import')
+  const name = 'desktop-verified-local-import'
+  const manifest = ['---', 'name: ' + name, 'description: Imported by the local directory fixture', '---', '', '# Instructions', ''].join('\n')
+  await mkdir(source)
+  await writeFile(resolve(source, 'SKILL.md'), manifest)
+  await writeFile(resolve(source, 'reference.md'), 'Skill import retains supporting files.\n')
+  await visitDockDestination(dock, 'skills-local-tab')
+  await app.evaluate(({ dialog }, directory) => {
+    globalThis.originalLocalSkillDialog = dialog.showOpenDialog
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
+  }, source)
+  try {
+    await dock.locator('#import-skill').click()
+    await dock.getByText(name, { exact: true }).first().waitFor({ state: 'visible', timeout: 30_000 })
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showOpenDialog = globalThis.originalLocalSkillDialog })
+  }
+  const installed = resolve(dshHome, 'skills', name)
+  assert.equal(await readFile(resolve(installed, 'SKILL.md'), 'utf8'), manifest)
+  assert.equal(await readFile(resolve(installed, 'reference.md'), 'utf8'), 'Skill import retains supporting files.\n')
+  return name
+}
 
 try {
   const skillRoot = resolve(dshHome, 'skills', skillName)
@@ -252,6 +278,26 @@ try {
   await dockWindow.locator('#skills-tab').waitFor({ state: 'visible' })
   await dockWindow.locator('#skills[role="tabpanel"]').waitFor({ state: 'visible' })
   assert.equal(await dockWindow.locator('#skills-tab').getAttribute('aria-selected'), 'true')
+  if (verifyImport) {
+    const importedSkill = await importFixtureSkill(electronApp, dockWindow)
+    const installed = await waitForAsyncPageFunction(page, async name => {
+      const row = document.querySelector('[data-row-key^="session:"][aria-selected="true"]')
+      const sessionId = row?.getAttribute('data-row-key')?.slice('session:'.length)
+      if (!sessionId) return undefined
+      const response = await fetch('/api/skills/list', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'client-request', method: 'skills/list', rpcId: crypto.randomUUID(),
+          payload: { args: { request: { sessionId } } },
+        }),
+      })
+      if (!response.ok) return undefined
+      const { result } = await response.json()
+      return result?.ok ? result.value.skills.find(skill => skill.name === name) : undefined
+    }, importedSkill, { timeout: 30_000, polling: 250 })
+    assert.equal(installed.description, 'Imported by the local directory fixture')
+    console.log('Verified local skill import and SDK discovery in the running session')
+  }
   console.log(`verified conversation Skills menu at ${page.url()}`)
   verified = true
 } catch (error) {
