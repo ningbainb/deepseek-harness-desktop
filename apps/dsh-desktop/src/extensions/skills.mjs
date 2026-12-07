@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { cp, lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -7,6 +7,8 @@ import { pathExists } from '../profile-files.mjs'
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
+const MANIFEST_HEADER_BYTES = 8 * 1024
+const MANIFEST_READ_BATCH = 8
 
 export function parseSkillFrontmatter(content) {
   const match = FRONTMATTER.exec(String(content))
@@ -20,6 +22,19 @@ export function parseSkillFrontmatter(content) {
     throw new Error('skill description is required')
   }
   return { name: data.name, description: data.description.trim() }
+}
+
+async function readSkillFrontmatter(path) {
+  const file = await open(path, 'r')
+  try {
+    const buffer = Buffer.alloc(MANIFEST_HEADER_BYTES)
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
+    const header = FRONTMATTER.exec(buffer.toString('utf8', 0, bytesRead))?.[0]
+    // An apparent delimiter at the buffer edge may continue on disk.
+    return parseSkillFrontmatter(header?.endsWith('\n') ? header : await file.readFile('utf8'))
+  } finally {
+    await file.close()
+  }
 }
 
 export function defaultSkillRoots({
@@ -73,9 +88,20 @@ export async function discoverSkills({ roots }) {
   for (const root of [...roots].toSorted((left, right) => left.rank - right.rank)) {
     const discovered = await readSkillCandidates(root)
     diagnostics.push(...discovered.diagnostics)
-    for (const candidate of discovered.candidates) {
-      try {
-        const metadata = parseSkillFrontmatter(await readFile(candidate.path, 'utf8'))
+    for (let offset = 0; offset < discovered.candidates.length; offset += MANIFEST_READ_BATCH) {
+      const batch = discovered.candidates.slice(offset, offset + MANIFEST_READ_BATCH)
+      const manifests = await Promise.allSettled(batch.map(candidate => readSkillFrontmatter(candidate.path)))
+      for (const [index, manifest] of manifests.entries()) {
+        const candidate = batch[index]
+        if (manifest.status === 'rejected') {
+          const error = manifest.reason
+          diagnostics.push({
+            path: candidate.path,
+            error: error?.code === 'ENOENT' ? 'skill directory is missing SKILL.md' : error.message,
+          })
+          continue
+        }
+        const metadata = manifest.value
         const winner = winners.get(metadata.name)
         const skill = {
           ...metadata,
@@ -91,11 +117,6 @@ export async function discoverSkills({ roots }) {
           error: `duplicate skill name "${metadata.name}" is shadowed by the higher-precedence ${winner.source} entry`,
         })
         skills.push(skill)
-      } catch (error) {
-        diagnostics.push({
-          path: candidate.path,
-          error: error?.code === 'ENOENT' ? 'skill directory is missing SKILL.md' : error.message,
-        })
       }
     }
   }

@@ -25,6 +25,7 @@ assert.ok(Number.isSafeInteger(fixtureSkillCount) && fixtureSkillCount >= 1 && f
   '--fixture-skills must be between 1 and 2000')
 const skillName = 'desktop-shared-root-check'
 const fixtureSkills = [skillName, ...Array.from({ length: fixtureSkillCount - 1 }, (_, index) => `desktop-test-skill-${index + 1}`)]
+const skillBody = 'The installed skill body stays behind the skill loader.'
 const temporary = await mkdtemp(resolve(tmpdir(), 'dsh-skill-discovery-e2e-'))
 const userData = resolve(temporary, 'user-data')
 const dshHome = resolve(temporary, 'dsh-home')
@@ -39,7 +40,7 @@ try {
     const skillRoot = resolve(dshHome, 'skills', name)
     await mkdir(skillRoot, { recursive: true })
     await writeFile(resolve(skillRoot, 'SKILL.md'),
-      `---\nname: ${name}\ndescription: Desktop canonical skill root check\n---\n\n# Instructions\n`, 'utf8')
+      `---\nname: ${name}\ndescription: Desktop canonical skill root check\n---\n\n# Instructions\n${skillBody}\n`, 'utf8')
   }
 
   electronApp = await electron.launch({
@@ -75,6 +76,7 @@ try {
   assert.equal(desktopSkill.source, 'user-dsh')
   const localSkills = new Set(inventory.skills.filter(skill => skill.source === 'user-dsh').map(skill => skill.name))
   assert.ok(fixtureSkills.every(name => localSkills.has(name)), 'Desktop inventory must include every fixture skill')
+  assert.equal(JSON.stringify(inventory).includes(skillBody), false)
 
   await expandSidebarTools(page)
   const entry = page.getByRole('button').filter({ has: page.locator('[data-dsh-panel-entry="skill-explorer"]') })
@@ -115,6 +117,7 @@ try {
   })
   const explorerApiMs = performance.now() - apiStarted
   assert.equal(apiPayload.status, 200)
+  assert.equal(JSON.stringify(apiPayload.body).includes(skillBody), false)
   assert.equal(apiPayload.body.groups.some((group) =>
     group.key === 'user-dsh' && group.skills.some((skill) => skill.name === skillName)), true)
 

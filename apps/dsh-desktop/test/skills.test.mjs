@@ -38,6 +38,10 @@ test('skill discovery follows official root precedence and reports shadows', asy
     await mkdir(userSkill, { recursive: true })
     await writeFile(join(projectSkill, 'SKILL.md'), validSkill('shared', 'Project copy'))
     await writeFile(join(userSkill, 'SKILL.md'), validSkill('shared', 'User copy'))
+    const longDescription = '目录说明'.repeat(2_500)
+    await writeFile(join(dshHome, 'skills', 'wide-header.md'), validSkill('wide-header', longDescription).replaceAll('\n', '\r\n'))
+    const start = '---\nname: incomplete-header\ndescription: '
+    await writeFile(join(dshHome, 'skills', 'zz-incomplete.md'), start + 'a'.repeat(8192 - start.length - 4) + '\n---suffix\n')
 
     const result = await discoverSkills({ roots: defaultSkillRoots({ projectRoot, dshHome, agentsHome }) })
     const entries = result.skills.filter((skill) => skill.name === 'shared')
@@ -45,6 +49,8 @@ test('skill discovery follows official root precedence and reports shadows', asy
     assert.equal(entries[0].description, 'Project copy')
     assert.equal(entries[1].shadowedBy, entries[0].path)
     assert.match(result.diagnostics[0].error, /duplicate skill name "shared".*project-dsh/u)
+    assert.equal(result.skills.find(skill => skill.name === 'wide-header')?.description, longDescription)
+    assert.match(result.diagnostics[1].error, /missing YAML frontmatter/u)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
