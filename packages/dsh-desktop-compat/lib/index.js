@@ -13166,24 +13166,33 @@ function installSkillReleaseProviders(ctx, source) {
 			return;
 		}
 		entry.step = void 0;
-		const instructions = [];
-		for (const { message, claim } of outgoing.instructions) {
+		const sessionId = String(request.sessionId);
+		let resolved = [];
+		for (const instruction of outgoing.instructions) {
 			step.signal.throwIfAborted();
-			const loaded = await source.load(String(request.sessionId), claim.reference);
+			const loaded = await source.load(sessionId, instruction.claim.reference);
 			step.signal.throwIfAborted();
-			if (!loaded || !active) continue;
-			instructions.push(createUserMessage({
-				source: message.source,
-				content: message.content.map((block) => block.type === "text" ? {
-					...block,
-					text: block.text.replaceAll(claim.marker, () => loaded.body)
-				} : block)
-			}));
+			if (loaded) resolved.push({
+				...instruction,
+				body: loaded.body
+			});
 		}
-		if (instructions.length === 0 || !active) {
+		if (resolved.length > 0 && outgoing.instructions.length > 1) {
+			const current = await source.catalog(sessionId);
+			step.signal.throwIfAborted();
+			resolved = current === void 0 ? [] : resolved.filter(({ claim: { reference } }) => current.some((skill) => skill.name === reference.name && skill.version === reference.version && skill.digest === reference.digest && skill.revision === reference.revision));
+		}
+		if (resolved.length === 0 || !active) {
 			yield* next();
 			return;
 		}
+		const instructions = resolved.map(({ message, claim, body }) => createUserMessage({
+			source: message.source,
+			content: message.content.map((block) => block.type === "text" ? {
+				...block,
+				text: block.text.replaceAll(claim.marker, () => body)
+			} : block)
+		}));
 		yield* this.stream({
 			...request,
 			messages: [...request.messages, ...instructions]

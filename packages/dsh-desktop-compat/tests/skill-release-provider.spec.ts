@@ -6,6 +6,7 @@ import { createUserMessage, markAgentLoopRequest, renderSkillContent, type Gener
 
 type ProviderFactory = Parameters<Context['skills']['registerProvider']>[0]
 type Provider = ReturnType<ProviderFactory>
+type Candidate = Parameters<Provider['get']>[0]
 
 const first = { name: 'check-totals', version: 1, description: 'Review a worksheet', digest: 'a'.repeat(64), revision: 1 }
 const second = { ...first, version: 2, digest: 'b'.repeat(64), revision: 2 }
@@ -44,15 +45,19 @@ function createFixture() {
     return snapshot.candidates[0]!
   }
 
-  async function admit({ candidate, messages, signal, other = [] }: { candidate: Awaited<ReturnType<typeof select>>; messages: UserMessage[]; signal: AbortSignal; other?: UserMessage[] }) {
+  async function admit({ candidate, messages, signal, other = [] }: { candidate: Candidate | Candidate[]; messages: UserMessage[]; signal: AbortSignal; other?: UserMessage[] }) {
     const preStep = events.listeners('agent/pre-step')[0]!
     const decision: { kind: 'enter'; messages: UserMessage[] } = await preStep({ agent, messages, signal }, async () => {
-      const skill = await local.get(candidate, { cwd: '/worksheet', signal })
-      const invocation = skill && createUserMessage({
-        source: { kind: 'skill-invocation', name: skill.name, form: 'instructions' },
-        content: [{ type: 'text', text: renderSkillContent(skill) }],
-      })
-      return { kind: 'enter', messages: [...messages, ...other, ...(invocation ? [invocation] : [])] }
+      const invocations: UserMessage[] = []
+      for (const selected of Array.isArray(candidate) ? candidate : [candidate]) {
+        const skill = await local.get(selected, { cwd: '/worksheet', signal })
+        if (skill === undefined) continue
+        invocations.push(createUserMessage({
+          source: { kind: 'skill-invocation', name: skill.name, form: 'instructions' },
+          content: [{ type: 'text', text: renderSkillContent(skill) }],
+        }))
+      }
+      return { kind: 'enter', messages: [...messages, ...other, ...invocations] }
     })
     return decision.messages
   }
@@ -100,7 +105,11 @@ it('registers session-scoped catalog entries and preserves existing skill preced
     setOccupied(true)
     expect(await local.list({})).toEqual({ candidates: [], complete: false })
     const message = user('/check-totals')
-    expect(await admit({ candidate: selected, messages: [message], signal: new AbortController().signal })).toEqual([message])
+    const existing = createUserMessage({
+      source: { kind: 'skill-invocation', name: first.name, form: 'instructions' },
+      content: [{ type: 'text', text: 'Existing skill instructions' }],
+    })
+    expect(await admit({ candidate: selected, messages: [message], signal: new AbortController().signal, other: [existing] })).toEqual([message, existing])
     setOccupied(false)
     setCurrent(second)
     expect(controls.invalidate).toHaveBeenCalledOnce()
@@ -167,5 +176,45 @@ it('rechecks the exact trial reference on dispatch and ignores revoked claims in
     setCurrent(undefined)
     const disabled = await dispatch([...firstHistory, ...secondHistory, ...thirdHistory], signal3)
     expect(disabled.sent.messages).toEqual([input1, input2, input3])
+  } finally { await dispose() }
+})
+
+it('does not accept a prior invocation or a new message attributed to a paired device as a desktop gesture', async () => {
+  const { select, admit, dispatch, load, dispose } = createFixture()
+  try {
+    const candidate = await select()
+    const signal = new AbortController().signal
+    const remote = createUserMessage({
+      source: { kind: 'user', principal: { deviceId: 'paired-device', principalId: 'member' } },
+      content: [{ type: 'text', text: '/check-totals' }],
+    })
+    const history = await admit({ candidate, messages: [remote], signal })
+    expect((await dispatch(history, signal)).sent.messages).toEqual([remote])
+    const prior = user('/check-totals')
+    expect((await dispatch([prior, ...history], signal)).sent.messages).toEqual([prior, remote])
+    expect(load).not.toHaveBeenCalled()
+  } finally { await dispose() }
+})
+
+it.each(['shared', 'rolled back'] as const)('drops an earlier body when the session is %s during a second skill load', async change => {
+  const { local, admit, dispatch, catalog, load, dispose } = createFixture()
+  try {
+    const alternate = { ...first, name: 'explain-sum', digest: 'c'.repeat(64) }
+    catalog.mockResolvedValue([first, alternate])
+    const snapshot = await local.list({})
+    if (!('candidates' in snapshot)) throw new Error('missing trial catalog')
+    load.mockImplementation(async (_id, reference) => {
+      if (reference.name === first.name) return { skill: first, body: 'First personal instructions' }
+      catalog.mockResolvedValue(change === 'shared' ? undefined : [second, alternate])
+      return change === 'shared' ? undefined : { skill: alternate, body: 'Second personal instructions' }
+    })
+    const signal = new AbortController().signal
+    const input = user('/check-totals /explain-sum')
+    const history = await admit({ candidate: snapshot.candidates, messages: [input], signal })
+    expect(history).toEqual([input])
+    const { sent } = await dispatch(history, signal)
+    expect(JSON.stringify(sent.messages)).not.toContain('First personal instructions')
+    if (change === 'shared') expect(sent.messages).toEqual([input])
+    else expect(JSON.stringify(sent.messages)).toContain('Second personal instructions')
   } finally { await dispose() }
 })
