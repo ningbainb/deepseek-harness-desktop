@@ -7,11 +7,20 @@ import type { ExecutionService } from '../src/core/execution.ts'
 import type { TaskStore } from '../src/core/store.ts'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import { TaskBoard } from '../src/client/board/TaskBoard.tsx'
+import { TaskReviewSettings } from '../src/client/board/TaskReviewSettings.tsx'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
 let controller: BoardController | undefined
-afterEach(async () => { await act(async () => { root?.unmount() }); controller?.dispose(); root = undefined; controller = undefined; document.body.replaceChildren() })
+afterEach(async () => {
+  await act(async () => { root?.unmount() })
+  controller?.dispose()
+  root = undefined
+  controller = undefined
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 async function mount(initialTask?: TaskRecord) {
   const task = initialTask ?? { ...createTask({ title: 'Scheduled task', description: '', prompt: '' }, 1, 'task-a'), schedule: { cron: '0 9 * * *', enabled: true, nextRunAt: Date.now() + 60_000, lastTriggeredAt: undefined } }
@@ -103,4 +112,67 @@ it('requires confirmation before discarding an unsaved draft and restores the sa
   expect(checkbox.checked).toBe(true)
   expect(saved()[0].schedule?.enabled).toBe(true)
   expect(detail.querySelector('[role="alert"]')).toBeNull()
+})
+
+it('retains unexported skill instructions through canceled navigation and review revocation', async () => {
+  const tasks = ['First review task', 'Second review task'].map((title, index) =>
+    createTask({ title, description: '', prompt: '' }, 1, `review-${index}`))
+  let exportSignal: AbortSignal | undefined
+  const fetchReview = vi.fn()
+    .mockResolvedValueOnce(Response.json({
+      mode: 'active', revision: 1, accepted: 4, needsWork: 0, canExportSkillDraft: true,
+      repeatedTasks: tasks.map(task => ({ taskId: task.id, accepted: 2 })),
+    }))
+    .mockImplementationOnce((_path, { signal }: { signal: AbortSignal }) => {
+      exportSignal = signal
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    .mockResolvedValueOnce(Response.json({ mode: 'off', revision: 2, accepted: 0, needsWork: 0 }))
+  vi.stubGlobal('fetch', fetchReview)
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const onOpenTask = vi.fn()
+  const container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () => { root!.render(<TaskReviewSettings tasks={tasks} onOpenTask={onOpenTask} />) })
+
+  const button = (label: string, within: ParentNode = container) =>
+    [...within.querySelectorAll('button')].find(item => item.textContent === label)!
+  await act(async () => { button('本机任务复盘').click() })
+  const draftButtons = [...container.querySelectorAll('button')].filter(item => item.textContent === '创建技能草案')
+  await act(async () => { draftButtons[0].click() })
+  const draft = () => container.querySelector<HTMLElement>('[aria-label="创建技能草案"]')!
+  const instructions = () => draft().querySelector('textarea')!
+  instructions().value = 'Instructions typed in the first draft.'
+  await act(async () => { draftButtons[0].click() })
+  expect(confirm).not.toHaveBeenCalled()
+
+  await act(async () => { draftButtons[1].click() })
+  expect(instructions().value).toBe('Instructions typed in the first draft.')
+  expect(confirm).toHaveBeenCalledTimes(1)
+  await act(async () => { button(tasks[1].title).click() })
+  expect(onOpenTask).not.toHaveBeenCalled()
+  await act(async () => { button('关闭', draft()).click() })
+  expect(instructions().value).toBe('Instructions typed in the first draft.')
+
+  confirm.mockReturnValueOnce(true)
+  await act(async () => { draftButtons[1].click() })
+  expect(draft().textContent).toContain(tasks[1].title)
+  expect(instructions().value).toBe('')
+  draft().querySelector<HTMLInputElement>('input[name="name"]')!.value = 'kept-draft'
+  draft().querySelector<HTMLInputElement>('input[name="description"]')!.value = 'A draft awaiting export.'
+  instructions().value = 'Instructions to keep after revocation.'
+  await act(async () => { button('导出草案 ZIP', draft()).click() })
+  expect(exportSignal?.aborted).toBe(false)
+  await act(async () => {
+    const mode = container.querySelector('select')!
+    mode.value = 'off'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(instructions().value).toBe('Instructions to keep after revocation.')
+  expect(button('导出草案 ZIP', draft()).disabled).toBe(true)
+  expect(exportSignal?.aborted).toBe(true)
+  expect(fetchReview).toHaveBeenCalledTimes(3)
 })

@@ -1,22 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { TASK_SKILL_DRAFT_PATH } from '../../core/task-review-stats.ts'
 import { t } from '../locales.ts'
 import css from '../board.module.css'
 
-export function SkillDraftForm({ taskId, title, revision, onClose }: {
+export function SkillDraftForm({ taskId, title, revision, formRef, onClose, onExported }: {
   taskId: string
   title: string
-  revision: number
+  revision: number | undefined
+  formRef: RefObject<HTMLFormElement>
   onClose: () => void
+  onExported: () => void
 }) {
   const activeRequest = useRef<AbortController>()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => () => activeRequest.current?.abort(), [])
+  useEffect(() => {
+    if (revision !== undefined || activeRequest.current === undefined) return
+    activeRequest.current.abort()
+    activeRequest.current = undefined
+    setSaving(false)
+  }, [revision])
 
   async function exportDraft(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
-    if (activeRequest.current !== undefined) return
+    if (revision === undefined || activeRequest.current !== undefined) return
     const data = new FormData(event.currentTarget)
     const name = String(data.get('name') ?? '')
     const description = String(data.get('description') ?? '')
@@ -45,19 +53,21 @@ export function SkillDraftForm({ taskId, title, revision, onClose }: {
         link.remove()
         setTimeout(() => URL.revokeObjectURL(url), 10_000)
       }
-      onClose()
+      onExported()
     } catch {
       if (!signal.aborted) setFailed(true)
     } finally {
-      if (!signal.aborted) setSaving(false)
-      activeRequest.current = undefined
+      if (activeRequest.current === request) {
+        activeRequest.current = undefined
+        if (!signal.aborted) setSaving(false)
+      }
     }
   }
 
   return <section aria-label={t('taskReview.skillDraft')} className={css.skillDraftForm}>
     <h3 className={css.fieldLabel}>{t('taskReview.skillDraft')}</h3>
     <p className={css.fieldHint}>{title}</p>
-    <form onSubmit={event => { void exportDraft(event) }}>
+    <form ref={formRef} onSubmit={event => { void exportDraft(event) }}>
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('taskReview.draftName')}</span>
         <input className={css.input} name="name" required maxLength={64} autoFocus />
@@ -70,9 +80,10 @@ export function SkillDraftForm({ taskId, title, revision, onClose }: {
         <span className={css.fieldLabel}>{t('taskReview.draftInstructions')}</span>
         <textarea className={css.input} name="instructions" required rows={5} maxLength={24576} />
       </label>
-      {failed && <p className={css.executionError} role="alert">{t('taskReview.draftFailed')}</p>}
+      {revision === undefined && <p className={css.fieldHint} role="status">{t('taskReview.draftUnavailable')}</p>}
+      {revision !== undefined && failed && <p className={css.executionError} role="alert">{t('taskReview.draftFailed')}</p>}
       <footer className={css.modalFooter}>
-        <button className={css.primaryButton} type="submit" disabled={saving}>{t('taskReview.exportDraft')}</button>
+        <button className={css.primaryButton} type="submit" disabled={saving || revision === undefined}>{t('taskReview.exportDraft')}</button>
         <button className={css.ghostButton} type="button" onClick={onClose}>{t('detail.close')}</button>
       </footer>
     </form>

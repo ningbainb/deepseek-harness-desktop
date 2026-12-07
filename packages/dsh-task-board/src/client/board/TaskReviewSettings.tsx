@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_STATS_PATH, type TaskReviewMode, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
@@ -13,7 +13,8 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const [open, setOpen] = useState(false)
   const [stats, setStats] = useState<TaskReviewStats | null>()
   const [saving, setSaving] = useState(false)
-  const [draftTaskId, setDraftTaskId] = useState<string>()
+  const [draftTask, setDraftTask] = useState<Pick<TaskRecord, 'id' | 'title'>>()
+  const draftForm = useRef<HTMLFormElement>(null)
   const [error, setError] = useState<TaskBoardKey>()
 
   useEffect(() => {
@@ -26,12 +27,19 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     return () => { controller.abort() }
   }, [open])
 
-  function close(): void {
-    if (saving) return
+  function confirmDiscardDraft(): boolean {
+    const form = draftForm.current
+    return form === null || [...new FormData(form).values()].every(value => value === '')
+      || window.confirm(t('taskReview.draftDiscard'))
+  }
+
+  function close(): boolean {
+    if (saving || !confirmDiscardDraft()) return false
     setOpen(false)
-    setDraftTaskId(undefined)
+    setDraftTask(undefined)
     setStats(undefined)
     setError(undefined)
+    return true
   }
 
   async function setMode(mode: TaskReviewMode): Promise<void> {
@@ -61,7 +69,9 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
     const task = tasks.find(item => item.id === receipt.taskId)
     return task === undefined ? [] : [{ task, accepted: receipt.accepted }]
   }) ?? []
-  const draftTask = stats?.canExportSkillDraft ? repeats.find(item => item.task.id === draftTaskId)?.task : undefined
+  const draftRevision = stats?.canExportSkillDraft && repeats.some(item => item.task.id === draftTask?.id)
+    ? stats.revision
+    : undefined
 
   return (
     <>
@@ -116,19 +126,22 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                       {repeats.map(({ task, accepted }) => (
                         <li key={task.id}>
                           <button className={css.ghostButton} type="button" disabled={saving} onClick={() => {
-                            close()
-                            onOpenTask(task.id)
+                            if (close()) onOpenTask(task.id)
                           }}>{task.title}</button>
                           <span>{t('taskReview.accepted')} {accepted}</span>
                           {stats.canExportSkillDraft && <button className={css.ghostButton} type="button" disabled={saving}
-                            onClick={() => setDraftTaskId(task.id)}>{t('taskReview.skillDraft')}</button>}
+                            onClick={() => {
+                              if (draftTask?.id !== task.id && confirmDiscardDraft()) setDraftTask({ id: task.id, title: task.title })
+                            }}>{t('taskReview.skillDraft')}</button>}
                         </li>
                       ))}
                     </ul>
                   </section>
                 )}
                 {draftTask && <SkillDraftForm key={draftTask.id} taskId={draftTask.id} title={draftTask.title}
-                  revision={stats.revision} onClose={() => setDraftTaskId(undefined)} />}
+                  revision={draftRevision} formRef={draftForm}
+                  onClose={() => { if (confirmDiscardDraft()) setDraftTask(undefined) }}
+                  onExported={() => setDraftTask(undefined)} />}
               </>
             )}
             {error && <p className={css.executionError} role="alert">{t(error)}</p>}

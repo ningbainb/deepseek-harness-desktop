@@ -269,7 +269,21 @@ async function verifySkillDraftArchive(page, candidates) {
   const editor = page.getByRole('region', { name: '创建技能草案', exact: true })
   await editor.getByRole('textbox', { name: /^技能名称/u }).fill(name)
   await editor.getByRole('textbox', { name: '触发描述', exact: true }).fill(description)
-  await editor.getByRole('textbox', { name: '执行步骤和验收条件', exact: true }).fill(body)
+  const bodyInput = editor.getByRole('textbox', { name: '执行步骤和验收条件', exact: true })
+  await bodyInput.fill(body)
+  const confirmations = []
+  const dismiss = async dialog => {
+    confirmations.push([dialog.type(), dialog.message()])
+    await dialog.dismiss()
+  }
+  page.on('dialog', dismiss)
+  try {
+    await editor.getByRole('button', { name: '关闭', exact: true }).click()
+  } finally {
+    page.off('dialog', dismiss)
+  }
+  assert.deepEqual(confirmations, [['confirm', '放弃尚未导出的技能草案？']])
+  assert.equal(await bodyInput.inputValue(), body)
   const [response] = await Promise.all([
     page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/dsh-task-board/v3/skill-draft'),
     editor.getByRole('button', { name: '导出草案 ZIP', exact: true }).click(),
@@ -514,7 +528,7 @@ try {
     reviewModes: ['off', 'active', 'paused', 'off'], reviewSources, automaticRecap: recap !== undefined,
     reviewRecaps, settlementWrites: settlementWrites.length, growthWidth,
     nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews, pageErrors: 0,
-    ...(withRepeatedReviews ? { firstReviewRatio: '1/2' } : {}),
+    ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 } catch (error) {
   console.error('Task result review fixture stage: ' + stage)
