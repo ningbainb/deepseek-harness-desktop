@@ -3,6 +3,7 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { evaluationCallCount, type SkillEvaluationObservation, type SkillEvaluationPlan } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseReference, SkillReleaseResult } from '../core/skill-releases.ts'
 import { transaction } from './private-sqlite.ts'
+import { openSkillTrialObservations } from './skill-trial-observations-sqlite.ts'
 
 type Row = Record<string, SQLOutputValue>
 
@@ -44,6 +45,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       FOREIGN KEY (principal_id, name, revision) REFERENCES task_skill_release_events_v1
     ) WITHOUT ROWID, STRICT;
   `)
+  const observations = openSkillTrialObservations(db)
   const candidate = db.prepare('SELECT digest FROM task_skill_candidates_v1 WHERE principal_id = ? AND name = ? AND version = ?')
   const previous = db.prepare('SELECT * FROM task_skill_release_events_v1 WHERE principal_id = ? AND name = ? AND id = ?')
   const recent = db.prepare('SELECT * FROM task_skill_release_events_v1 WHERE principal_id = ? AND name = ? ORDER BY revision DESC LIMIT 8')
@@ -73,7 +75,14 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
     return null
   }
 
-  return (principal: string, now: number, command: SkillReleaseCommand): SkillReleaseResult => {
+  function release(principal: string, now: number, command: SkillReleaseCommand): SkillReleaseResult {
+    if (command.kind === 'observe') return transaction(db, () => {
+      const recorded = observations.observe(principal, command.sessionId, command.evidence, now, ref => {
+        const current = head.get(principal, ref.name)
+        return current?.revision === ref.revision && current.version === ref.version && current.digest === ref.digest
+      })
+      return { kind: recorded ? 'observed' : 'unavailable' }
+    })
     if (command.kind === 'catalog') return { kind: 'catalog', skills: catalog.all(principal).map(reference) }
     if (command.kind === 'resolve') {
       const { name, revision, version, digest } = command.reference
@@ -95,13 +104,15 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
           activatedBefore: seen.get(principal, name, version) !== undefined,
           eligibleEvaluationId: eligible(principal, name, version, String(target.digest), current),
           history: recent.all(principal, name).map(event),
+          usage: observations.summary(principal, name, version, String(target.digest),
+            current?.version === version && observations.isRecording(principal, name, current.revision)),
         } }
         db.exec('COMMIT')
         return result
       } catch (error) { db.exec('ROLLBACK'); throw error }
     }
     return transaction(db, () => {
-      const { id, action, digest, expectedRevision } = command.input
+      const { id, action, digest, expectedRevision, trackUsage } = command.input
       const target = candidate.get(principal, name, version)
       if (!target) return { kind: 'unavailable' }
       if (target.digest !== digest) return { kind: 'conflict' }
@@ -109,6 +120,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       if (committed) {
         const prior = event(committed)
         return prior.version === version && prior.action === action && prior.revision === expectedRevision + 1
+          && observations.isRecording(principal, name, prior.revision) === (trackUsage === true)
           ? { kind: 'replayed', event: prior } : { kind: 'conflict' }
       }
       const saved = head.get(principal, name)
@@ -124,8 +136,10 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
       const next = expectedRevision + 1
       const row = insert.get(principal, name, next, id, action, version, current?.version ?? null, toVersion, evaluationId, now)
       if (!row) throw new Error('Skill release was not recorded')
+      if (trackUsage === true && toVersion !== null) observations.allow(principal, name, next)
       setHead.run(principal, name, next)
       return { kind: 'transitioned', event: event(row) }
     })
   }
+  return Object.assign(release, { linkReview: observations.linkReview })
 }

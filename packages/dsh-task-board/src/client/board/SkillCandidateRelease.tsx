@@ -19,6 +19,7 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
   const [error, setError] = useState<TaskBoardKey>()
   const [intent, setIntent] = useState<SkillReleaseInput>()
   const [saving, setSaving] = useState(false)
+  const [trackUsage, setTrackUsage] = useState(false)
   const active = useRef<AbortController | undefined>(undefined)
 
   useEffect(() => {
@@ -45,6 +46,7 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
   function confirm(action: SkillReleaseAction): void {
     if (state === undefined || active.current) return
     setError(undefined)
+    setTrackUsage(false)
     setIntent({ id: crypto.randomUUID(), action, name: candidate.name, version: candidate.version, digest: candidate.digest,
       expectedRevision: state.revision, approved: true })
   }
@@ -57,7 +59,8 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
     setError(undefined)
     try {
       const reply = await fetch(TASK_SKILL_RELEASES_PATH, {
-        method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(intent),
+        method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(trackUsage && intent.action !== 'disable' ? { ...intent, trackUsage: true } : intent),
       })
       await reply.json()
       if (!reply.ok && reply.status !== 409 && reply.status !== 422) throw new Error('skill-release-write-failed')
@@ -80,6 +83,11 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
       <p className={css.detailText} role="status">{activeVersion === undefined ? t('skillRelease.inactive') : t('skillRelease.active', { version: String(activeVersion) })}</p>
       {isCurrent && <p className={css.fieldHint}>{t('skillRelease.invoke', { name: candidate.name })}</p>}
       {!isCurrent && !state.eligibleEvaluationId && !state.activatedBefore && <p className={css.fieldHint}>{t('skillRelease.evidenceRequired')}</p>}
+      {state.usage && (state.usage.recording || state.usage.calls > 0) && <p className={css.fieldHint}>
+        {t('skillRelease.usage', { calls: String(state.usage.calls), completed: String(state.usage.completed),
+          failed: String(state.usage.failed), cancelled: String(state.usage.cancelled) })}{' '}
+        {t('skillRelease.reviewedUsage', { accepted: String(state.usage.accepted), needsWork: String(state.usage.needsWork) })}
+      </p>}
       <div className={css.modalFooter}>
         {!isCurrent && state.eligibleEvaluationId && <button className={css.ghostButton} type="button"
           onClick={() => confirm('enable')}>{t('skillRelease.enable')}</button>}
@@ -100,6 +108,11 @@ export function SkillCandidateRelease({ candidate, state, reload, onState, onRel
     {intent && <ConfirmDialog title={t('skillRelease.confirm', { action: t(`skillRelease.${intent.action}`), version: String(intent.version) })}
       message={t(error ?? (intent.action === 'disable' ? 'skillRelease.confirmDisable' : 'skillRelease.confirmUse'), { name: candidate.name })}
       busy={saving} confirmLabel={t(saving ? 'settings.saving' : `skillRelease.${intent.action}`)}
-      onCancel={() => setIntent(undefined)} onConfirm={() => { void apply() }} />}
+      onCancel={() => setIntent(undefined)} onConfirm={() => { void apply() }}>
+      {state?.usage !== undefined && intent.action !== 'disable' && <label className={css.fieldHint}>
+        <input type="checkbox" checked={trackUsage} disabled={saving} onChange={event => setTrackUsage(event.target.checked)} />{' '}
+        {t('skillRelease.trackUsage')}
+      </label>}
+    </ConfirmDialog>}
   </section>
 }

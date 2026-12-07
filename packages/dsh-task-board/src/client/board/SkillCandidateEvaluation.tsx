@@ -3,7 +3,8 @@ import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import {
   evaluationCallCount, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_MAX_REPETITIONS,
   SKILL_EVALUATION_MAX_TEXT, SKILL_EVALUATION_PAGE_SIZE, TASK_SKILL_EVALUATIONS_PATH,
-  type SkillEvaluationBudget, type SkillEvaluationInput, type SkillEvaluationPage, type SkillEvaluationReport,
+  type SkillEvaluationBudget, type SkillEvaluationFreezeInput, type SkillEvaluationHoldout, type SkillEvaluationInput,
+  type SkillEvaluationPage, type SkillEvaluationReport,
 } from '../../core/skill-evaluation.ts'
 import css from '../board.module.css'
 import { t, type TaskBoardKey } from '../locales.ts'
@@ -33,6 +34,9 @@ function EvaluationReceipt({ report }: { report: SkillEvaluationReport }) {
         baseline: String(baseline), candidate: String(candidate), pairs: String(pairs),
       })}</p>
       <p className={css.fieldHint}>{plan.baselineVersion === 0 ? t('skillEvaluation.noSkill') : t('skillEvaluation.baselineVersion', { version: String(plan.baselineVersion) })}</p>
+      {plan.holdout && <p className={css.fieldHint}>{t('skillEvaluation.holdoutReceipt', {
+        version: String(plan.holdout.baselineVersion), watermark: String(plan.holdout.frozenAfterVersion),
+      })}</p>}
       {usage.length > 0 && <p className={css.fieldHint}>{t('skillEvaluation.tokens', { input: String(input), output: String(output) })}</p>}
       {report.unsettled && <p className={css.fieldHint}>{t('skillEvaluation.usageMissing')}</p>}
       <ol>
@@ -59,6 +63,8 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
   const [baselineVersion, setBaselineVersion] = useState(comparableActive)
   const [repetitions, setRepetitions] = useState(1)
   const [cases, setCases] = useState([{ input: '', expected: '' }])
+  const [freezeMode, setFreezeMode] = useState(false)
+  const [useHoldout, setUseHoldout] = useState(false)
   const [approved, setApproved] = useState(false)
   const [active, setActive] = useState(false)
   const [error, setError] = useState<{ key: TaskBoardKey; params?: Record<string, string> }>()
@@ -67,6 +73,11 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
   const [receipts, setReceipts] = useState<SkillEvaluationPage | null>()
   const pending = useRef<AbortController | undefined>(undefined)
   const retryId = useRef<string | undefined>(undefined)
+  const frozen = receipts?.holdout
+  const eligibleHoldouts = receipts?.eligibleHoldouts ?? []
+  const selectedHoldout = eligibleHoldouts.find(suite => suite.baselineVersion === baselineVersion)
+  const caseReady = cases.every(fixture => fixture.input.trim() && fixture.expected.trim())
+    && (freezeMode || !useHoldout || selectedHoldout?.caseCount === cases.length)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -113,16 +124,15 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
     setOffset(next)
   }
 
-  async function evaluate(event: FormEvent<HTMLFormElement>): Promise<void> {
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
-    if (!approved || pending.current || !provider || !model || cases.some(fixture => !fixture.input.trim() || !fixture.expected.trim())) return
+    if (!approved || pending.current || !caseReady || (freezeMode ? !receipts || frozen : !provider || !model)) return
+    const input: SkillEvaluationFreezeInput | SkillEvaluationInput = freezeMode
+      ? { kind: 'freeze-holdout', name: candidate.name, baselineVersion: candidate.version, baselineDigest: candidate.digest, cases, approved: true }
+      : { id: retryId.current ??= crypto.randomUUID(), provider, model, name: candidate.name, version: candidate.version, digest: candidate.digest,
+          baselineVersion, repetitions, cases, approved: true, ...(useHoldout ? { holdout: true } : {}) }
     const controller = new AbortController()
     pending.current = controller
-    retryId.current ??= crypto.randomUUID()
-    const input: SkillEvaluationInput = {
-      id: retryId.current, provider, model, name: candidate.name, version: candidate.version, digest: candidate.digest,
-      baselineVersion, repetitions, cases, approved: true,
-    }
     setError(undefined)
     setApproved(false)
     setActive(true)
@@ -135,19 +145,30 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
           code?: string; budget?: SkillEvaluationBudget & { requested: number }
         } | undefined
         if (controller.signal.aborted) return
-        if (failure?.code === 'skill-evaluation-budget-exhausted' && failure.budget) {
+        if (freezeMode) {
+          setError({ key: 'skillEvaluation.holdoutFreezeFailed' })
+        } else if (failure?.code === 'skill-evaluation-holdout-conflict') {
+          setError({ key: 'skillEvaluation.holdoutMismatch' })
+        } else if (failure?.code === 'skill-evaluation-budget-exhausted' && failure.budget) {
           const { remaining, requested } = failure.budget
           setError({ key: 'skillEvaluation.budgetExhausted', params: { remaining: String(remaining), requested: String(requested) } })
         } else {
           setError({ key: failure?.code === 'skill-evaluation-busy' ? 'skillEvaluation.busy' : 'skillEvaluation.failedToStart' })
         }
       } else {
-        await response.json()
-        retryId.current = undefined
-        if (!controller.signal.aborted) onEvaluated()
+        const data = await response.json() as { holdout?: SkillEvaluationHoldout }
+        if (controller.signal.aborted) return
+        if (freezeMode) {
+          if (!data.holdout) throw new Error('Missing frozen skill evaluation suite')
+          setReceipts(current => current && { ...current, holdout: data.holdout })
+          setCases([{ input: '', expected: '' }])
+        } else {
+          retryId.current = undefined
+          onEvaluated()
+        }
       }
     } catch {
-      if (!controller.signal.aborted) setError({ key: 'skillEvaluation.disconnected' })
+      if (!controller.signal.aborted) setError({ key: freezeMode ? 'skillEvaluation.holdoutFreezeFailed' : 'skillEvaluation.disconnected' })
     } finally {
       if (pending.current === controller) {
         pending.current = undefined
@@ -158,13 +179,22 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
     }
   }
 
-  const caseReady = cases.every(fixture => fixture.input.trim() && fixture.expected.trim())
   const budget = receipts?.budget
-  const earlierVersions = new Set([comparableActive, candidate.version - 1, baselineVersion])
+  const caseLimit = !freezeMode && useHoldout && selectedHoldout ? selectedHoldout.caseCount : SKILL_EVALUATION_MAX_CASES
+  const earlierVersions = new Set([comparableActive, candidate.version - 1, baselineVersion, ...eligibleHoldouts.map(suite => suite.baselineVersion)])
   earlierVersions.delete(0)
   return <section className={css.skillDraftForm} aria-label={t('skillEvaluation.title')}>
-    <form onSubmit={event => { void evaluate(event) }}>
-      {providers?.length ? <>
+    <button type="button" className={css.ghostButton} disabled={active} onClick={() => {
+      setFreezeMode(!freezeMode)
+      reviseForm()
+    }}>{t(freezeMode ? 'skillEvaluation.holdoutBack' : 'skillEvaluation.holdoutOpen')}</button>
+    <form onSubmit={event => { void submit(event) }}>
+      {freezeMode ? frozen
+        ? <p role="status" className={css.detailText}>{t('skillEvaluation.holdoutSaved', {
+          version: String(frozen.baselineVersion), watermark: String(frozen.frozenAfterVersion), cases: String(frozen.caseCount),
+        })}</p>
+        : <p className={css.fieldHint}>{t('skillEvaluation.holdoutExplain', { version: String(candidate.version) })}</p>
+      : providers?.length ? <>
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('skillEvaluation.provider')}</span>
           <select className={css.input} value={provider} required disabled={active} onChange={event => {
@@ -191,6 +221,7 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
           <span className={css.fieldLabel}>{t('skillEvaluation.baseline')}</span>
           <select className={css.input} value={baselineVersion} disabled={active} onChange={event => {
             setBaselineVersion(Number(event.target.value))
+            setUseHoldout(false)
             reviseForm()
           }}>
             <option value={0}>{t('skillEvaluation.noSkill')}</option>
@@ -199,6 +230,15 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
             </option>)}
           </select>
         </label>
+        {(selectedHoldout || useHoldout) && <label className={css.fieldHint}>
+          <input type="checkbox" checked={useHoldout} disabled={active} onChange={event => {
+            setUseHoldout(event.target.checked)
+            reviseForm()
+          }} />{' '}{t('skillEvaluation.holdoutUse')}
+        </label>}
+        {useHoldout && selectedHoldout && <p className={css.fieldHint}>{t('skillEvaluation.holdoutReenter', {
+          cases: String(selectedHoldout.caseCount),
+        })}</p>}
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('skillEvaluation.repetitions')}</span>
           <select className={css.input} value={repetitions} disabled={active} onChange={event => {
@@ -208,6 +248,8 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
             {Array.from({ length: SKILL_EVALUATION_MAX_REPETITIONS }, (_, index) => index + 1).map(count => <option key={count}>{count}</option>)}
           </select>
         </label>
+      </> : <p role="status" className={css.fieldHint}>{t(providers === undefined ? 'taskReview.loading' : 'skillEvaluation.noProviders')}</p>}
+      {(freezeMode ? receipts && !frozen : Boolean(providers?.length)) && <>
         {cases.map((fixture, index) => <fieldset key={index} className={css.skillEvaluationCase} disabled={active}>
           <legend>{t('skillEvaluation.case', { number: String(index + 1) })}</legend>
           <label className={css.field}>
@@ -225,27 +267,29 @@ export function SkillCandidateEvaluation({ candidate, activeVersion, onEvaluated
             reviseForm()
           }}>{t('skillEvaluation.removeCase')}</button>}
         </fieldset>)}
-        {cases.length < SKILL_EVALUATION_MAX_CASES && <button type="button" className={css.ghostButton} disabled={active} onClick={() => {
+        {cases.length < caseLimit && <button type="button" className={css.ghostButton} disabled={active} onClick={() => {
           setCases(current => [...current, { input: '', expected: '' }])
           reviseForm()
         }}>{t('skillEvaluation.addCase')}</button>}
-        <p className={css.fieldHint}>{t('skillEvaluation.consent', {
+        {!freezeMode && <p className={css.fieldHint}>{t('skillEvaluation.consent', {
           calls: String(evaluationCallCount(cases.length, repetitions)), tokens: String(SKILL_EVALUATION_MAX_OUTPUT_TOKENS),
-        })}</p>
-        {budget && <p className={css.fieldHint}>{t('skillEvaluation.budget', {
+        })}</p>}
+        {!freezeMode && budget && <p className={css.fieldHint}>{t('skillEvaluation.budget', {
           limit: String(budget.limit), remaining: String(budget.remaining), hours: String(budget.windowMs / 3_600_000),
         })}</p>}
         <label className={css.fieldHint}>
-          <input type="checkbox" checked={approved} disabled={active || !model || !caseReady} onChange={event => setApproved(event.target.checked)} />{' '}
-          {t('skillEvaluation.approve')}
+          <input type="checkbox" checked={approved} disabled={active || (!freezeMode && !model) || !caseReady} onChange={event => setApproved(event.target.checked)} />{' '}
+          {t(freezeMode ? 'skillEvaluation.holdoutApprove' : 'skillEvaluation.approve')}
         </label>
         <div className={css.modalFooter}>
-          <button type="submit" className={css.primaryButton} disabled={active || !approved || !caseReady}>{t('skillEvaluation.start')}</button>
-          {active && <button type="button" className={css.ghostButton} onClick={() => pending.current?.abort()}>{t('skillEvaluation.stop')}</button>}
+          <button type="submit" className={css.primaryButton} disabled={active || !approved || !caseReady}>
+            {t(freezeMode ? 'skillEvaluation.holdoutSave' : 'skillEvaluation.start')}
+          </button>
+          {!freezeMode && active && <button type="button" className={css.ghostButton} onClick={() => pending.current?.abort()}>{t('skillEvaluation.stop')}</button>}
         </div>
-      </> : <p role="status" className={css.fieldHint}>{t(providers === undefined ? 'taskReview.loading' : 'skillEvaluation.noProviders')}</p>}
+      </>}
     </form>
-    {active && <p role="status">{t('skillEvaluation.running')}</p>}
+    {active && <p role="status">{t(freezeMode ? 'skillEvaluation.holdoutFreezing' : 'skillEvaluation.running')}</p>}
     {error && <p className={css.executionError} role="alert">{t(error.key, error.params)}</p>}
     <h4 className={css.fieldLabel}>{t('skillEvaluation.history')}</h4>
     {receipts?.reports.length ? <ul className={css.reviewTasks}>{receipts.reports.map(report => <EvaluationReceipt key={report.id} report={report} />)}</ul>

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { isSkillDraftName, type SkillCandidate } from '../core/skill-candidates.ts'
 import {
-  evaluationCallCount, evaluationText, evaluationTrial, isEvaluationKey, isEvaluationModel, isEvaluationVersion, parseSkillEvaluationInput,
+  evaluationCallCount, evaluationText, evaluationTrial, isEvaluationKey, isEvaluationModel, isEvaluationVersion,
+  parseSkillEvaluationFreezeInput, parseSkillEvaluationInput,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_TEXT,
   SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_OUTPUT_TOKENS, SKILL_EVALUATION_TRIAL_MS, TASK_SKILL_EVALUATIONS_PATH,
-  type SkillEvaluationInput, type SkillEvaluationOutcome, type SkillEvaluationPlan, type SkillEvaluationUsage,
+  type SkillEvaluationCase, type SkillEvaluationInput, type SkillEvaluationOutcome, type SkillEvaluationPlan, type SkillEvaluationUsage,
 } from '../core/skill-evaluation.ts'
 import { writeJson } from './private-json-response.ts'
 import { isTrustedReviewRequest, readReviewObject } from './run-feedback-route.ts'
@@ -34,6 +35,10 @@ const bodyCap = SKILL_EVALUATION_MAX_CASES * SKILL_EVALUATION_MAX_TEXT * 2 * 6 +
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const validCounter = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
+function caseDigests(cases: SkillEvaluationCase[]) {
+  return cases.map(fixture => ({ input: digest(fixture.input), expected: digest(fixture.expected) }))
+}
+
 function providerUsage(usage: SkillEvaluationUsage | undefined): SkillEvaluationUsage | undefined {
   if (usage === undefined || !validCounter(usage.inputTokens) || !validCounter(usage.outputTokens)) return undefined
   const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = usage
@@ -52,9 +57,9 @@ async function runEvaluation(
     baselineVersion: input.baselineVersion, baselineDigest: baseline?.digest ?? null,
     provider: input.provider, model: input.model, repetitions: input.repetitions,
     maxOutputTokens: SKILL_EVALUATION_MAX_OUTPUT_TOKENS,
-    caseDigests: input.cases.map(fixture => ({ input: digest(fixture.input), expected: digest(fixture.expected) })),
+    caseDigests: caseDigests(input.cases),
   }
-  const reservation = await store.skillEvaluations(owner, { kind: 'begin', id: input.id, plan })
+  const reservation = await store.skillEvaluations(owner, { kind: 'begin', id: input.id, plan, holdout: input.holdout })
   if (reservation.kind !== 'created') return reservation
 
   // Recording an already admitted call survives cancellation. New calls still
@@ -127,6 +132,16 @@ export function makeTaskBoardSkillEvaluationRoute(
       const owner = () => reviewOwner() === principal ? principal : undefined
       const query = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams
       if (request.method === 'GET') {
+        if (query.get('holdout') === '1') {
+          const name = query.get('name')
+          const baselineVersion = Number(query.get('baselineVersion'))
+          if (!isSkillDraftName(name) || !isEvaluationVersion(baselineVersion)) {
+            return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+          }
+          const result = await store.skillEvaluations(owner, { kind: 'get-holdout', name, baselineVersion })
+          return result.kind === 'holdout' ? writeJson(response, 200, { holdout: result.holdout })
+            : writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+        }
         const provider = query.get('provider')
         if (query.get('catalog') === 'providers' || provider !== null) {
           const model = resolveModel()
@@ -145,10 +160,24 @@ export function makeTaskBoardSkillEvaluationRoute(
           return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
         }
         const result = await store.skillEvaluations(owner, { kind: 'list', name, version, offset })
-        return result.kind === 'list' ? writeJson(response, 200, { reports: result.reports, hasMore: result.hasMore, budget: result.budget })
-          : writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+        if (result.kind !== 'list') return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+        const { kind: _, ...page } = result
+        return writeJson(response, 200, page)
       }
-      const input = parseSkillEvaluationInput(await readReviewObject(request, bodyCap))
+      const payload = await readReviewObject(request, bodyCap)
+      if (payload?.kind === 'freeze-holdout') {
+        const input = parseSkillEvaluationFreezeInput(payload)
+        if (!input) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
+        if (request.aborted || response.destroyed) return
+        const result = await store.skillEvaluations(owner, { kind: 'freeze-holdout', name: input.name,
+          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: caseDigests(input.cases) })
+        if (response.destroyed) return
+        if (result.kind === 'holdout') return writeJson(response, 200, { holdout: result.holdout })
+        if (result.kind === 'version-changed') return writeJson(response, 409, { code: 'skill-evaluation-version-changed' })
+        if (result.kind === 'holdout-conflict') return writeJson(response, 409, { code: 'skill-evaluation-holdout-conflict' })
+        return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
+      }
+      const input = parseSkillEvaluationInput(payload)
       if (input === undefined) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
       const model = resolveModel()
       if (model === undefined) return writeJson(response, 503, { code: 'skill-evaluation-unavailable' })
@@ -177,6 +206,7 @@ export function makeTaskBoardSkillEvaluationRoute(
         if (result.kind === 'budget-exhausted') {
           return writeJson(response, 429, { code: 'skill-evaluation-budget-exhausted', budget: result.budget })
         }
+        if (result.kind === 'holdout-conflict') return writeJson(response, 409, { code: 'skill-evaluation-holdout-conflict' })
         if (result.kind === 'conflict') return writeJson(response, 409, { code: 'skill-evaluation-conflict' })
         return writeJson(response, 404, { code: 'skill-evaluation-unavailable' })
       } finally {

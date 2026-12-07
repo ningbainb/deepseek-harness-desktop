@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, isAgentLoopRequest, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, isAgentLoopRequest, type TokenUsage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type { SkillLookupOptions, SkillProvider, SkillProviderControl, SkillSummary } from '@deepseek-ai/dsh-skill'
 
@@ -37,7 +37,41 @@ export interface SkillReleaseSource {
   hasActiveTrial?(sessionId: string): Promise<boolean>
   catalog(sessionId: string): Promise<SkillReference[] | undefined>
   load(sessionId: string, reference: Omit<SkillReference, 'description'>): Promise<{ skill: SkillReference; body: string } | undefined>
+  recordTrialUse?(sessionId: string, evidence: SkillTrialUseEvidence): Promise<void>
   subscribe(listener: () => void): () => void
+}
+
+export interface SkillTrialUseEvidence {
+  id: string
+  references: Omit<SkillReference, 'description'>[]
+  inputIds: string[]
+  inputRequestIds: string[]
+  startedAt: number
+  finishedAt: number
+  outcome: 'completed' | 'cancelled' | 'failed'
+  provider: string
+  model: string
+  usage?: TokenUsage
+}
+
+function matchesReference(skill: SkillReference, reference: SkillReference): boolean {
+  return skill.name === reference.name && skill.version === reference.version
+    && skill.digest === reference.digest && skill.revision === reference.revision
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function copyUsage({ inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens }: TokenUsage): TokenUsage | undefined {
+  if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens)) return undefined
+  return {
+    inputTokens, outputTokens,
+    ...(isTokenCount(totalTokens) ? { totalTokens } : {}),
+    ...(isTokenCount(cacheReadTokens) ? { cacheReadTokens } : {}),
+    ...(isTokenCount(cacheWriteTokens) ? { cacheWriteTokens } : {}),
+    ...(isTokenCount(reasoningTokens) ? { reasoningTokens } : {}),
+  }
 }
 
 function metadata(skill: SkillReference): SkillSummary {
@@ -99,6 +133,13 @@ function trialClaim(message: UserMessage, step: TrialStep): TrialClaim | undefin
 export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseSource) {
   const agents = new Map<Agent, TrialAgent>()
   let active = true
+  async function recordTrialUse(sessionId: string, evidence: SkillTrialUseEvidence) {
+    try {
+      await source.recordTrialUse?.(sessionId, evidence)
+    } catch {
+      ctx.logger?.warn?.('dsh-desktop-compat: could not record private skill trial use')
+    }
+  }
   const attach = (agent: Agent) => {
     const existing = agents.get(agent)
     if (existing) return existing
@@ -153,8 +194,9 @@ export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseS
         instructions.push({ message, claim })
         return false
       })
-      if (instructions.length > 0 && admitted.some(message => inputIds.has(message.id)) && !admitted.some(isRemoteUser)) {
-        step.outgoing = { inputIds, instructions }
+      const admittedInputIds = new Set(admitted.filter(message => message.source.kind === 'user' && inputIds.has(message.id)).map(message => message.id))
+      if (instructions.length > 0 && admittedInputIds.size > 0 && !admitted.some(isRemoteUser)) {
+        step.outgoing = { inputIds: admittedInputIds, instructions }
       } else {
         entry.step = undefined
       }
@@ -165,35 +207,46 @@ export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseS
     }
   }, { prepend: true })
   ctx.on('llm/stream', async function* (request, next) {
-    const agent = request.sessionId === undefined || !isAgentLoopRequest(request) ? undefined : ctx.agents.get(request.sessionId)
+    const agent = !active || request.sessionId === undefined || !isAgentLoopRequest(request) ? undefined : ctx.agents.get(request.sessionId)
     const entry = agent && agents.get(agent)
+    const control = entry?.control
     const step = entry?.step
     const outgoing = step?.outgoing
-    if (!entry || !step || !outgoing || request.signal !== step.signal
-      || !request.messages.some(message => message.id !== undefined && outgoing.inputIds.has(message.id))) {
+    if (!agent || !entry || !control || control.signal.aborted || !step || !outgoing || request.signal !== step.signal) {
+      yield* next()
+      return
+    }
+    const matchedInputs = request.messages.filter((message): message is UserMessage => message.role === 'user'
+      && message.source?.kind === 'user' && message.id !== undefined && outgoing.inputIds.has(message.id))
+    if (matchedInputs.length === 0 || matchedInputs.some(isRemoteUser)) {
       yield* next()
       return
     }
     entry.step = undefined
     const sessionId = String(request.sessionId)
+    const currentSource = () => active && agents.get(agent) === entry && entry.control === control && !control.signal.aborted
     let resolved: { message: UserMessage; claim: TrialClaim; body: string }[] = []
-    for (const instruction of outgoing.instructions) {
+    try {
+      for (const instruction of outgoing.instructions) {
+        if (!currentSource()) break
+        step.signal.throwIfAborted()
+        const loaded = await source.load(sessionId, instruction.claim.reference)
+        step.signal.throwIfAborted()
+        if (loaded && matchesReference(loaded.skill, instruction.claim.reference)) resolved.push({ ...instruction, body: loaded.body })
+      }
+      if (currentSource() && resolved.length > 0 && outgoing.instructions.length > 1) {
+        // A later load may have observed revoked access or a version change.
+        // Check all previously loaded references against the same current view.
+        const current = await source.catalog(sessionId)
+        step.signal.throwIfAborted()
+        resolved = current === undefined ? [] : resolved.filter(({ claim }) => current.some(skill => matchesReference(skill, claim.reference)))
+      }
+    } catch {
       step.signal.throwIfAborted()
-      const loaded = await source.load(sessionId, instruction.claim.reference)
-      step.signal.throwIfAborted()
-      if (loaded) resolved.push({ ...instruction, body: loaded.body })
+      resolved = []
+      ctx.logger?.warn?.('dsh-desktop-compat: could not load private skill trials for the session')
     }
-    if (resolved.length > 0 && outgoing.instructions.length > 1) {
-      // A later load may have observed revoked access or a version change.
-      // Check all previously loaded references against the same current view.
-      const current = await source.catalog(sessionId)
-      step.signal.throwIfAborted()
-      resolved = current === undefined ? [] : resolved.filter(({ claim: { reference } }) => current.some(skill =>
-        skill.name === reference.name && skill.version === reference.version
-        && skill.digest === reference.digest && skill.revision === reference.revision,
-      ))
-    }
-    if (resolved.length === 0 || !active) {
+    if (resolved.length === 0 || !currentSource()) {
       yield* next()
       return
     }
@@ -204,7 +257,51 @@ export function installSkillReleaseProviders(ctx: Context, source: SkillReleaseS
     }))
     // Short-circuit with a detached provider request so the usual outbound
     // middleware still applies. The frozen AgentLoop request is unchanged.
-    yield* this.stream({ ...request, messages: [...request.messages, ...instructions] })
+    const detached = { ...request, messages: [...request.messages, ...instructions] }
+    if (typeof source.recordTrialUse !== 'function') {
+      yield* this.stream(detached)
+      return
+    }
+
+    const references = new Map<string, Omit<SkillReference, 'description'>>()
+    for (const { claim: { reference: { name, version, digest, revision } } } of resolved) {
+      references.set(name, { name, version, digest, revision })
+    }
+    const inputIds = new Set<string>()
+    const inputRequestIds = new Set<string>()
+    for (const { id, source: input } of matchedInputs) {
+      inputIds.add(id)
+      if ('rpcId' in input && typeof input.rpcId === 'string' && input.rpcId.length > 0) inputRequestIds.add(input.rpcId)
+    }
+    const startedAt = Date.now()
+    let terminal: Pick<SkillTrialUseEvidence, 'outcome' | 'finishedAt'> | undefined
+    let usage: TokenUsage | undefined
+    let exhausted = false
+    try {
+      for await (const chunk of this.stream(detached)) {
+        // SDK usage reports are snapshots, including the separate cache counts.
+        if (chunk.type === 'usage') usage = copyUsage(chunk.usage)
+        if (chunk.type === 'finish') {
+          const outcome = step.signal.aborted || chunk.reason.kind === 'aborted' ? 'cancelled'
+            : chunk.reason.kind === 'error' ? 'failed' : 'completed'
+          terminal = { outcome, finishedAt: Date.now() }
+        }
+        yield chunk
+      }
+      exhausted = true
+    } catch (error) {
+      terminal = { outcome: step.signal.aborted ? 'cancelled' : 'failed', finishedAt: Date.now() }
+      throw error
+    } finally {
+      if (currentSource()) {
+        const outcome = terminal?.outcome ?? (step.signal.aborted || !exhausted ? 'cancelled' : 'failed')
+        void recordTrialUse(sessionId, {
+          id: randomUUID(), references: [...references.values()], inputIds: [...inputIds], inputRequestIds: [...inputRequestIds],
+          startedAt, finishedAt: Math.max(startedAt, terminal?.finishedAt ?? Date.now()), outcome,
+          provider: detached.provider, model: detached.model, ...(usage === undefined ? {} : { usage }),
+        })
+      }
+    }
   }, { prepend: true })
   for (const agent of ctx.agents.list()) void ensureProvider(agent)
   const unsubscribe = source.subscribe(() => {

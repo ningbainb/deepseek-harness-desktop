@@ -191,6 +191,126 @@ function pickEvaluationVersion(input: { version: number; digest: string }) {
   return { version: input.version, digest: input.digest }
 }
 
+async function saveEvaluationRevision(
+  store: HostTaskStoreV3, owner: () => string, name: string, baseVersion: number, previous: string, body: string,
+) {
+  expect(await store.skillCandidates(owner, { kind: 'save', taskId: 'task', revision: 1, baseVersion, name,
+    description: 'Review totals', manifest: previous + body + '\n', bodyOffset: previous.length, reason: 'Check the next revision' }))
+    .toMatchObject({ status: 'saved', version: baseVersion + 1 })
+  const result = await store.skillCandidates(owner, { kind: 'read', name, version: baseVersion + 1 })
+  if (result.status !== 'detail') throw new Error('missing revision')
+  return result.candidate
+}
+
+it('freezes one owner-approved set of digests per baseline across concurrent hosts and restart', async () => {
+  const { store, storeOptions, input, owner, seedCandidate, changeOwner } = await fixture()
+  const second = new HostTaskStoreV3(storeOptions)
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => undefined)
+  const secondRoute = makeTaskBoardSkillEvaluationRoute(second, owner, () => undefined)
+  const freeze = { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+    cases: input.cases, approved: true }
+  const query = '?holdout=1&name=check-totals&baselineVersion=1'
+  try {
+    expect(await request(route, freeze, { ownerPeer: false })).toMatchObject({ status: 403 })
+    expect(await request(route, { ...freeze, approved: false })).toMatchObject({ status: 400 })
+    expect(await request(route, { ...freeze, baselineVersion: 2 })).toMatchObject({ status: 404 })
+    expect(await request(route, { ...freeze, baselineDigest: '0'.repeat(64) })).toMatchObject({ status: 409 })
+    expect(await request(route, undefined, { query })).toEqual({ status: 200, body: { holdout: null } })
+
+    const changed = { ...freeze, cases: [{ input: 'Other case', expected: 'Other answer' }] }
+    const results = await Promise.all([request(route, freeze), request(secondRoute, changed)])
+    expect(results.map(result => result.status).sort()).toEqual([200, 409])
+    const saved = results.find(result => result.status === 200)
+    const selected = results[0]?.status === 200 ? freeze : changed
+    expect(saved).toEqual({ status: 200, body: { holdout: { baselineVersion: 1, baselineDigest: input.digest,
+      frozenAfterVersion: 1, frozenAt: 100, caseCount: selected.cases.length } } })
+    expect(await request(secondRoute, selected)).toEqual(saved)
+    expect(await request(secondRoute, undefined, { query })).toEqual(saved)
+    expect(await request(secondRoute, undefined, { query, ownerPeer: false })).toMatchObject({ status: 403 })
+    changeOwner('other-owner')
+    await seedCandidate(owner)
+    expect(await request(secondRoute, undefined, { query })).toEqual({ status: 200, body: { holdout: null } })
+    changeOwner('local-owner')
+    await Promise.all([store.close(), second.close()])
+
+    const db = new DatabaseSync(join(dirname(storeOptions.path), 'tasks-v3.sqlite'))
+    try {
+      const row = db.prepare('SELECT * FROM task_skill_evaluation_holdouts_v1').get()!
+      expect(JSON.stringify(row)).not.toMatch(/Use row|Private reference|Other case|Other answer/u)
+      expect(JSON.parse(String(row.case_digests))).toHaveLength(selected.cases.length)
+      expect(() => db.exec('UPDATE task_skill_evaluation_holdouts_v1 SET frozen_after_version = 2')).toThrow()
+      expect(() => db.exec('DELETE FROM task_skill_evaluation_holdouts_v1')).toThrow()
+      expect(() => db.exec('INSERT OR REPLACE INTO task_skill_evaluation_holdouts_v1 SELECT * FROM task_skill_evaluation_holdouts_v1')).toThrow()
+    } finally { db.close() }
+    const reopened = new HostTaskStoreV3(storeOptions)
+    try {
+      expect(await request(makeTaskBoardSkillEvaluationRoute(reopened, owner, () => undefined), undefined, { query })).toEqual(saved)
+    } finally { await reopened.close() }
+  } finally { await Promise.all([store.close(), second.close()]) }
+})
+
+it('credits exact frozen cases only for a later version and keeps manual receipts usable', async () => {
+  const { store, storeOptions, input, body, previous, owner } = await fixture()
+  const complete = vi.fn<SkillEvaluationCall>().mockImplementation(async ({ prompt }) => ({
+    outcome: 'stop', text: prompt === 'Use row A' ? 'Private reference A' : 'Private reference B',
+    usage: { inputTokens: 5, outputTokens: 3 },
+  }))
+  const model = configuredModel(complete)
+  const prepare = vi.spyOn(model, 'prepare')
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model)
+  try {
+    const v2 = await saveEvaluationRevision(store, owner, input.name, 1, previous, 'Check the line items.')
+    const freeze = { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+      cases: input.cases, approved: true }
+    const frozen = await request(route, freeze)
+    expect(frozen).toMatchObject({ status: 200, body: { holdout: { baselineVersion: 1, frozenAfterVersion: 2 } } })
+    const run = { ...input, baselineVersion: 1, holdout: true }
+    expect(await request(route, { ...run, ...pickEvaluationVersion(v2) })).toMatchObject({
+      status: 409, body: { code: 'skill-evaluation-holdout-conflict' },
+    })
+    const v3 = await saveEvaluationRevision(store, owner, input.name, 2, previous, 'Check the total independently.')
+    const target = { ...run, ...pickEvaluationVersion(v3) }
+    const changedAnswer = [{ ...input.cases[0], expected: 'Edited answer' }, input.cases[1]]
+    const mismatches = [
+      { ...target, baselineVersion: 2 },
+      { ...target, cases: input.cases.slice().reverse() },
+      { ...target, cases: input.cases.slice(0, 1) },
+      { ...target, cases: [{ ...input.cases[0], input: 'Use row A twice' }, input.cases[1]] },
+      { ...target, cases: changedAnswer },
+    ]
+    for (const invalid of mismatches) {
+      expect(await request(route, invalid)).toMatchObject({ status: 409, body: { code: 'skill-evaluation-holdout-conflict' } })
+    }
+    expect(await request(route, { ...target, holdout: frozen.body.holdout })).toMatchObject({ status: 400 })
+    expect(prepare).not.toHaveBeenCalled()
+
+    const { holdout: _, ...manual } = target
+    const adhoc = await request(route, { ...manual, id: 'manual-evaluation', cases: changedAnswer })
+    expect(adhoc).toMatchObject({ status: 200, body: { report: { status: 'completed' } } })
+    expect(adhoc.body.report.plan).not.toHaveProperty('holdout')
+    complete.mockClear()
+    const result = await request(route, { ...target, cases: [{ ...input.cases[0], expected: ' Private reference A\r\n' }, input.cases[1]] })
+    expect(result).toMatchObject({ status: 200, body: { report: { status: 'completed', plan: {
+      baselineDigest: input.digest, candidateDigest: v3.digest, holdout: frozen.body.holdout,
+    } } } })
+    expect(complete.mock.calls.map(([sample]) => [sample.prompt, sample.skill])).toEqual([
+      ['Use row A', body], ['Use row A', v3.body], ['Use row B', v3.body], ['Use row B', body],
+    ])
+    expect(JSON.stringify(complete.mock.calls)).not.toContain('Private reference')
+    expect(JSON.stringify(result)).not.toMatch(/Use row|Private reference/u)
+    expect(await request(route, target)).toEqual(result)
+    expect(complete).toHaveBeenCalledTimes(4)
+    await store.close()
+    const reopened = new HostTaskStoreV3(storeOptions)
+    try {
+      expect(await request(makeTaskBoardSkillEvaluationRoute(reopened, owner, () => undefined), undefined,
+        { query: '?name=check-totals&version=3' })).toMatchObject({
+        status: 200, body: { reports: [result.body.report, adhoc.body.report], eligibleHoldouts: [frozen.body.holdout] },
+      })
+    } finally { await reopened.close() }
+  } finally { await store.close() }
+})
+
 it('freezes both sides of an owner-approved comparison and stores model evidence without including answers in the requests', async () => {
   const { store, storeOptions, input, body, owner, changeOwner } = await fixture()
   const complete = vi.fn<Awaited<ReturnType<SkillEvaluationModel['prepare']>>['complete']>()

@@ -110,7 +110,7 @@ function makeLedgerEndpoint(
       }
       if (operation === 'run-feedback') {
         const [source, principalId, change, now] = args as [RunFeedbackSource, string, RunFeedbackChange | undefined, number]
-        return feedback.resolve(source, principalId, change, now)
+        return feedback.resolve(source, principalId, change, now, skillReleases.linkReview)
       }
       if (operation === 'revision') {
         const current = readMetadata.get()

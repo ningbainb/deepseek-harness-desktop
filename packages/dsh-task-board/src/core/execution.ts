@@ -79,6 +79,8 @@ export interface SessionDriver {
   prompt(
     content: readonly unknown[],
     mode: 'queue',
+    signal?: AbortSignal,
+    requestId?: string,
   ): Promise<{ ok: true } | { ok: false; error: unknown }>
   getSnapshot(): {
     running: boolean
@@ -222,7 +224,7 @@ export class ExecutionService {
         return
       }
       if (admitted === false) throw new Error('task execution session was not saved')
-      const accepted = await this.sendPrompt(driver, task)
+      const accepted = await this.sendPrompt(driver, task, execution.id)
       if (!accepted.ok) {
         onEvent({
           kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed',
@@ -326,10 +328,11 @@ export class ExecutionService {
   private async sendPrompt(
     driver: SessionDriver,
     task: TaskRecord,
+    requestId: string,
   ): Promise<{ ok: true } | { ok: false; error: unknown }> {
     const text = task.prompt.trim() !== '' ? task.prompt : task.title
     try {
-      const result = await driver.prompt([{ type: 'text', text }], 'queue')
+      const result = await driver.prompt([{ type: 'text', text }], 'queue', undefined, requestId)
       return result
     } catch (error) {
       return { ok: false, error }

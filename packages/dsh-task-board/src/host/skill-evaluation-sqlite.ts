@@ -1,8 +1,8 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import {
-  evaluationCallCount, evaluationTrial, SKILL_EVALUATION_BUDGET_WINDOW_MS, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_PAGE_SIZE,
+  evaluationCallCount, evaluationTrial, SKILL_EVALUATION_BUDGET_WINDOW_MS, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
   SKILL_EVALUATION_REQUEST_LIMIT, type SkillEvaluationBudget, type SkillEvaluationCommand,
-  type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
+  type SkillEvaluationHoldout, type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
 } from '../core/skill-evaluation.ts'
 import { transaction } from './private-sqlite.ts'
 
@@ -17,6 +17,11 @@ function report(row: EvaluationRow, now: number): SkillEvaluationReport {
 
 function plannedCalls(plan: SkillEvaluationPlan): number {
   return evaluationCallCount(plan.caseDigests.length, plan.repetitions)
+}
+
+function frozenHoldout(row: EvaluationRow): SkillEvaluationHoldout {
+  return { baselineVersion: Number(row.baseline_version), baselineDigest: String(row.baseline_digest),
+    frozenAfterVersion: Number(row.frozen_after_version), frozenAt: Number(row.frozen_at), caseCount: Number(row.case_count) }
 }
 
 export function openSkillEvaluationsSqlite(db: DatabaseSync) {
@@ -39,7 +44,37 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
     ) WITHOUT ROWID, STRICT;
     CREATE INDEX IF NOT EXISTS task_skill_evaluation_admissions_recent
       ON task_skill_evaluation_admissions_v1(principal_id, admitted_at);
+    CREATE TABLE IF NOT EXISTS task_skill_evaluation_holdouts_v1 (
+      principal_id TEXT NOT NULL, name TEXT NOT NULL, baseline_version INTEGER NOT NULL CHECK (baseline_version > 0),
+      baseline_digest TEXT NOT NULL CHECK (length(baseline_digest) = 64 AND baseline_digest NOT GLOB '*[^0-9a-f]*'),
+      frozen_after_version INTEGER NOT NULL CHECK (frozen_after_version >= baseline_version),
+      frozen_at INTEGER NOT NULL, case_digests TEXT NOT NULL CHECK (
+        json_type(case_digests) = 'array' AND json_array_length(case_digests) BETWEEN 1 AND ${SKILL_EVALUATION_MAX_CASES}
+      ),
+      PRIMARY KEY (principal_id, name, baseline_version),
+      FOREIGN KEY (principal_id, name, baseline_version) REFERENCES task_skill_candidates_v1
+    ) WITHOUT ROWID, STRICT;
+    CREATE TRIGGER IF NOT EXISTS task_skill_evaluation_holdouts_no_update
+      BEFORE UPDATE ON task_skill_evaluation_holdouts_v1
+      BEGIN SELECT raise(ABORT, 'Frozen skill evaluation holdouts are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS task_skill_evaluation_holdouts_no_delete
+      BEFORE DELETE ON task_skill_evaluation_holdouts_v1
+      BEGIN SELECT raise(ABORT, 'Frozen skill evaluation holdouts are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS task_skill_evaluation_holdouts_no_replace
+      BEFORE INSERT ON task_skill_evaluation_holdouts_v1
+      WHEN EXISTS (SELECT 1 FROM task_skill_evaluation_holdouts_v1
+        WHERE principal_id = NEW.principal_id AND name = NEW.name AND baseline_version = NEW.baseline_version)
+      BEGIN SELECT raise(ABORT, 'Frozen skill evaluation holdouts are immutable'); END;
   `)
+  const suite = db.prepare(`SELECT *, json_array_length(case_digests) AS case_count FROM task_skill_evaluation_holdouts_v1
+    WHERE principal_id = ? AND name = ? AND baseline_version = ?`)
+  const eligible = db.prepare(`SELECT *, json_array_length(case_digests) AS case_count FROM task_skill_evaluation_holdouts_v1
+    WHERE principal_id = ? AND name = ? AND frozen_after_version < ? ORDER BY baseline_version DESC`)
+  const candidate = db.prepare('SELECT digest FROM task_skill_candidates_v1 WHERE principal_id = ? AND name = ? AND version = ?')
+  const latest = db.prepare('SELECT max(version) AS version FROM task_skill_candidates_v1 WHERE principal_id = ? AND name = ?')
+  const freeze = db.prepare(`INSERT INTO task_skill_evaluation_holdouts_v1
+    (principal_id, name, baseline_version, baseline_digest, frozen_after_version, frozen_at, case_digests)
+    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *, json_array_length(case_digests) AS case_count`)
   const recent = db.prepare(`SELECT * FROM task_skill_evaluations_v1 WHERE principal_id = ? AND name = ? AND version = ?
     ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
   const get = db.prepare('SELECT * FROM task_skill_evaluations_v1 WHERE principal_id = ? AND id = ?')
@@ -80,31 +115,64 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
   }
 
   return (principal: string, now: number, command: SkillEvaluationCommand): SkillEvaluationResult => {
+    if (command.kind === 'get-holdout') {
+      const saved = suite.get(principal, command.name, command.baselineVersion)
+      return { kind: 'holdout', holdout: saved ? frozenHoldout(saved) : null }
+    }
     if (command.kind === 'list') {
       db.exec('BEGIN')
       try {
         const rows = recent.all(principal, command.name, command.version, SKILL_EVALUATION_PAGE_SIZE + 1, command.offset)
         const balance = budget(principal, now, running.get(principal))
+        const frozen = suite.get(principal, command.name, command.version)
+        const eligibleHoldouts = eligible.all(principal, command.name, command.version).map(frozenHoldout)
         const result = { kind: 'list' as const, reports: rows.slice(0, SKILL_EVALUATION_PAGE_SIZE).map(row => report(row, now)),
-          hasMore: rows.length > SKILL_EVALUATION_PAGE_SIZE, budget: balance }
+          hasMore: rows.length > SKILL_EVALUATION_PAGE_SIZE, budget: balance,
+          ...(frozen ? { holdout: frozenHoldout(frozen) } : {}), ...(eligibleHoldouts.length ? { eligibleHoldouts } : {}) }
         db.exec('COMMIT')
         return result
       } catch (error) { db.exec('ROLLBACK'); throw error }
     }
     return transaction(db, () => {
+      if (command.kind === 'freeze-holdout') {
+        const { name, baselineVersion, baselineDigest, caseDigests } = command
+        const baseline = candidate.get(principal, name, baselineVersion)
+        if (!baseline) return { kind: 'unavailable' }
+        if (baseline.digest !== baselineDigest) return { kind: 'version-changed' }
+        const digests = JSON.stringify(caseDigests)
+        const saved = suite.get(principal, name, baselineVersion)
+        if (saved) return saved.baseline_digest === baselineDigest && saved.case_digests === digests
+          ? { kind: 'holdout', holdout: frozenHoldout(saved) } : { kind: 'holdout-conflict' }
+        // Candidate saves use the same SQLite write lock. The version watermark
+        // excludes every revision that was already present when the suite froze.
+        const frozenAfterVersion = Number(latest.get(principal, name)!.version)
+        const row = freeze.get(principal, name, baselineVersion, baselineDigest, frozenAfterVersion, now, digests)
+        if (!row) throw new Error('Frozen skill evaluation holdout was not recorded')
+        return { kind: 'holdout', holdout: frozenHoldout(row) }
+      }
       const { id } = command
       const row = get.get(principal, id)
       if (command.kind === 'begin') {
-        const plan = JSON.stringify(command.plan)
+        const verified = { ...command.plan }
+        delete verified.holdout
+        const { name, version, candidateDigest, baselineVersion, baselineDigest, caseDigests } = verified
+        if (command.holdout === true) {
+          const saved = suite.get(principal, name, baselineVersion)
+          if (!saved || version <= Number(saved.frozen_after_version) || baselineDigest !== saved.baseline_digest
+            || JSON.stringify(caseDigests) !== saved.case_digests
+            || candidate.get(principal, name, baselineVersion)?.digest !== baselineDigest
+            || candidate.get(principal, name, version)?.digest !== candidateDigest) return { kind: 'holdout-conflict' }
+          verified.holdout = frozenHoldout(saved)
+        }
+        const plan = JSON.stringify(verified)
         if (row !== undefined) return row.plan === plan ? { kind: 'report', report: report(row, now) } : { kind: 'conflict' }
         expire.run(principal, now)
         if (running.get(principal) !== undefined) return { kind: 'busy' }
         const balance = budget(principal, now)
         const requested = plannedCalls(command.plan)
         if (requested > balance.remaining) return { kind: 'budget-exhausted', budget: { ...balance, requested } }
-        const { name, version } = command.plan
         insert.run(principal, id, name, version, now, now + SKILL_EVALUATION_LEASE_MS, plan)
-        return { kind: 'created', report: { id, plan: command.plan, status: 'running', createdAt: now, observations: [], unsettled: false } }
+        return { kind: 'created', report: { id, plan: verified, status: 'running', createdAt: now, observations: [], unsettled: false } }
       }
       if (row === undefined) return { kind: 'unavailable' }
       const current = report(row, now)

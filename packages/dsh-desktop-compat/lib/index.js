@@ -13011,6 +13011,23 @@ const invocation = {
 	userInvocable: true,
 	modelInvocable: false
 };
+function matchesReference(skill, reference) {
+	return skill.name === reference.name && skill.version === reference.version && skill.digest === reference.digest && skill.revision === reference.revision;
+}
+function isTokenCount(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+function copyUsage({ inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens }) {
+	if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens)) return void 0;
+	return {
+		inputTokens,
+		outputTokens,
+		...isTokenCount(totalTokens) ? { totalTokens } : {},
+		...isTokenCount(cacheReadTokens) ? { cacheReadTokens } : {},
+		...isTokenCount(cacheWriteTokens) ? { cacheWriteTokens } : {},
+		...isTokenCount(reasoningTokens) ? { reasoningTokens } : {}
+	};
+}
 function metadata(skill) {
 	return {
 		name: skill.name,
@@ -13088,6 +13105,13 @@ function trialClaim(message, step) {
 function installSkillReleaseProviders(ctx, source) {
 	const agents = /* @__PURE__ */ new Map();
 	let active = true;
+	async function recordTrialUse(sessionId, evidence) {
+		try {
+			await source.recordTrialUse?.(sessionId, evidence);
+		} catch {
+			ctx.logger?.warn?.("dsh-desktop-compat: could not record private skill trial use");
+		}
+	}
 	const attach = (agent) => {
 		const existing = agents.get(agent);
 		if (existing) return existing;
@@ -13148,8 +13172,9 @@ function installSkillReleaseProviders(ctx, source) {
 				});
 				return false;
 			});
-			if (instructions.length > 0 && admitted.some((message) => inputIds.has(message.id)) && !admitted.some(isRemoteUser)) step.outgoing = {
-				inputIds,
+			const admittedInputIds = new Set(admitted.filter((message) => message.source.kind === "user" && inputIds.has(message.id)).map((message) => message.id));
+			if (instructions.length > 0 && admittedInputIds.size > 0 && !admitted.some(isRemoteUser)) step.outgoing = {
+				inputIds: admittedInputIds,
 				instructions
 			};
 			else entry.step = void 0;
@@ -13163,32 +13188,46 @@ function installSkillReleaseProviders(ctx, source) {
 		}
 	}, { prepend: true });
 	ctx.on("llm/stream", async function* (request, next) {
-		const agent = request.sessionId === void 0 || !isAgentLoopRequest(request) ? void 0 : ctx.agents.get(request.sessionId);
+		const agent = !active || request.sessionId === void 0 || !isAgentLoopRequest(request) ? void 0 : ctx.agents.get(request.sessionId);
 		const entry = agent && agents.get(agent);
+		const control = entry?.control;
 		const step = entry?.step;
 		const outgoing = step?.outgoing;
-		if (!entry || !step || !outgoing || request.signal !== step.signal || !request.messages.some((message) => message.id !== void 0 && outgoing.inputIds.has(message.id))) {
+		if (!agent || !entry || !control || control.signal.aborted || !step || !outgoing || request.signal !== step.signal) {
+			yield* next();
+			return;
+		}
+		const matchedInputs = request.messages.filter((message) => message.role === "user" && message.source?.kind === "user" && message.id !== void 0 && outgoing.inputIds.has(message.id));
+		if (matchedInputs.length === 0 || matchedInputs.some(isRemoteUser)) {
 			yield* next();
 			return;
 		}
 		entry.step = void 0;
 		const sessionId = String(request.sessionId);
+		const currentSource = () => active && agents.get(agent) === entry && entry.control === control && !control.signal.aborted;
 		let resolved = [];
-		for (const instruction of outgoing.instructions) {
+		try {
+			for (const instruction of outgoing.instructions) {
+				if (!currentSource()) break;
+				step.signal.throwIfAborted();
+				const loaded = await source.load(sessionId, instruction.claim.reference);
+				step.signal.throwIfAborted();
+				if (loaded && matchesReference(loaded.skill, instruction.claim.reference)) resolved.push({
+					...instruction,
+					body: loaded.body
+				});
+			}
+			if (currentSource() && resolved.length > 0 && outgoing.instructions.length > 1) {
+				const current = await source.catalog(sessionId);
+				step.signal.throwIfAborted();
+				resolved = current === void 0 ? [] : resolved.filter(({ claim }) => current.some((skill) => matchesReference(skill, claim.reference)));
+			}
+		} catch {
 			step.signal.throwIfAborted();
-			const loaded = await source.load(sessionId, instruction.claim.reference);
-			step.signal.throwIfAborted();
-			if (loaded) resolved.push({
-				...instruction,
-				body: loaded.body
-			});
+			resolved = [];
+			ctx.logger?.warn?.("dsh-desktop-compat: could not load private skill trials for the session");
 		}
-		if (resolved.length > 0 && outgoing.instructions.length > 1) {
-			const current = await source.catalog(sessionId);
-			step.signal.throwIfAborted();
-			resolved = current === void 0 ? [] : resolved.filter(({ claim: { reference } }) => current.some((skill) => skill.name === reference.name && skill.version === reference.version && skill.digest === reference.digest && skill.revision === reference.revision));
-		}
-		if (resolved.length === 0 || !active) {
+		if (resolved.length === 0 || !currentSource()) {
 			yield* next();
 			return;
 		}
@@ -13199,10 +13238,64 @@ function installSkillReleaseProviders(ctx, source) {
 				text: block.text.replaceAll(claim.marker, () => body)
 			} : block)
 		}));
-		yield* this.stream({
+		const detached = {
 			...request,
 			messages: [...request.messages, ...instructions]
+		};
+		if (typeof source.recordTrialUse !== "function") {
+			yield* this.stream(detached);
+			return;
+		}
+		const references = /* @__PURE__ */ new Map();
+		for (const { claim: { reference: { name, version, digest, revision } } } of resolved) references.set(name, {
+			name,
+			version,
+			digest,
+			revision
 		});
+		const inputIds = /* @__PURE__ */ new Set();
+		const inputRequestIds = /* @__PURE__ */ new Set();
+		for (const { id, source: input } of matchedInputs) {
+			inputIds.add(id);
+			if ("rpcId" in input && typeof input.rpcId === "string" && input.rpcId.length > 0) inputRequestIds.add(input.rpcId);
+		}
+		const startedAt = Date.now();
+		let terminal;
+		let usage;
+		let exhausted = false;
+		try {
+			for await (const chunk of this.stream(detached)) {
+				if (chunk.type === "usage") usage = copyUsage(chunk.usage);
+				if (chunk.type === "finish") terminal = {
+					outcome: step.signal.aborted || chunk.reason.kind === "aborted" ? "cancelled" : chunk.reason.kind === "error" ? "failed" : "completed",
+					finishedAt: Date.now()
+				};
+				yield chunk;
+			}
+			exhausted = true;
+		} catch (error) {
+			terminal = {
+				outcome: step.signal.aborted ? "cancelled" : "failed",
+				finishedAt: Date.now()
+			};
+			throw error;
+		} finally {
+			if (currentSource()) {
+				const outcome = terminal?.outcome ?? (step.signal.aborted || !exhausted ? "cancelled" : "failed");
+				recordTrialUse(sessionId, {
+					id: randomUUID(),
+					references: [...references.values()],
+					inputIds: [...inputIds],
+					inputRequestIds: [...inputRequestIds],
+					startedAt,
+					finishedAt: Math.max(startedAt, terminal?.finishedAt ?? Date.now()),
+					outcome,
+					provider: detached.provider,
+					model: detached.model,
+					...usage === void 0 ? {} : { usage }
+				});
+			}
+		}
 	}, { prepend: true });
 	for (const agent of ctx.agents.list()) ensureProvider(agent);
 	const unsubscribe = source.subscribe(() => {
@@ -13465,9 +13558,10 @@ function apply(ctx) {
 			ensureProvider
 		}) : void 0;
 		return async () => {
-			await catalog?.();
-			await ready();
-			await dispose();
+			await Promise.all([dispose(), (async () => {
+				await catalog?.();
+				await ready();
+			})()]);
 		};
 	});
 	const connectorRegistry = new ConnectorRegistryService(ctx);

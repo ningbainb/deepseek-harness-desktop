@@ -17,6 +17,25 @@ export interface SkillEvaluationCase {
   expected: string
 }
 
+export type SkillEvaluationCaseDigest = SkillEvaluationCase
+
+export interface SkillEvaluationHoldout {
+  baselineVersion: number
+  baselineDigest: string
+  frozenAfterVersion: number
+  frozenAt: number
+  caseCount: number
+}
+
+export interface SkillEvaluationFreezeInput {
+  kind: 'freeze-holdout'
+  name: string
+  baselineVersion: number
+  baselineDigest: string
+  cases: SkillEvaluationCase[]
+  approved: true
+}
+
 export interface SkillEvaluationInput {
   id: string
   name: string
@@ -28,6 +47,7 @@ export interface SkillEvaluationInput {
   repetitions: number
   cases: SkillEvaluationCase[]
   approved: true
+  holdout?: true
 }
 
 export interface SkillEvaluationPlan {
@@ -40,7 +60,8 @@ export interface SkillEvaluationPlan {
   model: string
   repetitions: number
   maxOutputTokens: number
-  caseDigests: { input: string; expected: string }[]
+  caseDigests: SkillEvaluationCaseDigest[]
+  holdout?: SkillEvaluationHoldout
 }
 
 export type SkillEvaluationVariant = 'baseline' | 'candidate'
@@ -86,20 +107,25 @@ export interface SkillEvaluationPage {
   reports: SkillEvaluationReport[]
   hasMore: boolean
   budget: SkillEvaluationBudget
+  holdout?: SkillEvaluationHoldout
+  eligibleHoldouts?: SkillEvaluationHoldout[]
 }
 
 export type SkillEvaluationCommand =
   | { kind: 'list'; name: string; version: number; offset: number }
-  | { kind: 'begin'; id: string; plan: SkillEvaluationPlan }
+  | { kind: 'get-holdout'; name: string; baselineVersion: number }
+  | { kind: 'freeze-holdout'; name: string; baselineVersion: number; baselineDigest: string; caseDigests: SkillEvaluationCaseDigest[] }
+  | { kind: 'begin'; id: string; plan: SkillEvaluationPlan; holdout?: true }
   | { kind: 'dispatch'; id: string; ordinal: number }
   | { kind: 'observe'; id: string; observation: SkillEvaluationObservation }
   | { kind: 'interrupt'; id: string }
 
 export type SkillEvaluationResult =
   | ({ kind: 'list' } & SkillEvaluationPage)
+  | { kind: 'holdout'; holdout: SkillEvaluationHoldout | null }
   | { kind: 'created' | 'report'; report: SkillEvaluationReport }
   | { kind: 'budget-exhausted'; budget: SkillEvaluationBudget & { requested: number } }
-  | { kind: 'admitted' | 'busy' | 'conflict' | 'unavailable' }
+  | { kind: 'admitted' | 'busy' | 'conflict' | 'holdout-conflict' | 'version-changed' | 'unavailable' }
 
 const keyPattern = /^[A-Za-z0-9._:-]{1,128}$/u
 const digestPattern = /^[0-9a-f]{64}$/u
@@ -125,15 +151,8 @@ function isCaseText(value: unknown): value is string {
     && !/[\u0000\p{Cs}]/u.test(value)
 }
 
-export function parseSkillEvaluationInput(value: Record<string, unknown> | undefined): SkillEvaluationInput | undefined {
-  if (!value || Object.keys(value).length !== 10) return undefined
-  const { id, name, version, digest, baselineVersion, provider, model, repetitions, cases, approved } = value
-  if (!isEvaluationKey(id) || !isSkillDraftName(name) || !isEvaluationVersion(version)
-    || typeof digest !== 'string' || !digestPattern.test(digest)
-    || (baselineVersion !== 0 && (!isEvaluationVersion(baselineVersion) || baselineVersion >= version))
-    || !isEvaluationKey(provider) || !isEvaluationModel(model) || approved !== true
-    || !isEvaluationVersion(repetitions) || repetitions > SKILL_EVALUATION_MAX_REPETITIONS
-    || !Array.isArray(cases) || cases.length < 1 || cases.length > SKILL_EVALUATION_MAX_CASES) return undefined
+function evaluationCases(cases: unknown): SkillEvaluationCase[] | undefined {
+  if (!Array.isArray(cases) || cases.length < 1 || cases.length > SKILL_EVALUATION_MAX_CASES) return undefined
   const fixtures: SkillEvaluationCase[] = []
   for (const entry of cases as unknown[]) {
     if (typeof entry !== 'object' || entry === null || Object.keys(entry).length !== 2) return undefined
@@ -141,7 +160,31 @@ export function parseSkillEvaluationInput(value: Record<string, unknown> | undef
     if (!isCaseText(input) || !isCaseText(expected)) return undefined
     fixtures.push({ input, expected: evaluationText(expected) })
   }
-  return { id, name, version, digest, baselineVersion: baselineVersion as number, provider, model, repetitions, cases: fixtures, approved }
+  return fixtures
+}
+
+export function parseSkillEvaluationFreezeInput(value: Record<string, unknown>): SkillEvaluationFreezeInput | undefined {
+  if (Object.keys(value).length !== 6) return undefined
+  const { kind, name, baselineVersion, baselineDigest, approved } = value
+  if (kind !== 'freeze-holdout' || !isSkillDraftName(name) || !isEvaluationVersion(baselineVersion)
+    || typeof baselineDigest !== 'string' || !digestPattern.test(baselineDigest) || approved !== true) return undefined
+  const cases = evaluationCases(value.cases)
+  return cases && { kind, name, baselineVersion, baselineDigest, cases, approved }
+}
+
+export function parseSkillEvaluationInput(value: Record<string, unknown> | undefined): SkillEvaluationInput | undefined {
+  if (!value) return undefined
+  const { id, name, version, digest, baselineVersion, provider, model, repetitions, approved, holdout } = value
+  if ((holdout !== undefined && holdout !== true) || Object.keys(value).length !== (holdout ? 11 : 10)) return undefined
+  if (!isEvaluationKey(id) || !isSkillDraftName(name) || !isEvaluationVersion(version)
+    || typeof digest !== 'string' || !digestPattern.test(digest)
+    || (baselineVersion !== 0 && (!isEvaluationVersion(baselineVersion) || baselineVersion >= version))
+    || (holdout && baselineVersion === 0)
+    || !isEvaluationKey(provider) || !isEvaluationModel(model) || approved !== true
+    || !isEvaluationVersion(repetitions) || repetitions > SKILL_EVALUATION_MAX_REPETITIONS) return undefined
+  const cases = evaluationCases(value.cases)
+  return cases && { id, name, version, digest, baselineVersion: baselineVersion as number, provider, model, repetitions, cases, approved,
+    ...(holdout ? { holdout } : {}) }
 }
 
 export function evaluationTrial(plan: SkillEvaluationPlan, ordinal: number): Pick<SkillEvaluationObservation, 'caseIndex' | 'repetition' | 'variant'> {

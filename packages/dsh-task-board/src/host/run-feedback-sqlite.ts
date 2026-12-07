@@ -37,7 +37,8 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
 
   return {
     review,
-    resolve(source: RunFeedbackSource, principalId: string, change: RunFeedbackChange | undefined, now: number): RunFeedbackResult {
+    resolve(source: RunFeedbackSource, principalId: string, change: RunFeedbackChange | undefined, now: number,
+      linkTrialUse?: (principalId: string, source: RunFeedbackSource) => void): RunFeedbackResult {
       const operation = (): RunFeedbackResult => {
         const actual = resolveRunFeedbackSource(tasksFor(source.taskId), source)
         if (actual?.sourceVersion !== source.sourceVersion) return { status: 'unavailable' }
@@ -63,6 +64,7 @@ export function openRunFeedbackSqlite(db: DatabaseSync) {
         saveFeedback.run(source.taskId, source.executionId, principalId, source.sourceVersion,
           receipt.revision, receipt.decision, receipt.reviewedAt)
         review.capture(source, principalId, receipt, firstReview)
+        if (receipt.decision !== null) linkTrialUse?.(principalId, source)
         return { status: 'ok', receipt }
       }
       return change === undefined ? operation() : transaction(db, operation)

@@ -69,9 +69,10 @@ export function apply(ctx: Context): void {
       ? skillCtx.provide('desktopSkillTrialCatalog', { hasActiveTrial: source.hasActiveTrial, ensureProvider })
       : undefined
     return async () => {
-      await catalog?.()
-      await ready()
-      await dispose()
+      await Promise.all([dispose(), (async () => {
+        await catalog?.()
+        await ready()
+      })()])
     }
   })
   const connectorRegistry = new ConnectorRegistryService(ctx)

@@ -1,5 +1,5 @@
 import type { SessionId, UserScopeService } from '@ningbainb/dsh-user-scope'
-import type { SkillReleaseReference } from '../core/skill-releases.ts'
+import type { SkillReleaseReference, SkillTrialUseEvidence } from '../core/skill-releases.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
 
 type SkillTrialOwner = (sessionId: string, use?: 'cold-catalog') => string | undefined
@@ -37,6 +37,9 @@ export function createSkillReleaseSource(store: Pick<HostTaskStoreV3, 'skillRele
     async load(sessionId: string, reference: Omit<SkillReleaseReference, 'description'>) {
       const result = await store.skillReleases(() => sessionOwner(sessionId), { kind: 'resolve', reference })
       return result.kind === 'definition' ? { skill: result.skill, body: result.body } : undefined
+    },
+    async recordTrialUse(sessionId: string, evidence: SkillTrialUseEvidence) {
+      await store.skillReleases(() => sessionOwner(sessionId), { kind: 'observe', sessionId, evidence })
     },
     subscribe(listener: () => void) {
       listeners.add(listener)
