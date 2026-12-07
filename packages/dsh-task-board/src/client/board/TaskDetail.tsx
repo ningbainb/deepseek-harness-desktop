@@ -257,7 +257,8 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
             )}
           </section>
 
-          {lastExecution !== undefined && reviewable !== undefined && persistence === 'saved' && (
+          {/* A saved execution can still be reviewed while its task has an unsaved edit. */}
+          {lastExecution !== undefined && reviewable !== undefined && persistence !== 'saving' && (
             <RunFeedback
               key={JSON.stringify([current.id, lastExecution.id, reviewable])}
               taskId={current.id}

@@ -96,6 +96,35 @@ it('warns that a failed schedule change is an unsaved draft and retries it from 
   expect(run.disabled).toBe(false)
 })
 
+it.each([true, false])('checks the saved execution receipt independently of a draft conflict (matching receipt: %s)', async matches => {
+  const task = createTask({ title: 'Settled task', description: '', prompt: '' }, 1, 'task-a')
+  const sourceVersion = 'b'.repeat(64)
+  const receipt = { sessionId: 'session-1', startedAt: 3, finishedAt: matches ? 7 : 6, sourceVersion, revision: 0, decision: null }
+  const fetchReceipt = vi.fn(async (_input: string, options?: RequestInit) => Response.json(options?.method === 'POST'
+    ? { ...receipt, revision: 1, decision: 'accepted' } : receipt))
+  vi.stubGlobal('fetch', fetchReceipt)
+  const { container, store } = await mount({ ...task, status: 'done', executions: [{ id: 'execution-1', sessionId: 'session-1',
+    startedAt: 3, endedAt: 7, finishedAt: 7, result: 'succeeded', error: undefined }] })
+  vi.mocked(store.save).mockRejectedValueOnce(Object.assign(new Error('concurrent edit'), { name: 'TaskLedgerV3ConflictError' }))
+  await act(async () => {
+    controller!.updateTask(task.id, { description: 'A draft edit' })
+    expect(await controller!.waitForPersistence()).toBe(false)
+  })
+  expect(container.querySelector('[data-persistence="conflict"]')).not.toBeNull()
+  const review = container.querySelector('[aria-label="成果验收"]')
+  if (!matches) {
+    expect(review).toBeNull()
+    return
+  }
+  expect(review).not.toBeNull()
+  expect(review!.textContent).toContain('待验收')
+  const accept = [...review!.querySelectorAll('button')].find(button => button.textContent === '验收通过')!
+  await act(async () => { accept.click() })
+  const posted = fetchReceipt.mock.calls.find(([, options]) => options?.method === 'POST')
+  expect(JSON.parse(String(posted?.[1]?.body))).toEqual({ sourceVersion, revision: 0, decision: 'accepted' })
+  expect(review?.textContent).toContain('已验收通过')
+})
+
 it('requires confirmation before discarding an unsaved draft and restores the saved schedule', async () => {
   const { store, saved, container } = await mount()
   vi.mocked(store.save).mockRejectedValueOnce(new Error('HTTP 500'))
