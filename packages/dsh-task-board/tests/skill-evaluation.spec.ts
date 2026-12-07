@@ -12,6 +12,7 @@ import { SKILL_EVALUATION_LEASE_MS, type SkillEvaluationPlan } from '../src/core
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationCall, type SkillEvaluationModel } from '../src/host/skill-evaluation-route.ts'
 import { makeTaskBoardSkillReleaseRoute } from '../src/host/skill-release-route.ts'
+import { makeTaskBoardSkillOptimizationRoute } from '../src/host/skill-optimization-route.ts'
 import { createSkillReleaseSource, privateSkillTrialOwner } from '../src/host/skill-release-source.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import type { WebRoute } from '../src/host/v3-routes.ts'
@@ -828,4 +829,66 @@ it('requires live owner consent before automatic trial and replays a finished ac
       state: { revision: 2, current: { version: 2 }, automatic: { status: 'trial', accepted: 0, needsWork: 0 } },
     })
   } finally { await store.close() }
+})
+
+it('binds idle approval to the current owner, release, frozen case digests and provider generation', async () => {
+  const owner = () => 'local-owner'
+  const name = 'calendar-export'
+  const digest = 'a'.repeat(64)
+  const approval = {
+    kind: 'arm', id: 'approved-optimization', name, version: 1, digest,
+    provider: 'provider', model: 'configured-model', approved: true,
+    cases: [
+      { input: 'First private fixture', expected: JSON.stringify({ events: [{ summary: 'First event', start: '2027-01-01' }] }) },
+      { input: 'Second private fixture', expected: JSON.stringify({ events: [{ summary: 'Second event', start: '2027-01-02' }] }) },
+    ],
+  }
+  const status = { id: approval.id, name, version: 1, state: 'queued', provider: approval.provider, model: approval.model,
+    maxRequests: 8, createdAt: 1, expiresAt: 2 }
+  const skillOptimization = vi.fn(async () => ({ kind: 'status', status }))
+  const store = {
+    skillOptimization,
+    skillEvaluations: async () => ({ kind: 'list', reflection: { evaluationId: 'independent-failures' } }),
+    skillReleases: async () => ({ kind: 'state', state: { current: { version: 1, digest }, revision: 3 } }),
+    taskReviewStats: async () => ({ status: 'ok', stats: { mode: 'active', revision: 2 } }),
+  }
+  const models = vi.fn(async () => ['configured-model'])
+  const authorizationKey = vi.fn(() => 'route-generation-1')
+  const prepare = vi.fn()
+  const model = { providers: () => ['provider'], models, authorizationKey, prepare }
+  const context = {
+    reviewOwner: owner,
+    resolveModel: () => model,
+    resolveArtifacts: () => ({ format: vi.fn(), pack: vi.fn() }),
+    resolveCalendarPreview: () => vi.fn(),
+    release: { ready: () => true, changed: vi.fn() },
+  }
+  const backgroundEnabled = vi.fn(() => true)
+  const route = makeTaskBoardSkillOptimizationRoute(store as unknown as Parameters<typeof makeTaskBoardSkillOptimizationRoute>[0],
+    context, backgroundEnabled)
+  expect(await request(route, approval, { ownerPeer: false })).toMatchObject({ status: 403 })
+  expect(await request(route, { ...approval, approved: false })).toMatchObject({ status: 400 })
+  expect(models).not.toHaveBeenCalled()
+  expect(skillOptimization).not.toHaveBeenCalled()
+
+  authorizationKey.mockReturnValueOnce('route-generation-old')
+  expect(await request(route, approval)).toMatchObject({ status: 409 })
+  expect(skillOptimization).not.toHaveBeenCalled()
+
+  const result = await request(route, approval)
+  expect(result).toEqual({ status: 200, body: { status, available: true } })
+  expect(skillOptimization).toHaveBeenCalledTimes(1)
+  expect(skillOptimization).toHaveBeenCalledWith(expect.any(Function), { kind: 'arm', plan: expect.objectContaining({
+    id: approval.id, name, version: 1, digest, provider: approval.provider, model: approval.model,
+    authorizationKey: 'route-generation-1', expectedReleaseRevision: 3, reviewRevision: 2,
+    reflectionEvaluationId: 'independent-failures',
+    caseDigests: approval.cases.map(sample => expect.objectContaining({
+      grader: 'calendar-ics', input: createHash('sha256').update(sample.input).digest('hex'),
+    })),
+  }) })
+  expect(prepare).not.toHaveBeenCalled()
+
+  backgroundEnabled.mockReturnValue(false)
+  expect(await request(route, { kind: 'cancel', id: approval.id })).toMatchObject({ status: 200, body: { available: false } })
+  expect(skillOptimization).toHaveBeenLastCalledWith(expect.any(Function), { kind: 'cancel', id: approval.id })
 })

@@ -19,6 +19,7 @@ import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange, TaskReviewStatsResult } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest, SkillCandidateResult } from '../core/skill-candidates.ts'
 import type { SkillAutomationCommand, SkillAutomationResult } from '../core/skill-automation.ts'
+import type { SkillOptimizationCommand, SkillOptimizationResult } from '../core/skill-optimization.ts'
 import type { SkillEvaluationCommand, SkillEvaluationResult } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand, SkillReleaseResult } from '../core/skill-releases.ts'
 import type { TaskRecord } from '../core/tasks.ts'
@@ -322,6 +323,19 @@ export class HostTaskStoreV3 {
     await this.enqueue(async () => {
       if (reviewOwner() !== owner) return
       const resolved = await database.call<SkillAutomationResult>('skill-automation', owner, this.now(), command)
+      if (reviewOwner() === owner) result = resolved
+    })
+    return result
+  }
+
+  async skillOptimization(reviewOwner: () => string | undefined, command: SkillOptimizationCommand): Promise<SkillOptimizationResult> {
+    const database = this.database
+    const owner = reviewOwner()
+    if (database === undefined || owner === undefined) return { kind: 'unavailable' }
+    let result: SkillOptimizationResult = { kind: 'unavailable' }
+    await this.enqueue(async () => {
+      if (reviewOwner() !== owner) return
+      const resolved = await database.call<SkillOptimizationResult>('skill-optimization', owner, this.now(), command)
       if (reviewOwner() === owner) result = resolved
     })
     return result

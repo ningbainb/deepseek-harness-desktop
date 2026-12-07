@@ -7,6 +7,7 @@ import type { SkillReflectionSuggestion } from '../core/skill-reflection.ts'
 import { transaction } from './private-sqlite.ts'
 import type { ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
 import { readSkillReflection } from './skill-reflection-sqlite.ts'
+import type { SkillOptimizationLedger } from './skill-optimization-sqlite.ts'
 import { TASK_REVIEW_RETENTION_MS, type openTaskReviewStats } from './task-review-stats-sqlite.ts'
 
 function digestOf(manifest: string): string {
@@ -21,7 +22,7 @@ function summary(row: Record<string, SQLOutputValue>, sourceCount: number): Skil
   }
 }
 
-export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<typeof openTaskReviewStats>) {
+export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<typeof openTaskReviewStats>, optimization?: SkillOptimizationLedger) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_skill_candidates_v1 (
       principal_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL CHECK (version > 0),
@@ -119,6 +120,7 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
     return transaction(db, () => {
       const { taskId, revision, baseVersion, name, description, manifest, bodyOffset, reason, sourceProof, reflectionEvaluationId } = request
       if (sourceProof !== undefined && reflectionEvaluationId !== undefined) return { status: 'review-changed' }
+      if (request.optimizationId !== undefined && !optimization?.canSave(principal, now, request)) return { status: 'review-changed' }
       let sourceSequences = review.acceptedSourceSequences(principal, taskId, revision, now)
       if (sourceSequences.length < 2) return { status: 'review-changed' }
       const current = latest.get(principal, name)
@@ -163,6 +165,7 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
           (principal_id, name, version, evaluation_id, base_version, kind) VALUES (?, ?, ?, ?, ?, ?)`)
           .run(principal, name, next, reflection.evaluationId, baseVersion, reflection.kind)
       }
+      if (request.optimizationId !== undefined) optimization!.saveCandidate(principal, request.optimizationId, next)
       return { status: 'saved', version: next }
     })
   }

@@ -41,6 +41,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   const [evaluate, setEvaluate] = useState(false)
   const [release, setRelease] = useState<SkillReleaseState>()
   const [releaseReload, setReleaseReload] = useState(0)
+  const [candidateReload, setCandidateReload] = useState(0)
   const [previous, setPrevious] = useState<SkillCandidate | null>()
   const canReviseCandidate = candidate && candidate.latestVersion === candidate.version && canRevise(candidate.taskId)
 
@@ -50,7 +51,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
       .then(value => { if (!controller.signal.aborted) setPage(value) })
       .catch(() => { if (!controller.signal.aborted) setPage(null) })
     return () => { controller.abort() }
-  }, [offset])
+  }, [offset, candidateReload])
 
   useEffect(() => {
     if (selected === undefined) return
@@ -59,7 +60,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
       .then(value => { if (!controller.signal.aborted) setCandidate(value) })
       .catch(() => { if (!controller.signal.aborted) setCandidate(null) })
     return () => { controller.abort() }
-  }, [selected])
+  }, [selected, candidateReload])
 
   useEffect(() => {
     if (!compare || !candidate || candidate.version < 2) return
@@ -89,11 +90,14 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
     {page == null ? <p role="status">{t(page === null ? 'taskReview.candidateReadFailed' : 'taskReview.loading')}</p>
       : page.versions.length === 0 ? <p className={css.fieldHint}>{t('taskReview.noCandidates')}</p>
       : <ul className={css.reviewTasks}>
-        {page.versions.map(version => <li key={`${version.name}:${version.version}`}>
-          <button className={css.ghostButton} type="button" aria-pressed={selected === version}
-            onClick={() => select(selected === version ? undefined : version)}>{version.name} v{version.version}</button>
-          <span className={css.fieldHint}>{formatTime(version.createdAt)}</span>
-        </li>)}
+        {page.versions.map(version => {
+          const current = selected?.name === version.name && selected.version === version.version
+          return <li key={`${version.name}:${version.version}`}>
+            <button className={css.ghostButton} type="button" aria-pressed={current}
+              onClick={() => select(current ? undefined : version)}>{version.name} v{version.version}</button>
+            <span className={css.fieldHint}>{formatTime(version.createdAt)}</span>
+          </li>
+        })}
       </ul>}
     {page && (offset > 0 || page.hasMore) && <div className={css.modalFooter}>
       <button className={css.ghostButton} type="button" disabled={offset === 0} onClick={() => movePage(offset - SKILL_CANDIDATE_PAGE_SIZE)}>{t('taskReview.candidatePreviousPage')}</button>
@@ -125,6 +129,10 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
           reload={releaseReload} onReload={() => setReleaseReload(value => value + 1)} />
         {evaluate && <SkillCandidateEvaluation candidate={candidate} release={release}
           onEvaluated={() => setReleaseReload(value => value + 1)}
+          onOptimized={() => {
+            setCandidateReload(value => value + 1)
+            setReleaseReload(value => value + 1)
+          }}
           onReflect={canReviseCandidate ? reflection => onRevise(candidate, reflection) : undefined} />}
       </article>)}
   </section>

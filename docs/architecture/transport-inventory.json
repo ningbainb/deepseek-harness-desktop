@@ -559,6 +559,22 @@
       "owner": "task-board and Desktop Compat"
     },
     {
+      "pluginId": "dsh-task-board-skill-optimization",
+      "sourcePath": "packages/dsh-task-board/src/host/skill-optimization-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/skill-optimization",
+      "method": "GET and POST",
+      "requestSchema": "candidate version status, explicit approval of frozen calendar cases and selected model, or cancellation by grant ID",
+      "responseSchema": "owner-scoped approval state, request limit and evaluation or trial status",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer, same-origin private runtime and current Desktop task-review owner",
+      "workspaceScope": "the owner's privately stored candidate and frozen suite in the current profile",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "one optimization lease per owner, up to 16 paired SDK calls within the shared background allowance, cancellation or expiry removes the stored cases",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe with a durable grant and dispatch receipts",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board and Desktop Compat"
+    },
+    {
       "pluginId": "dsh-task-board-skill-releases",
       "sourcePath": "packages/dsh-task-board/src/host/skill-release-route.ts",
       "endpoint": "/api/dsh-task-board/v3/skill-releases",

@@ -13547,53 +13547,124 @@ async function collectCalendarEvaluation(prepared, sample, signal, controlsDiges
 function createSkillEvaluationModel(ctx) {
 	const { llm } = ctx;
 	const lifetime = new AbortController();
-	let registration = new AbortController();
+	const fingerprintKey = randomBytes(32);
 	const modelGenerations = /* @__PURE__ */ new Map();
-	ctx.effect(() => () => lifetime.abort(), "dsh-desktop-compat: cancel skill evaluations on unload");
-	ctx.on("llm/adapters-updated", () => {
-		const previous = registration;
-		registration = new AbortController();
-		modelGenerations.clear();
-		previous.abort();
-	});
-	ctx.on("llm/models-updated", (provider) => {
+	function revoke(provider) {
 		const previous = modelGenerations.get(provider);
 		modelGenerations.delete(provider);
-		previous?.abort();
+		previous?.invalidation.abort();
+	}
+	ctx.effect(() => () => lifetime.abort(), "dsh-desktop-compat: cancel skill evaluations on unload");
+	ctx.on("llm/adapters-updated", () => {
+		for (const provider of [...modelGenerations.keys()]) revoke(provider);
 	});
+	ctx.on("llm/models-updated", revoke);
+	function configurationFingerprint(provider) {
+		try {
+			const declaration = llm.listConfigurableProviders().find((entry) => entry.provider === provider);
+			if (!declaration) return "registered";
+			const settings = ctx.get("settings", false);
+			if (!settings) return void 0;
+			let profile = settings.get(declaration.settingsNs);
+			for (const key of declaration.settingsPath) profile = profile && typeof profile === "object" && Object.hasOwn(profile, key) ? profile[key] : void 0;
+			const configuredKey = profile && typeof profile === "object" ? profile.apiKeyEnv : void 0;
+			const environment = [.../* @__PURE__ */ new Set([
+				...declaration.baseURLEnv ?? [],
+				...declaration.nativeAuth?.env ?? [],
+				...typeof configuredKey === "string" ? [configuredKey] : []
+			])].sort().map((name) => [name, process.env[name]]);
+			return createHmac("sha256", fingerprintKey).update(JSON.stringify([
+				declaration,
+				profile,
+				environment
+			])).digest("hex");
+		} catch {
+			return;
+		}
+	}
+	function currentGeneration(provider) {
+		if (lifetime.signal.aborted || !providers().includes(provider)) {
+			revoke(provider);
+			return;
+		}
+		const configuration = configurationFingerprint(provider);
+		const active = modelGenerations.get(provider);
+		if (active && active.configuration === configuration) return active;
+		revoke(provider);
+		const next = {
+			nonce: randomUUID(),
+			configuration,
+			invalidation: new AbortController()
+		};
+		modelGenerations.set(provider, next);
+		return next;
+	}
 	const providers = () => llm.listProviders().map((provider) => provider.id);
+	function authorizationKey(provider, model) {
+		const generation = currentGeneration(provider);
+		if (generation?.configuration === void 0 || !generation.models?.has(model)) return void 0;
+		return createHash("sha256").update(JSON.stringify([
+			generation.nonce,
+			provider,
+			model
+		])).digest("hex");
+	}
 	async function models(provider, signal = AbortSignal.timeout(12e3)) {
 		signal.throwIfAborted();
-		if (!providers().includes(provider)) return [];
-		return (await waitForCatalog(llm.listModels(provider), signal)).filter((model) => supportsText(model.inputModalities)).map((model) => model.id);
+		const generation = currentGeneration(provider);
+		if (!generation) return [];
+		const active = AbortSignal.any([
+			signal,
+			generation.invalidation.signal,
+			lifetime.signal
+		]);
+		const listing = await waitForCatalog(llm.listModels(provider), active);
+		if (currentGeneration(provider) !== generation) return [];
+		const supported = listing.filter((model) => supportsText(model.inputModalities)).map((model) => model.id);
+		const catalog = new Set(supported);
+		if (generation.models && !isDeepStrictEqual(generation.models, catalog)) {
+			revoke(provider);
+			modelGenerations.set(provider, {
+				nonce: randomUUID(),
+				configuration: generation.configuration,
+				invalidation: new AbortController(),
+				models: catalog
+			});
+		} else generation.models = catalog;
+		return supported;
 	}
 	async function prepare(provider, model, maxTokens, signal) {
-		const generation = modelGenerations.get(provider) ?? new AbortController();
-		if (providers().includes(provider)) modelGenerations.set(provider, generation);
+		if (!(await models(provider, signal)).includes(model)) throw new Error("skill-evaluation-model-unavailable");
+		const generation = currentGeneration(provider);
+		if (!generation?.models?.has(model)) throw new Error("skill-evaluation-model-unavailable");
 		const changed = new AbortController();
 		const invalidated = AbortSignal.any([
 			lifetime.signal,
-			registration.signal,
-			generation.signal,
+			generation.invalidation.signal,
 			changed.signal
 		]);
 		const preparing = AbortSignal.any([signal, invalidated]);
-		if (!(await models(provider, preparing)).includes(model)) throw new Error("skill-evaluation-model-unavailable");
+		preparing.throwIfAborted();
 		const config = {
 			provider,
 			model,
 			maxTokens
 		};
 		let first = await llm.prepareCall(config, preparing);
+		if (currentGeneration(provider) !== generation) throw new Error("skill-evaluation-model-unavailable");
 		preparing.throwIfAborted();
 		if (!supportsText(first.inputModalities) || first.config.maxTokens === void 0 || first.config.maxTokens > maxTokens) throw new Error("skill-evaluation-model-unavailable");
+		const preparedAuthorization = authorizationKey(provider, model);
+		preparing.throwIfAborted();
 		const frozenControls = controlDigest(first.config);
 		let calendarMode;
 		return {
 			invalidated,
+			authorizationKey: preparedAuthorization,
 			async complete(sample) {
 				const active = AbortSignal.any([sample.signal, invalidated]);
 				try {
+					if (currentGeneration(provider) !== generation) changed.abort();
 					active.throwIfAborted();
 					const calendar = sample.grader === "calendar-ics";
 					if (calendarMode !== void 0 && calendar !== calendarMode) {
@@ -13603,6 +13674,7 @@ function createSkillEvaluationModel(ctx) {
 					calendarMode = calendar;
 					const prepared = first ?? await llm.prepareCall(config, active);
 					first = void 0;
+					if (currentGeneration(provider) !== generation) changed.abort();
 					active.throwIfAborted();
 					if (!supportsText(prepared.inputModalities) || controlDigest(prepared.config) !== frozenControls) {
 						changed.abort();
@@ -13619,6 +13691,7 @@ function createSkillEvaluationModel(ctx) {
 	return {
 		providers,
 		models,
+		authorizationKey,
 		prepare
 	};
 }

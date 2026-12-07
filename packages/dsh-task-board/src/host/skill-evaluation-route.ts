@@ -32,13 +32,15 @@ export type SkillEvaluationCalendarPreview = (events: readonly CalendarEvent[], 
 export interface SkillEvaluationModel {
   providers(): string[]
   models(provider: string): Promise<string[]>
+  authorizationKey?(provider: string, model: string): string | undefined
   prepare(provider: string, model: string, maxOutputTokens: number, signal: AbortSignal): Promise<{
     invalidated: AbortSignal
+    authorizationKey?: string
     complete: SkillEvaluationCall
   }>
 }
 
-interface SkillEvaluationAutomation {
+export interface SkillEvaluationAutomation {
   ready(): boolean
   changed(): void
 }
@@ -50,7 +52,7 @@ const bodyCap = SKILL_EVALUATION_MAX_CASES * SKILL_EVALUATION_MAX_TEXT * 2 * 6 +
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const validCounter = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-function caseDigests(cases: SkillEvaluationCase[], grader?: SkillEvaluationGrader, freezing = false): SkillEvaluationCaseDigest[] {
+export function skillEvaluationCaseDigests(cases: SkillEvaluationCase[], grader?: SkillEvaluationGrader, freezing = false): SkillEvaluationCaseDigest[] {
   return cases.map(fixture => ({
     input: digest(fixture.input), expected: digest(fixture.expected), ...(grader ? { grader } : {}),
     ...(freezing && grader === 'calendar-ics' ? { normalizedInput: digest(evaluationText(fixture.input)) } : {}),
@@ -77,24 +79,32 @@ function providerUsage(usage: SkillEvaluationUsage | undefined): SkillEvaluation
     ...(validCounter(reasoningTokens) ? { reasoningTokens } : {}) }
 }
 
-async function runEvaluation(
-  store: HostTaskStoreV3, model: SkillEvaluationModel, input: SkillEvaluationInput,
+interface BackgroundSkillEvaluation {
+  authorizationKey: string
+  canDispatch(): boolean | Promise<boolean>
+}
+
+export async function runEvaluation(
+  store: Pick<HostTaskStoreV3, 'skillEvaluations' | 'skillReleases'>, model: SkillEvaluationModel, input: SkillEvaluationInput,
   principal: string, owner: () => string | undefined, candidate: SkillCandidate, baseline: SkillCandidate | undefined,
   signal: AbortSignal, automation: SkillEvaluationAutomation | undefined, calendarPreview: SkillEvaluationCalendarPreview | undefined,
+  background?: BackgroundSkillEvaluation,
 ): Promise<EvaluationResult> {
+  const authorization = background ? { optimizationId: input.id } : {}
   const plan: SkillEvaluationPlan = {
     name: candidate.name, version: candidate.version, candidateDigest: candidate.digest,
     baselineVersion: input.baselineVersion, baselineDigest: baseline?.digest ?? null,
     provider: input.provider, model: input.model, repetitions: input.repetitions,
     maxOutputTokens: SKILL_EVALUATION_MAX_OUTPUT_TOKENS,
-    caseDigests: caseDigests(input.cases, input.grader),
+    caseDigests: skillEvaluationCaseDigests(input.cases, input.grader),
     ...(input.grader ? { grader: input.grader } : {}),
     ...(input.automaticTrial ? { automaticTrial: input.automaticTrial } : {}),
   }
   const finish = async (result: SkillEvaluationResult, evaluated: AbortSignal): Promise<EvaluationResult> => {
     if (!input.automaticTrial || !automation || result.kind !== 'report' || result.report.status !== 'completed') return result
+    if (background && !await background.canDispatch()) return { ...result, automaticRelease: { kind: 'unavailable' } }
     const releaseOwner = () => !evaluated.aborted && automation.ready() ? owner() : undefined
-    const activation = await store.skillReleases(releaseOwner, { kind: 'auto-start', evaluationId: result.report.id })
+    const activation = await store.skillReleases(releaseOwner, { kind: 'auto-start', evaluationId: result.report.id, ...authorization })
       .catch(() => ({ kind: 'unavailable' as const }))
     const { kind } = activation
     if (kind === 'transitioned') automation.changed()
@@ -102,7 +112,7 @@ async function runEvaluation(
       kind: kind === 'transitioned' || kind === 'replayed' || kind === 'conflict' || kind === 'evidence-required' ? kind : 'unavailable',
     } }
   }
-  const reservation = await store.skillEvaluations(owner, { kind: 'begin', id: input.id, plan, holdout: input.holdout })
+  const reservation = await store.skillEvaluations(owner, { kind: 'begin', id: input.id, plan, holdout: input.holdout, ...authorization })
   if (reservation.kind !== 'created') return finish(reservation, signal)
 
   // Recording an already admitted call survives cancellation. New calls still
@@ -128,19 +138,19 @@ async function runEvaluation(
         return { ...await interrupt(), automaticRelease: { kind: release.kind === 'state' ? 'conflict' : 'unavailable' } }
       }
     }
-    if (prepareSignal.aborted || owner() === undefined) return await interrupt()
+    if (prepareSignal.aborted || owner() === undefined || (background && !await background.canDispatch())) return await interrupt()
     const prepared = await model.prepare(input.provider, input.model, plan.maxOutputTokens, prepareSignal)
     prepareSignal.removeEventListener('abort', onAbort)
-    if (prepareSignal.aborted) return await interrupt()
+    if (prepareSignal.aborted || (background && prepared.authorizationKey !== background.authorizationKey)) return await interrupt()
     run = AbortSignal.any([signal, prepared.invalidated])
     run.addEventListener('abort', onAbort, { once: true })
     const dispatchOwner = () => run.aborted ? undefined : owner()
     const callCount = evaluationCallCount(input.cases.length, input.repetitions)
     for (let ordinal = 0; ordinal < callCount; ++ordinal) {
-      if (dispatchOwner() === undefined) break
+      if (dispatchOwner() === undefined || (background && !await background.canDispatch())) break
       const trial = evaluationTrial(plan, ordinal)
       const fixture = input.cases[trial.caseIndex]!
-      const admitted = await store.skillEvaluations(dispatchOwner, { kind: 'dispatch', id: input.id, ordinal })
+      const admitted = await store.skillEvaluations(dispatchOwner, { kind: 'dispatch', id: input.id, ordinal, ...authorization })
       if (admitted.kind === 'report') return await finish(admitted, run)
       if (admitted.kind !== 'admitted' || dispatchOwner() === undefined) break
 
@@ -237,7 +247,7 @@ export function makeTaskBoardSkillEvaluationRoute(
         if (!input) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
         if (request.aborted || response.destroyed) return
         const result = await store.skillEvaluations(owner, { kind: 'freeze-holdout', name: input.name,
-          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: caseDigests(input.cases, input.grader, true) })
+          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: skillEvaluationCaseDigests(input.cases, input.grader, true) })
         if (response.destroyed) return
         if (result.kind === 'holdout') return writeJson(response, 200, { holdout: result.holdout })
         if (result.kind === 'version-changed') return writeJson(response, 409, { code: 'skill-evaluation-version-changed' })

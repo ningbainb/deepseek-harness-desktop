@@ -10,6 +10,7 @@ import {
 } from '../core/task-scheduler-contract.ts'
 import { transaction } from './private-sqlite.ts'
 import { hasReflectionHoldoutEvidence, readSkillReflection } from './skill-reflection-sqlite.ts'
+import type { SkillOptimizationLedger } from './skill-optimization-sqlite.ts'
 
 export type RoutineModelBudgetCommand = { kind: 'admit'; request: RoutineModelRequest }
   | { kind: 'settle'; result: RoutineModelRequestSettlement }
@@ -60,7 +61,7 @@ function sameFrozenCases(row: EvaluationRow, proposed: readonly SkillEvaluationC
   })
 }
 
-export function openSkillEvaluationsSqlite(db: DatabaseSync) {
+export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: SkillOptimizationLedger) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_skill_evaluations_v1 (
       principal_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
@@ -221,6 +222,10 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
       }
       const { id } = command
       const row = get.get(principal, id)
+      if ((command.kind === 'begin' || command.kind === 'dispatch') &&
+        !(optimization?.canEvaluate(principal, now, command) ?? command.optimizationId === undefined)) {
+        return { kind: 'unavailable' }
+      }
       if (command.kind === 'begin') {
         const verified = { ...command.plan }
         delete verified.holdout
@@ -280,5 +285,10 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
     })
   }
 
-  return { skillEvaluations, routineModelBudget }
+  function canReserveEvaluation(principal: string, now: number, requests: number): boolean {
+    const active = running.get(principal)
+    return (active === undefined || Number(active.expires_at) <= now) && budget(principal, now).remaining >= requests
+  }
+
+  return { skillEvaluations, routineModelBudget, canReserveEvaluation }
 }

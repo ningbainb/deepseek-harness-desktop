@@ -499,3 +499,123 @@ it('retries an unchanged request under its original ID and releases that ID afte
   expect(posts[2]?.id).not.toBe(posts[0]!.id)
   expect(posts[2]).not.toHaveProperty('automaticTrial')
 })
+
+const currentCalendarRelease: SkillReleaseState = {
+  ...release, current: { ...release.current!, version: comparisonCandidate.version, digest: comparisonCandidate.digest },
+}
+const currentCalendarHoldout: SkillEvaluationHoldout = {
+  ...automaticHoldout, baselineVersion: comparisonCandidate.version, baselineDigest: comparisonCandidate.digest,
+  frozenAfterVersion: comparisonCandidate.version, grader: 'calendar-ics',
+}
+
+function mockIdleOptimization(available: boolean, reflect = true) {
+  const posts: Record<string, unknown>[] = []
+  let status: Record<string, unknown> | null = null
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    const path = new URL(url, 'http://localhost')
+    if (path.pathname.endsWith('/skill-optimization')) {
+      if (options?.method === 'POST') {
+        const body = JSON.parse(String(options.body)) as Record<string, unknown>
+        posts.push(body)
+        if (body.kind === 'arm') {
+          status = { id: body.id, name: body.name, version: body.version, provider: body.provider, model: body.model,
+            state: 'queued', maxRequests: 8, createdAt: 1, expiresAt: 100 }
+        } else if (body.kind === 'cancel' && status?.id === body.id) {
+          status = { ...status, state: 'cancelled' }
+        } else throw new Error('Unexpected optimization request')
+      }
+      return Response.json({ available, status })
+    }
+    if (options?.method === 'POST') throw new Error('Idle optimization must not start a manual evaluation')
+    if (path.searchParams.has('catalog')) return Response.json({ providers: ['provider'] })
+    if (path.searchParams.has('provider')) return Response.json({ models: ['model', 'other-model'] })
+    return Response.json({ reports: [], hasMore: false, holdout: currentCalendarHoldout,
+      ...(reflect ? { reflection: { evaluationId: 'training', kind: 'calendar-utc-offset', supportingCases: 2 } } : {}) })
+  })
+  return {
+    posts,
+    running() { status = { ...status, state: 'running' } },
+    completed() {
+      status = { id: 'completed-experiment', name: comparisonCandidate.name, version: comparisonCandidate.version,
+        provider: 'provider', model: 'model', maxRequests: 8, createdAt: 1, expiresAt: 100,
+        state: 'completed', candidateVersion: 4, release: 'transitioned' }
+    },
+  }
+}
+
+it('authorizes one idle experiment for exact cases and cancels it from the panel', async () => {
+  document.documentElement.lang = 'en'
+  const { posts, running } = mockIdleOptimization(true)
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => { root!.render(<SkillCandidateEvaluation candidate={comparisonCandidate}
+    release={currentCalendarRelease} onEvaluated={() => {}} />) })
+  const start = 'Authorize one idle optimization'
+  const consent = 'Approve these requests while idle'
+  await act(async () => { action('Optimize while idle').click() })
+  await selectControl(0, 'provider')
+  await selectControl(1, 'model')
+  expect(formatControl()).toMatchObject({ value: 'calendar-ics', disabled: true })
+  await fillCases(['Create a calendar event', timedCalendar, 'Create a calendar event', allDayCalendar])
+  expect(checkbox(consent)?.disabled).toBe(true)
+  await fillCases(['Create a calendar event', timedCalendar, 'Create the offsite calendar', allDayCalendar])
+  expect(document.body.textContent).toContain('provider / model')
+  expect(document.body.textContent).toContain('up to 8 model requests')
+  expect(document.body.textContent).toContain('384 output tokens')
+  expect(document.body.textContent).toContain('Expected events stay local')
+  expect(action(start).disabled).toBe(true)
+  await act(async () => { checkbox(consent)!.click() })
+  expect(posts).toHaveLength(0)
+  await selectControl(1, 'other-model')
+  expect(checkbox(consent)?.checked).toBe(false)
+  expect(action(start).disabled).toBe(true)
+  await act(async () => { checkbox(consent)!.click() })
+  await act(async () => { action(start).click() })
+
+  expect(posts).toEqual([{
+    kind: 'arm', id: expect.any(String), name: comparisonCandidate.name, version: comparisonCandidate.version,
+    digest: comparisonCandidate.digest, provider: 'provider', model: 'other-model', approved: true,
+    cases: [{ input: 'Create a calendar event', expected: timedCalendar },
+      { input: 'Create the offsite calendar', expected: allDayCalendar }],
+  }])
+  const status = () => document.querySelector('[data-testid="skill-idle-optimization-status"]')?.textContent
+  expect(status()).toContain('Waiting for idle time')
+  expect(action(english.start)).toBeTruthy()
+  running()
+  await act(async () => { action('Refresh history').click() })
+  expect(status()).toContain('Idle optimization is running')
+  await act(async () => { action('Cancel idle optimization').click() })
+  expect(posts[1]).toEqual({ kind: 'cancel', id: posts[0]!.id })
+  expect(status()).toContain('Idle optimization cancelled')
+})
+
+it('shows the recovered candidate and trial even when new idle work is unavailable', async () => {
+  document.documentElement.lang = 'en'
+  const { completed, posts } = mockIdleOptimization(false, false)
+  completed()
+  const onOptimized = vi.fn()
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => { root!.render(<SkillCandidateEvaluation candidate={comparisonCandidate}
+    release={currentCalendarRelease} onEvaluated={() => {}} onOptimized={onOptimized} />) })
+  const status = document.querySelector('[data-testid="skill-idle-optimization-status"]')
+  expect(status?.textContent).toContain('Idle optimization completed')
+  expect(status?.textContent).toContain('Saved candidate v4')
+  expect(status?.textContent).toContain('Automatically enabled v4 for trial.')
+  expect(document.querySelector('[data-testid="skill-idle-optimization"]')).toBeNull()
+  await act(async () => { action('Refresh history').click() })
+  expect(onOptimized).toHaveBeenCalledOnce()
+  expect(posts).toEqual([])
+})
+
+it.each([
+  { available: false, reflect: true, trial: currentCalendarRelease },
+  { available: true, reflect: false, trial: currentCalendarRelease },
+  { available: true, reflect: true, trial: release },
+])('preserves manual evaluation without an available current calendar reflection %#', async ({ available, reflect, trial }) => {
+  document.documentElement.lang = 'en'
+  const { posts } = mockIdleOptimization(available, reflect)
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => { root!.render(<SkillCandidateEvaluation candidate={comparisonCandidate} release={trial} onEvaluated={() => {}} />) })
+  expect(document.querySelector('[data-testid="skill-idle-optimization"]')).toBeNull()
+  expect(action(english.start)).toBeTruthy()
+  expect(posts).toEqual([])
+})

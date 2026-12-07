@@ -10,6 +10,8 @@ import {
   type SkillEvaluationPlan, type SkillEvaluationResult,
 } from '../src/core/skill-evaluation.ts'
 import { createLedgerDocumentV3 } from '../src/core/store-v3.ts'
+import type { SkillOptimizationCommand, SkillOptimizationPlan, SkillOptimizationResult } from '../src/core/skill-optimization.ts'
+import { applySkillReflection } from '../src/core/skill-reflection.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 import { openSqliteEndpoint } from '../src/host/ledger-sqlite-endpoint.ts'
 import { resolveRunFeedbackSource } from '../src/host/run-feedback-source.ts'
@@ -72,7 +74,7 @@ function fixture() {
     return endpoint.dispatch('skill-candidates', [principal, now, request]) as SkillCandidateResult
   }
 
-  function save(baseVersion: number, body: string, extra: { taskId?: string; reflectionEvaluationId?: string; sourceProof?: string } = {},
+  function save(baseVersion: number, body: string, extra: { taskId?: string; reflectionEvaluationId?: string; sourceProof?: string; optimizationId?: string } = {},
     principal = owner) {
     return candidate({ kind: 'save', taskId, revision: 1, baseVersion, name, description, manifest: `${header}${body}\n`,
       bodyOffset: header.length, reason: 'Amend the reviewed calendar procedure', ...extra }, principal)
@@ -93,7 +95,8 @@ function fixture() {
       baselineDigest: candidateDigest(baselineVersion, principal), caseDigests }, principal).kind).toBe('holdout')
   }
 
-  function complete(version = 1, receiptId = id, principal = owner, plannedDigest = candidateDigest(version, principal)) {
+  function complete(version = 1, receiptId = id, principal = owner,
+    plannedDigest = candidateDigest(version, principal), pass = false) {
     const plan: SkillEvaluationPlan = { name, version, candidateDigest: plannedDigest, baselineVersion: 0, baselineDigest: null,
       provider: 'fixture', model: 'fixture-model', maxOutputTokens: 384, repetitions: 2, grader: 'calendar-ics',
       caseDigests: training.map(({ input, expected, grader }) => ({ input, expected, grader })),
@@ -104,11 +107,11 @@ function fixture() {
       expect(evaluate({ kind: 'dispatch', id: receiptId, ordinal }, principal).kind).toBe('admitted')
       const trial = evaluationTrial(plan, ordinal)
       result = evaluate({ kind: 'observe', id: receiptId, observation: {
-        ...trial, outcome: 'stop', matched: false, controlsDigest: digest('Same provider settings'), durationMs: 1,
+        ...trial, outcome: 'stop', matched: pass && trial.variant === 'candidate', controlsDigest: digest('Same provider settings'), durationMs: 1,
         usage: { inputTokens: 3, outputTokens: 2 },
         ...(trial.variant === 'candidate' ? {
           artifactDigest: digest('Calendar artifact'), outputDigest: digest('Calendar output with UTC offset error'),
-          reflection: { inputDigest: training[trial.caseIndex]!.normalizedInput, failure: kind },
+          ...(!pass && { reflection: { inputDigest: training[trial.caseIndex]!.normalizedInput, failure: kind } }),
         } : {}),
       } }, principal)
     }
@@ -121,8 +124,41 @@ function fixture() {
     return result
   }
 
+  function release(command: import('../src/core/skill-releases.ts').SkillReleaseCommand, principal = owner) {
+    return endpoint.dispatch('skill-releases', [principal, now, command])
+  }
+
+  function optimize(command: SkillOptimizationCommand, principal = owner, at = now): SkillOptimizationResult {
+    return endpoint.dispatch('skill-optimization', [principal, at, command]) as SkillOptimizationResult
+  }
+
+  function prepareOptimization(): SkillOptimizationPlan {
+    const bodyDigest = candidateDigest(1, owner)
+    complete(1, 'qualification', owner, bodyDigest, true)
+    expect(release({ kind: 'transition', input: {
+      id: 'publish-baseline', action: 'enable', name, version: 1, digest: bodyDigest,
+      expectedRevision: 0, approved: true,
+    } })).toMatchObject({ kind: 'transitioned' })
+    complete()
+    const cases = ['Held-out event one', 'Held-out event two'].map(input => ({
+      input, expected: JSON.stringify([{ summary: input, start: '2027-02-01' }]),
+    }))
+    const caseDigests = cases.map((fixture): SkillEvaluationCaseDigest => ({
+      input: digest(fixture.input), expected: digest(fixture.expected), grader: 'calendar-ics',
+      normalizedInput: digest(fixture.input),
+    }))
+    freeze(caseDigests)
+    return {
+      id: 'idle-calendar-1', name, version: 1, digest: bodyDigest, provider: 'fixture', model: 'fixture-model',
+      cases, caseDigests, expectedReleaseRevision: 1, reviewRevision: 1, approved: true,
+      reflectionEvaluationId: id, authorizationKey: 'test-route-authorization',
+    }
+  }
+
   seed()
-  return { db, candidate, save, seed, freeze, complete, page,
+  return { db, candidate, save, seed, freeze, complete, page, evaluate, release, optimize, prepareOptimization,
+    setReviewMode: (mode: 'active' | 'off' | 'paused', revision: number) =>
+      endpoint.dispatch('task-review-stats', [owner, now, { mode, revision }]),
     reopen: () => { endpoint.close(); endpoint = openSqliteEndpoint({ path }) },
   }
 }
@@ -214,4 +250,151 @@ it('rolls back candidate and source rows when writing the reflection provenance 
   expect(db.prepare('SELECT version FROM task_skill_candidate_sources_v1 WHERE version = 2').all()).toEqual([])
   db.exec('DROP TRIGGER fail_reflection_provenance')
   expect(save(1, body, { reflectionEvaluationId: id })).toEqual({ status: 'saved', version: 2 })
+})
+
+
+it('persists one consented idle optimization without exposing its cases through the owner status', () => {
+  const { optimize, prepareOptimization, reopen, db } = fixture()
+  const plan = prepareOptimization()
+  expect(optimize({ kind: 'status', name, version: 1 })).toEqual({ kind: 'status', status: null })
+  expect(optimize({ kind: 'due' })).toEqual({ kind: 'not-ready' })
+  const armed = optimize({ kind: 'arm', plan })
+  expect(armed).toMatchObject({ kind: 'status', status: {
+    id: plan.id, name, version: 1, state: 'queued', provider: plan.provider, model: plan.model, maxRequests: 8,
+  } })
+  expect(JSON.stringify(armed)).not.toMatch(/Held-out|test-route-authorization/u)
+  expect(optimize({ kind: 'arm', plan })).toEqual(armed)
+  expect(optimize({ kind: 'arm', plan: { ...plan, model: 'changed-model' } })).toEqual({ kind: 'conflict' })
+  expect(optimize({ kind: 'status', name, version: 1 }, 'other-owner')).toEqual({ kind: 'status', status: null })
+  expect(optimize({ kind: 'due' })).toEqual({ kind: 'due' })
+  reopen()
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'claimed', plan })
+  reopen()
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'check', id: plan.id })).toEqual({ kind: 'allowed' })
+  expect(optimize({ kind: 'cancel', id: plan.id }, 'other-owner')).toEqual({ kind: 'unavailable' })
+  expect(optimize({ kind: 'cancel', id: plan.id })).toMatchObject({ kind: 'status', status: { state: 'cancelled' } })
+  expect(optimize({ kind: 'check', id: plan.id })).toEqual({ kind: 'unavailable' })
+  expect(db.prepare('SELECT plan FROM task_skill_optimizations_v1').get()?.plan).toBeNull()
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'cancelled' } })
+})
+
+it('rejects changed or falsely digested cases and invalidates the original consent on revocation', () => {
+  const { optimize, prepareOptimization, setReviewMode, db } = fixture()
+  const plan = prepareOptimization()
+  const cases = plan.cases.map((entry, index) => index === 0 ? { ...entry, input: 'Changed evaluation input' } : entry)
+  expect(optimize({ kind: 'arm', plan: { ...plan, cases } })).toEqual({ kind: 'unavailable' })
+  expect(optimize({ kind: 'arm', plan: { ...plan, caseDigests: plan.caseDigests.slice().reverse() } })).toEqual({ kind: 'unavailable' })
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  setReviewMode('paused', 1)
+  expect(db.prepare('SELECT plan FROM task_skill_optimizations_v1').get()?.plan).toBeNull()
+  expect(optimize({ kind: 'due' })).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'not-ready' })
+})
+
+it('interrupts expired queued and claimed work without consenting to another attempt', () => {
+  const { optimize, prepareOptimization, reopen, db } = fixture()
+  const plan = prepareOptimization()
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  expect(optimize({ kind: 'due' }, owner, now + 24 * 60 * 60_000)).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'status', name, version: 1 })).toMatchObject({ kind: 'status', status: { state: 'interrupted' } })
+  const next = { ...plan, id: 'idle-calendar-2' }
+  expect(optimize({ kind: 'arm', plan: next })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'claimed', plan: next })
+  reopen()
+  expect(optimize({ kind: 'claim' }, owner, now + 15 * 60_000)).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'check', id: next.id })).toEqual({ kind: 'unavailable' })
+  expect(db.prepare('SELECT plan FROM task_skill_optimizations_v1 WHERE plan IS NOT NULL').all()).toEqual([])
+})
+
+it('requires the same running consent at candidate save, evaluation admission, and trial activation', () => {
+  const { optimize, prepareOptimization, evaluate, release, candidate, save, db, reopen } = fixture()
+  const plan = prepareOptimization()
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'claimed', plan })
+  const rewrite = applySkillReflection('Export the events as entered.', kind, 'en')!
+  const proof = { reflectionEvaluationId: id, optimizationId: plan.id }
+  expect(save(1, 'Replace the entire task.', proof)).toEqual({ status: 'review-changed' })
+  expect(save(1, rewrite, proof)).toEqual({ status: 'saved', version: 2 })
+  const revision = candidate({ kind: 'read', name, version: 2 })
+  if (revision.status !== 'detail') throw new Error('Missing optimized calendar candidate')
+  const trial: SkillEvaluationPlan = {
+    name, version: 2, candidateDigest: revision.candidate.digest, baselineVersion: 1, baselineDigest: plan.digest,
+    model: plan.model, provider: plan.provider, repetitions: 2, maxOutputTokens: 384, grader: 'calendar-ics',
+    caseDigests: plan.caseDigests.map(({ input, expected, grader }) => ({ input, expected, grader })),
+    automaticTrial: { expectedRevision: 1 },
+  }
+  const begin = { kind: 'begin', id: plan.id, plan: trial, holdout: true } as const
+  expect(evaluate(begin)).toEqual({ kind: 'unavailable' })
+  expect(evaluate({ ...begin, plan: { ...trial, model: 'different-model' }, optimizationId: plan.id }))
+    .toEqual({ kind: 'unavailable' })
+  expect(evaluate({ ...begin, optimizationId: plan.id })).toMatchObject({ kind: 'created' })
+  const first = { kind: 'dispatch', id: plan.id, ordinal: 0 } as const
+  expect(evaluate(first)).toEqual({ kind: 'unavailable' })
+  expect(evaluate({ ...first, optimizationId: plan.id })).toEqual({ kind: 'admitted' })
+  reopen()
+  expect(evaluate({ ...first, optimizationId: plan.id })).toEqual({ kind: 'conflict' })
+  expect(optimize({ kind: 'cancel', id: plan.id })).toMatchObject({ kind: 'status', status: { state: 'cancelled' } })
+  expect(evaluate({ ...first, ordinal: 1, optimizationId: plan.id })).toEqual({ kind: 'unavailable' })
+  expect(release({ kind: 'auto-start', evaluationId: plan.id, optimizationId: plan.id })).toEqual({ kind: 'unavailable' })
+  const recorded = db.prepare('SELECT status, in_flight FROM task_skill_evaluations_v1 WHERE id = ?').get(plan.id)
+  expect(recorded).toEqual({ status: 'interrupted', in_flight: 0 })
+})
+
+
+it('commits the optimized trial and scrubs the authorized cases in one release transaction', () => {
+  const { optimize, prepareOptimization, evaluate, release, candidate, save, db } = fixture()
+  const plan = prepareOptimization()
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'claimed', plan })
+  const rewrite = applySkillReflection('Export the events as entered.', kind, 'zh')!
+  expect(save(1, rewrite, { reflectionEvaluationId: id, optimizationId: plan.id })).toEqual({ status: 'saved', version: 2 })
+  const revision = candidate({ kind: 'read', name, version: 2 })
+  if (revision.status !== 'detail') throw new Error('Missing optimized calendar candidate')
+  const trial: SkillEvaluationPlan = {
+    name, version: 2, candidateDigest: revision.candidate.digest, baselineVersion: 1, baselineDigest: plan.digest,
+    provider: plan.provider, model: plan.model, repetitions: 2, maxOutputTokens: 384, grader: 'calendar-ics',
+    caseDigests: plan.caseDigests.map(({ input, expected, grader }) => ({ input, expected, grader })),
+    automaticTrial: { expectedRevision: 1 },
+  }
+  const optimizationId = plan.id
+  expect(evaluate({ kind: 'begin', id: optimizationId, plan: trial, holdout: true, optimizationId })).toMatchObject({ kind: 'created' })
+  for (let ordinal = 0; ordinal < 8; ordinal++) {
+    expect(evaluate({ kind: 'dispatch', id: optimizationId, ordinal, optimizationId })).toEqual({ kind: 'admitted' })
+    const sample = evaluationTrial(trial, ordinal)
+    const matched = sample.variant === 'candidate' || sample.caseIndex === 1
+    const result = evaluate({ kind: 'observe', id: optimizationId, observation: {
+      ...sample, outcome: 'stop', matched, durationMs: 20, controlsDigest: digest('Frozen controls'),
+      artifactDigest: digest('Calendar artifact'), outputDigest: matched ? trial.caseDigests[sample.caseIndex]!.expected : digest('Expected mismatch'),
+      usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+    } })
+    expect(result).toMatchObject({ kind: 'report', report: { status: ordinal === 7 ? 'completed' : 'running' } })
+  }
+  expect(release({ kind: 'auto-start', evaluationId: optimizationId })).toEqual({ kind: 'unavailable' })
+  const activate = { kind: 'auto-start', evaluationId: optimizationId, optimizationId } as const
+  expect(release(activate)).toMatchObject({ kind: 'transitioned', event: { automatic: 'trial', toVersion: 2 } })
+  expect(optimize({ kind: 'status', name, version: 1 })).toMatchObject({
+    kind: 'status', status: { state: 'completed', candidateVersion: 2, release: 'transitioned' },
+  })
+  expect(release(activate)).toMatchObject({ kind: 'replayed', event: { toVersion: 2 } })
+  expect(db.prepare('SELECT plan FROM task_skill_optimizations_v1').get()?.plan).toBeNull()
+  expect(optimize({ kind: 'finish', id: optimizationId, state: 'completed', candidateVersion: 2, release: 'transitioned' }))
+    .toMatchObject({ kind: 'status', status: { state: 'completed' } })
+})
+
+
+it('defers the idle authorization while the owner has a competing evaluation reservation', () => {
+  const { optimize, prepareOptimization, evaluate } = fixture()
+  const plan = prepareOptimization()
+  const manual: SkillEvaluationPlan = {
+    name, version: 1, candidateDigest: plan.digest, baselineVersion: 0, baselineDigest: null,
+    provider: plan.provider, model: plan.model, repetitions: 1, maxOutputTokens: 384, caseDigests: training.slice(0, 1),
+  }
+  expect(evaluate({ kind: 'begin', id: 'manual-evaluation', plan: manual })).toMatchObject({ kind: 'created' })
+  expect(optimize({ kind: 'arm', plan })).toMatchObject({ kind: 'status', status: { state: 'queued' } })
+  expect(optimize({ kind: 'due' })).toEqual({ kind: 'not-ready' })
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'not-ready' })
+  expect(evaluate({ kind: 'interrupt', id: 'manual-evaluation' })).toMatchObject({ kind: 'report', report: { status: 'interrupted' } })
+  expect(optimize({ kind: 'due' })).toEqual({ kind: 'due' })
+  expect(optimize({ kind: 'claim' })).toEqual({ kind: 'claimed', plan })
 })

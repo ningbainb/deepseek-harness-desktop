@@ -134,8 +134,8 @@ export type SkillEvaluationCommand =
   | { kind: 'list'; name: string; version: number; offset: number }
   | { kind: 'get-holdout'; name: string; baselineVersion: number }
   | { kind: 'freeze-holdout'; name: string; baselineVersion: number; baselineDigest: string; caseDigests: SkillEvaluationCaseDigest[] }
-  | { kind: 'begin'; id: string; plan: SkillEvaluationPlan; holdout?: true }
-  | { kind: 'dispatch'; id: string; ordinal: number }
+  | { kind: 'begin'; id: string; plan: SkillEvaluationPlan; holdout?: true; optimizationId?: string }
+  | { kind: 'dispatch'; id: string; ordinal: number; optimizationId?: string }
   | { kind: 'observe'; id: string; observation: SkillEvaluationObservation }
   | { kind: 'interrupt'; id: string }
 

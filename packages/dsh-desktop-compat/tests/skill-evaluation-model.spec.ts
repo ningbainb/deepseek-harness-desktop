@@ -17,16 +17,28 @@ function fixture() {
     yield { type: 'finish', reason: { kind: 'stop' } } as const
   })
   let resolvedLimit: number | undefined
+  let providerAvailable = true
+  let baseURL = 'https://original.example.test/v1'
+  let catalog: { id: string; inputModalities?: string[] }[] = [
+    { id: 'chosen', inputModalities: ['text'] }, { id: 'vision', inputModalities: ['image'] },
+  ]
   const prepareCall = vi.fn(async (config: CallConfig) => ({ config: {
     ...config, maxTokens: resolvedLimit ?? config.maxTokens,
   }, stream }))
   const llm = {
-    listProviders: () => [{ id: 'configured' }],
-    listModels: async () => [{ id: 'chosen', inputModalities: ['text'] }, { id: 'vision', inputModalities: ['image'] }],
+    listProviders: () => providerAvailable ? [{ id: 'configured', name: 'Configured' }] : [],
+    listConfigurableProviders: () => [{ provider: 'configured', settingsNs: 'llm-fixture', settingsPath: ['providers', 'configured'] }],
+    listModels: async () => catalog,
     prepareCall,
   }
-  const model = createSkillEvaluationModel({ llm, on: events.on.bind(events), effect: vi.fn() } as unknown as Context)
-  return { model, stream, events, prepareCall, usage, setLimit: (value: number) => { resolvedLimit = value } }
+  const settings = { get: () => ({ providers: { configured: { baseURL } } }) }
+  const model = createSkillEvaluationModel({ llm, get: () => settings, on: events.on.bind(events), effect: vi.fn() } as unknown as Context)
+  return { model, stream, events, prepareCall, usage,
+    setLimit: (value: number) => { resolvedLimit = value },
+    setModels: (value: typeof catalog) => { catalog = value },
+    setProviderAvailable: (value: boolean) => { providerAvailable = value },
+    setBaseUrl: (value: string) => { baseURL = value },
+  }
 }
 
 it('uses one prepared SDK request per text sample with common controls and without tool or session data', async () => {
@@ -64,6 +76,93 @@ it('stops a prepared comparison when its configured provider or effective contro
   await expect(next.complete({ prompt: 'Frozen input', signal })).resolves.toEqual({ outcome: 'failed' })
   expect(next.invalidated.aborted).toBe(true)
   expect(stream).toHaveBeenCalledTimes(1)
+})
+
+it('binds deferred authorization to the exact model and live SDK generation', async () => {
+  const { model, stream, events, setModels } = fixture()
+  const signal = new AbortController().signal
+  await model.models('configured')
+  const key = model.authorizationKey('configured', 'chosen')
+  expect(key).toMatch(/^[a-f0-9]{64}$/u)
+  expect(model.authorizationKey('configured', 'vision')).toBeUndefined()
+  expect(model.authorizationKey('other', 'chosen')).toBeUndefined()
+
+  const prepared = await model.prepare('configured', 'chosen', 384, signal)
+  expect(prepared.authorizationKey).toBe(key)
+  events.emit('llm/models-updated', 'other')
+  expect(model.authorizationKey('configured', 'chosen')).toBe(key)
+  events.emit('llm/models-updated', 'configured')
+  expect(prepared.invalidated.aborted).toBe(true)
+  expect(model.authorizationKey('configured', 'chosen')).toBeUndefined()
+  setModels([{ id: 'chosen' }, { id: 'other' }])
+  await model.models('configured')
+  const replacement = model.authorizationKey('configured', 'chosen')
+  expect(replacement).toMatch(/^[a-f0-9]{64}$/u)
+  expect(replacement).not.toBe(key)
+  expect(model.authorizationKey('configured', 'other')).not.toBe(replacement)
+
+  events.emit('llm/adapters-updated')
+  expect(model.authorizationKey('configured', 'chosen')).toBeUndefined()
+  await model.models('configured')
+  expect(model.authorizationKey('configured', 'chosen')).not.toBe(replacement)
+  const reopened = fixture().model
+  await reopened.models('configured')
+  expect(reopened.authorizationKey('configured', 'chosen')).not.toBe(model.authorizationKey('configured', 'chosen'))
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('invalidates stale authorization if a missing SDK event is observed in live provider settings or catalog', async () => {
+  const { model, stream, setProviderAvailable, setModels, setBaseUrl } = fixture()
+  const signal = new AbortController().signal
+  const first = await model.prepare('configured', 'chosen', 384, signal)
+  setBaseUrl('https://replacement.example.test/v1')
+  expect(model.authorizationKey('configured', 'chosen')).toBeUndefined()
+  expect(first.invalidated.aborted).toBe(true)
+  await expect(first.complete({ prompt: 'Frozen input', signal })).resolves.toEqual({ outcome: 'cancelled' })
+
+  const second = await model.prepare('configured', 'chosen', 384, signal)
+  expect(second.authorizationKey).not.toBe(first.authorizationKey)
+  setModels([{ id: 'other' }])
+  await model.models('configured')
+  expect(model.authorizationKey('configured', 'chosen')).toBeUndefined()
+  expect(second.invalidated.aborted).toBe(true)
+  setModels([{ id: 'chosen' }])
+  const third = await model.prepare('configured', 'chosen', 384, signal)
+  expect(third.authorizationKey).not.toBe(second.authorizationKey)
+  setProviderAvailable(false)
+  expect(model.authorizationKey('configured', 'chosen')).toBeUndefined()
+  expect(third.invalidated.aborted).toBe(true)
+  setProviderAvailable(true)
+  await model.models('configured')
+  expect(model.authorizationKey('configured', 'chosen')).not.toBe(third.authorizationKey)
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('dispatches a direct prepared sample once under an agent always-retry policy', async () => {
+  let dispatchCount = 0
+  class FailingAdapter extends LlmAdapter {
+    providerRetryPolicy() {
+      return { mode: 'always', initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } as const
+    }
+    async listModels(provider: string) { return [{ provider, id: 'chosen', name: 'Fixture model' }] }
+    async *stream(): AsyncIterable<StreamChunk> {
+      dispatchCount++
+      throw new Error('A direct provider failure')
+    }
+  }
+  const ctx = new Context()
+  const signal = new AbortController().signal
+  try {
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['configured'], new FailingAdapter())
+    expect(ctx.llm.providerRetryPolicy('configured').mode).toBe('always')
+    const model = createSkillEvaluationModel(ctx)
+    const prepared = await model.prepare('configured', 'chosen', 384, signal)
+    await expect(prepared.complete({ prompt: 'Frozen input', signal })).resolves.toMatchObject({ outcome: 'failed' })
+    expect(dispatchCount).toBe(1)
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })
 
 const calendarEvent = {

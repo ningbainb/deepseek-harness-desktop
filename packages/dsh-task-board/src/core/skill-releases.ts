@@ -78,7 +78,7 @@ export type SkillReleaseCommand =
   | { kind: 'state'; name: string; version: number }
   | { kind: 'growth' }
   | { kind: 'transition'; input: SkillReleaseInput }
-  | { kind: 'auto-start'; evaluationId: string }
+  | { kind: 'auto-start'; evaluationId: string; optimizationId?: string }
   | { kind: 'observe'; sessionId: string; evidence: SkillTrialUseEvidence }
   | { kind: 'catalog' }
   | { kind: 'resolve'; reference: Omit<SkillReleaseReference, 'description'> }

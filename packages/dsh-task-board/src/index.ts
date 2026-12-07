@@ -32,6 +32,8 @@ import { makeTaskBoardSkillEvaluationRoute, type SkillEvaluationCalendarPreview,
 import { makeTaskBoardSkillDistillationRoute, type SkillDistillationSource } from './host/skill-distillation-route.ts'
 import { makeTaskBoardSkillAutomationRoute } from './host/skill-automation-route.ts'
 import { runSkillAutomationWhenIdle } from './host/skill-automation-runtime.ts'
+import { makeTaskBoardSkillOptimizationRoute } from './host/skill-optimization-route.ts'
+import { runSkillOptimizationWhenIdle } from './host/skill-optimization-runtime.ts'
 import type { SkillDistillationRun } from './host/skill-opportunities-sqlite.ts'
 import { makeTaskBoardSkillReleaseRoute } from './host/skill-release-route.ts'
 import { createSkillReleaseSource, privateSkillTrialOwner } from './host/skill-release-source.ts'
@@ -139,6 +141,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
   let hostScheduler: HostDurableScheduler | undefined
   let taskReviewOwner: (() => string | undefined) | undefined
   let autoDistillWhenIdle: ((allowsIdleWork: () => boolean | Promise<boolean>) => Promise<boolean>) | undefined
+  let optimizeWhenIdle: ((allowsIdleWork: () => boolean | Promise<boolean>) => void) | undefined
   ctx.effect(() => async () => {
     await hostScheduler?.dispose()
     await v3Store.close()
@@ -225,14 +228,29 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       reviewOwner: owner, resolveSource: distillationSource, resolveArtifacts: skillDraftArtifacts, canReadRun,
     }, allowsIdleWork, automationLifetime.signal)
     autoDistillWhenIdle = prepareWhenIdle
-    const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, () => {
+    const resolveModel = () => {
       const model = feedbackCtx.get('desktopSkillEvaluationModel' as never, false) as SkillEvaluationModel | undefined
       return typeof model?.providers === 'function' && typeof model.models === 'function' && typeof model.prepare === 'function'
         ? model : undefined
-    }, { ready: releaseRuntimeReady, changed: releaseChanged }, () => {
+    }
+    const resolveCalendarPreview = () => {
       const preview: unknown = feedbackCtx.get('utilityKitCalendarPreview' as never, false)
       return typeof preview === 'function' ? preview as SkillEvaluationCalendarPreview : undefined
-    })
+    }
+    const release = { ready: releaseRuntimeReady, changed: releaseChanged }
+    const skillEvaluations = makeTaskBoardSkillEvaluationRoute(v3Store, owner, resolveModel, release, resolveCalendarPreview)
+    const optimization = { reviewOwner: owner, resolveModel, resolveArtifacts: skillDraftArtifacts, resolveCalendarPreview, release }
+    const skillOptimization = makeTaskBoardSkillOptimizationRoute(v3Store, optimization, () => hostScheduler?.status().available === true)
+    let optimizing: Promise<void> | undefined
+    const startOptimization: NonNullable<typeof optimizeWhenIdle> = allowsIdleWork => {
+      if (optimizing !== undefined) return
+      // A paired run can outlast a scheduler tick. Foreground and scheduled
+      // runs retain their priority through the live admission check.
+      optimizing = runSkillOptimizationWhenIdle(v3Store, optimization, allowsIdleWork, automationLifetime.signal)
+        .then(() => undefined, () => { feedbackCtx.logger.warn('task-board: idle skill optimization interrupted') })
+        .finally(() => { optimizing = undefined })
+    }
+    optimizeWhenIdle = startOptimization
     feedbackCtx.inject(['agents'] as never, trialCtx => {
       const agents = trialCtx.get('agents' as never, false) as { get(sessionId: SessionId): unknown } | undefined
       if (!agents || typeof agents.get !== 'function') return
@@ -250,14 +268,16 @@ export function apply(ctx: Context, config?: LiveConfig): void {
         disposeSource()
       }
     })
-    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations]
+    const disposers = [feedback, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
       .map(route => feedbackCtx.webServer.register(route))
-    return () => {
+    return async () => {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
       if (autoDistillWhenIdle === prepareWhenIdle) autoDistillWhenIdle = undefined
+      if (optimizeWhenIdle === startOptimization) optimizeWhenIdle = undefined
       automationLifetime.abort()
       disposeRoutineBudget()
       for (const dispose of disposers) dispose()
+      await optimizing
     }
   })
   // This optional dependency is intentionally not part of the base `inject`
@@ -274,6 +294,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       reviewWhenIdle: async allowsIdleWork => {
         await v3Store.recapTaskReviewsIfDue(() => taskReviewOwner?.(), allowsIdleWork)
         await autoDistillWhenIdle?.(allowsIdleWork)
+        optimizeWhenIdle?.(allowsIdleWork)
       },
     })
     hostScheduler = scheduler

@@ -3,12 +3,14 @@ import type { RunFeedbackChange } from '../core/run-feedback.ts'
 import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
 import type { SkillCandidateRequest } from '../core/skill-candidates.ts'
 import type { SkillAutomationCommand } from '../core/skill-automation.ts'
+import type { SkillOptimizationCommand } from '../core/skill-optimization.ts'
 import type { SkillEvaluationCommand } from '../core/skill-evaluation.ts'
 import type { SkillReleaseCommand } from '../core/skill-releases.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
 import { openSkillAutomationSqlite } from './skill-automation-sqlite.ts'
+import { openSkillOptimizationSqlite, type SkillOptimizationLedger } from './skill-optimization-sqlite.ts'
 import { openSkillCandidatesSqlite } from './skill-candidates-sqlite.ts'
 import { openSkillEvaluationsSqlite, type RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 import { openSkillOpportunitiesSqlite, type ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
@@ -30,12 +32,13 @@ export function openSqliteEndpoint({ path }: { path: string }) {
         PRAGMA user_version = 1;
       `)
       const feedback = openRunFeedbackSqlite(db)
-      const skillCandidates = openSkillCandidatesSqlite(db, feedback.review)
+      const skillOptimization = openSkillOptimizationSqlite(db)
+      const skillCandidates = openSkillCandidatesSqlite(db, feedback.review, skillOptimization)
       const findSkillOpportunity = openSkillOpportunitiesSqlite(db)
       const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
         feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
-      return { feedback, skillCandidates, ...openSkillEvaluationsSqlite(db),
-        skillReleases: openSkillReleasesSqlite(db), findSkillOpportunity, readDistillation,
+      return { feedback, skillCandidates, ...openSkillEvaluationsSqlite(db, skillOptimization), skillOptimization,
+        skillReleases: openSkillReleasesSqlite(db, skillOptimization), findSkillOpportunity, readDistillation,
         skillAutomation: openSkillAutomationSqlite(db, readDistillation) }
     })
     return makeLedgerEndpoint(db, features)
@@ -44,13 +47,15 @@ export function openSqliteEndpoint({ path }: { path: string }) {
 
 function makeLedgerEndpoint(
   db: ReturnType<typeof openPrivateSqlite>,
-  { feedback, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation, skillAutomation }: {
+  { feedback, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation,
+    skillAutomation, skillOptimization, canReserveEvaluation }: {
     feedback: ReturnType<typeof openRunFeedbackSqlite>
     skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>
     skillReleases: ReturnType<typeof openSkillReleasesSqlite>
     findSkillOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>
     readDistillation: ReadSkillDistillation
     skillAutomation: ReturnType<typeof openSkillAutomationSqlite>
+    skillOptimization: SkillOptimizationLedger
   } & ReturnType<typeof openSkillEvaluationsSqlite>,
 ) {
   const readMetadata = db.prepare('SELECT revision, fields FROM ledger WHERE id = 1')
@@ -112,6 +117,10 @@ function makeLedgerEndpoint(
           db.exec('COMMIT')
           return evidence
         } catch (error) { db.exec('ROLLBACK'); throw error }
+      }
+      if (operation === 'skill-optimization') {
+        const [principal, now, command] = args as [string, number, SkillOptimizationCommand]
+        return skillOptimization.execute(principal, now, command, canReserveEvaluation)
       }
       if (operation === 'skill-evaluations') {
         const [principal, now, command] = args as [string, number, SkillEvaluationCommand]

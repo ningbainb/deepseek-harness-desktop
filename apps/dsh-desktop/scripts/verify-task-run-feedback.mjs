@@ -39,13 +39,15 @@ const evaluationPath = '/api/dsh-task-board/v3/skill-evaluations'
 const releasePath = '/api/dsh-task-board/v3/skill-releases'
 const distillationPath = '/api/dsh-task-board/v3/skill-distillation'
 const skillAutomationPath = '/api/dsh-task-board/v3/skill-automation'
+const skillOptimizationPath = '/api/dsh-task-board/v3/skill-optimization'
 const trialName = 'fixture-owned-candidate'
 const initialEvaluationPrompt = 'Return the evaluation marker for the original synthetic report.'
 const evaluationPrompt = 'Return the paired evaluation marker for the synthetic report.'
 const initialAnswer = 'Verified the approved total.'
 const heldOutAnswer = 'Independently verified subtotal.'
 const secondEvaluationPrompt = evaluationPrompt + ' Check a second independently selected worksheet.'
-const withCalendarReflection = process.argv.includes('--verify-calendar-reflection')
+const withIdleSkillOptimization = process.argv.includes('--verify-idle-skill-optimization')
+const withCalendarReflection = withIdleSkillOptimization || process.argv.includes('--verify-calendar-reflection')
 const calendarEventDetails = { description: 'Bring agenda.\nConfirm owners.', location: 'Building A, Room 2' }
 const calendarEvaluationCases = [
   {
@@ -76,7 +78,8 @@ const calendarReflectionCases = [
 ]
 const expectedCalendar = event => JSON.stringify({ events: [event] })
 const originalSkillLine = 'Verify its total.'
-const updatedSkillLine = withCalendarReflection ? '按用户指定的时区和每个端点适用的 UTC 偏移换算' : 'Verify the subtotal independently.'
+const updatedSkillLine = withIdleSkillOptimization ? 'Convert each endpoint to UTC using the offset in effect at that time.'
+  : withCalendarReflection ? '按用户指定的时区和每个端点适用的 UTC 偏移换算' : 'Verify the subtotal independently.'
 const calendarSkillLine = 'Call `utility_kit` with `operation` set to `ics` and the prepared `events` array.'
 const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
@@ -212,7 +215,7 @@ async function setReviewDeviceState(idleState, onBattery) {
   }, { idleState, onBattery })
 }
 
-async function expectDeferredReview(page, reason) {
+async function waitForReviewDeviceCheck(reason) {
   const decision = await app.evaluate(async () => {
     let timer
     try {
@@ -223,6 +226,10 @@ async function expectDeferredReview(page, reason) {
     } finally { clearTimeout(timer) }
   })
   assert.equal(decision, reason)
+}
+
+async function expectDeferredReview(page, reason) {
+  await waitForReviewDeviceCheck(reason)
   const recap = await page.evaluate(async path => {
     const response = await fetch(path)
     if (!response.ok) throw new Error('Task review stats are unavailable')
@@ -250,6 +257,7 @@ async function launch() {
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
   await dismissFirstRunModelChooserWhenShown(page)
   await dismissKnownStartupNotices(page)
+  if (withIdleSkillOptimization) await setReviewDeviceState('active', false)
   return page
 }
 
@@ -279,7 +287,7 @@ async function verifyGrowthContents(growth, taskStatus, recap, firstPass, durati
   if (recap) {
     await latest.locator('time').waitFor()
     assert.equal(await latest.locator('time').getAttribute('datetime'), new Date(recap.completedAt).toISOString())
-    assert.deepEqual(await latest.locator('dd').allTextContents(), ['0', '1'])
+    assert.deepEqual(await latest.locator('dd').allTextContents(), [String(recap.accepted), String(recap.needsWork)])
   } else {
     assert.equal(await latest.count(), 0)
     if (firstPass === undefined) assert.equal(await tasks.locator('dl').count(), 0)
@@ -695,13 +703,106 @@ async function openCalendarReflection(page, history, candidate) {
   ])
   assert.deepEqual(reflectionEvaluationCalls.filter(system => system.length > 0), [[candidate.body], [candidate.body]])
   assert.deepEqual(reflectionEvaluationCalls.filter(system => system.length === 0), [[], []])
-  stage = 'open the evidence-backed edit in the existing candidate form'
   await revise.waitFor()
+  if (withIdleSkillOptimization) return report.id
+  stage = 'open the evidence-backed edit in the existing candidate form'
   const requests = providerRequests
   await revise.click()
   assert.equal(providerRequests, requests, 'Opening the local revision must not dispatch another model request')
   assert.equal(await history.getByRole('button', { name: trialName + ' v2', exact: true }).count(), 0)
   return report.id
+}
+
+function skillOptimizationUrl() {
+  return `${skillOptimizationPath}?${new URLSearchParams({ name: trialName, version: '1' })}`
+}
+
+async function readIdleSkillOptimization(page) {
+  return page.evaluate(async path => {
+    const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(5_000) })
+    if (!response.ok) throw new Error('Idle skill optimization status: HTTP ' + response.status)
+    return response.json()
+  }, skillOptimizationUrl())
+}
+
+async function verifyIdleSkillOptimization(page, history, baseline) {
+  stage = 'authorize one idle experiment for the frozen calendar cases'
+  const panel = history.getByRole('region', { name: '候选评测' })
+  assert.deepEqual(await readIdleSkillOptimization(page), { status: null, available: true })
+  await panel.getByTestId('skill-idle-optimization').click()
+  await panel.getByRole('combobox', { name: '评测服务商' }).selectOption(provider)
+  await panel.getByRole('combobox', { name: '评测模型' }).selectOption(provider)
+  const cases = calendarEvaluationCases.map(({ input, sample }) => ({ input, expected: expectedCalendar(sample) }))
+  for (const [index, row] of cases.entries()) {
+    await panel.getByRole('textbox', { name: '评测输入' }).nth(index).fill(row.input)
+    await panel.getByRole('textbox', { name: '预期日历事件（JSON）' }).nth(index).fill(row.expected)
+  }
+  const submit = panel.getByRole('button', { name: '授权一次空闲优化', exact: true })
+  const consent = panel.getByRole('checkbox', { name: '同意在空闲时发起以上请求' })
+  assert.equal(await consent.isChecked(), false)
+  assert.equal(await submit.isDisabled(), true)
+  const beforeOptimization = providerRequests
+  await consent.check()
+  const [reply] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === skillOptimizationPath && item.request().method() === 'POST'),
+    submit.click(),
+  ])
+  assert.equal(reply.status(), 200)
+  const approval = reply.request().postDataJSON()
+  assert.deepEqual(approval, {
+    kind: 'arm', id: approval.id, name: baseline.name, version: baseline.version, digest: baseline.digest,
+    provider, model: provider, cases, approved: true,
+  })
+  const armed = await reply.json()
+  assert.equal(armed.available, true)
+  assert.deepEqual(
+    [armed.status.id, armed.status.name, armed.status.version, armed.status.state, armed.status.maxRequests],
+    [approval.id, baseline.name, baseline.version, 'queued', 8],
+  )
+  assert.ok(!JSON.stringify(armed).includes(cases[0].input) && !Object.hasOwn(armed.status, 'authorizationKey'))
+  await panel.getByTestId('skill-idle-optimization-status').getByText('等待空闲', { exact: true }).waitFor()
+
+  const replay = await page.evaluate(async ({ path, approval }) => {
+    const response = await fetch(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(approval),
+      signal: AbortSignal.timeout(5_000),
+    })
+    return { status: response.status, body: await response.json() }
+  }, { path: skillOptimizationPath, approval })
+  assert.deepEqual(replay, { status: 200, body: armed })
+  assert.equal(providerRequests, beforeOptimization, 'Approving or replaying an idle plan must not dispatch inline')
+
+  stage = 'idle optimization stays queued while the system is active'
+  await setReviewDeviceState('active', false)
+  await waitForReviewDeviceCheck('active:15')
+  assert.equal((await readIdleSkillOptimization(page)).status.state, 'queued')
+  assert.equal(providerRequests, beforeOptimization)
+
+  stage = 'idle optimization stays queued on battery'
+  await setReviewDeviceState('idle', true)
+  await waitForReviewDeviceCheck('battery')
+  assert.equal((await readIdleSkillOptimization(page)).status.state, 'queued')
+  assert.equal(providerRequests, beforeOptimization)
+
+  stage = 'idle on AC runs one frozen comparison, then activates the verified candidate'
+  await setReviewDeviceState('idle', false)
+  await waitForReviewDeviceCheck('idle:15')
+  const completed = await waitForAsyncPageFunction(page, async ({ url, id }) => {
+    const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5_000) })
+    if (!response.ok) throw new Error('Idle skill optimization status: HTTP ' + response.status)
+    const { status } = await response.json()
+    return status?.id === id && status.state !== 'running' && status.state !== 'queued' ? status : undefined
+  }, { url: skillOptimizationUrl(), id: approval.id }, { timeout: 95_000, polling: 1_000 })
+  await setReviewDeviceState('active', false)
+  if (fixtureError) throw fixtureError
+  assert.deepEqual(
+    [completed.state, completed.candidateVersion, completed.release, completed.maxRequests],
+    ['completed', 2, 'transitioned', 8],
+  )
+  assert.equal(providerRequests, beforeOptimization + 8, 'One authorization must dispatch exactly eight fixture requests')
+  await panel.getByRole('button', { name: '刷新记录', exact: true }).click()
+  await panel.getByTestId('skill-idle-optimization-status').getByText('空闲优化已完成', { exact: true }).waitFor()
+  return completed
 }
 
 async function changeTrial(page, history, action, revision, fromVersion, toVersion, trackUsage = false) {
@@ -914,7 +1015,13 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   await changeTrial(page, history, 'enable', 1, null, 1, true)
   const trialSessionId = await verifyTrialInvocation(page, [originalSkillLine])
   await verifyTrialInvocation(page, [], { sessionId: trialSessionId, invoke: false, visible: true })
-  if (withCalendarReflection) {
+  let idleOptimization
+  if (withIdleSkillOptimization) {
+    await openCalendarReflection(page, history, initial)
+    idleOptimization = await verifyIdleSkillOptimization(page, history, initial)
+    updatedBody = (await readSkillCandidate(page, 2)).body
+    assert.ok(updatedBody.startsWith(body + '\n') && updatedBody.includes(updatedSkillLine))
+  } else if (withCalendarReflection) {
     const evaluationId = await openCalendarReflection(page, history, initial)
     await instructions.waitFor()
     updatedBody = await instructions.inputValue()
@@ -940,7 +1047,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   assert.equal(detail.digest, createHash('sha256').update(manifest).digest('hex'))
   assert.deepEqual(detail.sources.map(source => source.executionId), executions)
   assert.equal(initial.digest, createHash('sha256').update(await earlier.textContent()).digest('hex'))
-  await verifyPairedEvaluations(page, history, detail, initial)
+  if (!withIdleSkillOptimization) await verifyPairedEvaluations(page, history, detail, initial)
   const destination = await prepareSkillDownload(page, `${name}-v2.zip`)
   await history.getByRole('link', { name: '导出草案 ZIP', exact: true }).click()
   assert.equal(await readDownloadedSkill(destination, name), manifest)
@@ -954,7 +1061,7 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   await writeFile(join(skillDirectory, 'SKILL.md'), collisionManifest)
   await verifyTrialInvocation(page, [collisionLine], { cwd: collisionWorkspace })
   assert.equal(await readFile(join(skillDirectory, 'SKILL.md'), 'utf8'), collisionManifest)
-  if (withAutomaticSkill) return { name, trialSessionId }
+  if (withAutomaticSkill) return { name, trialSessionId, idleOptimization }
   await history.getByRole('button', { name: `${name} v1`, exact: true }).click()
   await changeTrial(page, history, 'restore', 3, 2, 1, true)
   await verifyTrialInvocation(page, [originalSkillLine], { sessionId: trialSessionId })
@@ -1037,7 +1144,9 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   await candidates.getByRole('button', { name: task.title, exact: true }).click()
   await board.getByRole('region', { name: '成果验收' }).getByText('已验收通过', { exact: true }).waitFor()
   await board.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-  await verifyLocalGrowth(page, '已启用', undefined, '1/2', durationText)
+  const idleRecap = withIdleSkillOptimization ? await page.evaluate(async path => (await (await fetch(path)).json()).lastRecap, statsPath) : undefined
+  if (withIdleSkillOptimization) assert.deepEqual([idleRecap?.accepted, idleRecap?.needsWork], [2, 0])
+  await verifyLocalGrowth(page, '已启用', idleRecap, '1/2', durationText)
   const currentBoard = await showBoard(page)
   await setReviewMode(page, await openReviewSettings(currentBoard, 'active'), 'off', 5, 0, 0)
   const revoked = await openReviewSettings(currentBoard, 'off')
@@ -1051,7 +1160,8 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   await revoked.dialog.getByRole('button', { name: '关闭', exact: true }).click()
   console.log(JSON.stringify({ acceptedExecutionDuration: stats.acceptedDuration, skillOpportunityDiscovery: { accepted: 2, providerCalls: 0 },
     verifiedIn: ['task-review', 'dock-growth', 'native-growth'] }))
-  return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId }
+  return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId,
+    idleOptimization: savedCandidate.idleOptimization }
 }
 
 async function captureJsonReply(page, path, action, method = 'POST') {
@@ -1350,7 +1460,7 @@ async function verifyTaskReview() {
   stage = 'restart and task review opt-in'
   page = await launch()
   const nativeDevice = withDeviceGate ? await setReviewDeviceState('active', false) : undefined
-  if (withRecap) await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
+  if (withRecap || withIdleSkillOptimization) await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
   board = await showBoard(page)
   const disabled = await openReviewSettings(board, 'off')
   await setReviewMode(page, disabled, 'active', 1, 0, 0)
@@ -1410,15 +1520,22 @@ async function verifyTaskReview() {
   }
   assert.deepEqual(await ledger(page), settled)
   let repeatedReviews
+  let idleOptimization
   if (withRepeatedReviews) {
     stage = 'repeated task acceptance and revocation'
     const result = await verifyRepeatedReviews(page, board, completed, settled.tasks.find(item => item.title === title))
     repeatedReviews = result.repeatedReviews
+    idleOptimization = result.idleOptimization
     const budgetProbe = withEvaluationBudget ? await exhaustEvaluationBudget(page) : undefined
     stage = 'skill trial: restart with restored version'
     await closeIsolatedElectron(app)
     app = undefined
     page = await launch()
+    if (withIdleSkillOptimization) {
+      stage = 'read the terminal optimization after restart without replay'
+      assert.deepEqual((await readIdleSkillOptimization(page)).status, idleOptimization)
+      assert.equal(calendarEvaluationControls.length, 8)
+    }
     board = await showBoard(page)
     const restored = await openReviewSettings(board, 'off')
     await restored.dialog.getByRole('button', { name: '技能候选版本', exact: true }).click()
@@ -1469,6 +1586,7 @@ async function verifyTaskReview() {
   let reviewRecaps = 0
   let skillSources = 0
   const evaluationRows = []
+  const optimizationRows = []
   const calendarHoldouts = []
   const reflectionRows = []
   const releaseRows = []
@@ -1482,6 +1600,9 @@ async function verifyTaskReview() {
       skillVersions.push(...db.prepare('SELECT version FROM task_skill_candidates_v1 ORDER BY version').all().map(row => row.version))
       skillSources += db.prepare('SELECT count(*) AS count FROM task_skill_candidate_sources_v1').get().count
       evaluationRows.push(...db.prepare('SELECT id, status, plan, observations FROM task_skill_evaluations_v1').all())
+      if (withIdleSkillOptimization) {
+        optimizationRows.push(...db.prepare('SELECT id, state, max_requests, plan, candidate_version, release FROM task_skill_optimizations_v1').all())
+      }
       if (withCalendarEvaluation) {
         calendarHoldouts.push(...db.prepare('SELECT case_digests FROM task_skill_evaluation_holdouts_v1').all()
           .map(row => JSON.parse(row.case_digests)))
@@ -1506,8 +1627,8 @@ async function verifyTaskReview() {
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
-  const expectedBaselines = withEvaluationBudget ? [0, 0, 0, 1, 1] : withCalendarReflection ? [0, 0, 0, 1] : withRepeatedReviews ? [0, 0, 1] : []
-  const expectedObservations = withEvaluationBudget ? [2, 2, 2, 18, 24] : withCalendarReflection ? [2, 2, 4, 8]
+  const expectedBaselines = withIdleSkillOptimization ? [0, 0, 1] : withEvaluationBudget ? [0, 0, 0, 1, 1] : withCalendarReflection ? [0, 0, 0, 1] : withRepeatedReviews ? [0, 0, 1] : []
+  const expectedObservations = withIdleSkillOptimization ? [2, 4, 8] : withEvaluationBudget ? [2, 2, 2, 18, 24] : withCalendarReflection ? [2, 2, 4, 8]
     : withAutomaticSkill ? [2, 2, 8] : withRepeatedReviews ? [2, 2, 2] : []
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort((a, b) => a - b), expectedBaselines)
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.observations).length).sort((a, b) => a - b), expectedObservations)
@@ -1524,6 +1645,13 @@ async function verifyTaskReview() {
     assert.equal(stored.length, withCalendarReflection ? 2 : 1)
     const heldout = stored.find(row => JSON.parse(row.plan).holdout)
     assert.ok(heldout)
+    if (withIdleSkillOptimization) {
+      assert.equal(calendarEvaluationControls.length, 8)
+      assert.equal(heldout.id, idleOptimization.id)
+      assert.deepEqual(optimizationRows.map(row => ({ ...row })), [{
+        id: heldout.id, state: 'completed', max_requests: 8, plan: null, candidate_version: 2, release: 'transitioned',
+      }])
+    }
     const previewReceipts = JSON.parse(heldout.observations)
     assert.equal(previewReceipts.filter(row => row.matched && row.variant === 'candidate').length, 4)
     assert.equal(new Set(previewReceipts.map(row => row.artifactDigest)).size, 8)
@@ -1561,6 +1689,9 @@ async function verifyTaskReview() {
       localCriteria: true, persistedArtifactDigests: true, namedFiles: 0 } } : {}),
     ...(withCalendarReflection ? { reflection: { trainingCases: 2, trainingRequests: reflectionEvaluationCalls.length,
       modelRequestsToDraftAndSave: 0, disjointFrozenInputs: true, persistedSource: true } } : {}),
+    ...(withIdleSkillOptimization ? { idleSkillOptimization: { explicitConsent: true, deferred: ['active', 'battery'],
+      resumed: 'idle-on-ac', requests: calendarEvaluationControls.length, candidateVersion: idleOptimization.candidateVersion,
+      release: idleOptimization.release, readAfterRestart: true } } : {}),
     ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 }
@@ -1568,7 +1699,7 @@ async function verifyTaskReview() {
 try {
   await Promise.all([home, userData, userHome, appData, localAppData, workspace].map(path => mkdir(path, { recursive: true })))
   await seedPrimaryRuntimePermissionForTest({ userData })
-  if (withRecap) await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'minimize-to-tray' }))
+  if (withRecap || withIdleSkillOptimization) await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'minimize-to-tray' }))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({

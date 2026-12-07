@@ -380,6 +380,11 @@ const CORE_SUITES = [
     args: ['--verify-calendar-reflection'],
     durationHint: 115,
   }, {
+    name: 'Task Board Authorized Idle Skill Optimization',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-idle-skill-optimization'],
+    durationHint: 220,
+  }, {
     name: 'Task Board Distillation from Verified Tool Outputs',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-skill-distillation'],

@@ -10,6 +10,7 @@ import type { SkillReleaseCommand, SkillReleaseEvent, SkillReleaseGrowth, SkillR
 import { transaction } from './private-sqlite.ts'
 import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { hasReflectionHoldoutEvidence } from './skill-reflection-sqlite.ts'
+import type { SkillOptimizationLedger } from './skill-optimization-sqlite.ts'
 import { openSkillTrialObservations } from './skill-trial-observations-sqlite.ts'
 
 type Row = Record<string, SQLOutputValue>
@@ -78,7 +79,7 @@ function activeTrial(row: Row | undefined) {
   }
 }
 
-export function openSkillReleasesSqlite(db: DatabaseSync) {
+export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOptimizationLedger) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS task_skill_release_events_v1 (
       principal_id TEXT NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL, id TEXT NOT NULL,
@@ -280,7 +281,17 @@ export function openSkillReleasesSqlite(db: DatabaseSync) {
   }
 
   function release(principal: string, now: number, command: SkillReleaseCommand): SkillReleaseResult {
-    if (command.kind === 'auto-start') return transaction(db, () => autoStart(principal, now, command.evaluationId))
+    if (command.kind === 'auto-start') return transaction(db, () => {
+      const { evaluationId, optimizationId } = command
+      if (!(optimization?.canRelease(principal, now, evaluationId, optimizationId) ?? optimizationId === undefined)) {
+        return { kind: 'unavailable' }
+      }
+      const result = autoStart(principal, now, evaluationId)
+      if (optimizationId !== undefined && result.kind === 'transitioned') {
+        optimization!.completeRelease(principal, optimizationId)
+      }
+      return result
+    })
     if (command.kind === 'observe') return transaction(db, () => {
       const recorded = observations.observe(principal, command.sessionId, command.evidence, now, ref => {
         const current = head.get(principal, ref.name)

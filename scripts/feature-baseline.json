@@ -570,6 +570,7 @@
         "pairs-owner-approved-candidate-evaluations-through-configured-sdk-models-with-local-grading-and-durable-usage",
         "grades-paired-calendar-evaluations-from-utility-kit-ics-outputs-and-binds-the-frozen-artifact-standard",
         "proposes-local-skill-revisions-from-repeatable-calendar-failures-disjoint-from-frozen-inputs",
+        "runs-one-explicitly-authorized-idle-skill-optimization-with-frozen-cases-and-shared-request-budget",
         "freezes-owner-heldout-cases-before-a-later-skill-version-and-binds-comparison-provenance",
         "reserves-and-reconciles-the-owner-evaluation-request-allowance-across-versions-and-host-restarts",
         "enables-owner-approved-skill-trials-with-matching-baseline-evidence-and-restores-immutable-versions-through-the-sdk",

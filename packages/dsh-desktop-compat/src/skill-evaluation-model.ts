@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { FinishReason, LlmCallConfig, ModelModality, PreparedLlmCall, StreamChunk, TokenUsage, ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -207,50 +207,114 @@ async function collectCalendarEvaluation(
   return { outcome: 'stop', calendarArguments: call.completed, usage, controlsDigest }
 }
 
+interface EvaluationProviderGeneration {
+  nonce: string
+  configuration: string | undefined
+  invalidation: AbortController
+  models?: ReadonlySet<string>
+}
+
 export function createSkillEvaluationModel(ctx: Context) {
   const { llm } = ctx
   const lifetime = new AbortController()
-  let registration = new AbortController()
-  const modelGenerations = new Map<string, AbortController>()
-  ctx.effect(() => () => lifetime.abort(), 'dsh-desktop-compat: cancel skill evaluations on unload')
-  ctx.on('llm/adapters-updated', () => {
-    const previous = registration
-    registration = new AbortController()
-    modelGenerations.clear()
-    previous.abort()
-  })
-  ctx.on('llm/models-updated', provider => {
+  const fingerprintKey = randomBytes(32)
+  const modelGenerations = new Map<string, EvaluationProviderGeneration>()
+
+  function revoke(provider: string) {
     const previous = modelGenerations.get(provider)
     modelGenerations.delete(provider)
-    previous?.abort()
+    previous?.invalidation.abort()
+  }
+
+  ctx.effect(() => () => lifetime.abort(), 'dsh-desktop-compat: cancel skill evaluations on unload')
+  ctx.on('llm/adapters-updated', () => {
+    for (const provider of [...modelGenerations.keys()]) revoke(provider)
   })
+  ctx.on('llm/models-updated', revoke)
+
+  function configurationFingerprint(provider: string): string | undefined {
+    try {
+      const declaration = llm.listConfigurableProviders().find(entry => entry.provider === provider)
+      if (!declaration) return 'registered'
+      const settings = ctx.get('settings' as never, false) as { get(namespace: string): unknown } | undefined
+      if (!settings) return undefined
+      let profile = settings.get(declaration.settingsNs)
+      for (const key of declaration.settingsPath) {
+        profile = profile && typeof profile === 'object' && Object.hasOwn(profile, key)
+          ? (profile as Record<string, unknown>)[key] : undefined
+      }
+      const configuredKey = profile && typeof profile === 'object' ? (profile as Record<string, unknown>).apiKeyEnv : undefined
+      const environmentNames = new Set([...(declaration.baseURLEnv ?? []), ...(declaration.nativeAuth?.env ?? []),
+        ...(typeof configuredKey === 'string' ? [configuredKey] : [])])
+      const environment = [...environmentNames].sort().map(name => [name, process.env[name]])
+      // The profile may contain credentials. Its process-local fingerprint is
+      // separate from the opaque generation identity written to a receipt.
+      return createHmac('sha256', fingerprintKey).update(JSON.stringify([declaration, profile, environment])).digest('hex')
+    } catch { return undefined }
+  }
+
+  function currentGeneration(provider: string): EvaluationProviderGeneration | undefined {
+    if (lifetime.signal.aborted || !providers().includes(provider)) {
+      revoke(provider)
+      return undefined
+    }
+    const configuration = configurationFingerprint(provider)
+    const active = modelGenerations.get(provider)
+    if (active && active.configuration === configuration) return active
+    revoke(provider)
+    const next = { nonce: randomUUID(), configuration, invalidation: new AbortController() }
+    modelGenerations.set(provider, next)
+    return next
+  }
 
   const providers = () => llm.listProviders().map(provider => provider.id)
+
+  function authorizationKey(provider: string, model: string): string | undefined {
+    const generation = currentGeneration(provider)
+    if (generation?.configuration === undefined || !generation.models?.has(model)) return undefined
+    return createHash('sha256').update(JSON.stringify([generation.nonce, provider, model])).digest('hex')
+  }
+
   async function models(provider: string, signal = AbortSignal.timeout(12_000)): Promise<string[]> {
     signal.throwIfAborted()
-    if (!providers().includes(provider)) return []
-    const listing = await waitForCatalog(llm.listModels(provider), signal)
-    return listing.filter(model => supportsText(model.inputModalities)).map(model => model.id)
+    const generation = currentGeneration(provider)
+    if (!generation) return []
+    const active = AbortSignal.any([signal, generation.invalidation.signal, lifetime.signal])
+    const listing = await waitForCatalog(llm.listModels(provider), active)
+    if (currentGeneration(provider) !== generation) return []
+    const supported = listing.filter(model => supportsText(model.inputModalities)).map(model => model.id)
+    const catalog = new Set(supported)
+    if (generation.models && !isDeepStrictEqual(generation.models, catalog)) {
+      revoke(provider)
+      modelGenerations.set(provider, { nonce: randomUUID(), configuration: generation.configuration,
+        invalidation: new AbortController(), models: catalog })
+    } else generation.models = catalog
+    return supported
   }
 
   async function prepare(provider: string, model: string, maxTokens: number, signal: AbortSignal) {
-    const generation = modelGenerations.get(provider) ?? new AbortController()
-    if (providers().includes(provider)) modelGenerations.set(provider, generation)
+    if (!(await models(provider, signal)).includes(model)) throw new Error('skill-evaluation-model-unavailable')
+    const generation = currentGeneration(provider)
+    if (!generation?.models?.has(model)) throw new Error('skill-evaluation-model-unavailable')
     const changed = new AbortController()
-    const invalidated = AbortSignal.any([lifetime.signal, registration.signal, generation.signal, changed.signal])
+    const invalidated = AbortSignal.any([lifetime.signal, generation.invalidation.signal, changed.signal])
     const preparing = AbortSignal.any([signal, invalidated])
-    if (!(await models(provider, preparing)).includes(model)) throw new Error('skill-evaluation-model-unavailable')
+    preparing.throwIfAborted()
     const config = { provider, model, maxTokens }
     let first: PreparedLlmCall | undefined = await llm.prepareCall(config, preparing)
+    if (currentGeneration(provider) !== generation) throw new Error('skill-evaluation-model-unavailable')
     preparing.throwIfAborted()
     if (!supportsText(first.inputModalities) || first.config.maxTokens === undefined || first.config.maxTokens > maxTokens) {
       throw new Error('skill-evaluation-model-unavailable')
     }
+    const preparedAuthorization = authorizationKey(provider, model)
+    preparing.throwIfAborted()
     const frozenControls = controlDigest(first.config)
     let calendarMode: boolean | undefined
-    return { invalidated, async complete(sample: EvaluationSample): Promise<EvaluationCompletion> {
+    return { invalidated, authorizationKey: preparedAuthorization, async complete(sample: EvaluationSample): Promise<EvaluationCompletion> {
       const active = AbortSignal.any([sample.signal, invalidated])
       try {
+        if (currentGeneration(provider) !== generation) changed.abort()
         active.throwIfAborted()
         const calendar = sample.grader === 'calendar-ics'
         if (calendarMode !== undefined && calendar !== calendarMode) {
@@ -260,6 +324,7 @@ export function createSkillEvaluationModel(ctx: Context) {
         calendarMode = calendar
         const prepared = first ?? await llm.prepareCall(config, active)
         first = undefined
+        if (currentGeneration(provider) !== generation) changed.abort()
         active.throwIfAborted()
         if (!supportsText(prepared.inputModalities) || controlDigest(prepared.config) !== frozenControls) {
           changed.abort()
@@ -273,5 +338,6 @@ export function createSkillEvaluationModel(ctx: Context) {
       } catch { return { outcome: active.aborted ? 'cancelled' : 'failed' } }
     } }
   }
-  return { providers, models, prepare }
+
+  return { providers, models, authorizationKey, prepare }
 }
