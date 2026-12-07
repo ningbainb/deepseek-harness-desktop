@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { parseCalendarEvaluationToolArguments, readCalendarEvaluationOutput, type CalendarEvent } from '../core/skill-calendar-evaluation.ts'
 import { isSkillDraftName, type SkillCandidate } from '../core/skill-candidates.ts'
+import { calendarReflectionFailure } from '../core/skill-reflection.ts'
 import {
   evaluationCallCount, evaluationText, evaluationTrial, isEvaluationKey, isEvaluationModel, isEvaluationVersion,
   parseSkillEvaluationFreezeInput, parseSkillEvaluationInput,
@@ -49,8 +50,11 @@ const bodyCap = SKILL_EVALUATION_MAX_CASES * SKILL_EVALUATION_MAX_TEXT * 2 * 6 +
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const validCounter = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-function caseDigests(cases: SkillEvaluationCase[], grader?: SkillEvaluationGrader): SkillEvaluationCaseDigest[] {
-  return cases.map(fixture => ({ input: digest(fixture.input), expected: digest(fixture.expected), ...(grader ? { grader } : {}) }))
+function caseDigests(cases: SkillEvaluationCase[], grader?: SkillEvaluationGrader, freezing = false): SkillEvaluationCaseDigest[] {
+  return cases.map(fixture => ({
+    input: digest(fixture.input), expected: digest(fixture.expected), ...(grader ? { grader } : {}),
+    ...(freezing && grader === 'calendar-ics' ? { normalizedInput: digest(evaluationText(fixture.input)) } : {}),
+  }))
 }
 
 function gradeCalendar(args: string | undefined, preview: SkillEvaluationCalendarPreview | undefined) {
@@ -154,11 +158,16 @@ async function runEvaluation(
         ? gradeCalendar(result.calendarArguments, calendarPreview) : undefined
       const output = input.grader === 'calendar-ics' ? calendar?.output
         : typeof result.text === 'string' ? evaluationText(result.text) : undefined
+      // A frozen comparison contributes only verdicts and metering.
+      const reflection = calendar && !input.holdout && trial.variant === 'candidate'
+        ? { inputDigest: digest(evaluationText(fixture.input)), failure: calendarReflectionFailure(calendar.output, fixture.expected) }
+        : undefined
       const usage = providerUsage(result.usage)
       const observed = await store.skillEvaluations(ledgerOwner, { kind: 'observe', id: input.id, observation: {
         ...trial, outcome: result.outcome, matched: result.outcome === 'stop' && output === fixture.expected,
         ...(output === undefined ? {} : { outputDigest: digest(output) }),
         ...(calendar ? { artifactDigest: calendar.artifactDigest } : {}),
+        ...(reflection ? { reflection } : {}),
         ...(result.controlsDigest === undefined ? {} : { controlsDigest: result.controlsDigest }),
         durationMs: Math.round(performance.now() - timer), ...(usage === undefined ? {} : { usage }),
       } })
@@ -228,7 +237,7 @@ export function makeTaskBoardSkillEvaluationRoute(
         if (!input) return writeJson(response, 400, { code: 'invalid-skill-evaluation' })
         if (request.aborted || response.destroyed) return
         const result = await store.skillEvaluations(owner, { kind: 'freeze-holdout', name: input.name,
-          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: caseDigests(input.cases, input.grader) })
+          baselineVersion: input.baselineVersion, baselineDigest: input.baselineDigest, caseDigests: caseDigests(input.cases, input.grader, true) })
         if (response.destroyed) return
         if (result.kind === 'holdout') return writeJson(response, 200, { holdout: result.holdout })
         if (result.kind === 'version-changed') return writeJson(response, 409, { code: 'skill-evaluation-version-changed' })

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { parseRunFeedbackChange, TASK_RUN_FEEDBACK_PATH } from '../core/run-feedback.ts'
 import { parseTaskReviewModeChange, TASK_REVIEW_STATS_PATH, TASK_SKILL_DRAFT_PATH, type TaskReviewStats } from '../core/task-review-stats.ts'
 import { isSkillDraftName, TASK_SKILL_CANDIDATES_PATH, type SkillDraftInput } from '../core/skill-candidates.ts'
+import { isEvaluationKey } from '../core/skill-evaluation.ts'
 import { isLoopbackRequest } from './loopback-request.ts'
 import { writeJson } from './private-json-response.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
@@ -220,9 +221,10 @@ export function makeTaskBoardSkillCandidateRoute(
         const artifacts = resolveArtifacts()
         if (artifacts === undefined) return writeJson(response, 503, { code: 'skill-candidate-unavailable' })
         const input = await readReviewObject(request, SKILL_DRAFT_CAP_BYTES)
-        const { taskId, revision, baseVersion, name, description, body, reason, sourceProof } = input ?? {}
-        if (input === undefined || Object.keys(input).length !== (sourceProof === undefined ? 7 : 8)
+        const { taskId, revision, baseVersion, name, description, body, reason, sourceProof, reflectionEvaluationId } = input ?? {}
+        if (input === undefined || Object.keys(input).length !== 7 + Number(sourceProof !== undefined) + Number(reflectionEvaluationId !== undefined)
           || (sourceProof !== undefined && (typeof sourceProof !== 'string' || !/^[a-f0-9]{64}$/u.test(sourceProof)))
+          || (reflectionEvaluationId !== undefined && (sourceProof !== undefined || !isEvaluationKey(reflectionEvaluationId) || baseVersion === 0))
           || !isReviewLedgerId(taskId)
           || !isRevision(revision) || !isRevision(baseVersion) || !isSkillDraftName(name)
           || typeof description !== 'string' || typeof body !== 'string'
@@ -237,6 +239,7 @@ export function makeTaskBoardSkillCandidateRoute(
           kind: 'save', taskId, revision, baseVersion, name, description: draft.description,
           manifest: draft.text, bodyOffset: draft.bodyOffset, reason: reason.trim(),
           ...(sourceProof === undefined ? {} : { sourceProof }),
+          ...(reflectionEvaluationId === undefined ? {} : { reflectionEvaluationId }),
         })
         if (result.status === 'saved') return writeJson(response, 200, { version: result.version })
         if (result.status === 'conflict') return writeJson(response, 409, { code: 'skill-candidate-conflict', currentVersion: result.currentVersion })

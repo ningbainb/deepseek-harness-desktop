@@ -5,6 +5,7 @@ import {
   type SkillEvaluationHoldout, type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
 } from '../core/skill-evaluation.ts'
 import { transaction } from './private-sqlite.ts'
+import { readSkillReflection } from './skill-reflection-sqlite.ts'
 
 type EvaluationRow = Record<string, SQLOutputValue>
 
@@ -24,6 +25,16 @@ function frozenHoldout(row: EvaluationRow): SkillEvaluationHoldout {
   return { baselineVersion: Number(row.baseline_version), baselineDigest: String(row.baseline_digest),
     frozenAfterVersion: Number(row.frozen_after_version), frozenAt: Number(row.frozen_at), caseCount: Number(row.case_count),
     ...(first?.grader === 'calendar-ics' ? { grader: first.grader } : {}) }
+}
+
+function sameFrozenCases(row: EvaluationRow, proposed: readonly SkillEvaluationCaseDigest[]): boolean {
+  const saved = JSON.parse(String(row.case_digests)) as SkillEvaluationCaseDigest[]
+  // Normalized input fingerprints govern reflection, while older comparisons
+  // are still bound to the exact input, grade and expected output digests.
+  return saved.length === proposed.length && saved.every((fixture, index) => {
+    const next = proposed[index]
+    return fixture?.input === next?.input && fixture?.expected === next?.expected && fixture?.grader === next?.grader
+  })
 }
 
 export function openSkillEvaluationsSqlite(db: DatabaseSync) {
@@ -128,9 +139,11 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
         const balance = budget(principal, now, running.get(principal))
         const frozen = suite.get(principal, command.name, command.version)
         const eligibleHoldouts = eligible.all(principal, command.name, command.version).map(frozenHoldout)
+        const reflection = frozen && readSkillReflection(db, principal, command.name, command.version)
         const result = { kind: 'list' as const, reports: rows.slice(0, SKILL_EVALUATION_PAGE_SIZE).map(row => report(row, now)),
           hasMore: rows.length > SKILL_EVALUATION_PAGE_SIZE, budget: balance,
-          ...(frozen ? { holdout: frozenHoldout(frozen) } : {}), ...(eligibleHoldouts.length ? { eligibleHoldouts } : {}) }
+          ...(frozen ? { holdout: frozenHoldout(frozen) } : {}), ...(eligibleHoldouts.length ? { eligibleHoldouts } : {}),
+          ...(reflection ? { reflection } : {}) }
         db.exec('COMMIT')
         return result
       } catch (error) { db.exec('ROLLBACK'); throw error }
@@ -143,7 +156,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
         if (baseline.digest !== baselineDigest) return { kind: 'version-changed' }
         const digests = JSON.stringify(caseDigests)
         const saved = suite.get(principal, name, baselineVersion)
-        if (saved) return saved.baseline_digest === baselineDigest && saved.case_digests === digests
+        if (saved) return saved.baseline_digest === baselineDigest && sameFrozenCases(saved, caseDigests)
           ? { kind: 'holdout', holdout: frozenHoldout(saved) } : { kind: 'holdout-conflict' }
         // Candidate saves use the same SQLite write lock. The version watermark
         // excludes every revision that was already present when the suite froze.
@@ -162,7 +175,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
         if (command.holdout === true) {
           const saved = suite.get(principal, name, baselineVersion)
           if (!saved || version <= Number(saved.frozen_after_version) || baselineDigest !== saved.baseline_digest
-            || JSON.stringify(caseDigests) !== saved.case_digests
+            || !sameFrozenCases(saved, caseDigests)
             || candidate.get(principal, name, baselineVersion)?.digest !== baselineDigest
             || candidate.get(principal, name, version)?.digest !== candidateDigest) return { kind: 'holdout-conflict' }
           verified.holdout = frozenHoldout(saved)

@@ -3,6 +3,7 @@ import { isTaskReviewMode, parseTaskReviewStats, TASK_REVIEW_OPPORTUNITIES_PATH,
   type TaskReviewMode, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import type { SkillCandidate } from '../../core/skill-candidates.ts'
 import { parseSkillDistillationReply, TASK_SKILL_DISTILLATION_PATH } from '../../core/skill-distillation.ts'
+import { applySkillReflection, type SkillReflectionSuggestion } from '../../core/skill-reflection.ts'
 import { TASK_SKILL_AUTOMATION_PATH, type SkillAutomationSummary } from '../../core/skill-automation.ts'
 import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
@@ -167,11 +168,29 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   function openDraft(task: Pick<TaskRecord, 'id' | 'title'>, initial?: SkillDraftInitial, pending?: SkillAutomationSummary): void {
     cancelDraftRequest()
     const source = initial?.generation
-    const key = JSON.stringify([task.id, initial?.name, initial?.version, source?.sourceProof, source?.reviewRevision, pending !== undefined])
+    const key = JSON.stringify([task.id, initial?.name, initial?.version, source?.sourceProof, source?.reviewRevision,
+      initial?.reflectionEvaluationId, pending !== undefined])
     if (draftTask?.key === key || !confirmDiscardDraft()) return
     setSavedVersion(undefined)
     const canExport = stats?.canExportSkillDraft === true && (pending === undefined || repeats.some(row => row.task.id === task.id))
     setDraftTask({ key, id: task.id, title: task.title, canExport, canSave: stats?.canSaveSkillCandidate === true, initial, pending })
+  }
+
+  function reviseCandidate(candidate: SkillCandidate, reflection?: SkillReflectionSuggestion): void {
+    const task = repeats.find(item => item.task.id === candidate.taskId)?.task
+    if (!task) return
+    if (reflection === undefined) {
+      openDraft(task, candidate)
+      return
+    }
+    const body = applySkillReflection(candidate.body, reflection.kind, taskBoardLanguage())
+    if (body === undefined) {
+      setError('skillEvaluation.reflectionUnavailable')
+      return
+    }
+    setError(undefined)
+    openDraft(task, { name: candidate.name, description: candidate.description, version: candidate.version, body,
+      reflectionEvaluationId: reflection.evaluationId })
   }
 
   async function reviseSuggestion(task: TaskRecord, version: NonNullable<SkillOpportunity['candidate']>): Promise<void> {
@@ -393,10 +412,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
                   {historyOpen && <SkillCandidateHistory key={`${stats.revision}:${historyRevision}`}
                     canArchive={stats.canSaveSkillCandidate === true}
                     canRevise={taskId => !saving && stats.canSaveSkillCandidate === true && repeats.some(({ task }) => task.id === taskId)}
-                    onRevise={candidate => {
-                      const task = repeats.find(item => item.task.id === candidate.taskId)?.task
-                      if (task) openDraft(task, candidate)
-                    }} />}
+                    onRevise={reviseCandidate} />}
                 </>}
               </>
             )}

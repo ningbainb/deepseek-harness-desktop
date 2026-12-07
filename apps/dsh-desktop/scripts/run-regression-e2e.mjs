@@ -374,6 +374,11 @@ const CORE_SUITES = [
     args: ['--verify-calendar-evaluation'],
     durationHint: 100,
   }, {
+    name: 'Task Board Calendar Skill Reflection from Independent Failures',
+    script: 'scripts/verify-task-run-feedback.mjs',
+    args: ['--verify-calendar-reflection'],
+    durationHint: 115,
+  }, {
     name: 'Task Board Distillation from Verified Tool Outputs',
     script: 'scripts/verify-task-run-feedback.mjs',
     args: ['--verify-skill-distillation'],

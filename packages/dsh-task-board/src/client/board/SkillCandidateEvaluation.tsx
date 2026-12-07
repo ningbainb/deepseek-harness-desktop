@@ -9,6 +9,7 @@ import {
   type SkillEvaluationGrader, type SkillEvaluationHoldout, type SkillEvaluationInput,
   type SkillEvaluationPage, type SkillEvaluationReport,
 } from '../../core/skill-evaluation.ts'
+import type { SkillReflectionSuggestion } from '../../core/skill-reflection.ts'
 import type { SkillReleaseState } from '../../core/skill-releases.ts'
 import css from '../board.module.css'
 import { t, type TaskBoardKey } from '../locales.ts'
@@ -61,11 +62,13 @@ function EvaluationReceipt({ report }: { report: SkillEvaluationReport }) {
   </li>
 }
 
-export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
+export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onReflect }: {
   candidate: SkillCandidate; release?: SkillReleaseState; onEvaluated: () => void
+  onReflect?: (reflection: SkillReflectionSuggestion) => void
 }) {
   const automaticHelpId = useId()
   const calendarHelpId = useId()
+  const reflectionHelpId = useId()
   const [providers, setProviders] = useState<string[] | null>()
   const [models, setModels] = useState<string[] | null>()
   const [provider, setProvider] = useState('')
@@ -234,6 +237,7 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
   }
 
   const budget = receipts?.budget
+  const reflection = receipts?.reflection
   const caseLimit = !freezeMode && useHoldout && selectedHoldout ? selectedHoldout.caseCount : SKILL_EVALUATION_MAX_CASES
   const earlierVersions = new Set([comparableActive, candidate.version - 1, baselineVersion, ...eligibleHoldouts.map(suite => suite.baselineVersion)])
   earlierVersions.delete(0)
@@ -390,6 +394,13 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated }: {
       {result.automaticRelease && <p className={css.detailText}>{t(`skillEvaluation.automatic.${result.automaticRelease}`, {
         version: String(candidate.version),
       })}</p>}
+    </div>}
+    {reflection && onReflect && <div className={css.reviewOpportunity}>
+      <p id={reflectionHelpId} className={css.fieldHint}>{t(`skillEvaluation.reflection.${reflection.kind}`, {
+        count: String(reflection.supportingCases),
+      })}</p>
+      <button type="button" className={css.ghostButton} aria-describedby={reflectionHelpId} disabled={active}
+        onClick={() => onReflect(reflection)}>{t('skillEvaluation.reviseWithReflection')}</button>
     </div>}
     <h4 className={css.fieldLabel}>{t('skillEvaluation.history')}</h4>
     {receipts?.reports.length ? <ul className={css.reviewTasks}>{receipts.reports.map(report => <EvaluationReceipt key={report.id} report={report} />)}</ul>

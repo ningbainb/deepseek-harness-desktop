@@ -45,6 +45,7 @@ const evaluationPrompt = 'Return the paired evaluation marker for the synthetic 
 const initialAnswer = 'Verified the approved total.'
 const heldOutAnswer = 'Independently verified subtotal.'
 const secondEvaluationPrompt = evaluationPrompt + ' Check a second independently selected worksheet.'
+const withCalendarReflection = process.argv.includes('--verify-calendar-reflection')
 const calendarEventDetails = { description: 'Bring agenda.\nConfirm owners.', location: 'Building A, Room 2' }
 const calendarEvaluationCases = [
   {
@@ -58,19 +59,31 @@ const calendarEvaluationCases = [
     input: 'Export an all-day preview for Review weekend on 9 and 10 January 2027, including both days.',
     sample: { summary: 'Review weekend', start: '2027-01-09', end: '2027-01-11' },
     expected: { summary: 'Review weekend', start: '2027-01-09', end: '2027-01-11' },
-    baseline: { summary: 'Review weekend', start: '2027-01-09', end: '2027-01-10' },
+    baseline: { summary: 'Review weekend', start: '2027-01-09', end: withCalendarReflection ? '2027-01-11' : '2027-01-10' },
+  },
+]
+const calendarReflectionCases = [
+  {
+    input: 'Preview a Budget training event on 4 July 2027 at 15:15 to 15:35 with offset +05:30.',
+    expected: { summary: 'Budget training', start: '2027-07-04T09:45:00Z', end: '2027-07-04T10:05:00Z' },
+    baseline: { summary: 'Budget training', start: '2027-07-04T15:15:00Z', end: '2027-07-04T15:35:00Z' },
+  },
+  {
+    input: 'Preview a Migration training event on 4 May 2027 at 08:30 to 09:15 with offset -04:00.',
+    expected: { summary: 'Migration training', start: '2027-05-04T12:30:00Z', end: '2027-05-04T13:15:00Z' },
+    baseline: { summary: 'Migration training', start: '2027-05-04T08:30:00Z', end: '2027-05-04T09:15:00Z' },
   },
 ]
 const expectedCalendar = event => JSON.stringify({ events: [event] })
 const originalSkillLine = 'Verify its total.'
-const updatedSkillLine = 'Verify the subtotal independently.'
+const updatedSkillLine = withCalendarReflection ? '按用户指定的时区和每个端点适用的 UTC 偏移换算' : 'Verify the subtotal independently.'
 const calendarSkillLine = 'Call `utility_kit` with `operation` set to `ics` and the prepared `events` array.'
 const collisionLine = 'Follow the existing workspace skill.'
 const withDeviceGate = process.argv.includes('--verify-device-gate')
 const withAutomaticDistillation = process.argv.includes('--verify-automatic-distillation')
 const withRecap = withDeviceGate || withAutomaticDistillation || process.argv.includes('--local-recap')
 const withEvaluationBudget = process.argv.includes('--verify-evaluation-budget')
-const withCalendarEvaluation = process.argv.includes('--verify-calendar-evaluation')
+const withCalendarEvaluation = withCalendarReflection || process.argv.includes('--verify-calendar-evaluation')
 const withAutomaticSkill = withCalendarEvaluation || process.argv.includes('--verify-automatic-skill')
 const withSkillDistillation = withAutomaticDistillation || process.argv.includes('--verify-skill-distillation')
 if (withEvaluationBudget && withAutomaticSkill) throw new Error('Run the allowance and automatic lifecycle cases separately')
@@ -80,6 +93,7 @@ let modelTurns = 0
 let providerRequests = 0
 const evaluationCalls = []
 const calendarEvaluationControls = []
+const reflectionEvaluationCalls = []
 const trialCalls = []
 const calendarTitle = 'Synthetic calendar handoff'
 const calendarPrompt = 'Create the local ICS for the synthetic schedule in this fixture.'
@@ -101,8 +115,9 @@ const server = createServer(async (request, response) => {
     providerRequests++
     const userMessages = body.messages.filter(message => message.role === 'user')
     const contentText = content => typeof content === 'string' ? content : content.map(block => block.text).join('')
-    const calendarCase = withCalendarEvaluation && calendarEvaluationCases.find(row =>
-      userMessages.some(message => contentText(message.content) === row.input))
+    const findCalendarCase = rows => rows.find(row => userMessages.some(message => contentText(message.content) === row.input))
+    const reflectionCase = withCalendarReflection && findCalendarCase(calendarReflectionCases)
+    const calendarCase = reflectionCase || withCalendarEvaluation && findCalendarCase(calendarEvaluationCases)
     if (calendarCase) {
       assert.equal(userMessages.length, 1)
       assert.equal(body.max_completion_tokens ?? body.max_tokens, 384)
@@ -111,12 +126,17 @@ const server = createServer(async (request, response) => {
       assert.deepEqual(schema.properties.operation.enum, ['ics'])
       assert.ok(!('path' in schema.properties) && !('destination' in schema.properties))
       assert.ok(body.messages.every(message => ['system', 'developer', 'user'].includes(message.role)))
-      assert.ok(!JSON.stringify(body.messages).includes('2027-01-06T02:00:00Z'), 'The frozen UTC reference must remain local')
+      assert.ok(!JSON.stringify(body.messages).includes(calendarCase.expected.start), 'The reference must remain local')
       const system = body.messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => contentText(message.content))
-      assert.ok(system.some(text => text.includes(calendarSkillLine)), 'Both versions should carry normal Utility Kit instructions')
-      evaluationCalls.push(system)
-      calendarEvaluationControls.push(JSON.stringify(body.tools))
-      const event = system.some(text => text.includes(updatedSkillLine)) ? calendarCase.sample : calendarCase.baseline
+      if (reflectionCase) {
+        assert.ok(system.every(text => !text.includes(updatedSkillLine)), 'A reflection must follow its training run')
+        reflectionEvaluationCalls.push(system)
+      } else {
+        assert.ok(system.some(text => text.includes(calendarSkillLine)), 'Both versions should carry normal Utility Kit instructions')
+        evaluationCalls.push(system)
+        calendarEvaluationControls.push(JSON.stringify(body.tools))
+      }
+      const event = !reflectionCase && system.some(text => text.includes(updatedSkillLine)) ? calendarCase.sample : calendarCase.baseline
       const args = JSON.stringify({ operation: 'ics', filename: 'review.ics', events: [event] })
       return writeFixtureCompletion(response, { id: randomUUID(), model: provider }, {
         role: 'assistant', tool_calls: [{ index: 0, id: 'calendar-preview-fixture', type: 'function',
@@ -509,7 +529,9 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     assert.equal(report.unsettled, false)
     const observed = report.observations.map(({ variant, outcome, matched, usage }) => [variant, outcome, matched, usage.totalTokens])
     const pairedCount = automatic ? 4 : 1
-    assert.deepEqual(observed.filter(([variant]) => variant === 'baseline'), Array(pairedCount).fill(['baseline', 'stop', false, 17]))
+    assert.deepEqual(observed.filter(([variant]) => variant === 'baseline'),
+      Array.from({ length: pairedCount }, (_, index) =>
+        ['baseline', 'stop', calendar && withCalendarReflection && index % calendarEvaluationCases.length === 1, 17]))
     assert.deepEqual(observed.filter(([variant]) => variant === 'candidate'), Array(pairedCount).fill(['candidate', 'stop', true, 17]))
     assert.ok(/^[a-f0-9]{64}$/u.test(report.observations[0].controlsDigest))
     assert.equal(report.observations[0].controlsDigest, report.observations[1].controlsDigest)
@@ -525,6 +547,7 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
         artifacts.add(artifactDigest)
       }
       assert.equal(artifacts.size, 8)
+      assert.ok(report.observations.every(sample => sample.reflection === undefined), 'Frozen observations must omit reflection evidence')
       assert.ok(!JSON.stringify(report).includes('项目复核') && !JSON.stringify(report).includes('Review weekend'))
     }
   }
@@ -546,7 +569,8 @@ async function verifyPairedEvaluations(page, history, candidate, baseline) {
     await summary.click()
     const receipt = summary.locator('..')
     const sample = withAutomaticSkill && baseline && index === 0 ? 4 : 1
-    await receipt.getByText('基线匹配 0 / ' + sample + '，候选匹配 ' + sample + ' / ' + sample, { exact: true }).waitFor()
+    const baselineMatches = withCalendarReflection && sample === 4 ? 2 : 0
+    await receipt.getByText('基线匹配 ' + baselineMatches + ' / ' + sample + '，候选匹配 ' + sample + ' / ' + sample, { exact: true }).waitFor()
     await receipt.getByText('已报告输入 ' + (22 * sample) + ' / 输出 ' + (12 * sample) + ' Token', { exact: true }).waitFor()
   }
   stage = 'repeated task acceptance and revocation'
@@ -634,6 +658,50 @@ async function freezeSkillHoldout(page, history, baseline) {
     [baseline.version, baseline.digest, 1, withAutomaticSkill ? 2 : 1])
   assert.equal(holdout.grader, withCalendarEvaluation ? 'calendar-ics' : undefined)
   assert.equal(providerRequests, requests, 'Freezing the existing suite must not call a provider')
+}
+
+async function openCalendarReflection(page, history, candidate) {
+  stage = 'run two training inputs distinct from the frozen calendar suite'
+  const panel = history.getByRole('region', { name: '候选评测' })
+  await panel.getByRole('button', { name: '返回配对评测', exact: true }).click()
+  await panel.getByRole('combobox', { name: '评测服务商' }).selectOption(provider)
+  await panel.getByRole('combobox', { name: '评测模型' }).selectOption(provider)
+  await panel.getByRole('combobox', { name: '评测格式' }).selectOption('calendar-ics')
+  await panel.getByRole('button', { name: '添加用例', exact: true }).click()
+  for (const [index, row] of calendarReflectionCases.entries()) {
+    await panel.getByRole('textbox', { name: '评测输入' }).nth(index).fill(row.input)
+    await panel.getByRole('textbox', { name: '预期日历事件（JSON）' }).nth(index).fill(expectedCalendar(row.expected))
+  }
+  const revise = panel.getByRole('button', { name: '按评测建议修订', exact: true })
+  assert.equal(await revise.count(), 0)
+  const open = panel.getByRole('button', { name: '开始配对评测', exact: true })
+  assert.equal(await open.isDisabled(), true)
+  await panel.getByRole('checkbox', { name: '同意向所选模型发起以上请求' }).check()
+  const [reply] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === evaluationPath && item.request().method() === 'POST'),
+    open.click(),
+  ])
+  if (fixtureError) throw fixtureError
+  assert.equal(reply.status(), 200)
+  const { report } = await reply.json()
+  assert.equal(report.status, 'completed')
+  assert.equal(report.plan.holdout, undefined)
+  assert.equal(report.plan.version, 1)
+  assert.equal(report.plan.grader, 'calendar-ics')
+  assert.equal(report.observations.length, 4)
+  const diagnosed = report.observations.filter(sample => sample.variant === 'candidate')
+  assert.deepEqual(diagnosed.map(sample => [sample.matched, sample.reflection?.failure]), [
+    [false, 'calendar-utc-offset'], [false, 'calendar-utc-offset'],
+  ])
+  assert.deepEqual(reflectionEvaluationCalls.filter(system => system.length > 0), [[candidate.body], [candidate.body]])
+  assert.deepEqual(reflectionEvaluationCalls.filter(system => system.length === 0), [[], []])
+  stage = 'open the evidence-backed edit in the existing candidate form'
+  await revise.waitFor()
+  const requests = providerRequests
+  await revise.click()
+  assert.equal(providerRequests, requests, 'Opening the local revision must not dispatch another model request')
+  assert.equal(await history.getByRole('button', { name: trialName + ' v2', exact: true }).count(), 0)
+  return report.id
 }
 
 async function changeTrial(page, history, action, revision, fromVersion, toVersion, trackUsage = false) {
@@ -814,16 +882,17 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   const name = trialName
   const description = 'Reconcile one report after an approved review'
   const body = `## Steps\nRead the report.\n\n## Acceptance\n${originalSkillLine}${withCalendarEvaluation ? '\n' + calendarSkillLine : ''}`
-  const updatedBody = `${body}\n${updatedSkillLine}`
+  let updatedBody = `${body}\n${updatedSkillLine}`
   const editor = dialog.getByRole('region', { name: '创建技能草案', exact: true })
   const history = dialog.getByRole('region', { name: '技能候选版本', exact: true })
-  async function save(reason, version) {
+  async function save(reason, version, reflectionEvaluationId) {
     await editor.getByRole('textbox', { name: '保存候选版本的说明' }).fill(reason)
     const [reply] = await Promise.all([
       page.waitForResponse(item => new URL(item.url()).pathname === candidatePath && item.request().method() === 'POST'),
       editor.getByRole('button', { name: '保存候选版本', exact: true }).click(),
     ])
     assert.equal(reply.status(), 200)
+    assert.equal(reply.request().postDataJSON().reflectionEvaluationId, reflectionEvaluationId)
     assert.deepEqual(await reply.json(), { version })
     await dialog.getByRole('status').getByText(`已保存候选版本 v${version}`, { exact: true }).waitFor()
   }
@@ -845,10 +914,20 @@ async function verifySkillCandidateVersions(page, dialog, repeats, executions, s
   await changeTrial(page, history, 'enable', 1, null, 1, true)
   const trialSessionId = await verifyTrialInvocation(page, [originalSkillLine])
   await verifyTrialInvocation(page, [], { sessionId: trialSessionId, invoke: false, visible: true })
-  await history.getByRole('button', { name: '修订此版本', exact: true }).click()
-  assert.equal(await instructions.inputValue(), body)
-  await instructions.fill(updatedBody)
-  await save('Require the independent subtotal check', 2)
+  if (withCalendarReflection) {
+    const evaluationId = await openCalendarReflection(page, history, initial)
+    await instructions.waitFor()
+    updatedBody = await instructions.inputValue()
+    assert.ok(updatedBody.startsWith(body + '\n') && updatedBody.includes(updatedSkillLine))
+    const beforeSave = providerRequests
+    await save('Correct both UTC endpoints using the recorded failures', 2, evaluationId)
+    assert.equal(providerRequests, beforeSave, 'Saving a local reflection must not dispatch model requests')
+  } else {
+    await history.getByRole('button', { name: '修订此版本', exact: true }).click()
+    assert.equal(await instructions.inputValue(), body)
+    await instructions.fill(updatedBody)
+    await save('Require the independent subtotal check', 2)
+  }
   await history.getByRole('button', { name: `${name} v2`, exact: true }).click()
   await history.getByRole('button', { name: '对照上一版', exact: true }).click()
   const earlier = history.locator('pre[aria-label="SKILL.md v1"]')
@@ -1391,6 +1470,7 @@ async function verifyTaskReview() {
   let skillSources = 0
   const evaluationRows = []
   const calendarHoldouts = []
+  const reflectionRows = []
   const releaseRows = []
   for await (const path of glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home })) {
     const db = new DatabaseSync(join(home, path), { readOnly: true })
@@ -1401,10 +1481,14 @@ async function verifyTaskReview() {
       reviewRecaps += db.prepare('SELECT count(*) AS count FROM task_review_recap_v1').get().count
       skillVersions.push(...db.prepare('SELECT version FROM task_skill_candidates_v1 ORDER BY version').all().map(row => row.version))
       skillSources += db.prepare('SELECT count(*) AS count FROM task_skill_candidate_sources_v1').get().count
-      evaluationRows.push(...db.prepare('SELECT status, plan, observations FROM task_skill_evaluations_v1').all())
+      evaluationRows.push(...db.prepare('SELECT id, status, plan, observations FROM task_skill_evaluations_v1').all())
       if (withCalendarEvaluation) {
         calendarHoldouts.push(...db.prepare('SELECT case_digests FROM task_skill_evaluation_holdouts_v1').all()
           .map(row => JSON.parse(row.case_digests)))
+      }
+      if (withCalendarReflection) {
+        reflectionRows.push(...db.prepare('SELECT name, version, base_version, evaluation_id, kind FROM task_skill_candidate_reflections_v1').all()
+          .map(row => ({ ...row })))
       }
       releaseRows.push(...db.prepare('SELECT action, from_version, to_version, evaluation_id FROM task_skill_release_events_v1 ORDER BY revision').all())
     }
@@ -1422,8 +1506,9 @@ async function verifyTaskReview() {
   assert.equal(reviewRecaps, 0)
   assert.deepEqual(skillVersions, withRepeatedReviews ? [1, 2] : [])
   assert.equal(skillSources, 0)
-  const expectedBaselines = withEvaluationBudget ? [0, 0, 0, 1, 1] : withRepeatedReviews ? [0, 0, 1] : []
-  const expectedObservations = withEvaluationBudget ? [2, 2, 2, 18, 24] : withAutomaticSkill ? [2, 2, 8] : withRepeatedReviews ? [2, 2, 2] : []
+  const expectedBaselines = withEvaluationBudget ? [0, 0, 0, 1, 1] : withCalendarReflection ? [0, 0, 0, 1] : withRepeatedReviews ? [0, 0, 1] : []
+  const expectedObservations = withEvaluationBudget ? [2, 2, 2, 18, 24] : withCalendarReflection ? [2, 2, 4, 8]
+    : withAutomaticSkill ? [2, 2, 8] : withRepeatedReviews ? [2, 2, 2] : []
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.plan).baselineVersion).sort((a, b) => a - b), expectedBaselines)
   assert.deepEqual(evaluationRows.map(row => JSON.parse(row.observations).length).sort((a, b) => a - b), expectedObservations)
   assert.ok(evaluationRows.every(row => row.status === 'completed'))
@@ -1433,12 +1518,27 @@ async function verifyTaskReview() {
       input: createHash('sha256').update(input).digest('hex'),
       expected: createHash('sha256').update(JSON.stringify([expected])).digest('hex'),
       grader: 'calendar-ics',
+      normalizedInput: createHash('sha256').update(input.trim()).digest('hex'),
     }))])
     const stored = evaluationRows.filter(row => JSON.parse(row.plan).grader === 'calendar-ics')
-    assert.equal(stored.length, 1)
-    const previewReceipts = JSON.parse(stored[0].observations)
+    assert.equal(stored.length, withCalendarReflection ? 2 : 1)
+    const heldout = stored.find(row => JSON.parse(row.plan).holdout)
+    assert.ok(heldout)
+    const previewReceipts = JSON.parse(heldout.observations)
     assert.equal(previewReceipts.filter(row => row.matched && row.variant === 'candidate').length, 4)
     assert.equal(new Set(previewReceipts.map(row => row.artifactDigest)).size, 8)
+    assert.ok(previewReceipts.every(sample => sample.reflection === undefined))
+    if (withCalendarReflection) {
+      const training = stored.find(row => row !== heldout)
+      const diagnosed = JSON.parse(training.observations).filter(sample => sample.variant === 'candidate')
+      assert.deepEqual(diagnosed.map(({ reflection }) => reflection), calendarReflectionCases.map(row => ({
+        inputDigest: createHash('sha256').update(row.input).digest('hex'), failure: 'calendar-utc-offset',
+      })))
+      const heldoutKeys = new Set(calendarHoldouts[0].map(row => row.normalizedInput))
+      assert.ok(diagnosed.every(({ reflection }) => !heldoutKeys.has(reflection.inputDigest)))
+      assert.deepEqual(reflectionRows, [{ name: trialName, version: 2, base_version: 1, evaluation_id: training.id, kind: 'calendar-utc-offset' }])
+      assert.ok(!JSON.stringify(evaluationRows).includes('Budget training') && !JSON.stringify(evaluationRows).includes('Migration training'))
+    }
     assert.ok(!JSON.stringify(evaluationRows).includes('项目复核') && !JSON.stringify(evaluationRows).includes('Review weekend'))
     assert.deepEqual(await Array.fromAsync(glob('**/review.ics', { cwd: root })), [])
   }
@@ -1452,12 +1552,15 @@ async function verifyTaskReview() {
     nativeGrowthSummary: withRecap || withRepeatedReviews, repeatedReviews, skillDraftArchive: withRepeatedReviews,
     privateSkillVersions: skillVersions.length, skillSourcesAfterRevocation: skillSources, pageErrors: 0,
     ...(withRepeatedReviews ? { firstReviewRatio: '1/2', skillDraftDiscardProtected: true,
-      configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length, localAnswerGrading: true,
+      configuredProviderPairs: evaluationRows.length, evaluationRequests: evaluationCalls.length + reflectionEvaluationCalls.length, localAnswerGrading: true,
       trialTransitions: releaseRows.length, trialModelCalls: trialCalls.length,
       trialReadAfterRestart: true, firstColdTrialCatalog: true, privateTrialInstructionsRequestOnly: true, frozenHoldout: true, exactTrialReview: true } : {}),
     ...(withAutomaticSkill ? { automaticSkillLifecycle: { stableAccepts: 2, rollbackNeedsWork: 2, restoredVersion: 1, growthEntries: 2 } } : {}),
     ...(withCalendarEvaluation ? { calendarArtifactEvaluation: { frozenCases: 2, requests: calendarEvaluationControls.length,
-      comparedArtifacts: 8, baselinePasses: 0, candidatePasses: 4, localCriteria: true, persistedArtifactDigests: true, namedFiles: 0 } } : {}),
+      comparedArtifacts: 8, baselinePasses: withCalendarReflection ? 2 : 0, candidatePasses: 4,
+      localCriteria: true, persistedArtifactDigests: true, namedFiles: 0 } } : {}),
+    ...(withCalendarReflection ? { reflection: { trainingCases: 2, trainingRequests: reflectionEvaluationCalls.length,
+      modelRequestsToDraftAndSave: 0, disjointFrozenInputs: true, persistedSource: true } } : {}),
     ...(withEvaluationBudget ? { evaluationBudgetAfterRestart: { limit: 48, remaining: 0, rejected: 429, retryReusedReport: true } } : {}),
     ...(withDeviceGate ? { deviceGate: { nativeDevice, deferred: ['active', 'battery'], resumed: 'idle-on-ac' } } : {}) }))
 }

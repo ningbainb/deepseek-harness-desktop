@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -243,7 +244,7 @@ it('uses the local preview output for calendar grades and keeps the expected eve
   } finally { await store.close() }
 })
 
-it('binds frozen calendar standards to their grader and their normalized event criteria', async () => {
+it.each(['current', 'legacy'])('binds frozen calendar standards to their grader and normalized event criteria (%s)', async storage => {
   const { store, owner, input, previous } = await fixture()
   const withCases = (start: string) => [{ input: 'Calendar preview', expected: JSON.stringify({ events: [{ summary: 'Review', start }] }) }]
   const freeze = { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
@@ -256,6 +257,13 @@ it('binds frozen calendar standards to their grader and their normalized event c
   const render = vi.fn()
   const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => model, undefined, () => render)
   try {
+    if (storage === 'legacy') {
+      const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+      expect(await store.skillEvaluations(owner, { kind: 'freeze-holdout', name: input.name,
+        baselineVersion: 1, baselineDigest: input.digest, caseDigests: [{
+          input: digest('Calendar preview'), expected: digest('[{"summary":"Review","start":"2027-01-06T02:00:00Z"}]'), grader: 'calendar-ics',
+        }] })).toMatchObject({ kind: 'holdout' })
+    }
     const frozen = await request(route, freeze)
     expect(frozen).toMatchObject({ status: 200, body: { holdout: { grader: 'calendar-ics', caseCount: 1, frozenAfterVersion: 1 } } })
     expect(await request(route, { ...freeze, cases: withCases('2027-01-06T02:00:00Z') })).toEqual(frozen)
@@ -270,6 +278,43 @@ it('binds frozen calendar standards to their grader and their normalized event c
       observations: [{ matched: false }, { matched: false }] } } })
     expect(result.body.report.observations.every((sample: Record<string, unknown>) => !('outputDigest' in sample) && !('artifactDigest' in sample))).toBe(true)
     expect(render).not.toHaveBeenCalled()
+  } finally { await store.close() }
+})
+
+it('derives reflection only from separate calendar inputs and leaves the paid request plan replayable', async () => {
+  const { store, owner, input } = await fixture()
+  const expected = JSON.stringify({ events: [{ summary: 'Review', start: '2027-01-06T10:00+08:00', end: '2027-01-06T11:00+08:00' }] })
+  const calendarArguments = JSON.stringify({ operation: 'ics', events: [
+    { summary: 'Review', start: '2027-01-06T10:00Z', end: '2027-01-06T11:00Z' },
+  ] })
+  const complete = vi.fn<SkillEvaluationCall>().mockResolvedValue({ outcome: 'stop', calendarArguments,
+    usage: { inputTokens: 13, outputTokens: 8, totalTokens: 21 }, controlsDigest: 'a'.repeat(64) })
+  const preview = () => [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Fixture//Calendar//EN', 'BEGIN:VEVENT',
+    'UID:example', 'DTSTAMP:20270101T000000Z', 'SUMMARY:Review',
+    'DTSTART:20270106T100000Z', 'DTEND:20270106T110000Z', 'END:VEVENT', 'END:VCALENDAR', '',
+  ].join('\r\n')
+  const route = makeTaskBoardSkillEvaluationRoute(store, owner, () => configuredModel(complete), undefined, () => preview)
+  const cases = (...prompts: string[]) => prompts.map(prompt => ({ input: prompt, expected }))
+  const run = { ...input, grader: 'calendar-ics', cases: cases('Review one calendar', 'Review another calendar') }
+  const listing = () => request(route, undefined, { query: caseHistoryQuery })
+  try {
+    const receipt = await request(route, run)
+    expect(receipt).toMatchObject({ status: 200, body: { report: { status: 'completed' } } })
+    expect((await listing()).body.reflection).toBeUndefined()
+    expect(await request(route, { kind: 'freeze-holdout', name: input.name, baselineVersion: 1, baselineDigest: input.digest,
+      approved: true, grader: 'calendar-ics', cases: cases('  Review one calendar\r\n', 'Untouched check') })).toMatchObject({ status: 200 })
+    expect((await listing()).body.reflection).toBeUndefined()
+
+    const independent = { ...run, id: 'verified-reflection-source', cases: cases('Migrate the schedule', 'Review time-zone transfer') }
+    const compared = await request(route, independent)
+    expect(compared).toMatchObject({ status: 200, body: { report: { status: 'completed' } } })
+    expect((await listing()).body.reflection).toEqual({
+      evaluationId: independent.id, kind: 'calendar-utc-offset', supportingCases: 2,
+    })
+    expect(JSON.stringify(compared.body)).not.toContain('2027-01-06')
+    expect(await request(route, independent)).toEqual(compared)
+    expect(complete).toHaveBeenCalledTimes(8)
   } finally { await store.close() }
 })
 

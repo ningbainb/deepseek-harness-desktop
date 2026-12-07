@@ -7,6 +7,7 @@ import css from '../board.module.css'
 export interface SkillDraftInitial extends SkillDraftInput {
   version: number
   generation?: { sourceProof: string; sources: number; reviewRevision: number }
+  reflectionEvaluationId?: string
 }
 
 export function SkillDraftForm({ taskId, title, revision, initial, canExport, canSave, formRef, onClose, onExported, onSaved }: {
@@ -55,7 +56,8 @@ export function SkillDraftForm({ taskId, title, revision, initial, canExport, ca
     try {
       const draft = { taskId, revision, name, description, body }
       const baseVersion = initial?.version ?? 0
-      const payload = save ? { ...draft, reason, baseVersion, sourceProof: generation?.sourceProof }
+      const payload = save ? { ...draft, reason, baseVersion,
+        sourceProof: generation?.sourceProof, reflectionEvaluationId: initial?.reflectionEvaluationId }
         : generation ? { ...draft, baseVersion, sourceProof: generation.sourceProof } : draft
       const response = await fetch(save ? TASK_SKILL_CANDIDATES_PATH : TASK_SKILL_DRAFT_PATH, {
         method: 'POST',

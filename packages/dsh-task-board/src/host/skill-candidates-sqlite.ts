@@ -3,8 +3,10 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import {
   SKILL_CANDIDATE_PAGE_SIZE, type SkillCandidateRequest, type SkillCandidateResult, type SkillCandidateSummary,
 } from '../core/skill-candidates.ts'
+import type { SkillReflectionSuggestion } from '../core/skill-reflection.ts'
 import { transaction } from './private-sqlite.ts'
 import type { ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
+import { readSkillReflection } from './skill-reflection-sqlite.ts'
 import { TASK_REVIEW_RETENTION_MS, type openTaskReviewStats } from './task-review-stats-sqlite.ts'
 
 function digestOf(manifest: string): string {
@@ -42,6 +44,15 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
       PRIMARY KEY (principal_id, name, version),
       FOREIGN KEY (principal_id, name, version) REFERENCES task_skill_candidates_v1 ON DELETE CASCADE
     ) WITHOUT ROWID, STRICT;
+    CREATE TABLE IF NOT EXISTS task_skill_candidate_reflections_v1 (
+      principal_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
+      evaluation_id TEXT NOT NULL, base_version INTEGER NOT NULL CHECK (base_version > 0 AND base_version = version - 1),
+      kind TEXT NOT NULL,
+      PRIMARY KEY (principal_id, name, version),
+      FOREIGN KEY (principal_id, name, version) REFERENCES task_skill_candidates_v1 ON DELETE CASCADE,
+      FOREIGN KEY (principal_id, name, base_version) REFERENCES task_skill_candidates_v1,
+      FOREIGN KEY (principal_id, evaluation_id) REFERENCES task_skill_evaluations_v1
+    ) WITHOUT ROWID, STRICT;
   `)
   const history = db.prepare(`
     SELECT task_id, name, version, created_at, description, reason, digest FROM task_skill_candidates_v1
@@ -67,6 +78,8 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
   const linkSource = db.prepare('INSERT INTO task_skill_candidate_sources_v1 VALUES (?, ?, ?, ?)')
   const committedProof = db.prepare('SELECT proof FROM task_skill_distillation_proofs_v1 WHERE principal_id = ? AND name = ? AND version = ?')
   const saveProof = db.prepare('INSERT INTO task_skill_distillation_proofs_v1 VALUES (?, ?, ?, ?)')
+  const committedReflection = db.prepare(`SELECT evaluation_id, base_version FROM task_skill_candidate_reflections_v1
+    WHERE principal_id = ? AND name = ? AND version = ?`)
 
   function read(principal: string, now: number, request: Exclude<SkillCandidateRequest, { kind: 'save' }>): SkillCandidateResult {
     const since = now - TASK_REVIEW_RETENTION_MS
@@ -104,7 +117,8 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
   function save(principal: string, now: number, request: Extract<SkillCandidateRequest, { kind: 'save' }>,
     readDistillation?: ReadSkillDistillation): SkillCandidateResult {
     return transaction(db, () => {
-      const { taskId, revision, baseVersion, name, description, manifest, bodyOffset, reason, sourceProof } = request
+      const { taskId, revision, baseVersion, name, description, manifest, bodyOffset, reason, sourceProof, reflectionEvaluationId } = request
+      if (sourceProof !== undefined && reflectionEvaluationId !== undefined) return { status: 'review-changed' }
       let sourceSequences = review.acceptedSourceSequences(principal, taskId, revision, now)
       if (sourceSequences.length < 2) return { status: 'review-changed' }
       const current = latest.get(principal, name)
@@ -114,7 +128,10 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
       if (baseVersion !== currentVersion) {
         if (currentVersion === baseVersion + 1 && sameDraft && current.reason === reason
           && (sourceProof === undefined || committedProof.get(principal, name, currentVersion)?.proof === sourceProof)) {
-          return { status: 'saved', version: currentVersion }
+          const committed = committedReflection.get(principal, name, currentVersion)
+          const sameReflection = reflectionEvaluationId === undefined ? committed === undefined
+            : committed?.evaluation_id === reflectionEvaluationId && committed.base_version === baseVersion
+          if (sameReflection) return { status: 'saved', version: currentVersion }
         }
         return { status: 'conflict', currentVersion }
       }
@@ -123,6 +140,12 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
         if (evidence?.proof !== sourceProof || (evidence.candidate?.version ?? 0) !== baseVersion
           || (evidence.candidate !== undefined && evidence.candidate.name !== name)) return { status: 'review-changed' }
         sourceSequences = evidence.sequences
+      }
+      let reflection: SkillReflectionSuggestion | undefined
+      if (reflectionEvaluationId !== undefined) {
+        if (current?.task_id !== taskId || current.digest === digest) return { status: 'review-changed' }
+        reflection = readSkillReflection(db, principal, name, baseVersion, reflectionEvaluationId)
+        if (reflection === undefined) return { status: 'review-changed' }
       }
       if (sameDraft) {
         const existing = readSources.all(principal, name, currentVersion, now - TASK_REVIEW_RETENTION_MS, now)
@@ -134,6 +157,12 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
       insert.run(principal, name, next, taskId, now, description, reason, manifest, bodyOffset, digest)
       for (const sequence of sourceSequences) linkSource.run(principal, name, next, sequence)
       if (sourceProof !== undefined) saveProof.run(principal, name, next, sourceProof)
+      if (reflection !== undefined) {
+        // Evaluation tables open after the candidate tables in the worker.
+        db.prepare(`INSERT INTO task_skill_candidate_reflections_v1
+          (principal_id, name, version, evaluation_id, base_version, kind) VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(principal, name, next, reflection.evaluationId, baseVersion, reflection.kind)
+      }
       return { status: 'saved', version: next }
     })
   }

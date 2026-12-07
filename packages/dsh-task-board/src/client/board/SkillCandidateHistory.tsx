@@ -4,6 +4,7 @@ import {
   type SkillCandidate, type SkillCandidatePage, type SkillCandidateSummary,
 } from '../../core/skill-candidates.ts'
 import type { SkillReleaseState } from '../../core/skill-releases.ts'
+import type { SkillReflectionSuggestion } from '../../core/skill-reflection.ts'
 import { t } from '../locales.ts'
 import css from '../board.module.css'
 import { formatTime } from './TaskCard.tsx'
@@ -30,7 +31,7 @@ function Manifest({ candidate }: { candidate: SkillCandidate }) {
 export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   canArchive: boolean
   canRevise: (taskId: string) => boolean
-  onRevise: (candidate: SkillCandidate) => void
+  onRevise: (candidate: SkillCandidate, reflection?: SkillReflectionSuggestion) => void
 }) {
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<SkillCandidatePage | null>()
@@ -41,6 +42,7 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
   const [release, setRelease] = useState<SkillReleaseState>()
   const [releaseReload, setReleaseReload] = useState(0)
   const [previous, setPrevious] = useState<SkillCandidate | null>()
+  const canReviseCandidate = candidate && candidate.latestVersion === candidate.version && canRevise(candidate.taskId)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -116,13 +118,14 @@ export function SkillCandidateHistory({ canArchive, canRevise, onRevise }: {
           {canArchive && <a className={css.ghostButton} href={`${skillCandidateVersionUrl(candidate.name, candidate.version)}&download=zip`} download>{t('taskReview.exportDraft')}</a>}
           {candidate.version > 1 && <button className={css.ghostButton} type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{t('taskReview.compareCandidate')}</button>}
           <button className={css.ghostButton} type="button" aria-expanded={evaluate} onClick={() => setEvaluate(!evaluate)}>{t('skillEvaluation.title')}</button>
-          {candidate.latestVersion === candidate.version && canRevise(candidate.taskId)
+          {canReviseCandidate
             && <button className={css.ghostButton} type="button" onClick={() => onRevise(candidate)}>{t('taskReview.reviseCandidate')}</button>}
         </div>
         <SkillCandidateRelease candidate={candidate} state={release} onState={setRelease}
           reload={releaseReload} onReload={() => setReleaseReload(value => value + 1)} />
         {evaluate && <SkillCandidateEvaluation candidate={candidate} release={release}
-          onEvaluated={() => setReleaseReload(value => value + 1)} />}
+          onEvaluated={() => setReleaseReload(value => value + 1)}
+          onReflect={canReviseCandidate ? reflection => onRevise(candidate, reflection) : undefined} />}
       </article>)}
   </section>
 }

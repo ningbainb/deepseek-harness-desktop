@@ -1,5 +1,6 @@
 import { isSkillDraftName } from './skill-candidates.ts'
 import { expectedCalendarEvaluationOutput, parseCalendarEvaluationEvents } from './skill-calendar-evaluation.ts'
+import type { SkillReflectionKind, SkillReflectionSuggestion } from './skill-reflection.ts'
 
 export const TASK_SKILL_EVALUATIONS_PATH = '/api/dsh-task-board/v3/skill-evaluations'
 export const SKILL_EVALUATION_MAX_CASES = 4
@@ -24,6 +25,7 @@ export type SkillEvaluationGrader = 'calendar-ics'
 
 export interface SkillEvaluationCaseDigest extends SkillEvaluationCase {
   grader?: SkillEvaluationGrader
+  normalizedInput?: string
 }
 
 export interface SkillEvaluationHoldout {
@@ -103,6 +105,7 @@ export interface SkillEvaluationObservation {
   matched: boolean
   outputDigest?: string
   artifactDigest?: string
+  reflection?: { inputDigest: string; failure?: SkillReflectionKind }
   controlsDigest?: string
   durationMs: number
   usage?: SkillEvaluationUsage
@@ -129,6 +132,7 @@ export interface SkillEvaluationPage {
   budget: SkillEvaluationBudget
   holdout?: SkillEvaluationHoldout
   eligibleHoldouts?: SkillEvaluationHoldout[]
+  reflection?: SkillReflectionSuggestion
 }
 
 export type SkillEvaluationCommand =
