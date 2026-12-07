@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createServer } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import { test } from 'node:test'
 
 import {
@@ -10,6 +10,7 @@ import {
   RuntimePipeClient,
   RUNTIME_PIPE_PROTOCOL_VERSION,
 } from '../src/runtime-pipe.mjs'
+import { createFrameReader, writeFrame } from '../src/runtime-pipe-framing.mjs'
 
 test('macOS runtime pipe falls back to a bounded socket path when TMPDIR is long', () => {
   const identity = createRuntimePipeIdentity({
@@ -52,6 +53,31 @@ test('runtime pipe authenticates, chunks bodies, and preserves response metadata
     profile: 'desktop',
     generation: identity.generation,
   })
+})
+
+test('peers without binary negotiation exchange large JSON-fragmented values in both directions', async context => {
+  const identity = createRuntimePipeIdentity()
+  const snapshot = { type: 'snapshot', text: '跨版本兼容\n'.repeat(66_000) }
+  const version = RUNTIME_PIPE_PROTOCOL_VERSION
+  const server = await createRuntimePipeServer({
+    identity, runtimeVersion: 'test', profile: 'desktop',
+    fetch: async () => new Response('ok'),
+    openStream: async function * (_endpoint, payload) { yield payload },
+  })
+  context.after(() => server.close())
+  const socket = createConnection(identity.address)
+  context.after(() => socket.destroy())
+  const receive = createFrameReader(socket)
+  await writeFrame(socket, {
+    type: 'hello', protocolVersion: version, token: identity.token, generation: identity.generation,
+  })
+  const reply = await receive()
+  assert.equal(reply.type, 'hello')
+  assert.equal(reply.binaryFragments, undefined)
+  receive.enableFragments()
+  await writeFrame(socket, { type: 'stream-open', endpoint: 'session/follow', payload: snapshot })
+  assert.deepEqual(await receive(), { type: 'stream-item', value: snapshot })
+  assert.deepEqual(await receive(), { type: 'stream-end' })
 })
 
 test('runtime pipe transports cancellation-aware logical streams', async (t) => {

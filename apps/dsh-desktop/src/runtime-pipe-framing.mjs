@@ -6,6 +6,7 @@ export const CHUNK_BYTES = 192 * 1024
 const FRAGMENT_TYPES = new Set(['message-start', 'message-chunk', 'message-end'])
 const MESSAGE_TYPES = new Set(['stream-open', 'stream-item', 'duplex-open', 'duplex-input', 'duplex-output'])
 const writeQueues = new WeakMap()
+const binaryFragmentSockets = new WeakSet()
 
 export class RuntimePipeTransportError extends Error {
   constructor(code, bytes, limit) {
@@ -80,13 +81,14 @@ export function createFrameReader(socket) {
         || !Number.isSafeInteger(frame.bytes) || frame.bytes < MAX_FRAME_BYTES
         || frame.bytes > MAX_MESSAGE_BYTES
         || frame.count !== Math.ceil(frame.bytes / CHUNK_BYTES)
+        || (frame.encoding !== undefined && (frame.encoding !== 'binary' || !binaryFragmentSockets.has(socket)))
         || typeof frame.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(frame.sha256)) throw invalidFragment()
-      message = { ...frame, chunks: [], received: 0 }
+      message = { ...frame, chunks: [], received: 0, buffer: undefined }
       return
     }
     if (message === undefined || frame.id !== message.id) throw invalidFragment()
     if (frame.type === 'message-chunk') {
-      if (frame.index !== message.chunks.length || frame.index >= message.count
+      if (message.encoding === 'binary' || frame.index !== message.chunks.length || frame.index >= message.count
         || typeof frame.body !== 'string' || frame.body.length > Math.ceil(CHUNK_BYTES / 3) * 4) throw invalidFragment()
       const chunk = Buffer.from(frame.body, 'base64')
       if (chunk.toString('base64') !== frame.body
@@ -95,8 +97,9 @@ export function createFrameReader(socket) {
       message.chunks.push(chunk)
       return
     }
-    if (message.received !== message.bytes || message.chunks.length !== message.count) throw invalidFragment()
-    const bytes = Buffer.concat(message.chunks, message.bytes)
+    if (message.received !== message.bytes
+      || (message.encoding !== 'binary' && message.chunks.length !== message.count)) throw invalidFragment()
+    const bytes = message.buffer ?? Buffer.concat(message.chunks, message.bytes)
     if (createHash('sha256').update(bytes).digest('hex') !== message.sha256) throw invalidFragment()
     let decoded
     try {
@@ -124,6 +127,15 @@ export function createFrameReader(socket) {
     if (failure || ended) return
     try {
       for (let start = 0; start < chunk.length;) {
+        if (message?.encoding === 'binary' && message.received < message.bytes) {
+          // The negotiated length is bounded before allocation and verified by the final digest.
+          const size = Math.min(message.bytes - message.received, chunk.length - start)
+          message.buffer ??= Buffer.allocUnsafe(message.bytes)
+          chunk.copy(message.buffer, message.received, start, start + size)
+          message.received += size
+          start += size
+          continue
+        }
         const newline = chunk.indexOf(10, start)
         const end = newline === -1 ? chunk.length : newline
         const length = partialBytes + end - start
@@ -190,12 +202,18 @@ export function createFrameReader(socket) {
     if (ended) return Promise.resolve(undefined)
     return new Promise((resolve, reject) => waiters.push({ resolve, reject }))
   }
-  readFrame.enableFragments = () => { fragmentsAllowed = true }
+  readFrame.enableFragments = ({ binary = false } = {}) => {
+    fragmentsAllowed = true
+    if (binary) binaryFragmentSockets.add(socket)
+  }
   return readFrame
 }
 
-async function writePhysicalFrame(socket, frame, json = JSON.stringify(frame)) {
-  const bytes = Buffer.from(json + '\n')
+function writePhysicalFrame(socket, frame, json = JSON.stringify(frame)) {
+  return writePhysicalBytes(socket, Buffer.from(json + '\n'))
+}
+
+async function writePhysicalBytes(socket, bytes) {
   if (bytes.length > MAX_FRAME_BYTES) {
     throw new RuntimePipeTransportError('transport/frame-too-large', bytes.length, MAX_FRAME_BYTES)
   }
@@ -229,16 +247,19 @@ export function writeFrame(socket, frame) {
     }
     const bytes = Buffer.from(json)
     const id = randomBytes(16).toString('hex')
+    const binary = binaryFragmentSockets.has(socket)
     try {
       await writePhysicalFrame(socket, {
         type: 'message-start', id, bytes: bytes.length,
         count: Math.ceil(bytes.length / CHUNK_BYTES),
         sha256: createHash('sha256').update(bytes).digest('hex'),
+        ...(binary ? { encoding: 'binary' } : {}),
       })
       for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
-        await writePhysicalFrame(socket, {
-          type: 'message-chunk', id, index: offset / CHUNK_BYTES,
-          body: bytes.subarray(offset, offset + CHUNK_BYTES).toString('base64'),
+        const chunk = bytes.subarray(offset, offset + CHUNK_BYTES)
+        if (binary) await writePhysicalBytes(socket, chunk)
+        else await writePhysicalFrame(socket, {
+          type: 'message-chunk', id, index: offset / CHUNK_BYTES, body: chunk.toString('base64'),
         })
       }
       await writePhysicalFrame(socket, { type: 'message-end', id })

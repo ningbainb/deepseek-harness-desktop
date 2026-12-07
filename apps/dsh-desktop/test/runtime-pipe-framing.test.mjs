@@ -68,6 +68,67 @@ test('concurrent large writes cannot interleave message fragments', async contex
   for (const value of values) assert.deepEqual(await reader(), value)
 })
 
+function binaryMessage(value) {
+  const bytes = Buffer.from(JSON.stringify(value))
+  const id = 'b'.repeat(32)
+  const start = { type: 'message-start', id, bytes: bytes.length, count: Math.ceil(bytes.length / CHUNK_BYTES),
+    sha256: createHash('sha256').update(bytes).digest('hex'), encoding: 'binary' }
+  const encode = frame => Buffer.from(JSON.stringify(frame) + '\n')
+  return { bytes, start, encode, end: encode({ type: 'message-end', id }) }
+}
+
+test('negotiated writer sends bounded raw fragments and preserves adjacent frames', async context => {
+  const { socket, reader } = fixture(context)
+  reader.enableFragments({ binary: true })
+  const physical = []
+  socket.on('data', bytes => physical.push(bytes))
+  const small = { type: 'duplex-output', value: { type: 'append', seq: 8 } }
+  await Promise.all([writeFrame(socket, snapshot), writeFrame(socket, small)])
+  assert.deepEqual(await reader(), snapshot)
+  assert.deepEqual(await reader(), small)
+  assert.ok(physical.every(bytes => bytes.length <= MAX_FRAME_BYTES))
+  const first = JSON.parse(physical[0].toString())
+  const expected = binaryMessage(snapshot).bytes
+  assert.equal(first.encoding, 'binary')
+  assert.equal(first.bytes, expected.length)
+  const actual = Buffer.concat(physical.slice(1, 1 + first.count))
+  assert.ok(actual.equals(expected), 'raw writes must contain exactly the original UTF-8 data')
+  assert.equal(JSON.parse(physical[1 + first.count].toString()).id, first.id)
+})
+
+test('binary reader joins split header and UTF-8 body without losing the following frame', async context => {
+  const { socket, reader } = fixture(context)
+  reader.enableFragments({ binary: true })
+  const tail = { type: 'duplex-end' }
+  const { bytes, start, encode, end } = binaryMessage(snapshot)
+  const physical = Buffer.concat([encode(start), bytes, end, encode(tail)])
+  for (let offset = 0; offset < physical.length; offset += 8191) socket.write(physical.subarray(offset, offset + 8191))
+  assert.deepEqual(await reader(), snapshot)
+  assert.deepEqual(await reader(), tail)
+})
+
+test('binary fragment mode requires an explicit authenticated negotiation', async context => {
+  const { socket, reader } = fixture(context)
+  const { start, encode } = binaryMessage(snapshot)
+  socket.end(encode(start))
+  await assert.rejects(reader(), /transport\/invalid-fragment/u)
+})
+
+test('binary fragment loss and byte corruption do not yield a snapshot', async context => {
+  const damaged = fixture(context)
+  damaged.reader.enableFragments({ binary: true })
+  const { bytes, start, encode, end } = binaryMessage(snapshot)
+  const altered = Buffer.from(bytes)
+  altered[altered.length - 4] ^= 1
+  damaged.socket.end(Buffer.concat([encode(start), altered, end]))
+  await assert.rejects(damaged.reader(), /transport\/invalid-fragment/u)
+
+  const truncated = fixture(context)
+  truncated.reader.enableFragments({ binary: true })
+  truncated.socket.end(Buffer.concat([encode(start), bytes.subarray(0, bytes.length - 1)]))
+  await assert.rejects(truncated.reader(), /transport\/message-truncated/u)
+})
+
 const malformed = {
   unauthenticated: frames => frames,
   'out-of-order': frames => { frames[1].index = 1; return frames },

@@ -2075,6 +2075,7 @@
         "chunked-fetch-with-cancellation",
         "lossless-fragmented-history-streams-with-512kib-physical-frame-guard",
         "authenticated-fragment-reassembly-with-order-size-integrity-and-truncation-checks",
+        "version-3-negotiated-binary-fragments-preserve-stream-values-and-backlevel-peers",
         "sanitized-carrier-error-correlation-without-user-content-or-credentials",
         "gateway-stream-cancellation",
         "stream-quiesce-drains-pending-writes-and-close-with-exact-cancellation-reason",

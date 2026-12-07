@@ -48,7 +48,7 @@ function headersObject(headers) {
   return Object.fromEntries(new Headers(headers).entries())
 }
 
-async function connect(identity, signal) {
+async function connect(identity, signal, { binaryFragments = false } = {}) {
   assertAddress(identity.address)
   assertToken(identity.token, 'runtime pipe token')
   assertToken(identity.generation, 'runtime pipe generation')
@@ -75,6 +75,7 @@ async function connect(identity, signal) {
       protocolVersion: RUNTIME_PIPE_PROTOCOL_VERSION,
       token: identity.token,
       generation: identity.generation,
+      ...(binaryFragments ? { binaryFragments: true } : {}),
     })
     const hello = await readFrame()
     if (
@@ -86,8 +87,9 @@ async function connect(identity, signal) {
     ) {
       throw new Error('runtime pipe identity handshake failed')
     }
-    readFrame.enableFragments()
-    return { socket, readFrame, hello, dispose: () => signal?.removeEventListener('abort', abort) }
+    const { binaryFragments: peerSupportsBinary, ...publicHello } = hello
+    readFrame.enableFragments({ binary: binaryFragments && peerSupportsBinary === true })
+    return { socket, readFrame, hello: publicHello, dispose: () => signal?.removeEventListener('abort', abort) }
   } catch (error) {
     signal?.removeEventListener('abort', abort)
     socket.destroy()
@@ -264,7 +266,7 @@ export class RuntimePipeClient {
   openStream(endpoint, payload, signal) {
     const identity = this.identity
     return (async function * () {
-      const connection = await connect(identity, signal)
+      const connection = await connect(identity, signal, { binaryFragments: true })
       try {
         await writeFrame(connection.socket, { type: 'stream-open', endpoint, payload })
         for (;;) {
@@ -288,7 +290,7 @@ export class RuntimePipeClient {
     let connection
     let closed = false
     let writeQueue = Promise.resolve()
-    const opened = connect(identity, activeSignal).then(async (value) => {
+    const opened = connect(identity, activeSignal, { binaryFragments: true }).then(async (value) => {
       connection = value
       await writeFrame(value.socket, { type: 'duplex-open', endpoint, payload })
       return value
@@ -405,13 +407,15 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
         ) {
           throw new Error('runtime pipe authentication failed')
         }
-        readFrame.enableFragments()
+        const binaryFragments = hello.binaryFragments === true
+        readFrame.enableFragments({ binary: binaryFragments })
         await writeFrame(socket, {
           type: 'hello',
           protocolVersion: RUNTIME_PIPE_PROTOCOL_VERSION,
           runtimeVersion,
           profile,
           generation,
+          ...(binaryFragments ? { binaryFragments: true } : {}),
         })
         const start = await readFrame()
         if (start === undefined) return
