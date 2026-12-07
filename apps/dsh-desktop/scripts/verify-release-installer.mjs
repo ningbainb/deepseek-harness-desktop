@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
@@ -123,9 +123,45 @@ async function activeProviders(dshHome, patch) {
   return { ...home?.['llm-pi-ai']?.providers, ...profileProviders(settingsDocument(patch).toJS()), ...profileProviders(rootPatch) }
 }
 
-async function assertUpgradeInstallationPreserved(snapshot) {
+async function assertHomeFilesPreserved(snapshot, expectation) {
   for (const file of snapshot.files) {
-    assert.deepEqual(await readFile(join(snapshot.dshHome, file.path)), file.bytes, `Setup must preserve old Home bytes: ${file.path}`)
+    const current = await optionalBytes(join(snapshot.dshHome, file.path))
+    assert.ok(current?.equals(file.bytes), `${expectation}: ${file.path}`)
+  }
+}
+
+function installedApplicationPaths(directory) {
+  return {
+    executable: join(directory, 'DeepSeek Harness Desktop.exe'),
+    archive: join(directory, 'resources', 'app.asar'),
+    uninstaller: join(directory, 'Uninstall DeepSeek Harness Desktop.exe'),
+  }
+}
+
+export async function verifyInstallerUninstall({ dshHome, installDirectory, sentinel, userDataBytes, runUninstaller,
+  timeoutMs = 90_000, pollingMs = 250 }) {
+  const payload = Object.values(installedApplicationPaths(installDirectory))
+  await Promise.all(payload.map(path => access(path)))
+  const before = await snapshotUpgradeHome(dshHome)
+  const started = performance.now()
+  await runUninstaller()
+  // NSIS can return control to its caller while a detached copy removes files.
+  const deadline = performance.now() + timeoutMs
+  for (;;) {
+    const remaining = (await Promise.all(payload.map(async path => {
+      try { await lstat(path); return relative(installDirectory, path) }
+      catch (error) { if (error.code !== 'ENOENT') throw error; return undefined }
+    }))).filter(path => path !== undefined)
+    if (remaining.length === 0) break
+    const timeLeft = deadline - performance.now()
+    assert.ok(timeLeft > 0, `Installed application payload remains after uninstall: ${remaining.join(', ')}`)
+    await delay(Math.min(pollingMs, timeLeft))
+  }
+  await assertHomeFilesPreserved(before, 'Uninstall must preserve current Home bytes')
+  assert.ok((await optionalBytes(sentinel))?.equals(userDataBytes), 'Uninstall must preserve the isolated user data sentinel')
+  return {
+    elapsedMs: Math.round(performance.now() - started), removedFiles: payload.length,
+    preservedHomeFiles: before.files.map(file => ({ path: file.path.replaceAll('\\', '/'), sha256: hash(file.bytes) })),
   }
 }
 
@@ -234,7 +270,7 @@ export async function verifyInstallerUpgrade({ dshHome, snapshotDirectory, insta
   await seedUpgradeHome(dshHome)
   const snapshot = await snapshotUpgradeHome(dshHome, snapshotDirectory)
   await install()
-  await assertUpgradeInstallationPreserved(snapshot)
+  await assertHomeFilesPreserved(snapshot, 'Setup must preserve old Home bytes')
   const first = await launch()
   await assertUpgradeRuntimePreserved(snapshot)
   return { first, snapshot, preservation: {
@@ -282,12 +318,13 @@ async function main() {
   const previousReceipt = await readFile(join(previousDirectory, 'SHA256SUMS.txt'), 'utf8')
   const previousDigest = await verifyPreviousInstallerChecksum(previousInstaller, previousReceipt)
   const currentInstaller = join(appDirectory, 'dist', desktopDistributionLayout(version).win32.installer)
+  const { sha256: currentDigest } = await readReleaseFileDigests(currentInstaller)
+  assert.notEqual(currentDigest, previousDigest, 'the previous and candidate Setup inputs must be distinct artifacts')
   const root = await mkdtemp(join(resolve(process.env.RUNNER_TEMP), 'dsh-real-setup-'))
-  const evidence = { version, previousVersion, previousDigest, root, installations: [], results: [] }
+  const evidence = { version, currentDigest, previousVersion, previousDigest, root, installations: [], results: [], complete: false }
   const execute = promisify(execFile)
   const installDirectory = join(root, '安装目录')
-  const executable = join(installDirectory, 'DeepSeek Harness Desktop.exe')
-  const uninstall = join(installDirectory, 'Uninstall DeepSeek Harness Desktop.exe')
+  const { executable, archive, uninstaller } = installedApplicationPaths(installDirectory)
   const contained = relative(resolve(process.env.RUNNER_TEMP), installDirectory)
   assert.ok(contained && contained !== '..' && !contained.startsWith(`..${sep}`) && !isAbsolute(contained))
   try {
@@ -306,12 +343,12 @@ async function main() {
         const started = performance.now()
         try {
           await execute(installer, ['/S', `/D=${installDirectory}`], { env: setupEnvironment, windowsHide: true, timeout: 600_000 })
-          const archive = join(installDirectory, 'resources', 'app.asar')
           asar.uncache(archive)
           const manifest = JSON.parse(asar.extractFile(archive, 'package.json').toString('utf8'))
           assert.equal(manifest.version, expectedVersion, 'the production Setup installed the expected application')
           await access(executable)
-          await access(uninstall)
+          await access(uninstaller)
+          attempt.archiveSha256 = (await readReleaseFileDigests(archive)).sha256
           attempt.status = 'passed'
         } catch (error) {
           attempt.failure = { code: error.code, message: error.message }
@@ -376,33 +413,29 @@ async function main() {
         const profileBytes = await readFile(profile)
         const overlay = upgrade && await snapshotUpgradeHome(dshHome)
         await install(currentInstaller, version)
-        if (overlay) await assertUpgradeInstallationPreserved(overlay)
+        if (overlay) await assertHomeFilesPreserved(overlay, 'Overlay Setup must preserve current Home bytes')
         assert.deepEqual(await readFile(profile), profileBytes, 'overlay Setup preserves the existing runtime Profile byte-for-byte')
         assert.deepEqual(await readFile(sentinel), original)
         const second = await runPackagedDesktop({ appPath: executable, userData, dshHome, requireStartupTimings: false, requirePermissionPresets: true })
         const restartRuntimeState = oldRuntimeState && await modelFixture.exercise({ appPath: executable, userData, dshHome,
           expectedVersion: version, phase: 'new-restart', previousWitness: oldRuntimeState.witness, evidenceDirectory: stateEvidence })
         if (upgrade) await assertUpgradeRuntimePreserved(upgrade.snapshot)
+        const uninstallPreservation = await verifyInstallerUninstall({
+          dshHome, installDirectory, sentinel, userDataBytes: original,
+          runUninstaller: () => execute(uninstaller, ['/S'], { env: setupEnvironment, windowsHide: true, timeout: 180_000 }),
+        })
+        if (upgrade) await assertUpgradeRuntimePreserved(upgrade.snapshot)
         evidence.results.push({ scenario, firstStartMs: first.elapsedMs, secondStartMs: second.elapsedMs, profilePreserved: true,
+          uninstallPreservation,
           ...(upgrade ? { upgradePreservation: upgrade.preservation, oldRuntimeState, newRuntimeState, restartRuntimeState,
             modelRequests: modelFixture.requestEvidence(), paidRequests: 0, ...(inAppDownload ? { inAppDownload } : {}) } : {}) })
-        await execute(uninstall, ['/S'], { env: setupEnvironment, windowsHide: true, timeout: 180_000 })
-        const uninstallDeadline = Date.now() + 90_000
-        let removed = false
-        while (Date.now() < uninstallDeadline) {
-          removed = await access(executable).then(() => false, error => {
-            if (error.code === 'ENOENT') return true
-            throw error
-          })
-          if (removed) break
-          await delay(250)
-        }
-        assert.equal(removed, true, 'the real uninstaller finishes before the next installation scenario')
-        assert.deepEqual(await readFile(sentinel), original, 'uninstall preserves the isolated user data')
-        if (upgrade) await assertUpgradeRuntimePreserved(upgrade.snapshot)
-        console.log(`PASS real production Setup: ${scenario}, overlay reinstall and installed relaunch`)
+        console.log(`PASS real production Setup: ${scenario}, overlay reinstall, installed relaunch and uninstall`)
       } finally { await modelFixture?.close() }
     }
+    evidence.complete = true
+  } catch (error) {
+    evidence.failure = { code: error.code, message: error.message }
+    throw error
   } finally {
     await writeFile(join(root, 'evidence.json'), JSON.stringify(evidence, null, 2))
     if (process.env.DSH_DESKTOP_SETUP_RECEIPT) {

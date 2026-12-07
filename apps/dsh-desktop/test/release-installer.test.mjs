@@ -4,6 +4,7 @@ import fsPromises, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'no
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { parse, stringify } from 'yaml'
 import * as installerAcceptance from '../scripts/verify-release-installer.mjs'
@@ -92,6 +93,71 @@ async function upgradeFixture(context) {
   await writeFile(join(dshHome, 'settings.yaml'), stringify({ 'llm-pi-ai': { providers: { 'existing-provider': existingProvider } } }))
   return { root, dshHome, snapshotDirectory, profile, existingProvider }
 }
+
+async function uninstallFixture(context) {
+  const fixture = await upgradeFixture(context)
+  const { snapshot } = await installerAcceptance.verifyInstallerUpgrade({
+    ...fixture, install: async () => {}, launch: async () => ({ elapsedMs: 1 }),
+  })
+  const session = snapshot.files.find(file => /^sessions[\\/]/u.test(file.path))
+  assert.ok(session, 'fixture has an actual persisted session')
+  const installDirectory = join(fixture.root, 'installed-desktop')
+  const paths = [
+    join(installDirectory, 'DeepSeek Harness Desktop.exe'),
+    join(installDirectory, 'resources', 'app.asar'),
+    join(installDirectory, 'Uninstall DeepSeek Harness Desktop.exe'),
+  ]
+  await mkdir(dirname(paths[1]), { recursive: true })
+  for (const file of paths) await writeFile(file, 'synthetic installed payload')
+  const settings = join(fixture.dshHome, 'settings.yaml')
+  const sentinel = join(fixture.root, 'user-data-sentinel.json')
+  const userDataBytes = Buffer.from('user-data-sentinel')
+  await writeFile(sentinel, userDataBytes)
+  return { ...fixture, installDirectory, paths, settings, session: join(fixture.dshHome, session.path), sentinel, userDataBytes }
+}
+
+test('uninstall acceptance waits for detached cleanup of the full application payload', async context => {
+  const fixture = await uninstallFixture(context)
+  let cleanup
+  try {
+    const result = await installerAcceptance.verifyInstallerUninstall({
+      ...fixture, timeoutMs: 1_000, pollingMs: 2,
+      runUninstaller: async () => {
+        await rm(fixture.paths[0])
+        cleanup = delay(25).then(async () => {
+          await Promise.all(fixture.paths.slice(1).map(path => rm(path)))
+        })
+      },
+    })
+    assert.equal(result.removedFiles, 3)
+    assert.ok(result.preservedHomeFiles.some(file => file.path === 'settings.yaml'))
+    assert.ok(result.preservedHomeFiles.some(file => /^sessions\//u.test(file.path)))
+    assert.ok(result.preservedHomeFiles.every(file => /^[a-f0-9]{64}$/u.test(file.sha256)))
+  } finally {
+    await cleanup
+  }
+})
+
+test('uninstall acceptance rejects residual payload after the desktop executable is removed', async context => {
+  const fixture = await uninstallFixture(context)
+  await assert.rejects(installerAcceptance.verifyInstallerUninstall({
+    ...fixture, timeoutMs: 0,
+    runUninstaller: () => rm(fixture.paths[0]),
+  }), /payload remains.*app\.asar/iu)
+})
+
+test('uninstall acceptance rejects changes to the current Home or desktop data sentinel', async context => {
+  for (const key of ['settings', 'session', 'sentinel']) {
+    const fixture = await uninstallFixture(context)
+    await assert.rejects(installerAcceptance.verifyInstallerUninstall({
+      ...fixture,
+      runUninstaller: async () => {
+        await Promise.all(fixture.paths.map(path => rm(path)))
+        await writeFile(fixture[key], 'unexpected replacement')
+      },
+    }), /Uninstall must preserve/iu)
+  }
+})
 
 for (const phase of ['install', 'startup']) {
   for (const lost of ['settings', 'session']) {
