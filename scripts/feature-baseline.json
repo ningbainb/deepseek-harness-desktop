@@ -342,6 +342,7 @@
           "idle-memory-review-publishes-scoped-reference-only-proposals-under-a-separate-grant",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
+        "memory-fallback-recalls-single-han-queries-within-the-authorized-scope",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
         "memory-list-refresh-invalidates-positive-and-empty-recall-after-external-edit",
         "memory-read-failures-invalidate-cached-prompt-recall",

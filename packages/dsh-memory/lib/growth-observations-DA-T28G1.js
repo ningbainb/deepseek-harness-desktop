@@ -173,9 +173,13 @@ function toPublicMemoryItem(item) {
 }
 //#endregion
 //#region src/core/rank.ts
-function tokens(value) {
+function lexicalText(value) {
+	return value.normalize("NFKC").slice(0, MAX_MEMORY_QUERY_LENGTH);
+}
+function tokens(normalized, singleHan) {
 	const result = /* @__PURE__ */ new Set();
-	const matches = value.normalize("NFKC").slice(0, 4e3).match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? [];
+	if (singleHan !== void 0 && normalized.includes(singleHan)) result.add(singleHan);
+	const matches = normalized.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? [];
 	for (const token of matches) if (/^\p{Script=Han}+$/u.test(token)) {
 		const characters = [...token];
 		for (let index = 0; index < characters.length - 1; index++) {
@@ -203,7 +207,11 @@ function scopeRank(item, query) {
 }
 /** Rank only the current principal's live memories with deterministic tie breaks. */
 function rankMemories(items, query) {
-	const queryTokens = tokens(query.query ?? "");
+	const queryText = query.query ?? "";
+	const normalizedQuery = lexicalText(queryText);
+	const term = normalizedQuery.trim();
+	const singleHan = /^\p{Script=Han}$/u.test(term) ? term : void 0;
+	const queryTokens = tokens(normalizedQuery, singleHan);
 	const corpus = [];
 	for (const item of items) {
 		const rank = scopeRank(item, query);
@@ -211,8 +219,8 @@ function rankMemories(items, query) {
 		corpus.push({
 			item,
 			rank,
-			content: tokens(item.content),
-			tags: tokens(item.tags.join(" "))
+			content: tokens(lexicalText(item.content), singleHan),
+			tags: tokens(lexicalText(item.tags.join(" ")), singleHan)
 		});
 	}
 	const frequency = /* @__PURE__ */ new Map();
@@ -234,7 +242,7 @@ function rankMemories(items, query) {
 			score += Math.log(1 + (corpus.length - df + .5) / (df + .5)) * (termWeight * 2.2) / (termWeight + 1.2 * (.25 + .75 * content.size / averageLength));
 		}
 		const itemOverlap = contentOverlap + tagOverlap * 2;
-		if ((query.query ?? "").trim() !== "" && itemOverlap === 0) continue;
+		if (queryText.trim() !== "" && itemOverlap === 0) continue;
 		const reasons = contentOverlap ? ["keyword"] : [];
 		if (tagOverlap) reasons.push("tags");
 		if (item.pinned) reasons.push("pinned");

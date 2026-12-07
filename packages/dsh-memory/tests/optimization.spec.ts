@@ -39,6 +39,21 @@ describe('memory reliability and visible controls', () => {
     expect(service.prepareRecall(session, query, true)).toContain(content)
   })
 
+  it('recalls a single Han character within the current workspace without a search index', async () => {
+    const { service, context, session, store } = await fixture()
+    const visible = await service.save(context, { scope: 'workspace', workspaceId, content: '鲸巡检窗口' })
+    await service.save(context, { scope: 'workspace', workspaceId: 'workspace-b' as WorkspaceId, content: '鲸故障清单' })
+    await service.save(context, { scope: 'workspace', workspaceId, content: '日常巡检窗口' })
+    const foreign = createMemoryItem({ ...visible, id: 'foreign-memory', principalId: 'other-owner' as PrincipalId, content: '鲸值班说明' })
+    await store.save(foreign.principalId, { version: 1, items: [foreign] })
+
+    await expect(service.searchRecall(session, '鲸')).resolves.toMatchObject({
+      ok: true, value: [{ id: visible.id, summary: visible.content }],
+    })
+    const prompt = service.prepareRecall(session, '鲸', true)
+    expect(prompt.split('\n').map(line => JSON.parse(line).id)).toEqual([visible.id])
+  })
+
   it('removes deleted memories from session ignore counts without restoring surviving items', async () => {
     const { service, context, session } = await fixture()
     const first = await service.save(context, { scope: 'global', content: 'typescript project' })

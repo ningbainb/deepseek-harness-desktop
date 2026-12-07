@@ -1,8 +1,12 @@
 import { MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_INJECTION_LENGTH, MAX_MEMORY_QUERY_LENGTH, } from "./schema.js";
-function tokens(value) {
+function lexicalText(value) {
+    return value.normalize('NFKC').slice(0, MAX_MEMORY_QUERY_LENGTH);
+}
+function tokens(normalized, singleHan) {
     const result = new Set();
-    const normalized = value.normalize('NFKC').slice(0, MAX_MEMORY_QUERY_LENGTH);
-    const matches = normalized.match(/[\p{Script=Han}]+|[\p{L}\p{N}_]+/gu) ?? [];
+    if (singleHan !== undefined && normalized.includes(singleHan))
+        result.add(singleHan);
+    const matches = normalized.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? [];
     for (const token of matches) {
         if (/^\p{Script=Han}+$/u.test(token)) {
             const characters = [...token];
@@ -45,13 +49,19 @@ function scopeRank(item, query) {
 }
 /** Rank only the current principal's live memories with deterministic tie breaks. */
 export function rankMemories(items, query) {
-    const queryTokens = tokens(query.query ?? '');
+    const queryText = query.query ?? '';
+    const normalizedQuery = lexicalText(queryText);
+    const term = normalizedQuery.trim();
+    // A single-character search can match within an ideographic word. Keep
+    // bigrams and trigrams for longer queries to preserve their ranking.
+    const singleHan = /^\p{Script=Han}$/u.test(term) ? term : undefined;
+    const queryTokens = tokens(normalizedQuery, singleHan);
     const corpus = [];
     for (const item of items) {
         const rank = scopeRank(item, query);
         if (rank === undefined)
             continue;
-        corpus.push({ item, rank, content: tokens(item.content), tags: tokens(item.tags.join(' ')) });
+        corpus.push({ item, rank, content: tokens(lexicalText(item.content), singleHan), tags: tokens(lexicalText(item.tags.join(' ')), singleHan) });
     }
     const frequency = new Map();
     for (const { content, tags } of corpus)
@@ -78,7 +88,7 @@ export function rankMemories(items, query) {
                 * (termWeight * 2.2) / (termWeight + 1.2 * (0.25 + 0.75 * content.size / averageLength));
         }
         const itemOverlap = contentOverlap + tagOverlap * 2;
-        if ((query.query ?? '').trim() !== '' && itemOverlap === 0)
+        if (queryText.trim() !== '' && itemOverlap === 0)
             continue;
         const reasons = contentOverlap ? ['keyword'] : [];
         if (tagOverlap)

@@ -25,9 +25,13 @@ export interface RankedMemory {
   reasons?: readonly MemoryMatchReason[]
 }
 
-function tokens(value: string): Set<string> {
+function lexicalText(value: string): string {
+  return value.normalize('NFKC').slice(0, MAX_MEMORY_QUERY_LENGTH)
+}
+
+function tokens(normalized: string, singleHan?: string): Set<string> {
   const result = new Set<string>()
-  const normalized = value.normalize('NFKC').slice(0, MAX_MEMORY_QUERY_LENGTH)
+  if (singleHan !== undefined && normalized.includes(singleHan)) result.add(singleHan)
   const matches = normalized.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? []
   for (const token of matches) {
     if (/^\p{Script=Han}+$/u.test(token)) {
@@ -67,12 +71,18 @@ function scopeRank(item: MemoryItem, query: MemoryQuery): 1 | 2 | 3 | undefined 
 
 /** Rank only the current principal's live memories with deterministic tie breaks. */
 export function rankMemories(items: readonly MemoryItem[], query: MemoryQuery): RankedMemory[] {
-  const queryTokens = tokens(query.query ?? '')
+  const queryText = query.query ?? ''
+  const normalizedQuery = lexicalText(queryText)
+  const term = normalizedQuery.trim()
+  // A single-character search can match within an ideographic word. Keep
+  // bigrams and trigrams for longer queries to preserve their ranking.
+  const singleHan = /^\p{Script=Han}$/u.test(term) ? term : undefined
+  const queryTokens = tokens(normalizedQuery, singleHan)
   const corpus: { item: MemoryItem; rank: 1 | 2 | 3; content: Set<string>; tags: Set<string> }[] = []
   for (const item of items) {
     const rank = scopeRank(item, query)
     if (rank === undefined) continue
-    corpus.push({ item, rank, content: tokens(item.content), tags: tokens(item.tags.join(' ')) })
+    corpus.push({ item, rank, content: tokens(lexicalText(item.content), singleHan), tags: tokens(lexicalText(item.tags.join(' ')), singleHan) })
   }
   const frequency = new Map<string, number>()
   for (const { content, tags } of corpus) for (const term of queryTokens) {
@@ -96,7 +106,7 @@ export function rankMemories(items: readonly MemoryItem[], query: MemoryQuery): 
         * (termWeight * 2.2) / (termWeight + 1.2 * (0.25 + 0.75 * content.size / averageLength))
     }
     const itemOverlap = contentOverlap + tagOverlap * 2
-    if ((query.query ?? '').trim() !== '' && itemOverlap === 0) continue
+    if (queryText.trim() !== '' && itemOverlap === 0) continue
     const reasons: MemoryMatchReason[] = contentOverlap ? ['keyword'] : []
     if (tagOverlap) reasons.push('tags')
     if (item.pinned) reasons.push('pinned')
