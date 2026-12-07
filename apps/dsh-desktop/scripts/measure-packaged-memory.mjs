@@ -17,6 +17,7 @@ import {
   summarizeMemorySamples,
 } from './packaged-memory-metrics.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { resolveSourceElectronPath } from './source-electron-path.mjs'
 
 const executeFile = promisify(execFile)
 const DEFAULTS = Object.freeze({
@@ -43,7 +44,7 @@ const iterations = integerArgument('iterations', DEFAULTS.iterations, { minimum:
 const idleMs = integerArgument('idle-ms', DEFAULTS.idleMs, { minimum: 10_000, maximum: 900_000 })
 const sampleMs = integerArgument('sample-ms', DEFAULTS.sampleMs, { minimum: 1_000, maximum: 60_000 })
 const windowMs = integerArgument('window-ms', DEFAULTS.windowMs, { minimum: sampleMs, maximum: idleMs })
-const appPath = source ? electronPath : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
+const appPath = source ? resolveSourceElectronPath(electronPath) : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
   ?? join(desktopRoot, 'dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe'))
 if (process.platform !== 'win32') throw new Error('Desktop process memory measurement currently requires Windows')
 if (!existsSync(appPath)) throw new Error(`Desktop executable does not exist: ${appPath}`)

@@ -20,10 +20,11 @@ import {
   TestSshServer,
 } from '../../../packages/dsh-ssh/tests/helpers/ssh-server.ts'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { resolveSourceElectronPath } from './source-electron-path.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = process.argv.includes('--source') || process.env.DSH_DESKTOP_E2E_SOURCE === '1'
-const appPath = source ? electronPath : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
+const appPath = source ? resolveSourceElectronPath(electronPath) : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
   ?? join(appDir, 'dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe'))
 const runtimeReadyTimeoutMs = process.env.CI ? 240_000 : 180_000
 const alias = 'g01-local'
