@@ -27,6 +27,7 @@ export interface SkillEvaluationCompletion {
 
 export type SkillEvaluationCall = (sample: {
   prompt: string; skill?: string; signal: AbortSignal; grader?: SkillEvaluationGrader
+  canDispatch?: () => boolean | Promise<boolean>
 }) => Promise<SkillEvaluationCompletion>
 
 export type SkillEvaluationCalendarPreview = (events: readonly CalendarEvent[], filename?: string) => string
@@ -153,9 +154,11 @@ export async function runEvaluation(
     run = AbortSignal.any([signal, prepared.invalidated])
     run.addEventListener('abort', onAbort, { once: true })
     const dispatchOwner = () => run.aborted ? undefined : owner()
+    const canDispatch = async () => dispatchOwner() !== undefined
+      && (background === undefined || await background.canDispatch()) && dispatchOwner() !== undefined
     const callCount = evaluationCallCount(input.cases.length, input.repetitions)
     for (let ordinal = 0; ordinal < callCount; ++ordinal) {
-      if (dispatchOwner() === undefined || (background && !await background.canDispatch())) break
+      if (!await canDispatch()) break
       const trial = evaluationTrial(plan, ordinal)
       const fixture = input.cases[trial.caseIndex]!
       const admitted = await store.skillEvaluations(dispatchOwner, { kind: 'dispatch', id: input.id, ordinal, ...authorization })
@@ -171,7 +174,7 @@ export async function runEvaluation(
       try {
         try {
           result = await prepared.complete({ prompt: fixture.input, skill: trial.variant === 'candidate' ? candidate.body : baseline?.body,
-            signal: attempt, ...(input.grader ? { grader: input.grader } : {}) })
+            signal: attempt, canDispatch, ...(input.grader ? { grader: input.grader } : {}) })
         } catch { result = { outcome: attempt.aborted ? 'cancelled' : 'failed' } }
         if (result.outcome === 'stop' && !attempt.aborted && owner() !== undefined) {
           if (input.grader === 'calendar-ics') artifact = gradeCalendar(result.calendarArguments, artifacts.calendar)

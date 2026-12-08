@@ -78,6 +78,31 @@ it('stops a prepared comparison when its configured provider or effective contro
   expect(stream).toHaveBeenCalledTimes(1)
 })
 
+it('checks dispatch permission after preparing the SDK call again', async () => {
+  const { model, stream, prepareCall } = fixture()
+  const signal = new AbortController().signal
+  const evaluation = await model.prepare('configured', 'chosen', 384, signal)
+  expect(await evaluation.complete({ prompt: 'Baseline', signal })).toMatchObject({ outcome: 'stop' })
+
+  const preparing = Promise.withResolvers<void>()
+  const finishPreparing = Promise.withResolvers<void>()
+  const prepare = prepareCall.getMockImplementation()!
+  prepareCall.mockImplementationOnce(async config => {
+    preparing.resolve()
+    await finishPreparing.promise
+    return prepare(config)
+  })
+  let allowed = true
+  const candidate = { prompt: 'Candidate', signal, canDispatch: () => allowed }
+  const result = evaluation.complete(candidate)
+  await preparing.promise
+  allowed = false
+  finishPreparing.resolve()
+
+  await expect(result).resolves.toEqual({ outcome: 'cancelled' })
+  expect(stream).toHaveBeenCalledTimes(1)
+})
+
 it('binds deferred authorization to the exact model and live SDK generation', async () => {
   const { model, stream, events, setModels } = fixture()
   const signal = new AbortController().signal

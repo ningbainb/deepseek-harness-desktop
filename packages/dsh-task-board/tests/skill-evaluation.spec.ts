@@ -248,10 +248,10 @@ it('grades real EPUB files against immutable local holdouts and settles the same
     expect(result.body.report.observations.map(({ artifactDigest }: { artifactDigest: string }) => artifactDigest)).toEqual(hashes)
     expect(hashes).toHaveLength(4)
     expect(complete.mock.calls.map(([{ signal: _, ...sample }]) => sample)).toEqual([
-      { prompt: cases[0]!.input, skill: 'Use the exact approved total.', grader: 'book-epub' },
-      { prompt: cases[0]!.input, skill: revisedBody, grader: 'book-epub' },
-      { prompt: cases[1]!.input, skill: revisedBody, grader: 'book-epub' },
-      { prompt: cases[1]!.input, skill: 'Use the exact approved total.', grader: 'book-epub' },
+      { prompt: cases[0]!.input, skill: 'Use the exact approved total.', grader: 'book-epub', canDispatch: expect.any(Function) },
+      { prompt: cases[0]!.input, skill: revisedBody, grader: 'book-epub', canDispatch: expect.any(Function) },
+      { prompt: cases[1]!.input, skill: revisedBody, grader: 'book-epub', canDispatch: expect.any(Function) },
+      { prompt: cases[1]!.input, skill: 'Use the exact approved total.', grader: 'book-epub', canDispatch: expect.any(Function) },
     ])
     expect(JSON.stringify(result.body)).not.toMatch(/Continue|A summary|Field notes|Prepare the workshop/u)
     expect(await request(route, run)).toEqual(result)
@@ -347,8 +347,8 @@ it('uses the local preview output for calendar grades and keeps the expected eve
       { variant: 'candidate', matched: true, artifactDigest: expect.stringMatching(/^[0-9a-f]{64}$/u) },
     ] } } })
     expect(complete.mock.calls.map(([{ signal: _, ...sample }]) => sample)).toEqual([
-      { prompt: grade.cases[0]!.input, grader: 'calendar-ics', skill: undefined },
-      { prompt: grade.cases[0]!.input, grader: 'calendar-ics', skill: body },
+      { prompt: grade.cases[0]!.input, grader: 'calendar-ics', skill: undefined, canDispatch: expect.any(Function) },
+      { prompt: grade.cases[0]!.input, grader: 'calendar-ics', skill: body, canDispatch: expect.any(Function) },
     ])
     expect(render.mock.calls).toEqual(Array.from({ length: 2 }, () => [
       [{ summary: 'Calendar request', start: '2027-01-06T02:00Z' }], 'review.ics',

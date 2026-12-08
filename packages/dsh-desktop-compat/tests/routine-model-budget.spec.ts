@@ -117,6 +117,28 @@ it('skips the adapter when an admitted request is cancelled while admission is p
   expect(settle).toHaveBeenCalledExactlyOnceWith({ id: admit.mock.calls[0]![0].id, outcome: 'cancelled' })
 })
 
+it('checks the live owner again after admitting a request and before calling the adapter', async () => {
+  const { track, admit, resolve, settle, adapterDispatch, collect } = await fixture()
+  track('desktop-owner', routineSession, 'slot-key')
+  const started = Promise.withResolvers<void>()
+  const admission = Promise.withResolvers<Awaited<ReturnType<RoutineModelBudget['admit']>>>()
+  admit.mockImplementationOnce(() => {
+    started.resolve()
+    return admission.promise
+  })
+
+  const result = collect(routineSession)
+  await started.promise
+  resolve.mockReturnValue(undefined)
+  admission.resolve('admitted')
+
+  expect(await result).toEqual([{
+    type: 'finish', reason: { kind: 'error', failure: expect.objectContaining({ code: 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE' }) },
+  }])
+  expect(adapterDispatch).not.toHaveBeenCalled()
+  expect(settle).toHaveBeenCalledExactlyOnceWith({ id: admit.mock.calls[0]![0].id, outcome: 'cancelled' })
+})
+
 it.each([
   [{ kind: 'stop' }, 'completed'],
   [{ kind: 'max-tokens' }, 'truncated'],

@@ -122,7 +122,8 @@ export function installRoutineModelBudgetGate(ctx: Context, resolve: RoutineMode
         ctx.logger?.warn?.('dsh-desktop-compat: personal routine model request settlement unavailable')
       }
     }
-    if (signal?.aborted || sessions.get(sessionId) !== tracked) {
+    // The owner can change while the allowance transaction is in flight.
+    if (signal?.aborted || sessions.get(sessionId) !== tracked || readBudget(owner) === undefined) {
       await settle('cancelled')
       yield finishDenied(unavailable, signal)
       return

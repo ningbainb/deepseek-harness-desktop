@@ -12,6 +12,7 @@ interface EvaluationSample {
     skill?: string;
     grader?: ArtifactGrader;
     signal: AbortSignal;
+    canDispatch?: () => boolean | Promise<boolean>;
 }
 interface EvaluationCompletion {
     outcome: 'stop' | 'truncated' | 'failed' | 'cancelled';

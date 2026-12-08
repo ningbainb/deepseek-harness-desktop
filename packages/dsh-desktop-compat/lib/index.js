@@ -156,7 +156,7 @@ function installRoutineModelBudgetGate(ctx, resolve) {
 				ctx.logger?.warn?.("dsh-desktop-compat: personal routine model request settlement unavailable");
 			}
 		};
-		if (signal?.aborted || sessions.get(sessionId) !== tracked) {
+		if (signal?.aborted || sessions.get(sessionId) !== tracked || readBudget(owner) === void 0) {
 			await settle("cancelled");
 			yield finishDenied(unavailable, signal);
 			return;
@@ -13900,6 +13900,11 @@ function createSkillEvaluationModel(ctx) {
 					if (!supportsText(prepared.inputModalities) || controlDigest(prepared.config) !== frozenControls) {
 						changed.abort();
 						return { outcome: "failed" };
+					}
+					if (sample.canDispatch !== void 0) {
+						if (!await sample.canDispatch()) return { outcome: "cancelled" };
+						if (currentGeneration(provider) !== generation) changed.abort();
+						active.throwIfAborted();
 					}
 					if (mode !== "text") {
 						const preview = toolPreviews[mode];

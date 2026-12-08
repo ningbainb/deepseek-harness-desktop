@@ -17,6 +17,7 @@ interface EvaluationSample {
   skill?: string
   grader?: ArtifactGrader
   signal: AbortSignal
+  canDispatch?: () => boolean | Promise<boolean>
 }
 
 interface EvaluationCompletion {
@@ -392,6 +393,12 @@ export function createSkillEvaluationModel(ctx: Context) {
         if (!supportsText(prepared.inputModalities) || controlDigest(prepared.config) !== frozenControls) {
           changed.abort()
           return { outcome: 'failed' }
+        }
+        // Admission and SDK preparation can both wait while the device state changes.
+        if (sample.canDispatch !== undefined) {
+          if (!await sample.canDispatch()) return { outcome: 'cancelled' }
+          if (currentGeneration(provider) !== generation) changed.abort()
+          active.throwIfAborted()
         }
         if (mode !== 'text') {
           const preview = toolPreviews[mode]

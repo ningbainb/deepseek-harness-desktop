@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SkillCandidate } from '../src/core/skill-candidates.ts'
 import type { SkillEvaluationCommand, SkillEvaluationReport } from '../src/core/skill-evaluation.ts'
 import type { SkillOptimizationCommand, SkillOptimizationPlan } from '../src/core/skill-optimization.ts'
+import type { SkillEvaluationCall } from '../src/host/skill-evaluation-route.ts'
 import { runSkillOptimizationWhenIdle } from '../src/host/skill-optimization-runtime.ts'
 
 function fixture() {
@@ -42,7 +43,8 @@ function fixture() {
         return { kind: 'admitted' }
       case 'observe':
         report.observations.push(command.observation)
-        if (report.observations.length === 8) report.status = 'completed'
+        if (command.observation.outcome === 'cancelled') report.status = 'interrupted'
+        else if (report.observations.length === 8) report.status = 'completed'
         return { kind: 'report', report }
       case 'interrupt':
         return { kind: 'report', report: { ...report, status: 'interrupted' } }
@@ -55,7 +57,9 @@ function fixture() {
     : { kind: 'transitioned' })
   const store = { skillOptimization, skillCandidates, skillEvaluations, skillReleases }
   const authorizationKey = vi.fn(() => plan.authorizationKey)
-  const complete = vi.fn(async () => ({ outcome: 'stop' as const, text: 'response' }))
+  const providerDispatch = vi.fn(async () => ({ outcome: 'stop' as const, text: 'response' }))
+  const complete = vi.fn<SkillEvaluationCall>(async sample =>
+    sample.canDispatch && !await sample.canDispatch() ? { outcome: 'cancelled' } : providerDispatch())
   const prepare = vi.fn(async () => ({ invalidated: new AbortController().signal, complete, authorizationKey: authorizationKey() }))
   const model = { providers: () => [plan.provider], models: async () => [plan.model], authorizationKey, prepare }
   const releaseChanged = vi.fn()
@@ -72,7 +76,7 @@ function fixture() {
   const allowsIdleWork = vi.fn(async () => true)
   const run = () => runSkillOptimizationWhenIdle(store as unknown as Parameters<typeof runSkillOptimizationWhenIdle>[0],
     context, allowsIdleWork, new AbortController().signal)
-  return { plan, store, model, complete, allowsIdleWork, releaseChanged, run }
+  return { plan, store, model, complete, providerDispatch, allowsIdleWork, releaseChanged, run }
 }
 
 describe('idle skill optimization runtime', () => {
@@ -131,6 +135,35 @@ describe('idle skill optimization runtime', () => {
     expect(test.store.skillOptimization).toHaveBeenLastCalledWith(expect.any(Function), {
       kind: 'finish', id: test.plan.id, state: 'interrupted', candidateVersion: 2,
     })
+  })
+
+  it('stops before the provider when the foreground becomes busy during admission', async () => {
+    const test = fixture()
+    let enteredDispatch!: () => void
+    const admitting = new Promise<void>(resolve => { enteredDispatch = resolve })
+    let finishDispatch!: () => void
+    const admitted = new Promise<void>(resolve => { finishDispatch = resolve })
+    const evaluate = test.store.skillEvaluations.getMockImplementation()!
+    test.store.skillEvaluations.mockImplementation(async (owner, command) => {
+      const result = await evaluate(owner, command)
+      if (command.kind === 'dispatch') {
+        enteredDispatch()
+        await admitted
+      }
+      return result
+    })
+
+    const run = test.run()
+    await admitting
+    test.allowsIdleWork.mockResolvedValue(false)
+    finishDispatch()
+
+    await expect(run).resolves.toBe(false)
+    expect(test.providerDispatch).not.toHaveBeenCalled()
+    expect(test.store.skillEvaluations).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({
+      kind: 'observe', observation: expect.objectContaining({ outcome: 'cancelled' }),
+    }))
+    expect(test.releaseChanged).not.toHaveBeenCalled()
   })
 
   it('interrupts a grant from an earlier model generation before saving or sending', async () => {
