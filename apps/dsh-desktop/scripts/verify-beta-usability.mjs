@@ -21,6 +21,10 @@ const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const baseline = process.argv.includes('--baseline')
 const diagnoseObservers = process.env.DSH_DESKTOP_DIAGNOSE_OBSERVERS === '1'
 const observerAttributions = []
+const diagnoseStartup = process.argv.includes('--diagnose-startup') || process.env.DSH_DESKTOP_DIAGNOSE_STARTUP === '1'
+const startupLaunches = []
+const startupCaptures = []
+let startupWrite = Promise.resolve()
 const output = resolve(process.argv.find(argument => argument.startsWith('--output='))?.slice(9)
   ?? process.env.DSH_DESKTOP_BETA_SCREENSHOTS
   ?? join(tmpdir(), `dsh-beta-usability-${baseline ? 'baseline' : 'candidate'}`))
@@ -88,6 +92,117 @@ const server = createServer(async (request, response) => {
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
 const port = server.address().port
 
+function startupResource(value) {
+  // Keep fixed route groups and paths to application bundles in the receipt.
+  const url = URL.parse(value)
+  if (url?.protocol !== 'dsh-runtime:' || url.hostname !== 'app') return 'other-origin'
+  const path = url.pathname
+  if (path === '/') return path
+  if (/^\/(?:assets\/[\w.-]+|plugins\/(?:@(?:deepseek-ai|linxin666|ningbainb)\/)?[\w.-]+(?:\/[\w.-]+)*)\.(?:m?js|css|wasm)$/u.test(path)
+    && path.length <= 160) return path
+  const api = path.match(/^\/api\/(auth|client|models?|session|settings|workspace)(?:\/|$)/u)?.[0]
+  return api ?? (path.startsWith('/api/') ? 'runtime-api' : 'runtime-resource')
+}
+
+function startupErrorKind(message) {
+  const reactCode = message.match(/Minified React error #(\d{1,4})\b/u)?.[1]
+  if (reactCode) return `react-${reactCode}`
+  const kinds = [
+    [ 'client-module-load', /dynamic(?:ally imported)? module|module script|failed to import|required client module|\[dsh-web\]/iu ],
+    [ 'content-security-policy', /content security policy|Refused to (?:load|execute|connect)/iu ],
+    [ 'renderer-transport', /runtime carrier|duplex|pipe.*(?:closed|disconnected)|transport/iu ],
+    [ 'network', /failed to (?:load resource|fetch)|net::ERR_|networkerror/iu ],
+    [ 'property-access', /cannot read propert(?:y|ies)|cannot set propert(?:y|ies)/iu ],
+    [ 'undefined-reference', /is not defined|is not a function/iu ],
+  ]
+  return kinds.find(([, pattern]) => pattern.test(message))?.[0] ?? 'other'
+}
+
+function watchRuntimeStartup(context) {
+  const started = performance.now()
+  const receipt = { launch: startupLaunches.length + 1, samples: [], errors: [], responses: [], httpErrors: [], requestFailures: [], dropped: {} }
+  startupLaunches.push(receipt)
+  const elapsedMs = () => Math.round(performance.now() - started)
+  const save = () => {
+    startupWrite = startupWrite.then(() => writeFile(join(output, 'startup-diagnostics.json'), JSON.stringify(startupLaunches, null, 2) + '\n'))
+      .catch(() => console.error('Beta startup diagnostics could not be saved'))
+  }
+  const record = (key, limit, data) => {
+    if (receipt[key].length < limit) {
+      receipt[key].push({ elapsedMs: elapsedMs(), ...data })
+      return true
+    }
+    receipt.dropped[key] = (receipt.dropped[key] ?? 0) + 1
+    return false
+  }
+  const webError = event => {
+    const problem = event.error()
+    const name = /^(?:Error|TypeError|ReferenceError|SyntaxError|RangeError|AbortError)$/u.test(problem.name) ? problem.name : 'Error'
+    const frames = [...(problem.stack ?? '').slice(0, 4096).matchAll(/(dsh-runtime:\/\/app\/[^\s():]{0,300}):(\d{1,6}):(\d{1,6})/gu)]
+      .slice(0, 5).map(([, url, line, column]) => ({ resource: startupResource(url), line: Number(line), column: Number(column) }))
+    if (record('errors', 40, { channel: 'weberror', name, kind: startupErrorKind(problem.message.slice(0, 2000)), frames })) save()
+  }
+  const consoleMessage = message => {
+    const level = message.type()
+    if (level !== 'error' && level !== 'warning') return
+    const { url, lineNumber, columnNumber } = message.location()
+    record('errors', 40, { channel: 'console', level, kind: startupErrorKind(message.text().slice(0, 2000)),
+      resource: startupResource(url), line: lineNumber, column: columnNumber })
+  }
+  const receivedResponse = response => {
+    const resource = startupResource(response.url())
+    const status = response.status()
+    if (status >= 400) record('httpErrors', 30, { resource, status })
+    else if (resource !== 'other-origin') record('responses', 120, { resource, status })
+  }
+  const requestFailed = request => {
+    const failure = request.failure()?.errorText ?? ''
+    record('requestFailures', 30, { resource: startupResource(request.url()),
+      code: /^net::ERR_[A-Z_0-9]{1,70}$/u.test(failure) ? failure : 'other' })
+  }
+  const handlers = { weberror: webError, console: consoleMessage, response: receivedResponse, requestfailed: requestFailed }
+  for (const [event, listener] of Object.entries(handlers)) context.on(event, listener)
+
+  function sample(stage, page) {
+    const at = elapsedMs()
+    const deadline = new AbortController()
+    const observed = page?.evaluate(() => {
+      const state = selector => {
+        const element = document.querySelector(selector)
+        if (!element) return null
+        const { width, height } = element.getBoundingClientRect()
+        const { display, visibility, opacity } = getComputedStyle(element)
+        return { children: element.childElementCount, width, height, display, visibility, opacity }
+      }
+      const runtimeDocument = location.protocol === 'dsh-runtime:' && location.hostname === 'app'
+      return { runtimeDocument, readyState: document.readyState, bodyChildren: document.body?.childElementCount ?? 0,
+        mainPreload: Boolean(globalThis.dshDesktop), transportPreload: Boolean(globalThis.dshDesktopTransport),
+        bridgeInstalled: Boolean(globalThis.__DSH_TRANSPORT__), boot: state('[data-dsh-boot]'), root: state('#root'),
+        frame: state('[data-dsh-frame]'), sidebar: state('[data-pane="sidebar"]'), nativeSidebar: state('[class*="sidebarCol"]'),
+        dialog: state('[role="dialog"], dialog[open]') }
+    })
+    const expired = delay(2_000, null, { signal: deadline.signal, ref: false }).catch(() => null)
+    startupCaptures.push(Promise.race([observed, expired]).catch(() => null).then(dom => {
+      deadline.abort()
+      receipt.samples.push({ stage, elapsedMs: at, dom: dom ?? null })
+      save()
+    }))
+  }
+  let checkpoints = []
+  return {
+    sample,
+    runtimeReached(page) {
+      sample('runtime-url', page)
+      checkpoints = [5_000, 30_000, 120_000].map(ms => setTimeout(() => sample(`runtime-url-plus-${ms}ms`, page), ms).unref())
+    },
+    finish(stage, page) {
+      for (const checkpoint of checkpoints) clearTimeout(checkpoint)
+      for (const [event, listener] of Object.entries(handlers)) context.off(event, listener)
+      sample(stage, page)
+    },
+  }
+}
+
 async function launch() {
   app = await electron.launch({ executablePath: executable ?? electronPath, timeout: 600_000,
     args: executable ? [] : [join(appDir, 'src', 'main.mjs')], cwd: appDir,
@@ -95,16 +210,28 @@ async function launch() {
       DSH_HOME: dshHome, DSH_AGENTS_HOME: join(temporary, 'agents'),
       DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_VERIFY_UPDATER: '0',
       DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_BETA_FIXTURE_KEY: 'synthetic-test-key' } })
-  if (diagnoseObservers) await app.context().addInitScript(installObserverAttribution)
-  await useChineseFixtureLocale(app)
-  // Profile/package discovery can precede the first native window on a cold HDD.
-  page = await app.firstWindow({ timeout: 600_000 })
-  page.setDefaultTimeout(60_000)
-  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
-  // Electron may create/load its first document before launch resolves. Reload
-  // only in explicit diagnostic mode so all renderer observers have provenance.
-  if (diagnoseObservers) await page.reload({ waitUntil: 'domcontentloaded', timeout: 600_000 })
-  await page.locator('[data-pane="sidebar"]').waitFor({ state: 'visible', timeout: 600_000 })
+  const startup = diagnoseStartup ? watchRuntimeStartup(app.context()) : undefined
+  let startupPage
+  let startupStage = 'first-window'
+  try {
+    if (diagnoseObservers) await app.context().addInitScript(installObserverAttribution)
+    await useChineseFixtureLocale(app)
+    // Profile/package discovery can precede the first native window on a cold HDD.
+    page = startupPage = await app.firstWindow({ timeout: 600_000 })
+    startup?.sample('first-window', page)
+    page.setDefaultTimeout(60_000)
+    startupStage = 'runtime-url'
+    await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
+    // Electron may create/load its first document before launch resolves. Reload
+    // only in explicit diagnostic mode so all renderer observers have provenance.
+    if (diagnoseObservers) await page.reload({ waitUntil: 'domcontentloaded', timeout: 600_000 })
+    startup?.runtimeReached(page)
+    startupStage = 'sidebar'
+    await page.locator('[data-pane="sidebar"]').waitFor({ state: 'visible', timeout: 600_000 })
+    startupStage = 'sidebar-visible'
+  } finally {
+    startup?.finish(startupStage, startupPage)
+  }
   const expand = page.getByRole('button', { name: /^(打开侧边栏|Open sidebar)$/u })
   if (await expand.count()) await expand.click()
   await page.locator('[data-row-key^="workspace:"]').first().waitFor({ state: 'visible', timeout: 600_000 })
@@ -607,6 +734,9 @@ try {
   await new Promise(resolveClose => server.close(resolveClose))
   try { await closeIsolatedElectron(app) } catch (error) {
     throw new AggregateError([failure, error].filter(Boolean), 'beta usability cleanup failed')
+  } finally {
+    await Promise.allSettled(startupCaptures)
+    await startupWrite
   }
 }
 
