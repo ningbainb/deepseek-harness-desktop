@@ -13,6 +13,7 @@ import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { SIDEBAR_TOOLS_SCRIPT } from '../src/sidebar-tools.mjs'
+import { waitForNativeSidebar } from './sidebar-tools-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { installObserverAttribution } from './observer-attribution-fixture.mjs'
 
@@ -227,13 +228,11 @@ async function launch() {
     if (diagnoseObservers) await page.reload({ waitUntil: 'domcontentloaded', timeout: 600_000 })
     startup?.runtimeReached(page)
     startupStage = 'sidebar'
-    await page.locator('[data-pane="sidebar"]').waitFor({ state: 'visible', timeout: 600_000 })
+    await waitForNativeSidebar(page, { timeout: 600_000 })
     startupStage = 'sidebar-visible'
   } finally {
     startup?.finish(startupStage, startupPage)
   }
-  const expand = page.getByRole('button', { name: /^(打开侧边栏|Open sidebar)$/u })
-  if (await expand.count()) await expand.click()
   await page.locator('[data-row-key^="workspace:"]').first().waitFor({ state: 'visible', timeout: 600_000 })
   await page.waitForTimeout(1500)
 }
