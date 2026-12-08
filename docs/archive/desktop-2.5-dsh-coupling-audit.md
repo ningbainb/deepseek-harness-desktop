@@ -1297,8 +1297,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 1 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 3 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 1 | stop |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 1 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 1 | stop |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 2 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 2 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 10 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 2 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 1 | start |

@@ -192,8 +192,8 @@ export class DshRuntimeProvider {
     return this.#invoke('runtime.lifecycle', 'start', () => this.controller.start(options))
   }
 
-  stop() {
-    return this.#invoke('runtime.lifecycle', 'stop', () => this.controller.stop())
+  stop(options) {
+    return this.#invoke('runtime.lifecycle', 'stop', () => this.controller.stop(options))
   }
 
   forceStop() {
@@ -388,7 +388,7 @@ export class ActiveRuntimeProvider extends EventEmitter {
 
   provider(profileName) { return this.providers.get(profileName) }
   start(options) { return this.active.start(options) }
-  stop() { return this.active.stop() }
+  stop(options) { return this.active.stop(options) }
   forceStop() { return this.active.forceStop() }
   recover() { return this.active.recover() }
   restart() { return this.active.restart() }

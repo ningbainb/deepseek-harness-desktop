@@ -10147,13 +10147,13 @@
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-shutdown-control.test.mjs",
       "operation": "start",
-      "count": 1
+      "count": 2
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-shutdown-control.test.mjs",
       "operation": "stop",
-      "count": 1
+      "count": 2
     },
     {
       "category": "runtime-lifecycle",

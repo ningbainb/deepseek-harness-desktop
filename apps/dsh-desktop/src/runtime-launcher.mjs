@@ -38,7 +38,8 @@ import { consumeRuntimeReviewDeviceGate } from './runtime-review-device-gate.mjs
 import { createRuntimeStartupTiming } from './runtime-startup-timing.mjs'
 import { createDesktopFrontendFetch } from './runtime-frontend-assets.mjs'
 import {
-  finalizeRuntimeReadiness, RUNTIME_HTTP_READY_LINE, RUNTIME_RELOCATION_VERIFY_ENV, verifyRelocatedSessionCatalog,
+  captureRelocationSessionCatalog, finalizeRuntimeReadiness, readRelocationCatalogExpectation,
+  RUNTIME_HTTP_READY_LINE, RUNTIME_RELOCATION_VERIFY_ENV, verifyRelocatedSessionCatalog,
 } from './runtime-readiness.mjs'
 import { transportBootstrapScript } from './runtime-renderer-bootstrap.mjs'
 import { workbenchFeatureRows } from './workbench-bundle-presentation.mjs'
@@ -235,7 +236,7 @@ async function run() {
   })
   // Entry includes Node initialization and this module's static dependency graph.
   markStartup('entry')
-  const verifyRelocation = process.env[RUNTIME_RELOCATION_VERIFY_ENV] === '1'
+  const relocationVerification = process.env[RUNTIME_RELOCATION_VERIFY_ENV]
   delete process.env[RUNTIME_RELOCATION_VERIFY_ENV]
   const dshHome = process.env.DSH_HOME
   if (typeof dshHome !== 'string' || dshHome === '') throw new Error('DSH_HOME is required')
@@ -337,23 +338,28 @@ async function run() {
   }
   let pipeServer
   let accountCallback
+  let closeShutdownControl
   const eventStreams = createRuntimeEventStreamDrain()
   let shuttingDown = false
   let forceTimer
-  const shutdown = async (code) => {
+  const shutdown = async (code, { captureCatalog = false, acknowledge = false } = {}) => {
     if (shuttingDown) {
       process.exit(code)
       return
     }
     shuttingDown = true
+    if (!acknowledge) closeShutdownControl?.()
     const shutdownStarted = performance.now()
     const markShutdown = phase => process.stdout.write(`[runtime-shutdown] ${phase}=${Math.round(performance.now() - shutdownStarted)}ms\n`)
     const cleanupTimeout = process.platform === 'win32' ? WINDOWS_RUNTIME_CLEANUP_TIMEOUT_MS : 5_000
-    forceTimer = setTimeout(() => {
-      markShutdown('cleanup-timeout')
-      process.exit(code)
-    }, cleanupTimeout)
-    forceTimer.unref()
+    const scheduleCleanupDeadline = () => {
+      forceTimer = setTimeout(() => {
+        markShutdown('cleanup-timeout')
+        process.exit(code)
+      }, cleanupTimeout)
+      forceTimer.unref()
+    }
+    if (!captureCatalog) scheduleCleanupDeadline()
     try {
       const drained = pipeIdentity === undefined ? await eventStreams.drain(ctx?.get('webServer')?.port) : 0
       process.stdout.write(`[desktop] completed ${drained} event streams before Runtime disposal\n`)
@@ -361,6 +367,14 @@ async function run() {
       await accountCallback?.close()
       await pipeServer?.close()
       markShutdown('transport-closed')
+      let catalog
+      if (captureCatalog) {
+        // The parent bounds the relocation shutdown. Allow the SDK to flush
+        // before taking the snapshot and start the normal disposal timer after it.
+        try { catalog = await captureRelocationSessionCatalog(ctx?.get('sessionPersistence', false)) }
+        catch { process.stderr.write('[migration] could not capture source session catalog\n') }
+        scheduleCleanupDeadline()
+      }
       await ctx?.fiber.dispose()
       markShutdown('context-disposed')
       if (!migrationCommitted) await legacySettings.rollback()
@@ -368,6 +382,7 @@ async function run() {
       markShutdown('cleanup-complete')
       clearTimeout(forceTimer)
       process.exitCode = code
+      return catalog
     } catch {
       markShutdown('cleanup-failed')
       process.exit(code)
@@ -376,6 +391,7 @@ async function run() {
   process.on('SIGTERM', () => { void shutdown(0) })
   process.on('SIGINT', () => { void shutdown(130) })
   installFailLoud(NAME, process, async () => {
+    closeShutdownControl?.()
     await ctx?.fiber.dispose()
     if (!migrationCommitted) await legacySettings.rollback()
     await disposeProxy()
@@ -416,8 +432,9 @@ async function run() {
     })
     markStartup('boot')
 
-    if (verifyRelocation) {
-      const count = await verifyRelocatedSessionCatalog(ctx.get('sessionPersistence', false))
+    if (relocationVerification !== undefined) {
+      const expectedCatalog = await readRelocationCatalogExpectation(relocationVerification, dshHome)
+      const count = await verifyRelocatedSessionCatalog(ctx.get('sessionPersistence', false), { expectedCatalog })
       process.stdout.write(`[migration] verified relocated session catalog count=${count}\n`)
     }
 
@@ -446,7 +463,8 @@ async function run() {
       })
     }
 
-    await listenRuntimeShutdownControl(shutdownControl, () => shutdown(0), {
+    closeShutdownControl = await listenRuntimeShutdownControl(shutdownControl, () => shutdown(0, { acknowledge: true }), {
+      relocate: () => shutdown(0, { captureCatalog: true, acknowledge: true }),
       // After cleanup, let the controller finish reading the acknowledgement
       // before exiting regardless of unrelated surviving handles.
       onStopped: () => process.exit(process.exitCode ?? 0),
@@ -487,6 +505,7 @@ async function run() {
       throw new Error('desktop Runtime did not reach migration commit readiness')
     }
   } catch (error) {
+    closeShutdownControl?.()
     await accountCallback?.close()
     await pipeServer?.close()
     await ctx?.fiber.dispose()

@@ -2,19 +2,18 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, parse, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { DESKTOP_DATA_LOCATION_FILE, readDesktopDataLocation, writeDesktopDataLocation } from '../src/desktop-data-location.mjs'
-import { createDesktopDataMigration } from '../src/desktop-data-migration.mjs'
-import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { rpc, rpcResult } from './runtime-rpc-fixture.mjs'
 
@@ -46,7 +45,7 @@ async function runSdkFixture(backend, action, id, messageId) {
   assert.equal(basename(isolatedHome), 'os-home')
   assert.match(basename(root), /^dsh-data-migration-session-[^\\/]+$/u)
   assert.equal(await realpath(tmpdir()), join(root, 'temp'))
-  assert.ok(['seed', 'source', 'target', 'inaccessible-target'].includes(action))
+  assert.ok(['seed', 'source', 'target', 'seed-target', 'inaccessible-target'].includes(action))
   const home = join(root, action.endsWith('target') ? 'target' : 'source')
   const workspace = join(root, 'workspace')
   const [cordis, session, provider] = await Promise.all([
@@ -57,7 +56,7 @@ async function runSdkFixture(backend, action, id, messageId) {
   try {
     await context.plugin(provider, { root: join(home, 'sessions') })
     const persistence = context.sessionPersistence
-    if (action === 'seed') {
+    if (action === 'seed' || action === 'seed-target') {
       const createdAt = Date.UTC(2026, 0, 1)
       const header = session.buildSessionHeader(id, { cwd: workspace, createdAt, delegationDepth: 0 })
       const events = [
@@ -77,22 +76,23 @@ async function runSdkFixture(backend, action, id, messageId) {
       } finally { await writer.close() }
       result = { events }
     }
-    const listed = (await persistence.list()).filter(item => item.header.id === id)
-    assert.equal(listed.length, 1, 'published SDK lists the fixture ID exactly once')
+    const catalog = (await persistence.list()).map(item => item.header.id).sort()
+    assert.equal(catalog.filter(item => item === id).length, 1, 'published SDK lists the fixture ID exactly once')
     if (action === 'inaccessible-target') {
       const code = 'SESSION_STORAGE_IDENTITY'
       await assert.rejects(() => persistence.stat(id), { code })
       await assert.rejects(() => persistence.open(id, 'read'), { code })
       result = { id, stat: code, open: code }
     } else {
-      assert.ok(await persistence.stat(id), 'published SDK can stat the stored fixture')
+      const stored = await persistence.stat(id)
+      assert.ok(stored, 'published SDK can stat the stored fixture')
       const reader = await persistence.open(id, 'read')
       try {
         assert.equal(reader.header.id, id)
         assert.equal(reader.header.cwd, workspace)
         const { events } = await reader.read()
         if (result) assert.deepEqual(events, result.events)
-        result = { events }
+        result = { events, catalog, location: stored.location }
       } finally { await reader.close() }
     }
   } finally { await context.fiber.dispose() }
@@ -109,7 +109,7 @@ async function waitFor(description, check, timeout = 60_000) {
   throw new Error(`Timed out waiting for ${description}`)
 }
 
-async function verifyMigration(backend, temp, proxyOrigin) {
+async function verifyMigration(backend, temp, proxyOrigin, { replaceSession = false } = {}) {
   const root = await realpath(await mkdtemp(join(temp, prefix)))
   assert.match(relative(temp, root), /^dsh-data-migration-session-[^\\/]+$/u)
   const source = join(root, 'source')
@@ -121,9 +121,14 @@ async function verifyMigration(backend, temp, proxyOrigin) {
   const journal = join(userData, 'desktop-data-migration.json')
   const runtimeLog = join(userData, 'logs', 'runtime.log')
   const relaunch = join(root, 'relaunch-requested')
-  const id = randomUUID()
-  const messageId = randomUUID()
-  const historyRequest = { address: { kind: 'session', sessionId: id }, maxMessages: 20 }
+  const makeSession = () => ({ id: randomUUID(), messageId: randomUUID() })
+  const first = makeSession()
+  const replaced = replaceSession ? makeSession() : undefined
+  const replacement = replaceSession ? makeSession() : undefined
+  const originals = replaced ? [first, replaced] : [first]
+  const fixtureIds = new Set([...originals, ...(replacement ? [replacement] : [])].map(session => session.id))
+  const shouldRollBack = backend === 'sqlite' || replaceSession
+  const historyRequest = sessionId => ({ address: { kind: 'session', sessionId }, maxMessages: 20 })
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       /^(?:PATH|WINDIR|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|PATHEXT|PROGRAMFILES(?:\(X86\))?|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE)$/iu.test(key))),
@@ -138,14 +143,27 @@ async function verifyMigration(backend, temp, proxyOrigin) {
   }
   let app
   let child
-  const readJournal = async () => JSON.parse(await readFile(journal, 'utf8'))
-  const readSdk = async action => {
+  let launchNumber = 0
+  let relaunchRequest
+  const owned = new Set()
+  const readJournal = async () => {
+    try { return JSON.parse(await readFile(journal, 'utf8')) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  const readSdk = async (action, { id, messageId } = first) => {
     const { stdout } = await run(electronPath, [script, '--sdk-fixture', backend, action, id, messageId], {
       cwd: root, windowsHide: true, timeout: 45_000, env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     })
     return JSON.parse(stdout.trim())
   }
+  async function captureProcesses() {
+    for (const pid of await ownedProcessIds(child.pid)) owned.add(pid)
+  }
+
   async function launch() {
+    launchNumber += 1
+    relaunchRequest = relaunch + '-' + launchNumber
     app = await electron.launch({ executablePath: electronPath, cwd: appDir, env, timeout: 180_000,
       args: [mainEntry, `--proxy-server=${proxyOrigin}`, '--proxy-bypass-list=127.0.0.1;localhost;[::1];dsh.internal',
         '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--disable-sync', '--no-first-run'],
@@ -156,25 +174,45 @@ async function verifyMigration(backend, temp, proxyOrigin) {
       app.relaunch = () => process.getBuiltinModule('node:fs').writeFileSync(relaunch, 'requested\n')
       await app.whenReady()
       return app.getPath('userData')
-    }, relaunch), userData)
+    }, relaunchRequest), userData)
+    await captureProcesses()
   }
   async function close() {
-    if (child?.exitCode === null && child.signalCode === null) await closeIsolatedElectron(app, { child })
+    try {
+      if (child?.exitCode === null && child.signalCode === null) await closeIsolatedElectron(app, { child })
+    } finally {
+      if (owned.size) await waitFor('owned Electron processes to exit', () => ownedProcessesStopped([...owned]), 30_000)
+      owned.clear()
+    }
     app = undefined
     child = undefined
   }
-  async function openRuntimeSession() {
+  async function openRuntimePage() {
     const page = await app.firstWindow({ timeout: 180_000 })
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180_000 })
     await page.locator('[data-dsh-frame]').waitFor({ timeout: 180_000 })
-    const sessions = await rpc(page, 'session.list', {})
-    assert.equal(sessions.items.filter(item => item.sessionId === id).length, 1, 'Desktop lists the fixture ID exactly once')
+    await captureProcesses()
     return page
   }
-  async function assertRuntimeHistory(events) {
-    const history = await rpc(await openRuntimeSession(), 'session.events', historyRequest)
-    assert.equal(history.hasMore, false)
-    assert.deepEqual(history.records.map(row => row.event), events)
+  async function assertRuntimeHistories(histories) {
+    const page = await openRuntimePage()
+    const sessions = await rpc(page, 'session.list', {})
+    // The renderer creates its own live draft when opening an isolated Home.
+    assert.deepEqual(sessions.items.map(item => item.sessionId).filter(id => fixtureIds.has(id)).sort(), [...histories.keys()].sort(),
+      'Desktop lists exactly the expected fixture IDs')
+    for (const [id, events] of histories) {
+      const history = await rpc(page, 'session.events', historyRequest(id))
+      assert.equal(history.hasMore, false)
+      assert.deepEqual(history.records.map(row => row.event), events)
+    }
+    return page
+  }
+
+  async function waitForRelaunch() {
+    await waitFor('Electron to exit for relaunch', () => child.exitCode !== null || child.signalCode !== null, 180_000)
+    assert.equal(child.exitCode, 0)
+    assert.equal(await readFile(relaunchRequest, 'utf8'), 'requested\n')
+    await close()
   }
 
   try {
@@ -190,56 +228,114 @@ async function verifyMigration(backend, temp, proxyOrigin) {
         '      config:', "        root: !!js dshHomePath('sessions')",
       ] : []), '',
     ].join('\n'))
-    const { events } = await readSdk('seed')
+    const sourceHistories = new Map()
+    for (const session of originals) {
+      const { events } = await readSdk('seed', session)
+      sourceHistories.set(session.id, events)
+    }
     await launch()
-    await assertRuntimeHistory(events)
-    await close()
-    const previous = await readFile(selection)
-
-    const migration = createDesktopDataMigration({ userData, choose: async () => target, confirm: async () => true,
-      stop: async () => {}, restart: async () => {}, relaunch: async () => {} })
-    const location = { home: source, source: 'persisted' }
-    assert.equal(await migration.choose(location), target)
-    assert.equal((await migration.preflight(location)).target, target)
-    assert.deepEqual(await migration.execute(location), { accepted: true })
-    const copied = await readJournal()
-    assert.equal(copied.phase, 'ready-to-boot')
+    const sourcePage = await assertRuntimeHistories(sourceHistories)
+    // Extra JSON whitespace distinguishes restoring the original bytes from re-encoding the Home.
+    const originalSelection = await readFile(selection, 'utf8')
+    const previous = Buffer.from(`\n${originalSelection}\n`)
+    await writeFile(selection, previous)
+    await app.evaluate(({ dialog }, target) => {
+      const choose = dialog.showOpenDialog.bind(dialog)
+      const confirm = dialog.showMessageBox.bind(dialog)
+      dialog.showOpenDialog = (window, options) => options?.properties?.includes('openDirectory')
+        ? Promise.resolve({ canceled: false, filePaths: [target] }) : choose(window, options)
+      dialog.showMessageBox = (window, options) => options?.detail?.includes(target)
+        ? Promise.resolve({ response: 1, checkboxChecked: false }) : confirm(window, options)
+    }, target)
+    assert.equal(await sourcePage.evaluate(() => globalThis.dshDesktop.chooseDataMigration()), target)
+    assert.equal((await sourcePage.evaluate(() => globalThis.dshDesktop.preflightDataMigration())).target, target)
+    await sourcePage.evaluate(() => globalThis.dshDesktop.executeDataMigration()).then(result => {
+      assert.deepEqual(result, { accepted: true })
+    }, error => {
+      if (!/has been closed/u.test(error.message)) throw error
+    })
+    const copied = await waitFor('Desktop to complete migration staging', async () => {
+      const record = await readJournal()
+      return record?.phase === 'ready-to-boot' && record
+    }, 180_000)
+    await waitForRelaunch()
     assert.equal((await readDesktopDataLocation(userData)).home, target)
+
+    const targetHistories = new Map(sourceHistories)
+    if (replaceSession) {
+      const sourceCatalog = (await readSdk('source')).catalog
+      const copiedSession = await readSdk('target', replaced)
+      assert.deepEqual(copiedSession.catalog, sourceCatalog, 'staging copied the entire source catalog')
+      assert.deepEqual(copiedSession.events, sourceHistories.get(replaced.id))
+      assert.equal(copiedSession.location?.kind, 'jsonl')
+      const sessionsRoot = join(target, 'sessions')
+      assert.equal(await realpath(sessionsRoot), sessionsRoot)
+      const artifact = await realpath(copiedSession.location.path)
+      assert.equal(artifact, copiedSession.location.path)
+      const artifactPath = relative(sessionsRoot, artifact)
+      assert.ok(artifactPath && !isAbsolute(artifactPath) && artifactPath !== '..' && !artifactPath.startsWith('..' + sep),
+        'replacement may remove only a session artifact in the isolated target')
+      await unlink(artifact)
+      const seeded = await readSdk('seed-target', replacement)
+      targetHistories.delete(replaced.id)
+      targetHistories.set(replacement.id, seeded.events)
+      const alteredCatalog = [...sourceCatalog.filter(id => id !== replaced.id), replacement.id].sort()
+      assert.deepEqual(seeded.catalog, alteredCatalog, 'the only catalog change is replacing B with C')
+      assert.deepEqual((await readSdk('target', first)).events, sourceHistories.get(first.id))
+      console.log('The staged JSONL copy listed both source IDs. The modified target SDK lists A and C and reads their histories.')
+    }
     if (backend === 'sqlite') {
-      assert.deepEqual(await readSdk('inaccessible-target'), { id, stat: 'SESSION_STORAGE_IDENTITY', open: 'SESSION_STORAGE_IDENTITY' })
+      assert.deepEqual(await readSdk('inaccessible-target'), {
+        id: first.id, stat: 'SESSION_STORAGE_IDENTITY', open: 'SESSION_STORAGE_IDENTITY',
+      })
       console.log('The copied SQLite provider lists the original ID and rejects stat and open with SESSION_STORAGE_IDENTITY.')
     }
 
     await launch()
     const completed = await waitFor('Desktop migration to commit or roll back', async () => {
       const record = await readJournal()
-      return ['complete', 'rolled-back'].includes(record.phase) && record
+      return ['complete', 'rolled-back'].includes(record?.phase) && record
     }, 180_000)
     assert.equal(completed.id, copied.id)
     if (backend === 'sqlite' && completed.phase === 'complete') {
-      const read = await rpcResult(await openRuntimeSession(), 'session.events', historyRequest)
+      const page = await openRuntimePage()
+      const sessions = await rpc(page, 'session.list', {})
+      assert.equal(sessions.items.filter(item => item.sessionId === first.id).length, 1)
+      const read = await rpcResult(page, 'session.events', historyRequest(first.id))
       assert.equal(read?.ok, false, 'Desktop exposed the copied SQLite history')
       console.log(`Desktop committed the unreadable SQLite copy and still listed the session. Its history RPC returned ${read.error.code}.`)
     }
-    assert.equal(completed.phase, backend === 'sqlite' ? 'rolled-back' : 'complete', `${backend} target decision`)
-    if (backend === 'sqlite') {
+    if (replaceSession && completed.phase === 'complete') {
+      const page = await assertRuntimeHistories(targetHistories)
+      const read = await rpcResult(page, 'session.events', historyRequest(replaced.id))
+      assert.equal(read?.ok, false, 'the committed target cannot read the original B session')
+      assert.equal(read.error.code, 'session/not-found')
+      console.log(`Desktop committed the A/C catalog and read A and C. The original B history RPC returned ${read.error.code}.`)
+    }
+    assert.equal(completed.phase, shouldRollBack ? 'rolled-back' : 'complete',
+      replaceSession ? 'Desktop rejects a same-count target catalog with a missing original ID' : `${backend} target decision`)
+    if (shouldRollBack) {
       assert.deepEqual(await readFile(selection), previous, 'rollback restores the exact Home selection')
-      await waitFor('the rejected target Electron process to exit', () => child.exitCode !== null || child.signalCode !== null)
-      assert.equal(child.exitCode, 0)
-      assert.equal(await readFile(relaunch, 'utf8'), 'requested\n')
-      assert.match(await readFile(runtimeLog, 'utf8'), /Relocated session storage verification failed \(SESSION_STORAGE_IDENTITY\)/u)
-      await close()
+      await waitForRelaunch()
+      const failure = replaceSession ? 'DESKTOP_SESSION_CATALOG_MISMATCH' : 'SESSION_STORAGE_IDENTITY'
+      const log = await readFile(runtimeLog, 'utf8')
+      assert.ok(log.includes(`Relocated session storage verification failed (${failure})`),
+        `target logged the expected relocation error ${failure}`)
       await launch()
     }
-    assert.equal((await readDesktopDataLocation(userData)).home, backend === 'sqlite' ? source : target)
-    await assertRuntimeHistory(events)
+    assert.equal((await readDesktopDataLocation(userData)).home, shouldRollBack ? source : target)
+    await assertRuntimeHistories(sourceHistories)
     await close()
-    assert.deepEqual(await readSdk('source'), { events })
-    if (backend === 'jsonl') {
-      assert.match(await readFile(runtimeLog, 'utf8'), /\[migration\] verified relocated session catalog count=[1-9]\d*/u)
-      assert.deepEqual(await readSdk('target'), { events })
+    for (const session of originals) {
+      const sdkSource = await readSdk('source', session)
+      assert.deepEqual(sdkSource.catalog.filter(id => fixtureIds.has(id)), [...sourceHistories.keys()].sort())
+      assert.deepEqual(sdkSource.events, sourceHistories.get(session.id))
     }
-    console.log(`Desktop read all ${events.length} original events from ${backend === 'sqlite' ? 'the restored SQLite source' : 'the committed JSONL target'}.`)
+    if (!shouldRollBack) {
+      assert.match(await readFile(runtimeLog, 'utf8'), /\[migration\] verified relocated session catalog count=[1-9]\d*/u)
+      assert.deepEqual((await readSdk('target')).events, sourceHistories.get(first.id))
+    }
+    console.log(`Desktop read every original event across ${sourceHistories.size} sessions in the ${shouldRollBack ? 'restored source' : 'committed target'} (${backend}).`)
   } catch (error) {
     const log = await readFile(runtimeLog, 'utf8').catch(() => '')
     if (log) console.error(log.slice(-8_000))
@@ -265,6 +361,7 @@ if (action === '--sdk-fixture') {
     proxy.listen(0, '127.0.0.1')
     await once(proxy, 'listening')
     const origin = `http://127.0.0.1:${proxy.address().port}`
+    await verifyMigration('jsonl', temp, origin, { replaceSession: true })
     await verifyMigration('jsonl', temp, origin)
     await verifyMigration('sqlite', temp, origin)
   } finally {

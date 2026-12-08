@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import * as readiness from '../src/runtime-readiness.mjs'
 
-const { finalizeRuntimeReadiness, verifyRelocatedSessionCatalog } = readiness
+const { captureRelocationSessionCatalog, finalizeRuntimeReadiness, verifyRelocatedSessionCatalog } = readiness
 
 test('readiness waits for official startup listeners and queued initial HMR work before announcement', async () => {
   const events = []
@@ -132,4 +132,28 @@ test('relocation refuses absent, duplicate or mismatched stored sessions', async
   ]) {
     await assert.rejects(verifyRelocatedSessionCatalog(persistence), /relocated session storage verification failed/iu)
   }
+})
+
+test('relocation reconciles exact source identities while allowing newly durable sessions', async () => {
+  const from = ['source-alpha', 'source-beta']
+  const catalog = ids => ids.map(id => ({ header: { id }, location: { kind: 'jsonl' } }))
+  const calls = []
+  const source = {
+    async flush() { calls.push('flush') },
+    async list() { calls.push('list'); return catalog(from) },
+    async stat() { assert.fail('portable sessions use verified headers') },
+  }
+  const expectedCatalog = await captureRelocationSessionCatalog(source)
+  assert.deepEqual(calls, ['flush', 'list'])
+  assert.deepEqual(expectedCatalog.keys.map(key => key.length), [64, 64])
+  assert.doesNotMatch(JSON.stringify(expectedCatalog), /source-(?:alpha|beta)/u)
+
+  const target = { ...source, list: async () => catalog(['source-alpha', 'target-gamma']) }
+  await assert.rejects(verifyRelocatedSessionCatalog(target, { expectedCatalog }), error => {
+    assert.match(error.message, /DESKTOP_SESSION_CATALOG_MISMATCH/u)
+    assert.doesNotMatch(error.message, /source-beta|target-gamma/u)
+    return true
+  })
+  target.list = async () => catalog(['target-gamma', 'source-beta', 'source-alpha'])
+  assert.equal(await verifyRelocatedSessionCatalog(target, { expectedCatalog }), 3)
 })

@@ -17,7 +17,7 @@ import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
 import { RUNTIME_REVIEW_DEVICE_GATE_ENV } from './runtime-review-device-gate.mjs'
 import { defaultPrivacyPolicy, preparePrivacyWorkerEnvironment } from './runtime-privacy-policy.mjs'
 import {
-  createRuntimeShutdownControl, requestRuntimeShutdown, RUNTIME_SHUTDOWN_CONTROL_ENV,
+  createRuntimeShutdownControl, requestRuntimeRelocationShutdown, requestRuntimeShutdown, RUNTIME_SHUTDOWN_CONTROL_ENV,
   RUNTIME_SHUTDOWN_ACK_TIMEOUT_MS, WINDOWS_RUNTIME_FORCE_TIMEOUT_MS,
 } from './runtime-shutdown-control.mjs'
 import {
@@ -757,8 +757,9 @@ export class DshRuntimeController extends EventEmitter {
       }
       if (desktopRuntimeEntry) preparePrivacyWorkerEnvironment(environment, defaultPrivacyPolicy())
       if (desktopRuntimeEntry) readReadyUrl = createDesktopReadyUrlReader()
-      const shutdownControl = this.platform === 'win32' && desktopRuntimeEntry
-        ? createRuntimeShutdownControl(this.platform) : undefined
+      const shutdownControl = desktopRuntimeEntry ? createRuntimeShutdownControl(this.platform, {
+        temporaryDirectory: environment.TMPDIR || environment.TMP || environment.TEMP || '/tmp',
+      }) : undefined
       delete environment[RUNTIME_SHUTDOWN_CONTROL_ENV]
       if (shutdownControl) environment[RUNTIME_SHUTDOWN_CONTROL_ENV] = JSON.stringify(shutdownControl)
       const invocation = createRuntimeInvocation({
@@ -1091,11 +1092,11 @@ export class DshRuntimeController extends EventEmitter {
     }, delay)
   }
 
-  stop() {
+  stop({ captureRelocationCatalog = false } = {}) {
     if (this.stopPromise) return this.stopPromise
     if (this.status.state === 'stopped') return Promise.resolve()
     let operation
-    operation = this.#performStop().finally(() => {
+    operation = this.#performStop(captureRelocationCatalog).finally(() => {
       if (this.stopPromise === operation) this.stopPromise = undefined
     })
     this.stopPromise = operation
@@ -1151,7 +1152,7 @@ export class DshRuntimeController extends EventEmitter {
     this.#setStatus('stopped', {}, redactionToken)
   }
 
-  async #performStop() {
+  async #performStop(captureRelocationCatalog) {
     this.manualStop = true
     // Do not retain an authority while shutdown is in progress. The child
     // event handlers captured it separately for redaction of late output.
@@ -1190,13 +1191,18 @@ export class DshRuntimeController extends EventEmitter {
     const exited = new Promise((resolve) => {
       this.stopResolver = resolve
     })
+    const control = shutdownControls.get(child)
+    shutdownControls.delete(child)
+    // The private request has its own deadline. Once it returns, use the
+    // ordinary process-tree deadline to complete the stop or its fallback.
+    const receipt = captureRelocationCatalog && control
+      ? await requestRuntimeRelocationShutdown(control, this.startupTimeoutMs).catch(() => undefined) : undefined
     const forceTimer = this.schedule(() => this.#forceKillChild(child), this.shutdownTimeoutMs)
     try {
-      const control = shutdownControls.get(child)
-      shutdownControls.delete(child)
-      // Leave the normal cleanup time for the receipt and keep a margin before the force deadline.
-      const clean = control && await requestRuntimeShutdown(control, Math.min(RUNTIME_SHUTDOWN_ACK_TIMEOUT_MS, this.shutdownTimeoutMs))
-      if (control) this.#appendDiagnostic(clean
+      const ordinaryControl = !captureRelocationCatalog && this.platform === 'win32' && control
+      const clean = receipt || (ordinaryControl
+        && await requestRuntimeShutdown(control, Math.min(RUNTIME_SHUTDOWN_ACK_TIMEOUT_MS, this.shutdownTimeoutMs)))
+      if (captureRelocationCatalog || ordinaryControl) this.#appendDiagnostic(clean
         ? '[process] Runtime graceful shutdown acknowledged'
         : '[process] Runtime graceful shutdown unavailable; retaining process-tree fallback', redactionToken)
       if (!clean && child.exitCode === null) await this.#terminateChildProcessTree(child)
@@ -1209,6 +1215,7 @@ export class DshRuntimeController extends EventEmitter {
     }
     await exited
     this.cancelSchedule(forceTimer)
+    if (child.exitCode === 0) return receipt?.catalog ?? undefined
   }
 
   async restart() {

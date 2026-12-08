@@ -706,6 +706,11 @@ export async function startElectronApp(metadata) {
   const logsDirectory = join(userData, 'logs')
   const logStore = new BoundedLogStore({ directory: logsDirectory })
   const legacyHome = join(homedir(), '.dsh')
+  const stopRuntimeForDataMigration = async (options) => {
+    await unregisterExtensionIpc.quiesce()
+    extensionRuntimeMaintenance = true
+    return runtimeProvider.stop(options)
+  }
   const dataMigration = createDesktopDataMigration({
     userData,
     forbidden: app.isPackaged ? [dirname(app.getPath('exe')), process.resourcesPath] : [dirname(SOURCE_DIR)],
@@ -723,11 +728,8 @@ export async function startElectronApp(metadata) {
       detail: source + '\n' + target + '\n旧目录将保留。',
       buttons: ['取消', '开始迁移'], defaultId: 0, cancelId: 0,
     })).response === 1,
-    stop: async () => {
-      await unregisterExtensionIpc.quiesce()
-      extensionRuntimeMaintenance = true
-      await runtimeProvider.stop()
-    },
+    stop: stopRuntimeForDataMigration,
+    stopForRelocation: () => stopRuntimeForDataMigration({ captureRelocationCatalog: true }),
     restart: async () => {
       extensionRuntimeMaintenance = false
       await unregisterExtensionIpc.resume()
@@ -1845,7 +1847,7 @@ export async function startElectronApp(metadata) {
       onReadyPort: (port) => persistRuntimePort(runtimePortStatePath, port),
       environmentProvider: () => ({
         ...desktopRuntimeEnvironment(),
-        [RUNTIME_RELOCATION_VERIFY_ENV]: verifyingDataMigration ? '1' : undefined,
+        [RUNTIME_RELOCATION_VERIFY_ENV]: verifyingDataMigration ? dataMigration.verificationCatalog : undefined,
         [RUNTIME_REVIEW_DEVICE_GATE_ENV]: profileName === DESKTOP_PROFILE_NAME ? reviewDeviceGate?.value : undefined,
       }),
       credentialHandoff: () => credentialHandoff?.issue(),

@@ -6,6 +6,7 @@ import { join, parse } from 'node:path'
 import test from 'node:test'
 import { createDesktopDataMigration } from '../src/desktop-data-migration.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, resolveDesktopDataLocation } from '../src/desktop-data-location.mjs'
+import { captureRelocationSessionCatalog, readRelocationCatalogExpectation } from '../src/runtime-readiness.mjs'
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-migration-')))
@@ -45,6 +46,42 @@ test('copies and verifies bytes, records the new home and retains the old direct
   assert.equal(await startup.prepareBoot({}), true)
   await startup.finishBoot('ready-full')
   assert.equal((await startup.status(await f.resolve())).phase, 'complete')
+})
+
+test('a newly staged move binds its source catalog to the location through startup', async t => {
+  const f = await fixture(t)
+  const catalog = await captureRelocationSessionCatalog({
+    flush: async () => {}, list: async () => [{ header: { id: 'original-session' } }],
+  })
+  const options = { ...f.options, stopForRelocation: async () => catalog }
+  const journal = join(f.options.userData, 'desktop-data-migration.json')
+  const selection = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  await f.execute(createDesktopDataMigration(options))
+  const saved = JSON.parse(await readFile(selection, 'utf8'))
+  assert.match(saved.migration.catalogDigest, /^[a-f0-9]{64}$/u)
+  assert.deepEqual(JSON.parse(await readFile(journal, 'utf8')).sourceCatalog, catalog)
+
+  const startup = createDesktopDataMigration(options)
+  assert.equal(await startup.prepareBoot({}), true)
+  assert.deepEqual(await readRelocationCatalogExpectation(startup.verificationCatalog, f.target), catalog)
+
+  // Losing the source catalog after the Host has checked it cannot commit.
+  const pending = JSON.parse(await readFile(journal, 'utf8'))
+  delete pending.sourceCatalog
+  await writeFile(journal, JSON.stringify(pending))
+  await assert.rejects(readRelocationCatalogExpectation(startup.verificationCatalog, f.target), /DESKTOP_SESSION_CATALOG_MISMATCH/u)
+  assert.equal(await startup.finishBoot('ready-full'), false)
+  assert.equal((await f.resolve()).home, f.home)
+  assert.equal((await startup.status(f.location)).phase, 'rolled-back')
+})
+
+test('a live move without a shutdown catalog restarts the original Runtime before publishing', async t => {
+  const f = await fixture(t)
+  const options = { ...f.options, stopForRelocation: async () => undefined }
+  await assert.rejects(f.execute(createDesktopDataMigration(options)), /source session catalog/u)
+  assert.deepEqual(f.calls, ['restart'])
+  assert.equal((await f.resolve()).home, f.home)
+  await assert.rejects(readFile(join(f.options.userData, 'desktop-data-migration.json')), { code: 'ENOENT' })
 })
 
 test('a full Runtime that only reaches fallback readiness restores the previous location', async t => {

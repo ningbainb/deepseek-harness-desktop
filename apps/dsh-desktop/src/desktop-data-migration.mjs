@@ -9,6 +9,7 @@ import {
 } from './desktop-data-location.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, isDesktopMigrationLocation, isMalformedDesktopDataLocation } from './desktop-data-location-schema.mjs'
 import { directoryIdentity, lstatIfPresent } from './profile-files.mjs'
+import { relocationSessionCatalogDigest } from './runtime-readiness.mjs'
 
 const journalName = 'desktop-data-migration.json'
 
@@ -111,7 +112,15 @@ function isMigrationRecord(record) {
   } catch { return false }
 }
 
-export function createDesktopDataMigration({ userData, forbidden = [], choose, confirm, stop, restart, relaunch, available = () => true, requiredReadiness = () => 'ready-full' }) {
+function matchesSourceCatalog(record, digest) {
+  if (record.sourceCatalog === undefined) return digest === undefined
+  return typeof digest === 'string' && relocationSessionCatalogDigest(record.sourceCatalog) === digest
+}
+
+export function createDesktopDataMigration({
+  userData, forbidden = [], choose, confirm, stop, stopForRelocation, restart, relaunch,
+  available = () => true, requiredReadiness = () => 'ready-full',
+}) {
   const journalPath = join(userData, journalName)
   const excluded = [userData, ...forbidden]
   let chosen
@@ -120,6 +129,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
   let phase = 'idle'
   let cleanupIncomplete = false
   let bootRecord
+  let bootCatalogDigest
   const persist = record => writeFileAtomic(journalPath, JSON.stringify(record) + '\n', { mode: 0o600, dirMode: 0o700 })
   const read = async ({ recoverCorrupt = false } = {}) => {
     const raw = await optional(() => readFile(journalPath, 'utf8'))
@@ -250,7 +260,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       } catch { cleanupIncomplete = true }
     })
     phase = 'rolled-back'
-    await persist({ ...record, phase, cleanupIncomplete })
+    await persist({ ...record, phase, cleanupIncomplete, sourceCatalog: undefined })
   }
 
   async function preflight(location, target, { copied = false } = {}) {
@@ -276,6 +286,11 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
     get verificationReadiness() {
       return bootRecord?.requiredReadiness === 'ready-builtins' ? 'ready-builtins' : 'ready-full'
     },
+    get verificationCatalog() {
+      if (!bootRecord) return undefined
+      if (bootCatalogDigest === undefined) return '1'
+      return JSON.stringify({ migrationId: bootRecord.id, journalPath, catalogDigest: bootCatalogDigest })
+    },
     async prepareBoot(env = process.env) {
       if (env.DSH_HOME) return false
       const record = await read({ recoverCorrupt: true })
@@ -287,7 +302,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       const target = await checked(record.target).catch(() => undefined)
       const selected = await readDesktopDataLocation(userData).catch(() => undefined)
       if (!target || selected?.home !== target || selected.migration?.id !== record.id
-        || !await ownsCopy(record, target)) {
+        || !matchesSourceCatalog(record, selected.migration.catalogDigest) || !await ownsCopy(record, target)) {
         await rollback(record)
         return false
       }
@@ -295,25 +310,31 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       const candidate = { ...record, phase }
       await persist(candidate)
       bootRecord = candidate
+      bootCatalogDigest = selected.migration.catalogDigest
       return true
     },
     async finishBoot(state, { isReady = () => true } = {}) {
       const record = bootRecord
       if (!record) return false
-      const ownsJournal = async () => {
+      const readOwnedJournal = async () => {
         const current = await read()
-        return current?.id === record.id && current.phase === 'booting'
+        if (current?.id === record.id && current.phase === 'booting') return current
       }
       const allowedState = state === 'ready-full' || (state === 'ready-builtins' && record.requiredReadiness === state)
       if (allowedState) {
         await transactDesktopDataLocation(userData, async current => {
           if (!current || isMalformedDesktopDataLocation(current)
-            || !isDesktopMigrationLocation(current, record.target, record.id) || !await ownsJournal()) return
+            || !isDesktopMigrationLocation(current, record.target, record.id)) return
+          let selected
+          try { selected = parseDesktopDataLocation(current) } catch { return }
+          if (selected.migration.catalogDigest !== bootCatalogDigest) return
           const target = await checkedCopy(record, record.target).catch(() => undefined)
-          if (!target || relative(target, record.target) !== '' || !await ownsCopy(record, target)
+          if (!target || relative(target, record.target) !== '' || !await ownsCopy(record, target)) return
+          const journal = await readOwnedJournal()
+          if (!journal || !matchesSourceCatalog(journal, bootCatalogDigest)
             || !sameDesktopDataLocationSnapshot(current, await readDesktopDataLocationSnapshot(userData))
             || !isReady()) return
-          await persist({ ...record, phase: 'complete' })
+          await persist({ ...record, phase: 'complete', sourceCatalog: undefined })
           phase = 'complete'
           if (await ownsCopy(record, target)) await rm(marker(record, target), { force: true }).catch(() => {})
         })
@@ -323,7 +344,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
         }
       }
       await stop()
-      if (await ownsJournal()) await rollback(record)
+      if (await readOwnedJournal()) await rollback(record)
       bootRecord = undefined
       await relaunch()
       return false
@@ -366,10 +387,14 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
         stopped = true
         phase = 'stopping'
         cleanupIncomplete = false
-        await stop()
+        let sourceCatalog
+        if (stopForRelocation) sourceCatalog = await stopForRelocation()
+        else await stop()
+        const catalogDigest = relocationSessionCatalogDigest(sourceCatalog)
+        if (stopForRelocation && catalogDigest === undefined) throw Error('Could not verify the source session catalog before moving Desktop data')
         const verified = await preflight(location, plan.target)
         const transaction = { id: randomUUID(), phase: 'copying', source: verified.source, target: verified.target,
-          existed: verified.existed, previous: previous?.toString('base64') ?? null, requiredReadiness: required }
+          existed: verified.existed, previous: previous?.toString('base64') ?? null, requiredReadiness: required, sourceCatalog }
         await persist(transaction)
         record = transaction
         phase = 'copying'
@@ -390,7 +415,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
           if (!sameDesktopDataLocationSnapshot(await readDesktopDataLocationSnapshot(userData), previous)) throw locationChanged()
           if (verified.existed) await rmdir(verified.target)
           await rename(stage, verified.target)
-          return encodeDesktopDataLocation(verified.target, { previousHome: verified.source, id: record.id })
+          return encodeDesktopDataLocation(verified.target, { previousHome: verified.source, id: record.id, catalogDigest })
         })
         if (!published) throw locationChanged()
         phase = 'ready-to-boot'

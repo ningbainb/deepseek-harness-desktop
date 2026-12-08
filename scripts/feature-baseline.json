@@ -183,6 +183,7 @@
         "startup-and-backup-recovery-share-data-location-validation",
         "data-relocation-preserves-newer-selection-and-verifies-copy-ownership-and-bytes",
         "data-relocation-verifies-session-storage-and-keeps-the-runtime-private-until-commit",
+        "data-relocation-compares-durable-source-session-identities-with-the-target-catalog",
         "migration-preflight-settings-and-dock-shortcuts"
       ],
       "patchId": "data-location",
