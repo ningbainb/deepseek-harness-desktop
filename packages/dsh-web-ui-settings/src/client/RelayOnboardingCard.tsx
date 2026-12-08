@@ -106,6 +106,7 @@ function errorText(code: string, t: (key: RelayLocaleKey) => string): string {
     case 'unreachable': return t('errorRelayUnavailable')
     case 'no-models': return t('errorNoModels')
     case 'credential-save-failed':
+    case 'credential-rollback-failed':
     case 'credential-delete-failed': return t('errorCredential')
     case 'credential-unavailable': return t('errorCredentialUnavailable')
     case 'not-configured': return t('errorNotConfigured')

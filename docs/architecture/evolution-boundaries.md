@@ -45,4 +45,4 @@
 | Anthropic | 按前缀顺序缓存，支持自动或断点。标准五分钟，部分用法可配置一小时并计费 | 只走已支持的官方适配器。扩展保留和写价进入授权和收益判断，分别计读、写。 [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
 | Gemini | 隐式缓存门槛按模型变化。显式缓存受 GenerateContent API 与模型支持约束。API 报告实际缓存 Token | 区分隐式与显式租用分支，派生指纹跟随授权主体、供应商、模型、配置和工作区，缓存承诺以适配器和计量证据为准。 [Context caching](https://ai.google.dev/gemini-api/docs/caching) |
 
-bai 使用其独立服务端契约。客户端通过真实的余额、价格、路由、预留和结算接口交互，缺失能力保留未知状态，开发验收采用隔离凭据和本地合约夹具。
+bai 桌面客户端已支持用户发起的授权与模型目录同步，余额和账单沿用 bai 控制台。版本化余额、价格、路由、预算及结算的实施条件记录在 [bai 桌面服务接入契约](bai-evolution-service-contract.md)。

@@ -2,7 +2,7 @@ import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { credentialKey, type CredentialRef, type CredentialRecordEntry } from '@deepseek-ai/dsh-credentials'
+import { credentialKey, credentialRef, type CredentialRef, type CredentialRecordEntry } from '@deepseek-ai/dsh-credentials'
 import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import {
   RELAY_API_PREFIX,
@@ -54,14 +54,15 @@ function fakeSettings() {
   return { seam, value, writes }
 }
 
-function fakeCredentials() {
+function fakeCredentials(ambientKey?: string) {
   let value: string | undefined
   let records: readonly CredentialRecordEntry[] = []
   const seam = {
     listRecords: async () => records,
-    resolve: async (_ref: CredentialRef) => value === undefined ? undefined : { value, source: 'file' },
+    resolve: async (_ref: CredentialRef) => value !== undefined ? { value, source: 'file' }
+      : ambientKey === undefined ? undefined : { value: ambientKey, source: 'env' },
     describeRecord: async () => ({ configured: false, writable: true }),
-    describe: async (_ref: CredentialRef) => ({ configured: value !== undefined, writable: true }),
+    describe: async (_ref: CredentialRef) => ({ configured: value !== undefined || ambientKey !== undefined, writable: true }),
     set: async (_ref: CredentialRef, next: string): Promise<void> => { value = next },
     unset: async (_ref: CredentialRef): Promise<void> => { value = undefined },
   }
@@ -304,9 +305,9 @@ describe('relay onboarding routes', () => {
 describe('relay automatic model updates and first default', () => {
   afterEach(() => vi.useRealTimers())
 
-  function setup(defaultSelection: { provider?: string; model?: string } = {}) {
+  function setup(defaultSelection: { provider?: string; model?: string } = {}, ambientKey?: string) {
     const settings = fakeSettings()
-    const credentials = fakeCredentials()
+    const credentials = fakeCredentials(ambientKey)
     const selection = { ...defaultSelection }
     const saveSelection = vi.fn(async (next: { provider: string; model: string }) => { Object.assign(selection, next) })
     const officialAccount = { getState: async (): Promise<{ status: 'signed-out' | 'credential-stored' }> => ({ status: 'signed-out' }) }
@@ -569,6 +570,72 @@ describe('relay automatic model updates and first default', () => {
       await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: '   ' })
       expect((await fixture.call(RELAY_STATUS_PATH)).body).toMatchObject({
         configured: false, sync: { phase: 'failed', error: 'relay-auth' },
+      })
+    } finally { fixture.routes.dispose() }
+  })
+
+  it('keeps the existing saved key and catalog usable if saving a replacement catalog fails', async () => {
+    const fixture = setup()
+    try {
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'original-key' })).status).toBe(200)
+      const previousStatus = (await fixture.call(RELAY_STATUS_PATH)).body
+      const previousSettings = JSON.stringify(fixture.settings.value)
+      fixture.fetchImpl.mockImplementation(async () => Response.json({ data: [{ id: 'replacement-model' }] }))
+      fixture.settings.seam.armFailure(new Error('cannot save model catalog'))
+      const rejected = await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement-key' })
+      expect(rejected).toEqual({ status: 503, body: { ok: false, code: 'settings-save-failed' } })
+      expect(fixture.credentials.value()).toBe('original-key')
+      expect(JSON.stringify(fixture.settings.value)).toBe(previousSettings)
+      expect((await fixture.call(RELAY_STATUS_PATH)).body).toEqual(previousStatus)
+
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement-key' })).body)
+        .toMatchObject({ ok: true, models: [{ id: 'replacement-model' }] })
+      expect(fixture.credentials.value()).toBe('replacement-key')
+    } finally { fixture.routes.dispose() }
+  })
+
+  it.each([undefined, 'ambient-key'])('clears the uncommitted saved key after first setup fails (ambient %s)', async ambientKey => {
+    const fixture = setup({}, ambientKey)
+    try {
+      fixture.settings.seam.armFailure(new Error('cannot save model catalog'))
+      const rejected = await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement-key' })
+      expect(rejected).toEqual({ status: 503, body: { ok: false, code: 'settings-save-failed' } })
+      expect(fixture.credentials.value()).toBeUndefined()
+      expect(fixture.settings.value.providers).toEqual({})
+      expect((await fixture.call(RELAY_STATUS_PATH)).body).toMatchObject({
+        configured: false, profileConfigured: false, credentialConfigured: ambientKey !== undefined,
+      })
+    } finally { fixture.routes.dispose() }
+  })
+
+  it('preserves a newer key saved outside onboarding during a failed catalog write', async () => {
+    const fixture = setup()
+    try {
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'original-key' })).status).toBe(200)
+      fixture.settings.seam.mutate = async () => {
+        await fixture.credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'external-key')
+        throw new Error('cannot save model catalog')
+      }
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement-key' })).body)
+        .toEqual({ ok: false, code: 'settings-save-failed' })
+      expect(fixture.credentials.value()).toBe('external-key')
+    } finally { fixture.routes.dispose() }
+  })
+
+  it('reports an unusable configuration when restoring the previous key also fails', async () => {
+    const fixture = setup()
+    try {
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'original-key' })).status).toBe(200)
+      const store = fixture.credentials.seam.set
+      fixture.credentials.seam.set = async (ref, key) => {
+        if (key === 'original-key') throw new Error('cannot restore previous key')
+        await store(ref, key)
+      }
+      fixture.settings.seam.armFailure(new Error('cannot save model catalog'))
+      expect(await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement-key' }))
+        .toEqual({ status: 503, body: { ok: false, code: 'credential-rollback-failed' } })
+      expect((await fixture.call(RELAY_STATUS_PATH)).body).toMatchObject({
+        configured: false, sync: { phase: 'failed', error: 'credential-rollback-failed' },
       })
     } finally { fixture.routes.dispose() }
   })

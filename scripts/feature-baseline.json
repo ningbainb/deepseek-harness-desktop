@@ -1668,6 +1668,7 @@
         "relay-five-minute-authenticated-catalog-refresh",
         "relay-refresh-failure-preserves-models-and-capabilities",
         "relay-reauthorization-preserves-provider-and-model-capability-overrides",
+        "relay-onboarding-restores-the-active-credential-after-catalog-save-failure",
         "relay-first-user-detects-bootstrap-defaults-and-redacted-credential-presence",
         "relay-cross-window-catalog-refresh",
         "combined-model-capabilities-and-onboarding",

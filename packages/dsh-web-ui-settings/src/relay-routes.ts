@@ -291,7 +291,7 @@ function codeOf(error: unknown): string {
 
 function statusFor(code: string): number {
   if (code === 'relay-auth' || code === 'relay-rate-limit' || code === 'relay-http' || code === 'relay-server' || code === 'relay-unreachable' || code === 'relay-malformed-response' || code === 'relay-response-too-large') return 502
-  if (['credential-save-failed', 'credential-delete-failed', 'credential-unavailable', 'settings-save-failed', 'default-save-failed'].includes(code)) return 503
+  if (['credential-save-failed', 'credential-rollback-failed', 'credential-delete-failed', 'credential-unavailable', 'settings-save-failed', 'default-save-failed'].includes(code)) return 503
   if (code === 'busy') return 409
   return 400
 }
@@ -323,20 +323,36 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     if (configuring) throw new RelayRouteError('busy')
     configuring = true
     let candidate: string | undefined
-    let saved = false
+    let committed = false
     try {
       candidate = normalizedApiKey(key)
       const models = await relayModels(candidate, fetchImpl)
       const profile = profileFromSettings(deps.settings)
+      const previousCredential = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => {
+        throw new RelayRouteError('credential-unavailable')
+      })
       try { await deps.credentials.set(RELAY_CREDENTIAL, candidate) }
       catch { throw new RelayRouteError('credential-save-failed') }
-      saved = true
       const previous = managedProfile(profile) && Array.isArray(profile?.models) ? profile.models.filter(isRecord) : []
       const mutations: SettingsPathOp[] = managedProfile(profile)
         ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: relayProfileModels(models, previous) }]
         : providerMutation(models)
       try { await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, mutations) }
-      catch { throw new RelayRouteError('settings-save-failed') }
+      catch {
+        try {
+          const current = await deps.credentials.resolve(RELAY_CREDENTIAL)
+          if (current?.value === candidate) {
+            // Unset the saved reference to reveal any previous ambient layer.
+            if (previousCredential?.source !== current.source) await deps.credentials.unset(RELAY_CREDENTIAL)
+            else if (previousCredential.value !== candidate) await deps.credentials.set(RELAY_CREDENTIAL, previousCredential.value)
+          }
+        } catch {
+          sync = { ...sync, phase: 'failed', error: 'credential-rollback-failed' }
+          throw new RelayRouteError('credential-rollback-failed')
+        }
+        throw new RelayRouteError('settings-save-failed')
+      }
+      committed = true
       sync = { phase: 'ready', updatedAt: Date.now() }
       lastAttempt = Date.now()
       await setFirstDefault(deps, models)
@@ -347,7 +363,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       const storedCredential = code === 'relay-auth' && candidate !== undefined
         ? await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
         : undefined
-      if (saved || (candidate !== undefined && storedCredential?.value === candidate)) {
+      if (committed || (candidate !== undefined && storedCredential?.value === candidate)) {
         sync = { ...sync, phase: 'failed', error: code }
       }
       throw error
@@ -410,7 +426,8 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     if (pathname === RELAY_STATUS_PATH) {
       refreshIfDue()
       const status = await statusOf(deps)
-      writeJson(response, 200, { ...status, configured: status.configured && sync.error !== 'relay-auth', firstRun: await isFirstRun(deps), sync })
+      const configured = status.configured && sync.error !== 'relay-auth' && sync.error !== 'credential-rollback-failed'
+      writeJson(response, 200, { ...status, configured, firstRun: await isFirstRun(deps), sync })
       return
     }
 
