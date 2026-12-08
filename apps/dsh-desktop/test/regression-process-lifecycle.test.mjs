@@ -51,42 +51,47 @@ test('CORE regression retains the real background-residency lifecycle verifier',
   assert.match(verifier, /closeIsolatedElectron\(application, \{ child: applicationChild \}\)/u)
 })
 
-test('Windows source core runs the SSH, Composer/companion and LAN gateway fixtures once using source mode', async () => {
-  const runner = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
-  const start = runner.indexOf('const CORE_SUITES = [')
-  const end = runner.indexOf('const PACKAGED_SUITES = [', start)
-  const suites = new Function('SOURCE_ONLY', 'process', `${runner.slice(start, end)}; return CORE_SUITES`)
-  const environment = { platform: 'win32', env: {} }
-  for (const suffix of ['ssh', 'agent-work', 'local-lan-gateway']) {
-    const script = `scripts/verify-packaged-${suffix}.mjs`
-    assert.deepEqual(suites(true, environment).filter(suite => suite.script === script).map(suite => suite.args), [['--source']])
-    assert.ok(suites(false, environment).every(suite => suite.script !== script))
-  }
-})
-
-test('Skin Center runs once in source core and in the packaged release gate', async () => {
+async function loadRegressionSuiteMatrix() {
   const runner = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
   const start = runner.indexOf('const CORE_SUITES = [')
   const end = runner.indexOf('function runSuite(', start)
-  const suites = new Function('SOURCE_ONLY', 'process', `${runner.slice(start, end)}; return { CORE_SUITES, PACKAGED_SUITES }`)
+  assert.ok(start >= 0 && end > start)
+  const evaluate = new Function(
+    'SOURCE_ONLY', 'IS_FULL', 'process', 'resolve', 'dirname',
+    `${runner.slice(start, end)}; return { CORE_SUITES, PACKAGED_SUITES }`,
+  )
+  return ({ source = false, full = false } = {}) => evaluate(source, full, { platform: 'win32', env: {} }, resolve, dirname)
+}
+
+test('Windows source core schedules SSH, Composer/companion, LAN gateway and relocation fixtures once', async () => {
+  const suites = await loadRegressionSuiteMatrix()
+  const sourceCore = suites({ source: true }).CORE_SUITES
+  const defaultCore = suites().CORE_SUITES
+  for (const suffix of ['ssh', 'agent-work', 'local-lan-gateway']) {
+    const script = `scripts/verify-packaged-${suffix}.mjs`
+    assert.deepEqual(sourceCore.filter(suite => suite.script === script).map(suite => suite.args), [['--source']])
+    assert.ok(defaultCore.every(suite => suite.script !== script))
+  }
+  const relocationSuites = sourceCore.filter(suite => suite.script === 'scripts/verify-data-migration-session-restart.mjs')
+  assert.deepEqual(relocationSuites.map(suite => suite.args), [[]])
+})
+
+test('Skin Center runs once in source core and in the packaged release gate', async () => {
+  const suites = await loadRegressionSuiteMatrix()
   const extract = list => list.filter(suite => suite.script === 'scripts/verify-skin-center.mjs')
-  const environment = { platform: 'win32', env: {} }
-  const source = suites(true, environment)
+  const source = suites({ source: true })
   assert.equal(extract(source.CORE_SUITES).length, 1)
   assert.equal(extract(source.PACKAGED_SUITES).length, 0)
-  const packaged = suites(false, environment)
+  const packaged = suites({ full: true })
   assert.equal(extract(packaged.CORE_SUITES).length, 0)
   assert.equal(extract(packaged.PACKAGED_SUITES).length, 1)
 })
 
 test('full release shards schedule each document scenario once and core retains only the scan approval case', async () => {
-  const runner = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
-  const start = runner.indexOf('const CORE_SUITES = [')
-  const end = runner.indexOf('function runSuite(', start)
-  const suites = new Function('SOURCE_ONLY', 'process', `${runner.slice(start, end)}; return { CORE_SUITES, PACKAGED_SUITES }`)
+  const suites = await loadRegressionSuiteMatrix()
   const documentSuites = list => list.filter(suite => suite.script === 'scripts/verify-scanned-pdf.mjs')
   for (const source of [true, false]) {
-    const { CORE_SUITES, PACKAGED_SUITES } = suites(source, { platform: 'win32', env: {} })
+    const { CORE_SUITES, PACKAGED_SUITES } = suites({ source, full: true })
     assert.deepEqual(documentSuites(CORE_SUITES).map(suite => suite.args), [[]])
     const all = [...CORE_SUITES, ...PACKAGED_SUITES]
     const total = 8
