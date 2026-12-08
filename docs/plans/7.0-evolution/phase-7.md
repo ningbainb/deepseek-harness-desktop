@@ -17,6 +17,8 @@ Windows Desktop 包在源码 `47dba657` 运行完整测试，共 3,372 项，其
 - **获授权的自动技能草案。** 整轮在第一次应用内 Runtime 重启后通过主机接口检查，随后等待可见的拓展坞入口超时。`dbae6056` 修复了备用入口中英文名称不一致、仅补写侧栏标记时未挂载、桌面桥接拒绝打开时无提示。36 项聚合插件测试和 11 项相关定位及布局测试通过。同一源码的原生复测完成两次应用内重启及完整桌面重启，并回读同一份授权草案。草案生成期间模型请求为零。回执为 `task-board-automatic-drafts-source-dbae6056-20261208-104308-642.json`。
 - **会话目录迁移与回滚。** 整轮观察到会话清单校验失败，Runtime 子进程在回滚限时内未退出。独立的官方 Runtime 子进程测试复现了结束清理后仍有句柄存活的情况。`eeddb898` 在结束清理并写出诊断后以状态码 1 退出失败的启动进程。47 项集成候选相关 Node 测试通过。Windows 源码原始迁移套件退出码为 0，三项全部通过，包含异常 JSONL 回滚、正常 JSONL 提交和 SQLite 身份不匹配回滚。三项都逐个比较原始会话事件。回执为 `windows-source-relocation-eeddb898-20261208-104917-930.json`。
 
+整合源码 `5241804d` 在同一整轮回归通过第 9 项 Beta 侧栏与流式输出。第 10 项 bai 首次登录套件在用户延后模型设置后等待 bai 模型入口超时。截图仅显示页头，官方渲染器记录调用根插槽时尚无根注册。环回夹具确认该次运行尚未发送任何目录或推理请求。首次根布局未注册的原因仍待定位。回执为 `windows-source-core-5241804d-20261208-105829-173.json`。
+
 ## 本机文本输入质量
 
 首组 22 条合成会话快照独立冻结。每条比对是否应生成候选以及准确文本，重复三次，逐次检查来源快照保持相等。原始 6.2.3 编译包通过 8 条，`6ecbe8af` 通过 15 条，加入缩进和持久化检查的 `a78758b5` 通过 19 条。余下三条复现 HTML 字面量和跨用户消息丢失偏好的问题。修复后用原输入回归，22 条全部通过。保留冻结语料与首次失败回执 `memory-input-holdout-v1/`，复验见 `memory-input-holdout-v1-recheck/quality-verified.json`。
@@ -115,6 +117,8 @@ Windows Node 24.19.0 分别以 6.2.3 `4d22449f` 和 `ff6b812e` 的 Desktop 启�
 写入验收使用隔离 profile 注册的固定文件附加工具。SSE 故障前的 SDK 工具回执只有一份，同会话恢复再次包含该回执，物理文件保留唯一一行。两版普通 PowerShell 探针在 Windows ACL 沙箱准备阶段均返回 Win32 5，命令未执行。故障恢复覆盖真实 SDK 调度及测试工作区的文件作用，普通 Shell 写入另待验收。
 
 三次重复的证据位于 `network-faults-ff6b812e-v2/receipt.json`，保留各版 Git 源码摘要、环回尝试及 SDK 会话记录。普通 Shell 探针保存在 `network-faults-ff6b812e-probe1/`。复现时先加载 `scripts/use-build-env.ps1 -Mode test`，然后用 [故障基准脚本](../../../scripts/benchmark-evolution-network-faults.mjs) 执行 `run <新证据目录> ff6b812e <6.2.3 解包依赖目录> <候选 Desktop 依赖目录>`。独立复算使用 [复验脚本](../../../scripts/verify-evolution-network-faults.mjs) 的 `record <证据目录>` 和 `verify <证据目录>`。
+
+在原失败路径及 D 盘构建目录的 16 个合成候选路径进行只读句柄检查。候选目录均归当前调用者所有，打开 `WRITE_DAC` 成功，打开 `WRITE_OWNER` 均返回 Win32 5。已安装 SDK 要求后者写入完整性标签，因此准备阶段拒绝命令。检查前后 ACL 一致，普通沙箱的 Shell 写入恢复在此构建环境仍未正向验证。读探针及回执在 `windows-shell-acl-diagnosis-ff6b812e/`。
 
 ## 工作负载证据
 

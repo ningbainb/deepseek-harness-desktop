@@ -20,6 +20,20 @@
 
 启用桌面后台自动化和 **对话成长证据**。勾选 **空闲时从明确记忆请求生成建议** 后，接通电源并空闲时会逐条整理本机已记录的请求。打开 **记忆 → 待确认建议**，选择 **确认保存** 或 **忽略**。取消勾选会清除这项复盘的待确认建议。
 
+### 在性价比模式选择推理档位
+
+在性价比模式的会话中，按所选模型提供的档位设置推理程度。遇到从其他模型继承的 `max`，目标模型支持时会继续用 `max`，目标模型只提供较低档位时会使用其支持的档位。并行委派仍受当前任务的共享请求上限约束。 [推理兼容与并行委派](phase-5.md#性价比模式的并行委派)
+
+### 导入社区工作包
+
+从拓展坞打开 **环境预设 → 社区工作包**。开发者可选发布前变更审阅，办公可选费用明细核对，学生与研究可选来源证据笔记，内容创作者可选可发布内容审稿。选择 **确认导入** 后等待运行时重启。存在同名技能时在预览中选择保留或替换，再确认应用。缺少运行所需能力时可从 **查看导入条件** 读取具体条件。
+
+导入后，在自己的对话中用该工作包显示的 `/dsh-…` 命令打开技能，或选择 **复制试用示例** 并粘贴到对话。导入只添加技能。发起对话时沿用会话中的文本模型、工具权限和预算。
+
+### 连接 bai 并管理授权
+
+从模型设置打开 **聚合模型中转（bai）**，选择 **一键浏览器登录并解锁模型**。在浏览器授权后返回桌面，从已同步的目录选择模型。已有 Key 可选择 **已有 API Key？手动接入**，粘贴后选择 **检测并保存**。可用 **清除本机配置** 移除当前桌面保存的授权。余额、账单和远程 Key 撤销由 bai 控制台管理。 [bai 接入和费用口径](../../architecture/bai-evolution-service-contract.md)
+
 ### 查看 Agent 委派费用估算
 
 打开 **用量与余额**，在 **Agent 委派费用估算** 中查看本人创建会话的本机历史回执。每种币种单独列出估算金额。缺少配置费率或可核对用量的请求计入费用未知，包括中断后未收到用量的请求。金额采用每次请求开始时的配置费率。
@@ -87,6 +101,20 @@ Desktop resumes verification of pending turns after a restart. A turn counts tow
 ### Review explicit memory requests while idle
 
 Enable Desktop background automation and **Conversation growth evidence**. Select **Suggest memories from explicit requests when idle** to review recorded requests while the device is idle and on external power. Open **Memory → Pending suggestions** to **Confirm save** or **Dismiss**. Clearing the checkbox removes pending suggestions from this review.
+
+### Choose a reasoning effort in Value Mode
+
+In a Value Mode conversation, choose a reasoning effort supported by the selected model. Desktop keeps an inherited `max` effort when the target model supports it and uses a supported effort when the target model offers lower levels. Parallel agents share the request allowance for the current task. [Reasoning compatibility and delegation](phase-5.md#性价比模式的并行委派)
+
+### Import a community work pack
+
+In the Extension Dock, open **Environment presets → Community work packs** (**环境预设 → 社区工作包**). Choose a developer release review, expense reconciliation, study and research notes, or content review pack. Select **Confirm import** (**确认导入**) and wait for the runtime to restart. If a skill with the same name exists, review it, choose whether to keep or replace it, and confirm the import. **View import requirements** (**查看导入条件**) lists any missing runtime capabilities.
+
+In your own conversation, select the `/dsh-…` command shown for the pack, or choose **Copy example** (**复制试用示例**) and paste it into the conversation. The import adds a skill. When you send a message, the conversation uses its existing text model, tool permissions, and budget.
+
+### Connect bai and manage authorization
+
+Open **bai Model Relay** (**聚合模型中转（bai）**) in model settings. Sign in and authorize access in your browser, return to Desktop, and select a model from the synchronized catalog. To use an existing API key, choose manual setup, paste the key, and select the verify and save action. Clear the local configuration to remove the authorization stored by this Desktop. Use the bai console for balance, billing, and server-side key revocation. [bai connection and cost contract](../../architecture/bai-evolution-service-contract.md)
 
 ### View delegated Agent cost estimates
 

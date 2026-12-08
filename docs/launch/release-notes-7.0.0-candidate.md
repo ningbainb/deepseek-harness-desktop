@@ -13,6 +13,10 @@
 - **并行委派与本机费用估算** 性价比模式可将独立任务交给配置的执行 Agent，子任务共用本机请求额度。用量页和已验收执行按请求开始时的费率和币种汇总可核对的费用。缺少费率或用量的请求单列为未知。 [委派与费用](../plans/7.0-evolution/phase-5.md#性价比模式的并行委派)
 - **续读长输出和表格** nbfast 可折叠长测试日志中的重复通过项，保留失败细节并按引用回读原文。表格预览被截断时，可从返回的游标继续读取。 [原始输出与表格续读](../plans/7.0-evolution/phase-4.md#nbfast-原始输出与表格续读)
 
+- **推理档位兼容** 性价比模式在模型支持时保留 `max`。目标模型的档位较低时，沿用该模型支持的档位。 [推理兼容记录](../plans/7.0-evolution/phase-5.md#性价比模式的并行委派)
+- **社区工作包** 从环境预设导入发布审阅、费用核对、证据笔记或内容审稿技能，可复制试用示例。在原有模型、权限和预算下运行。 [导入与使用](../plans/7.0-evolution/preview-workflows.md#导入社区工作包)
+- **bai 授权保存** 重新授权后目录写入失败时会尝试恢复上次的本地 Key。首次授权保存目录失败时会尝试清除本次保存的 Key。 [bai 授权与服务范围](../plans/7.0-evolution/phase-6.md#bai-授权与服务范围)
+
 ### 验证
 
 Windows 源码 `3176709b` 的 80 组核心回归中，76 组通过、4 组失败。随后分别验证了 Beta 侧栏与流式输出（`eeddb898`）、日历产物评测（`ebaca831` 加只读诊断）、自动技能草案（`dbae6056`）以及会话目录迁移（`eeddb898`）。四项定向复测均通过，首轮侧栏空白与任务草稿冲突的原因仍需确认。 [原始回执与复测记录](../plans/7.0-evolution/phase-7.md#windows-核心源码回归的四项失败复测)
@@ -41,6 +45,10 @@ The 7.0 candidate previews local growth, task review, skill evaluation, and effi
 - **Evaluate, try, and restore skill versions** Review the request limit and authorize a paired evaluation to compare a baseline and candidate on the same inputs and model settings. Desktop grades text, calendar files, and EPUBs locally, keeps evaluation receipts, and lets you start or stop a trial or restore a previously enabled version. [Candidate evaluation](../plans/7.0-evolution/phase-3.md#评测与优化)
 - **Parallel delegation and local cost estimates** Value Mode can delegate independent tasks to configured agents that share a local request allowance. Usage and accepted-run views total verifiable costs by currency using the rates configured at request start. Requests with missing rates or usage are listed as unknown. [Delegation and costs](../plans/7.0-evolution/phase-5.md#性价比模式的并行委派)
 - **Continue reading long output and tables** nbfast can fold repetitive passing entries in long test logs, keep failure details visible, and retrieve original output by reference. When a table preview is truncated, continue from the returned cursor. [Original output and table cursors](../plans/7.0-evolution/phase-4.md#nbfast-原始输出与表格续读)
+
+- **Reasoning effort compatibility** Value Mode keeps `max` when the selected model supports it and uses a supported effort on models with lower levels. [Reasoning compatibility](../plans/7.0-evolution/phase-5.md#性价比模式的并行委派)
+- **Community work packs** Import a release review, expense reconciliation, study notes, or content review skill from Environment presets. Copy an example to use it with the current model, permissions, and budget. [Import and use a work pack](../plans/7.0-evolution/preview-workflows.md#import-a-community-work-pack)
+- **bai authorization saves** If the model catalog fails to save during reauthorization, Desktop attempts to restore the previous local key. If the first setup fails to save its catalog, Desktop attempts to remove the newly saved key. [bai authorization and service scope](../plans/7.0-evolution/phase-6.md#bai-授权与服务范围)
 
 ### Verification
 
