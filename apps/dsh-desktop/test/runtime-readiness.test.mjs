@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as readiness from '../src/runtime-readiness.mjs'
 
 const { captureRelocationSessionCatalog, finalizeRuntimeReadiness, verifyRelocatedSessionCatalog } = readiness
@@ -156,4 +160,51 @@ test('relocation reconciles exact source identities while allowing newly durable
   })
   target.list = async () => catalog(['target-gamma', 'source-beta', 'source-alpha'])
   assert.equal(await verifyRelocatedSessionCatalog(target, { expectedCatalog }), 3)
+})
+
+test('a rejected relocation exits after Runtime cleanup even when a plugin leaves a live handle', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'dsh-relocation-startup-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const profile = join(home, 'profiles', 'desktop')
+  const probe = join(home, 'catalog-probe.mjs')
+  const journalPath = join(home, 'desktop-data-migration.json')
+  const expectedCatalog = await captureRelocationSessionCatalog({
+    flush: async () => {},
+    list: async () => [{ header: { id: 'original-session' } }],
+  })
+  await mkdir(profile, { recursive: true })
+  await Promise.all([
+    writeFile(join(profile, 'package.json'), JSON.stringify({ name: 'relocation-startup-fixture', private: true })),
+    writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify([
+      { insert: [{ id: 'catalog-probe', name: pathToFileURL(probe).href }] },
+    ])),
+    writeFile(probe, `
+      import { writeFile } from 'node:fs/promises'
+      export function apply(ctx) {
+        ctx.provide('sessionPersistence', { list: async () => [], stat: async () => undefined })
+        setInterval(() => {}, 60_000)
+        ctx.effect(() => () => writeFile(new URL('cleanup', import.meta.url), 'completed'))
+      }
+    `),
+    writeFile(journalPath, JSON.stringify({ id: 'move', phase: 'booting', target: home, sourceCatalog: expectedCatalog })),
+  ])
+
+  const launcher = fileURLToPath(new URL('../src/runtime-launcher.mjs', import.meta.url))
+  const result = spawnSync(process.execPath, [launcher, '--profile', 'desktop'], {
+    cwd: home,
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:PATH|WINDIR|SYSTEMROOT)$/iu.test(key))),
+      HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, DSH_HOME: home,
+      DSH_AGENTS_HOME: join(home, 'agents'), TEMP: home, TMP: home, TMPDIR: home,
+      DSH_TELEMETRY_DISABLED: '1',
+      [readiness.RUNTIME_RELOCATION_VERIFY_ENV]: JSON.stringify({
+        migrationId: 'move', journalPath, catalogDigest: readiness.relocationSessionCatalogDigest(expectedCatalog),
+      }),
+    },
+    encoding: 'utf8', timeout: 15_000, windowsHide: true,
+  })
+  assert.match(result.stderr, /Relocated session storage verification failed \(DESKTOP_SESSION_CATALOG_MISMATCH\)/u)
+  assert.equal(await readFile(join(home, 'cleanup'), 'utf8'), 'completed')
+  assert.ifError(result.error)
+  assert.equal(result.status, 1)
 })

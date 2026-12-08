@@ -518,6 +518,7 @@ async function run() {
 try {
   await run()
 } catch (error) {
-  process.stderr.write(`${NAME}: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
-  process.exitCode = 1
+  // After cleanup, the parent needs the child exit to finish startup recovery.
+  const diagnostic = error instanceof Error ? error.stack ?? error.message : String(error)
+  process.stderr.write(`${NAME}: ${diagnostic}\n`, () => process.exit(1))
 }

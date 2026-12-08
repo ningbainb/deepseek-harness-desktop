@@ -1307,6 +1307,7 @@
         "managed-insert-user-config-comment-and-tag-preservation",
         "ambiguous-managed-patch-fails-closed-without-data-loss",
         "bounded-runtime-startup-phase-timings",
+        "failed-runtime-startup-exits-after-cleanup-and-diagnostic-flush",
         "slow-cold-start-runtime-grace-period-180-seconds",
         "mechanical-disk-cold-start-bounded-600-seconds-without-premature-runtime-restart",
         "production-client-compression-preserves-names-and-source-maps",
