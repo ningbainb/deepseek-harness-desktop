@@ -6,6 +6,10 @@ Windows Desktop 包在源码 `47dba657` 运行完整测试，共 3,372 项，其
 
 源码 `3176709b` 的 Windows Desktop 包完整重跑共 3,384 项。3,381 项通过，3 项按原有条件跳过，失败为零。回执为 `windows-desktop-full-3176709b.log`。
 
+启动检查曾把缺少就绪回执的零退出判为成功。`229e224f` 要求本次进程报告有效的 Runtime 地址。46 项相关测试通过。Windows 上用同一检查器通过 Electron 直启源码，收到本次启动的回执并正常退出。证据为 `windows-smoke-related-unit-4dd1c489.log` 与 `windows-source-smoke-readiness-229e224f.json`。Windows 解包和安装验收待执行。
+
+源码 `3176709b` 的 Beta 核心回归在启动后等待侧栏时超时。`f40bb37a` 增加可选的启动采样。在带诊断的 Windows 源码复测中，侧栏出现且流式回复完成。随后浮层持续可见的断言失败，记录到测试未发出鼠标移动时的指针离开。白屏原因及重启路径仍待复验。诊断文件保存在 `windows-beta-usability-startup-diagnostics-4dd1c489-20261208-013453819/`。
+
 ## 本机文本输入质量
 
 首组 22 条合成会话快照独立冻结。每条比对是否应生成候选以及准确文本，重复三次，逐次检查来源快照保持相等。原始 6.2.3 编译包通过 8 条，`6ecbe8af` 通过 15 条，加入缩进和持久化检查的 `a78758b5` 通过 19 条。余下三条复现 HTML 字面量和跨用户消息丢失偏好的问题。修复后用原输入回归，22 条全部通过。保留冻结语料与首次失败回执 `memory-input-holdout-v1/`，复验见 `memory-input-holdout-v1-recheck/quality-verified.json`。
