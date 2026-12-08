@@ -66,3 +66,5 @@
 源码 `446f248b` 的两条 Windows 定向回归均通过。任务看板从重启前两次已验收的真实日历导出提炼正文，确认保存私有 v1。生成和保存期间模型请求为零。复验涵盖手写草案、手动试用、回滚和重启后的 48 次评测额度。回执为 `windows-skill-distillation-446f248b.json`、`windows-skill-distillation-sqlite-446f248b.json` 和 `windows-skill-manual-and-budget-446f248b.json`。 [从任务验收生成草案](phase-3.md#从任务验收建立技能草案) · [中英文操作说明](preview-workflows.md)
 
 源码 `0bc17ec4` 的两条 Windows 定向回归均通过。后台草案由所有者单独授权，活跃设备推迟处理，接电空闲时增量生成，重启与关闭授权后仍可确认已生成的草案。两条验收来源及一次后台认领在 SQLite 中核对一致。手动生成路径在同一源码独立通过。回执为 `windows-automatic-skill-drafts-0bc17ec4.json`、`windows-automatic-skill-drafts-sqlite-0bc17ec4.json` 和 `windows-manual-distillation-with-automation-0bc17ec4.json`。 [自动技能草案](phase-3.md#从任务验收建立技能草案)
+
+源码 `3176709b97266a673bfa16ac65f0de58b7b6b5ce` 完成 Windows 核心源码回归的全部 80 项，用时 6,027.1 秒。日常皮肤矩阵下 76 项通过、4 项失败，未接受例外或复跑。性价比模式的推理兼容和并行委派均通过。完整回执为 `windows-source-core-3176709b-20261208-085623-929.json`。四项失败的定向复测通过，保留原始整轮失败结果。 [Windows 核心源码回归的四项失败复测](phase-7.md#windows-核心源码回归的四项失败复测)
