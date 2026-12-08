@@ -101,6 +101,10 @@ const presetProgress = document.querySelector('#preset-progress')
 const presetProgressSteps = document.querySelector('#preset-progress-steps')
 const presetPackages = document.querySelector('#preset-packages')
 const presetConfig = document.querySelector('#preset-config')
+const bundledWorkPacks = document.querySelector('#bundled-work-packs')
+const bundledWorkPacksStatus = document.querySelector('#bundled-work-packs-status')
+let bundledWorkPackCatalog = []
+let activeWorkPackName
 let activePresetPlan
 let activeMigrationPlan
 let marketCatalog
@@ -187,6 +191,7 @@ function showActivation(message, activation = { mode: 'refresh' }) {
 
 const presetStatusLabels = Object.freeze({
   install: '安装',
+  installed: '已安装',
   conflict: '冲突',
   skip: '已满足，跳过',
 })
@@ -200,7 +205,8 @@ function renderPresetPlan(plan) {
   activePresetPlan = plan
   document.querySelector('#preset-name').textContent = plan.manifest.name
   document.querySelector('#preset-description').textContent = plan.manifest.description ?? ''
-  document.querySelector('#preset-trust').textContent = plan.trust.integrityVerified ? '完整性已验证 · 发布者未信任' : '未验证'
+  const trustLabel = plan.workPack ? '随桌面版提供 · 完整性已验证' : '完整性已验证 · 发布者未信任'
+  document.querySelector('#preset-trust').textContent = plan.trust.integrityVerified ? trustLabel : '未验证'
   const missingCapabilities = plan.capabilities.filter((item) => !item.available)
   const facts = [
     `SHA-256 ${plan.sha256.slice(0, 12)}…`,
@@ -216,15 +222,83 @@ function renderPresetPlan(plan) {
   presetPackages.innerHTML = plan.packages.length
     ? plan.packages.map((item) => `<article class="item"><div><div class="name-row"><span class="name">${escapeHtml(item.name)}</span><span class="badge ${item.status === 'conflict' || item.review.status !== 'compatible' ? 'unknown' : 'compatible'}">${escapeHtml(presetStatusLabels[item.status] ?? item.status)}</span></div><p class="description">Preset v${escapeHtml(item.version)}${item.currentVersion ? ` · 当前 v${escapeHtml(item.currentVersion)}` : ''} · 兼容性 ${escapeHtml(item.review.status)} · Bundle ${item.review.bundle === true ? '已验证' : '未验证'} · Registry integrity ${item.review.integrityVerified === true ? '一致' : '不一致'}${item.review.error ? ` · ${escapeHtml(item.review.error)}` : ''}</p></div>${conflictSelect('data-preset-package', item.name, item.status === 'conflict' || item.review.status !== 'compatible' || item.review.bundle !== true || item.review.integrityVerified !== true)}</article>`).join('')
     : '<p class="empty">Preset 不包含社区插件</p>'
-  const skillRows = plan.skills.map((item) => `<article class="item"><div><div class="name-row"><span class="name">${escapeHtml(item.name)}</span><span class="badge ${item.status === 'conflict' ? 'unknown' : 'compatible'}">${escapeHtml(presetStatusLabels[item.status] ?? item.status)}</span></div><p class="description">技能目录内容，不包含可执行脚本</p></div>${conflictSelect('data-preset-skill', item.name, item.status === 'conflict')}</article>`)
-  skillRows.push(`<article class="item"><div><span class="name">Settings</span><p class="description">允许字段：${escapeHtml(plan.settings.join(', ') || '无')}</p></div><select class="preset-select" data-preset-config="settings"><option value="preset">使用 Preset</option><option value="skip">跳过</option><option value="cancel">取消导入</option></select></article>`)
-  skillRows.push(`<article class="item"><div><span class="name">Task templates</span><p class="description">${plan.taskTemplates} 项</p></div><select class="preset-select" data-preset-config="taskTemplates"><option value="preset">使用 Preset</option><option value="skip">跳过</option><option value="cancel">取消导入</option></select></article>`)
+  const skillRows = plan.skills.map((item) => {
+    const choice = item.status === 'installed' ? '' : conflictSelect('data-preset-skill', item.name, item.status === 'conflict')
+    return `<article class="item"><div><div class="name-row"><span class="name">${escapeHtml(item.name)}</span><span class="badge ${item.status === 'conflict' ? 'unknown' : 'compatible'}">${escapeHtml(presetStatusLabels[item.status] ?? item.status)}</span></div><p class="description">技能目录内容，不包含可执行脚本</p></div>${choice}</article>`
+  })
+  if (!plan.workPack) {
+    skillRows.push(`<article class="item"><div><span class="name">Settings</span><p class="description">允许字段：${escapeHtml(plan.settings.join(', ') || '无')}</p></div><select class="preset-select" data-preset-config="settings"><option value="preset">使用 Preset</option><option value="skip">跳过</option><option value="cancel">取消导入</option></select></article>`)
+    skillRows.push(`<article class="item"><div><span class="name">Task templates</span><p class="description">${plan.taskTemplates} 项</p></div><select class="preset-select" data-preset-config="taskTemplates"><option value="preset">使用 Preset</option><option value="skip">跳过</option><option value="cancel">取消导入</option></select></article>`)
+  }
   presetConfig.innerHTML = skillRows.join('')
+  document.querySelector('#preset-confirm-label').textContent = plan.workPack
+    ? '我已审阅技能冲突并确认所选操作。设置和任务模板将保留。'
+    : '我已确认导入内容，并允许桌面版应用精确插件版本与配置（失败将自动回滚）'
   document.querySelector('#preset-confirm').checked = false
   presetProgress.hidden = true
   presetProgressSteps.innerHTML = ''
   presetPlanElement.hidden = false
 }
+
+async function loadBundledWorkPacks() {
+  try {
+    bundledWorkPackCatalog = await window.dshDesktop.listBundledWorkPacks()
+    const disabled = document.body.dataset.busy === 'true' ? ' disabled' : ''
+    bundledWorkPacks.innerHTML = bundledWorkPackCatalog.map(pack => {
+      const missing = pack.capabilities.filter(item => !item.available).map(item => item.id)
+      const id = escapeHtml(pack.id)
+      const name = escapeHtml(pack.name)
+      const action = missing.length ? '查看导入条件' : '确认导入'
+      const capabilityNote = missing.length ? ` · 缺少能力：${escapeHtml(missing.join(', '))}` : ''
+      return `<article class="item">
+        <div>
+          <div class="name-row"><span class="name">${name}</span><span class="meta">v${escapeHtml(pack.version)}</span></div>
+          <p class="description">${escapeHtml(pack.description)}</p>
+          <p class="meta"><code>/${escapeHtml(pack.skill)}</code>${capabilityNote}</p>
+        </div>
+        <div>
+          <button type="button" class="secondary" aria-label="复制${name}的试用示例" data-copy-work-pack="${id}">复制试用示例</button>
+          <button type="button" class="primary" aria-label="${action}：${name}" data-import-work-pack="${id}" data-mutation-control${disabled}>${action}</button>
+        </div>
+      </article>`
+    }).join('')
+  } catch (error) {
+    bundledWorkPacksStatus.textContent = `读取社区工作包失败：${error.message}`
+  }
+}
+
+bundledWorkPacks.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-copy-work-pack], [data-import-work-pack]')
+  if (!button || button.disabled) return
+  const pack = bundledWorkPackCatalog.find(item => item.id === (button.dataset.copyWorkPack ?? button.dataset.importWorkPack))
+  if (!pack) return
+  if (button.dataset.copyWorkPack) {
+    void window.dshDesktop.copyText(pack.starter)
+      .then(() => notify('已复制示例。导入工作包后，可在对话中粘贴使用。'))
+      .catch(error => notify(error.message, true))
+    return
+  }
+  void extensionOperations.run(async () => {
+    activeWorkPackName = pack.name
+    bundledWorkPacksStatus.textContent = `正在检查${pack.name}的导入条件…`
+    try {
+      const result = await window.dshDesktop.importBundledWorkPack(pack.id)
+      if (result.status === 'review') {
+        renderPresetPlan(result.plan)
+        presetPlanElement.scrollIntoView({ block: 'nearest' })
+        bundledWorkPacksStatus.textContent = result.plan.capabilities.some(item => !item.available)
+          ? '导入需要当前 Runtime 提供预览中列出的能力。'
+          : '发现同名技能。请在预览中选择保留或替换。'
+      } else {
+        bundledWorkPacksStatus.textContent = `${pack.name}已可用。在对话中选取 /${pack.skill}。`
+      }
+    } catch (error) {
+      bundledWorkPacksStatus.textContent = `导入失败：${error.message}`
+    } finally {
+      activeWorkPackName = undefined
+    }
+  })
+})
 
 const progressLabels = Object.freeze({
   preparing: '解析计划并验证兼容性',
@@ -239,6 +313,12 @@ const progressLabels = Object.freeze({
 
 function renderProgress(payload) {
   if (payload.operation !== 'preset-import') return
+  if (activeWorkPackName) {
+    const workPackSteps = { preparing: '正在准备技能', prefetched: '已校验归档', applying: '正在安装技能' }
+    const label = workPackSteps[payload.phase] ?? progressLabels[payload.phase] ?? payload.phase
+    bundledWorkPacksStatus.textContent = `${activeWorkPackName}：${label}`
+    return
+  }
   presetProgress.hidden = false
   for (const item of presetProgressSteps.querySelectorAll('li.current')) item.classList.remove('current')
   const item = document.createElement('li')
@@ -1423,6 +1503,7 @@ async function activateTab(tab, focus = false, settingOverride, plugin, userActi
       panel.hidden = !active
       panel.classList.toggle('active', active)
     }
+    if (tab.dataset.tab === 'presets') void loadBundledWorkPacks()
   }
   if (setting) applyPanels()
   else {
@@ -2362,7 +2443,10 @@ document.querySelector('#import-preset').addEventListener('click', () => {
     notify('请先审阅并勾选导入确认', true)
     return
   }
-  if (!window.confirm('应用此 Preset？插件将使用精确版本，任何失败都会恢复旧环境。')) return
+  const confirmation = activePresetPlan.workPack
+    ? '按所选操作导入工作包并重启？导入失败时会恢复原有技能。'
+    : '应用此 Preset？插件将使用精确版本，任何失败都会恢复旧环境。'
+  if (!window.confirm(confirmation)) return
   const packages = Object.fromEntries([...document.querySelectorAll('[data-preset-package]')]
     .map((element) => [element.dataset.presetPackage, element.value]))
   const skills = Object.fromEntries([...document.querySelectorAll('[data-preset-skill]')]

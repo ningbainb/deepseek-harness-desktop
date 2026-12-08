@@ -218,6 +218,8 @@ const CHANNELS = [
   'extensions:preset-export',
   'extensions:preset-select',
   'extensions:preset-import',
+  'extensions:work-packs-list',
+  'extensions:work-pack-import',
   'extensions:data-migration-status',
   'extensions:data-migration-choose',
   'extensions:data-migration-preflight',
@@ -675,7 +677,7 @@ export function registerExtensionIpc({
     // Kept in the enclosing scope because the recovery notification needs the
     // preset identity even when the apply step never returned a plan.
     let planRecord
-    return enqueuePluginMutation(() => mutation().run({
+    return mutation().run({
       label: 'preset import',
       onRuntimeEvent: (event) => emitProgress('preset-import', event),
       prepare: () => {
@@ -737,7 +739,7 @@ export function registerExtensionIpc({
           deepLink: desktopDeepLink('preset/preview'),
         }))
       },
-    }))
+    })
   }
 
   const handleExtension = (channel, handler) => {
@@ -1442,7 +1444,29 @@ export function registerExtensionIpc({
     if (result.canceled || result.filePaths.length !== 1) return Object.freeze({ canceled: true })
     return Object.freeze({ canceled: false, plan: await presetService.previewFile(result.filePaths[0]) })
   })
-  handleExtension('extensions:preset-import', (_event, request) => importPreset(request))
+  handleExtension('extensions:preset-import', (_event, request) => enqueuePluginMutation(() => importPreset(request)))
+  handleExtension('extensions:work-packs-list', () => {
+    if (presetService === undefined) throw new Error('preset service is unavailable')
+    return presetService.listBundledWorkPacks()
+  })
+  handleExtension('extensions:work-pack-import', (_event, id, ...extra) => {
+    if (typeof id !== 'string' || extra.length > 0) throw new TypeError('invalid bundled work pack identifier')
+    if (presetService === undefined) throw new Error('preset service is unavailable')
+    return enqueuePluginMutation(async () => {
+      // The button confirms this bundled skill-only import. Any overwrite
+      // still goes through the normal preview and explicit conflict choice.
+      const plan = await presetService.previewBundledWorkPack(id)
+      if (plan.capabilities.some(item => !item.available) || plan.skills.some(item => item.status === 'conflict')) {
+        return Object.freeze({ status: 'review', plan })
+      }
+      if (plan.skills.every(item => item.status === 'installed')) {
+        presetService.forgetPlan(plan.id)
+        return Object.freeze({ status: 'installed', workPack: plan.workPack })
+      }
+      const result = await importPreset({ id: plan.id, confirmed: true, decisions: {} })
+      return Object.freeze({ status: 'imported', ...result, workPack: plan.workPack })
+    })
+  })
   handleExtension('extensions:migration-preview', () => {
     if (migrationService === undefined) throw new Error('web profile migration service is unavailable')
     return migrationService.preview()

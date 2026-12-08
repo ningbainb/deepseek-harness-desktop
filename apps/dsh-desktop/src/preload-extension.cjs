@@ -69,6 +69,8 @@ const api = Object.freeze({
   exportPreset: (format) => ipcRenderer.invoke('extensions:preset-export', format),
   selectPreset: () => ipcRenderer.invoke('extensions:preset-select'),
   importPreset: (request) => ipcRenderer.invoke('extensions:preset-import', request),
+  listBundledWorkPacks: () => ipcRenderer.invoke('extensions:work-packs-list'),
+  importBundledWorkPack: (id) => ipcRenderer.invoke('extensions:work-pack-import', id),
   previewWebProfileMigration: () => ipcRenderer.invoke('extensions:migration-preview'),
   applyWebProfileMigration: (request) => ipcRenderer.invoke('extensions:migration-apply', request),
   onQqBotEvent: createSubscription('extensions:qqbot-event', 'QQ Bot'),

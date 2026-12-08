@@ -8,6 +8,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import YAML from 'yaml'
 
 import { PRESET_LIMITS, createPresetBuffer, readPresetBuffer, readPresetFileBytes, selectPortableSettings } from './preset-archive.mjs'
+import { BUNDLED_WORK_PACKS, createBundledWorkPack, WORK_PACK_CAPABILITIES } from './bundled-work-packs.mjs'
 
 const PLAN_TTL_MS = 15 * 60 * 1_000
 const MAX_OPEN_PLANS = 8
@@ -207,6 +208,7 @@ function publicPlan(record) {
     settings: Object.keys(parsed.settings).toSorted(),
     taskTemplates: parsed.taskTemplates.length,
     skills: skills.map((item) => ({ ...item })),
+    ...(record.workPack === undefined ? {} : { workPack: record.workPack }),
   })
 }
 
@@ -273,9 +275,27 @@ export class PresetService {
     return this.previewBuffer(await readPresetFileBytes(path))
   }
 
+  listBundledWorkPacks() {
+    const capabilities = Object.freeze(capabilityPlan(WORK_PACK_CAPABILITIES, this.runtimeProvider.probe()))
+    return BUNDLED_WORK_PACKS.map(pack => Object.freeze({ ...pack, capabilities }))
+  }
+
+  async previewBundledWorkPack(id) {
+    const { pack, buffer } = createBundledWorkPack(id, {
+      desktopVersion: this.desktopVersion,
+      runtimeVersion: this.runtimeVersion,
+      createdAt: new Date(this.now()).toISOString(),
+    })
+    return this.#preview(buffer, pack)
+  }
+
   async previewBuffer(buffer) {
+    return this.#preview(buffer)
+  }
+
+  async #preview(buffer, workPack) {
     const parsed = readPresetBuffer(buffer)
-    const inventory = await this.pluginManager.inventory()
+    const inventory = workPack ? [] : await this.pluginManager.inventory()
     const installed = new Map(inventory.map((item) => [item.name, item]))
     const inspections = typeof this.pluginManager.inspect === 'function'
       ? await Promise.all(parsed.packages.map(async (item) => {
@@ -318,8 +338,15 @@ export class PresetService {
     for (const name of parsed.skills.keys()) {
       const target = join(this.skillsRoot, name)
       const before = await exists(target)
-      if (before?.isDirectory()) skillBaselines.set(name, { before, fingerprint: await skillFingerprint(target, budget) })
-      skills.push(Object.freeze({ name, status: before ? 'conflict' : 'install' }))
+      let status = before ? 'conflict' : 'install'
+      if (before?.isDirectory()) {
+        if (workPack && await matchesImportedSkill(target, parsed.skills.get(name)).catch(() => false)) {
+          status = 'installed'
+        } else {
+          skillBaselines.set(name, { before, fingerprint: await skillFingerprint(target, budget) })
+        }
+      }
+      skills.push(Object.freeze({ name, status }))
     }
     const capabilities = capabilityPlan(parsed.manifest.requiredCapabilities, this.runtimeProvider.probe())
     const id = randomUUID()
@@ -327,6 +354,7 @@ export class PresetService {
       id,
       sha256: hash(buffer),
       parsed,
+      workPack,
       packages: Object.freeze(packages),
       skills: Object.freeze(skills),
       skillBaselines,
@@ -348,7 +376,10 @@ export class PresetService {
       this.plans.delete(id)
       throw new Error('preset preview expired; select the file again')
     }
-    if (record.capabilities.some((item) => !item.available)) {
+    const capabilities = record.workPack
+      ? capabilityPlan(record.parsed.manifest.requiredCapabilities, this.runtimeProvider.probe())
+      : record.capabilities
+    if (capabilities.some((item) => !item.available)) {
       throw new Error('preset requires runtime capabilities that are unavailable')
     }
     return record
@@ -398,12 +429,12 @@ export class PresetService {
 
   async stageConfig(record, decisions = {}) {
     const parsed = record.parsed
-    const settingsChoice = validateChoice(decisions.settings, 'settings', 'preset')
-    const templatesChoice = validateChoice(decisions.taskTemplates, 'task templates', 'preset')
+    const settingsChoice = record.workPack ? 'skip' : validateChoice(decisions.settings, 'settings', 'preset')
+    const templatesChoice = record.workPack ? 'skip' : validateChoice(decisions.taskTemplates, 'task templates', 'preset')
     await mkdir(this.dshHome, { recursive: true })
     await mkdir(this.skillsRoot, { recursive: true })
-    const settingsBefore = await readFileIfPresent(this.settingsPath)
-    const templatesBefore = await readFileIfPresent(this.taskTemplatesPath)
+    const settingsBefore = settingsChoice === 'preset' ? await readFileIfPresent(this.settingsPath) : undefined
+    const templatesBefore = templatesChoice === 'preset' ? await readFileIfPresent(this.taskTemplatesPath) : undefined
     let settingsAfter
     if (settingsChoice === 'preset') {
       let current = {}
@@ -440,6 +471,7 @@ export class PresetService {
         }
       }
       for (const item of record.skills) {
+        if (item.status === 'installed') continue
         const choice = validateChoice(
           decisions.skills?.[item.name],
           `skill ${item.name}`,

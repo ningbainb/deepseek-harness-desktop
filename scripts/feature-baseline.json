@@ -1705,6 +1705,7 @@
         "dock-web-profile-migration-preserves-earlier-config-and-checks-latest-bytes",
         "web-profile-import-coordinates-home-patch-recovery-and-preserves-utf8-bom",
         "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
+        "four-bundled-work-packs-import-offline-through-preset-verification-without-changing-settings-templates-or-permissions",
         "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
         "desktop-runtime-mutations-settle-independently-of-dock-progress-and-preset-notifications",
         "plugin-diagnostics-use-loaded-inventory",

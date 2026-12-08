@@ -364,7 +364,7 @@
             <div class="list" id="preset-config"></div>
           </div>
           <div class="preset-footer">
-            <label class="risk-check"><input type="checkbox" id="preset-confirm">我已确认导入内容，并允许桌面版应用精确插件版本与配置（失败将自动回滚）</label>
+            <label class="risk-check"><input type="checkbox" id="preset-confirm"><span id="preset-confirm-label">我已确认导入内容，并允许桌面版应用精确插件版本与配置（失败将自动回滚）</span></label>
             <button type="button" class="primary" id="import-preset" data-mutation-control>应用 Preset 并重启</button>
           </div>
           <div id="preset-progress" class="preset-progress" hidden>
@@ -372,6 +372,12 @@
             <ol id="preset-progress-steps"></ol>
           </div>
         </div>
+        <section class="preset-section" aria-labelledby="bundled-work-packs-heading">
+          <h3 id="bundled-work-packs-heading">社区工作包</h3>
+          <p>导入会添加技能并重启运行时。使用时沿用当前文本模型、权限和预算设置。</p>
+          <p id="bundled-work-packs-status" role="status" aria-live="polite"></p>
+          <div id="bundled-work-packs" class="list"></div>
+        </section>
 
       </section>
       <section id="qqbot" class="panel" role="tabpanel" aria-labelledby="qqbot-tab" hidden>        <article class="qqbot-card" id="qqbot-card" data-state="unbound">

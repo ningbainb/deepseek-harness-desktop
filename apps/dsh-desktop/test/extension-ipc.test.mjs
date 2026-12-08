@@ -16,6 +16,7 @@ import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
+import { PresetService } from '../src/presets/preset-service.mjs'
 import * as desktopProfile from '../src/profile.mjs'
 
 test('Growth shortcut is opt-in, shared by owner settings views, and survives a Desktop restart', async t => {
@@ -1651,6 +1652,78 @@ test('preset file selection returns only a preview token and confirmed import us
     /confirmed preset/u,
   )
   unregister()
+})
+
+test('bundled work packs go through the registered one-click import and preserve the existing profile on repeat and conflict', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-work-pack-ipc-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const ipcMain = new FakeIpcMain()
+  const runtime = []
+  let failNextStart = false
+  const pluginManager = {
+    inventory: async () => [], portablePackages: async () => [],
+    prepareMany: () => assert.fail('bundled work packs must not prefetch or install packages'),
+  }
+  const runtimeProvider = {
+    probe: () => ({ capabilities: ['runtime.lifecycle', 'profile.paths'].map(id => ({ id, status: 'available' })) }),
+  }
+  const presetService = new PresetService({ dshHome, desktopVersion: '6.2.3', runtimeVersion: '0.2.3-alpha.2', pluginManager, runtimeProvider })
+  const qqBotBinding = new EventEmitter()
+  qqBotBinding.status = () => ({ bound: false })
+  const unregister = registerExtensionIpc({
+    ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, pluginManager, dshHome,
+    controller: {
+      stop: async () => runtime.push('stop'),
+      start: async () => {
+        runtime.push('start')
+        if (failNextStart) {
+          failNextStart = false
+          throw new Error('work-pack runtime unhealthy')
+        }
+      },
+    },
+    ensureProfile: async () => {}, qqBotBinding, presetService,
+  })
+  t.after(unregister)
+
+  const settings = '# keep original bytes\nlanguage: zh-CN\n'
+  const templates = '[{"id":"existing-template"}]\n'
+  const permissions = '{"mode":"ask"}\n'
+  const skillDir = join(dshHome, 'skills', 'local')
+  await mkdir(skillDir, { recursive: true })
+  await writeFile(join(skillDir, 'SKILL.md'), 'keep the existing local skill')
+  await writeFile(join(dshHome, 'settings.yaml'), settings)
+  await writeFile(join(dshHome, 'task-templates.json'), templates)
+  await writeFile(join(dshHome, 'desktop-agent-shell.json'), permissions)
+
+  const catalog = await ipcMain.handlers.get('extensions:work-packs-list')()
+  const install = ipcMain.handlers.get('extensions:work-pack-import')
+  assert.equal(catalog.length, 4)
+  await assert.rejects(install(undefined, 'C:\\arbitrary.dshpack'), /unknown bundled work pack/u)
+  const [pack] = catalog
+  const results = await Promise.all([install(undefined, pack.id), install(undefined, pack.id)])
+  assert.deepEqual(results.map(({ status }) => status), ['imported', 'installed'])
+  assert.deepEqual(runtime, ['stop', 'start'])
+  const imported = join(dshHome, 'skills', pack.skill, 'SKILL.md')
+  assert.match(await readFile(imported, 'utf8'), /disable-model-invocation: true/u)
+  await writeFile(imported, 'my edited skill')
+  const conflict = await install(undefined, pack.id)
+  assert.equal(conflict.status, 'review')
+  assert.deepEqual(conflict.plan.skills, [{ name: pack.skill, status: 'conflict' }])
+  assert.equal(await readFile(imported, 'utf8'), 'my edited skill')
+  assert.deepEqual(runtime, ['stop', 'start'])
+  failNextStart = true
+  await assert.rejects(ipcMain.handlers.get('extensions:preset-import')(undefined, {
+    id: conflict.plan.id, confirmed: true,
+    decisions: { settings: 'preset', taskTemplates: 'preset', skills: { [pack.skill]: 'preset' } },
+  }), /work-pack runtime unhealthy/u)
+  assert.equal(await readFile(imported, 'utf8'), 'my edited skill')
+  assert.equal(runtime.at(-1), 'start', 'the original environment has restarted')
+  assert.equal((await readdir(dshHome)).some(name => name.startsWith('.dshpreset-stage-')), false)
+  assert.equal(await readFile(join(skillDir, 'SKILL.md'), 'utf8'), 'keep the existing local skill')
+  assert.equal(await readFile(join(dshHome, 'settings.yaml'), 'utf8'), settings)
+  assert.equal(await readFile(join(dshHome, 'task-templates.json'), 'utf8'), templates)
+  assert.equal(await readFile(join(dshHome, 'desktop-agent-shell.json'), 'utf8'), permissions)
 })
 
 test('preset runtime health failure rolls back staged config, packages, and the old runtime', async () => {
