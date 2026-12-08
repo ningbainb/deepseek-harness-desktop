@@ -156,6 +156,7 @@ import { parseValueModeRuntimeTelemetryLine } from './value-mode-telemetry.mjs'
 import { DESKTOP_PROFILE_NAME, MANAGED_DESKTOP_PROFILE_NAMES, desktopCandidateProfileName, desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { DEFAULT_STARTUP_TIMEOUT_MS, DshRuntimeController, resolveDesktopRuntimeHost } from './runtime-controller.mjs'
 import { ActiveRuntimeProvider, DshRuntimeProvider, RUNTIME_PROVIDER_ID } from './runtime-provider.mjs'
+import { RUNTIME_RELOCATION_VERIFY_ENV } from './runtime-readiness.mjs'
 import {
   installDesktopRuntimeProtocol,
   registerDesktopRuntimeScheme,
@@ -738,7 +739,7 @@ export async function startElectronApp(metadata) {
     userData,
     log: line => void logStore.append(line).catch(() => {}),
   })
-  const verifyingDataMigration = await dataMigration.prepareBoot()
+  let verifyingDataMigration = await dataMigration.prepareBoot()
   const migrationForHome = targetHome => new CommunityHomeMigration({
     sourceHome: legacyHome, targetHome, journalPath: join(userData, 'community-home-migration-v4.json'), desktopVersion,
   })
@@ -1844,6 +1845,7 @@ export async function startElectronApp(metadata) {
       onReadyPort: (port) => persistRuntimePort(runtimePortStatePath, port),
       environmentProvider: () => ({
         ...desktopRuntimeEnvironment(),
+        [RUNTIME_RELOCATION_VERIFY_ENV]: verifyingDataMigration ? '1' : undefined,
         [RUNTIME_REVIEW_DEVICE_GATE_ENV]: profileName === DESKTOP_PROFILE_NAME ? reviewDeviceGate?.value : undefined,
       }),
       credentialHandoff: () => credentialHandoff?.issue(),
@@ -1900,6 +1902,7 @@ export async function startElectronApp(metadata) {
   runtimeProvider = new ActiveRuntimeProvider({
     providers: [fullRuntimeProvider, builtinsRuntimeProvider],
     activeProfileName: DESKTOP_PROFILE_NAME,
+    deferReadiness: verifyingDataMigration,
   })
   lanGateway = new DesktopLanGateway({
     store: lanGatewayStore,
@@ -2673,6 +2676,19 @@ export async function startElectronApp(metadata) {
     },
   })
   let legacyNpmRestoreScheduled = false
+  const scheduleLegacyNpmRestore = () => {
+    if (legacyNpmRestoreScheduled) return
+    legacyNpmRestoreScheduled = true
+    queueMicrotask(() => {
+      void unregisterExtensionIpc.restoreLegacyNpm().then(async (result) => {
+        if (result?.restored === true) {
+          await logStore.append(`[plugins] restored ${result.plugins.length} legacy NPM plugin(s)`)
+        }
+      }).catch(async (error) => {
+        await logStore.append(`[plugins] legacy NPM plugin recovery failed: ${error instanceof Error ? error.name : 'unknown'}`)
+      })
+    })
+  }
   const dispatchDeepLink = async (link) => {
     if (link.kind === 'extensions' || link.kind === 'preset-preview') {
       await createExtensionWindow({ tab: link.kind === 'preset-preview' ? 'presets' : 'plugins' })
@@ -2796,7 +2812,7 @@ export async function startElectronApp(metadata) {
   }
   runtimeProvider.on('status', (status) => {
     productMetrics.observeRuntimeStatus(status, runtimeTransport)
-    recoverFromNativeComputerProviderFailure(status)
+    if (!verifyingDataMigration) recoverFromNativeComputerProviderFailure(status)
     if (!runtimePresentation.active) {
       deepLinkRouter.setReady(false)
       return
@@ -3188,18 +3204,7 @@ export async function startElectronApp(metadata) {
           await logStore.append('[migration] community-home committed after full Runtime health verification')
         }
         await recordDirectStartupState(state)
-        if (!legacyNpmRestoreScheduled) {
-          legacyNpmRestoreScheduled = true
-          queueMicrotask(() => {
-            void unregisterExtensionIpc.restoreLegacyNpm().then(async (result) => {
-              if (result?.restored === true) {
-                await logStore.append(`[plugins] restored ${result.plugins.length} legacy NPM plugin(s)`)
-              }
-            }).catch(async (error) => {
-              await logStore.append(`[plugins] legacy NPM plugin recovery failed: ${error instanceof Error ? error.name : 'unknown'}`)
-            })
-          })
-        }
+        if (!verifyingDataMigration) scheduleLegacyNpmRestore()
         if (communityHomeMigrationResult?.manualRecoveryRequired === true) {
           await notificationService.show({
             category: 'plugin-recovery',
@@ -3229,10 +3234,28 @@ export async function startElectronApp(metadata) {
     loadShell: loadStartup,
     startRuntime: async () => {
       let result
+      const relocationVerification = verifyingDataMigration
       try {
-        result = await startupCoordinator.start({ builtinsOnly: blockedPluginArchiveRecovery !== undefined })
+        const builtinsOnly = relocationVerification ? dataMigration.verificationReadiness === 'ready-builtins'
+          : blockedPluginArchiveRecovery !== undefined
+        if (relocationVerification && !builtinsOnly && blockedPluginArchiveRecovery !== undefined) {
+          throw new Error('The relocated Desktop profile requires plugin archive recovery')
+        }
+        result = await startupCoordinator.start({ builtinsOnly, relocationVerification })
       } finally {
-        if (verifyingDataMigration) await dataMigration.finishBoot(result?.state)
+        if (relocationVerification) {
+          const provider = result?.provider
+          const candidateStatus = provider?.status
+          const committed = await dataMigration.finishBoot(result?.state, {
+            isReady: () => provider?.dshHome === dshHome && runtimeProvider.active === provider
+              && candidateStatus?.state === 'ready' && provider.status === candidateStatus,
+          })
+          if (committed) {
+            verifyingDataMigration = false
+            runtimeProvider.publishReady()
+            if (result.state === 'ready-full') scheduleLegacyNpmRestore()
+          }
+        }
       }
       return result
     },

@@ -312,8 +312,11 @@ export class DshRuntimeProvider {
 
 /** Stable facade whose active concrete provider can move between same-Home profiles. */
 export class ActiveRuntimeProvider extends EventEmitter {
-  constructor({ providers, activeProfileName = DESKTOP_PROFILE_NAME } = {}) {
+  #deferReadiness
+
+  constructor({ providers, activeProfileName = DESKTOP_PROFILE_NAME, deferReadiness = false } = {}) {
     super()
+    this.#deferReadiness = deferReadiness
     if (!Array.isArray(providers) || providers.length === 0) {
       throw invalidConfiguration('active runtime provider requires at least one provider')
     }
@@ -340,7 +343,7 @@ export class ActiveRuntimeProvider extends EventEmitter {
       }
       this.providers.set(provider.profileName, provider)
       provider.on('status', (status) => {
-        if (this.active?.profileName === provider.profileName) this.emit('status', status)
+        if (this.active === provider && (!this.#deferReadiness || status.state !== 'ready')) this.emit('status', status)
       })
       provider.on('line', (line) => {
         if (this.active?.profileName === provider.profileName) this.emit('line', line)
@@ -353,7 +356,23 @@ export class ActiveRuntimeProvider extends EventEmitter {
   }
 
   get profileName() { return this.active.profileName }
-  get status() { return this.active.status }
+  get status() {
+    const status = this.active.status
+    return this.#deferReadiness && status?.state === 'ready' ? { state: 'starting', pid: status.pid } : status
+  }
+
+  publishReady() {
+    if (!this.#deferReadiness) return
+    this.#deferReadiness = false
+    if (this.status?.state === 'ready') this.emit('status', this.status)
+  }
+
+  #publishedProvider() {
+    if (this.#deferReadiness) {
+      throw new RuntimeProviderError(RUNTIME_PROVIDER_ERROR_CODES.OPERATION_FAILED, 'Runtime is verifying the relocated data directory')
+    }
+    return this.active
+  }
 
   activate(profileName) {
     const selected = this.providers.get(profileName)
@@ -363,7 +382,7 @@ export class ActiveRuntimeProvider extends EventEmitter {
       throw invalidConfiguration('active runtime profile can change only after the current provider stops')
     }
     this.active = selected
-    this.emit('status', selected.status)
+    this.emit('status', this.status)
     return selected
   }
 
@@ -375,14 +394,22 @@ export class ActiveRuntimeProvider extends EventEmitter {
   restart() { return this.active.restart() }
   ensureProfile() { return this.active.ensureProfile() }
   resolveProfilePaths() { return this.active.resolveProfilePaths() }
-  registerWorkspace(value) { return this.active.registerWorkspace(value) }
-  createSession(value) { return this.active.createSession(value) }
-  subscribeSession(value) { return this.active.subscribeSession(value) }
-  registerHostService(value) { return this.active.registerHostService(value) }
-  fetch(input, init) { return this.active.fetch(input, init) }
-  openDuplex(endpoint, payload, signal) { return this.active.openDuplex(endpoint, payload, signal) }
-  observe(listener) { return this.active.observe(listener) }
+  async registerWorkspace(value) { return this.#publishedProvider().registerWorkspace(value) }
+  async createSession(value) { return this.#publishedProvider().createSession(value) }
+  async subscribeSession(value) { return this.#publishedProvider().subscribeSession(value) }
+  async registerHostService(value) { return this.#publishedProvider().registerHostService(value) }
+  async fetch(input, init) { return this.#publishedProvider().fetch(input, init) }
+  openDuplex(endpoint, payload, signal) { return this.#publishedProvider().openDuplex(endpoint, payload, signal) }
+  observe(listener) {
+    if (!this.#deferReadiness) return this.active.observe(listener)
+    if (typeof listener !== 'function') throw invalidConfiguration('runtime observer must be a function')
+    this.on('status', listener)
+    listener(this.status)
+    return () => this.off('status', listener)
+  }
   probe() { return this.active.probe() }
   getSupportEvidence() { return this.active.getSupportEvidence() }
-  getWorkspaceFileOpenToken() { return this.active.controller?.getWorkspaceFileOpenToken?.() }
+  getWorkspaceFileOpenToken() {
+    return this.#deferReadiness ? undefined : this.active.controller?.getWorkspaceFileOpenToken?.()
+  }
 }

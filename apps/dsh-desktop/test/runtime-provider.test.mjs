@@ -255,6 +255,57 @@ test('active provider switches profiles without changing Home and forwards only 
   ])
 })
 
+test('active provider publishes the actual ready status once after relocation commits', async () => {
+  const { provider } = createProvider()
+  const active = new ActiveRuntimeProvider({ providers: [provider], deferReadiness: true })
+  const events = []
+  active.on('status', status => events.push(status))
+  await provider.start()
+
+  assert.equal(provider.status.state, 'ready')
+  assert.equal(active.status.state, 'starting')
+  assert.equal(active.status.url, undefined)
+  assert.equal(events.some(status => status.state === 'ready' || status.url !== undefined), false)
+  const observations = []
+  const unobserve = active.observe(status => observations.push(status))
+  assert.equal(observations.at(-1).state, 'starting')
+  assert.equal(observations.at(-1).url, undefined)
+
+  active.publishReady()
+  active.publishReady()
+
+  assert.deepEqual(active.status, provider.status)
+  assert.deepEqual(events.filter(status => status.state === 'ready'), [provider.status])
+  assert.deepEqual(observations.filter(status => status.state === 'ready'), [provider.status])
+  unobserve()
+})
+
+test('active provider rejects runtime requests until relocation commits', async () => {
+  const calls = []
+  const { provider } = createProvider({
+    fetch: async () => { calls.push('fetch'); return new Response('ok') },
+    registerWorkspace: async () => { calls.push('workspace'); return 'workspace-id' },
+    createSession: async () => { calls.push('session'); return 'session-id' },
+    subscribeSession: async () => { calls.push('subscribe'); return () => {} },
+  })
+  const active = new ActiveRuntimeProvider({ providers: [provider], deferReadiness: true })
+  await provider.start()
+
+  await assert.rejects(async () => active.fetch('http://dsh.internal/api/session/list'))
+  await assert.rejects(async () => active.registerWorkspace({ path: TEST_DSH_HOME }))
+  await assert.rejects(async () => active.createSession({ workspaceId: 'workspace-id' }))
+  await assert.rejects(async () => active.subscribeSession({ sessionId: 'session-id' }))
+  assert.deepEqual(calls, [])
+
+  active.publishReady()
+
+  assert.equal((await active.fetch('http://dsh.internal/api/session/list')).status, 200)
+  assert.equal(await active.registerWorkspace({ path: TEST_DSH_HOME }), 'workspace-id')
+  assert.equal(await active.createSession({ workspaceId: 'workspace-id' }), 'session-id')
+  assert.equal(typeof await active.subscribeSession({ sessionId: 'session-id' }), 'function')
+  assert.deepEqual(calls, ['fetch', 'workspace', 'session', 'subscribe'])
+})
+
 test('active provider refuses profiles from another Home', () => {
   const full = createProvider().provider
   const foreign = createProvider({ dshHome: resolve('test-fixtures', 'foreign-dsh-home'), profileName: 'desktop-builtins' }).provider

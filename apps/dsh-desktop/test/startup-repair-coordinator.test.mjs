@@ -152,6 +152,28 @@ test('a blocked profile recovery starts builtins without touching the full profi
   assert.deepEqual(outcomes, [result])
 })
 
+for (const [builtinsOnly, profileName] of [[false, 'desktop'], [true, 'desktop-builtins']]) {
+  test(`relocation verification stops ${profileName} after one failed start`, async () => {
+    const calls = []
+    const coordinator = new StartupRepairCoordinator({
+      createProvider: ({ profileName: requested }) => {
+        calls.push(['create', requested])
+        return fakeProvider({ profileName: requested, failures: requested === profileName ? 1 : 0, calls })
+      },
+      canRepair: async () => { calls.push(['can-repair']); return true },
+      runRepair: async () => { calls.push(['repair']); return { status: 'unavailable' } },
+    })
+
+    await assert.rejects(coordinator.start({ builtinsOnly, relocationVerification: true }), /bounded fake startup failure/u)
+    assert.deepEqual(calls, [
+      ['create', profileName],
+      ['ensure', profileName],
+      ['start', profileName],
+      ['stop', profileName],
+    ])
+  })
+}
+
 test('fallback rejects a different Home instead of creating an isolated session', async () => {
   const calls = []
   const full = fakeProvider({ profileName: 'desktop', failures: 2, calls })

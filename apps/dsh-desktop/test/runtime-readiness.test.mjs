@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { finalizeRuntimeReadiness } from '../src/runtime-readiness.mjs'
+import * as readiness from '../src/runtime-readiness.mjs'
+
+const { finalizeRuntimeReadiness, verifyRelocatedSessionCatalog } = readiness
 
 test('readiness waits for official startup listeners and queued initial HMR work before announcement', async () => {
   const events = []
@@ -89,4 +91,45 @@ test('launcher publishes both pipe and diagnostic readiness only through the com
   assert.match(guarded, /announce: \(\) => \{\s*markStartup\('hmr-settled'\)\s*if \(pipeIdentity !== undefined\) process\.stdout\.write\(`\$\{RUNTIME_PIPE_READY_LINE\}\\n`\)\r?\n\s*markStartup\('ready'\)/u)
   assert.equal(source.split('ready.commit()').length, 2)
   assert.equal(source.split("markStartup('ready')").length, 2)
+})
+
+test('relocation checks routed session metadata while portable JSONL needs one header listing', async () => {
+  const calls = []
+  const { signal } = new AbortController()
+  const portable = { header: { id: 'portable' }, location: { kind: 'jsonl' } }
+  const routed = { header: { id: 'routed' } }
+  const persistence = {
+    async list(options) { calls.push(['list', options]); return [portable, routed] },
+    async stat(id, options) { calls.push(['stat', id, options]); return routed },
+    async open() { assert.fail('relocation verification must not import or decode event bodies') },
+  }
+  assert.equal(await verifyRelocatedSessionCatalog(persistence, { signal }), 2)
+  assert.deepEqual(calls, [['list', { signal }], ['stat', 'routed', { signal }]])
+})
+
+test('a listed session with an invalid SQLite route cannot satisfy relocation readiness', async () => {
+  const persistence = {
+    async list() { return [{ header: { id: 'sensitive-id' } }] },
+    async stat() {
+      throw Object.assign(new Error('absolute path for sensitive-id'), { code: 'SESSION_STORAGE_IDENTITY' })
+    },
+  }
+  await assert.rejects(verifyRelocatedSessionCatalog(persistence), error => {
+    assert.match(error.message, /SESSION_STORAGE_IDENTITY/u)
+    assert.doesNotMatch(error.message, /sensitive-id|absolute path/u)
+    return true
+  })
+})
+
+test('relocation refuses absent, duplicate or mismatched stored sessions', async () => {
+  const one = { header: { id: 'stored' } }
+  const wrong = { header: { id: 'different' } }
+  for (const persistence of [
+    undefined,
+    { list: async () => [one, one], stat: async () => one },
+    { list: async () => [one], stat: async () => undefined },
+    { list: async () => [one], stat: async () => wrong },
+  ]) {
+    await assert.rejects(verifyRelocatedSessionCatalog(persistence), /relocated session storage verification failed/iu)
+  }
 })

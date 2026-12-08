@@ -587,6 +587,12 @@ const CORE_SUITES = [
       'test/windows-runner-console.test.mjs',
     ],
   },
+  ...(SOURCE_ONLY && process.platform === 'win32' ? [{
+    name: 'Relocated Conversation Store Startup and Rollback',
+    script: 'scripts/verify-data-migration-session-restart.mjs',
+    args: [],
+    durationHint: 180,
+  }] : []),
 ]
 
 const PACKAGED_SUITES = [

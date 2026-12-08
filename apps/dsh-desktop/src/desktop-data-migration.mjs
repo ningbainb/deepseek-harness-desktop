@@ -119,6 +119,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
   let busy = false
   let phase = 'idle'
   let cleanupIncomplete = false
+  let bootRecord
   const persist = record => writeFileAtomic(journalPath, JSON.stringify(record) + '\n', { mode: 0o600, dirMode: 0o700 })
   const read = async ({ recoverCorrupt = false } = {}) => {
     const raw = await optional(() => readFile(journalPath, 'utf8'))
@@ -272,6 +273,9 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
   }
 
   return {
+    get verificationReadiness() {
+      return bootRecord?.requiredReadiness === 'ready-builtins' ? 'ready-builtins' : 'ready-full'
+    },
     async prepareBoot(env = process.env) {
       if (env.DSH_HOME) return false
       const record = await read({ recoverCorrupt: true })
@@ -288,22 +292,41 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
         return false
       }
       phase = 'booting'
-      await persist({ ...record, phase })
+      const candidate = { ...record, phase }
+      await persist(candidate)
+      bootRecord = candidate
       return true
     },
-    async finishBoot(state) {
-      const record = await read()
-      if (record?.phase !== 'booting') return
-      if (state !== 'ready-full' && !(state === 'ready-builtins' && record.requiredReadiness === state)) {
-        await stop()
-        await rollback(record)
-        await relaunch()
-        return
+    async finishBoot(state, { isReady = () => true } = {}) {
+      const record = bootRecord
+      if (!record) return false
+      const ownsJournal = async () => {
+        const current = await read()
+        return current?.id === record.id && current.phase === 'booting'
       }
-      phase = 'complete'
-      await persist({ ...record, phase })
-      const target = await checkedCopy(record, record.target).catch(() => undefined)
-      if (target && await ownsCopy(record, target)) await rm(marker(record, target), { force: true })
+      const allowedState = state === 'ready-full' || (state === 'ready-builtins' && record.requiredReadiness === state)
+      if (allowedState) {
+        await transactDesktopDataLocation(userData, async current => {
+          if (!current || isMalformedDesktopDataLocation(current)
+            || !isDesktopMigrationLocation(current, record.target, record.id) || !await ownsJournal()) return
+          const target = await checkedCopy(record, record.target).catch(() => undefined)
+          if (!target || relative(target, record.target) !== '' || !await ownsCopy(record, target)
+            || !sameDesktopDataLocationSnapshot(current, await readDesktopDataLocationSnapshot(userData))
+            || !isReady()) return
+          await persist({ ...record, phase: 'complete' })
+          phase = 'complete'
+          if (await ownsCopy(record, target)) await rm(marker(record, target), { force: true }).catch(() => {})
+        })
+        if (phase === 'complete') {
+          bootRecord = undefined
+          return true
+        }
+      }
+      await stop()
+      if (await ownsJournal()) await rollback(record)
+      bootRecord = undefined
+      await relaunch()
+      return false
     },
     async status(location) {
       const readOnly = location.source === 'environment'

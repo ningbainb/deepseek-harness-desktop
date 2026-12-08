@@ -60,10 +60,11 @@ export class StartupRepairCoordinator {
     this.directAttempt = 0
   }
 
-  start({ builtinsOnly = false } = {}) {
+  start({ builtinsOnly = false, relocationVerification = false } = {}) {
     if (typeof builtinsOnly !== 'boolean') throw new TypeError('builtinsOnly must be a boolean')
+    if (typeof relocationVerification !== 'boolean') throw new TypeError('relocationVerification must be a boolean')
     if (this.operation !== undefined) return this.operation
-    this.operation = this.#run({ builtinsOnly })
+    this.operation = relocationVerification ? this.#verifyRelocation(builtinsOnly) : this.#run({ builtinsOnly })
     return this.operation
   }
 
@@ -201,6 +202,22 @@ export class StartupRepairCoordinator {
     await this.#outcome(outcome)
     await this.#publish('ready-builtins')
     return outcome
+  }
+
+  async #verifyRelocation(builtinsOnly) {
+    const mode = builtinsOnly ? 'builtins' : 'full'
+    const provider = await this.#provider(mode)
+    await this.#publish(`starting-${mode}`)
+    try {
+      await this.#startProvider(provider, { phase: mode, attempt: 1 })
+      const outcome = Object.freeze({ state: `ready-${mode}`, provider, fullAttempts: builtinsOnly ? 0 : 1 })
+      if (builtinsOnly) await this.#outcome(outcome)
+      await this.#publish(outcome.state)
+      return outcome
+    } catch (error) {
+      await this.#stopProvider(provider)
+      throw error
+    }
   }
 
   async #run({ builtinsOnly }) {

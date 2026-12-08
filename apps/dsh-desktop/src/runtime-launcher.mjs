@@ -37,7 +37,9 @@ import { createRuntimeEventStreamDrain } from './runtime-stream-drain.mjs'
 import { consumeRuntimeReviewDeviceGate } from './runtime-review-device-gate.mjs'
 import { createRuntimeStartupTiming } from './runtime-startup-timing.mjs'
 import { createDesktopFrontendFetch } from './runtime-frontend-assets.mjs'
-import { finalizeRuntimeReadiness, RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
+import {
+  finalizeRuntimeReadiness, RUNTIME_HTTP_READY_LINE, RUNTIME_RELOCATION_VERIFY_ENV, verifyRelocatedSessionCatalog,
+} from './runtime-readiness.mjs'
 import { transportBootstrapScript } from './runtime-renderer-bootstrap.mjs'
 import { workbenchFeatureRows } from './workbench-bundle-presentation.mjs'
 import { createRuntimeAccountCallback } from './runtime-account-callback.mjs'
@@ -233,6 +235,8 @@ async function run() {
   })
   // Entry includes Node initialization and this module's static dependency graph.
   markStartup('entry')
+  const verifyRelocation = process.env[RUNTIME_RELOCATION_VERIFY_ENV] === '1'
+  delete process.env[RUNTIME_RELOCATION_VERIFY_ENV]
   const dshHome = process.env.DSH_HOME
   if (typeof dshHome !== 'string' || dshHome === '') throw new Error('DSH_HOME is required')
   const credentialStorage = await loadCredentialStorage()
@@ -411,6 +415,11 @@ async function run() {
       })
     })
     markStartup('boot')
+
+    if (verifyRelocation) {
+      const count = await verifyRelocatedSessionCatalog(ctx.get('sessionPersistence', false))
+      process.stdout.write(`[migration] verified relocated session catalog count=${count}\n`)
+    }
 
     if (pipeIdentity !== undefined) {
       if (ctx.get('webServer') === undefined || ctx.webServer.port !== 0 || typeof ctx.webServer.fetch !== 'function') {

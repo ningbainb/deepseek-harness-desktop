@@ -59,6 +59,40 @@ test('a full Runtime that only reaches fallback readiness restores the previous 
   assert.deepEqual(f.calls, ['stop', 'relaunch', 'stop', 'relaunch'])
 })
 
+test('a Runtime that loses readiness before committing the copied Home rolls back', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), true)
+  await startup.finishBoot('ready-full', { isReady: () => false })
+  assert.equal((await f.resolve()).home, f.home)
+  assert.equal((await startup.status(f.location)).phase, 'rolled-back')
+  assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+  assert.deepEqual(f.calls, ['stop', 'relaunch', 'stop', 'relaunch'])
+})
+
+test('a newer selection of the copied Home wins while the candidate Runtime is being checked', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), true)
+  const selection = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  const newerBytes = Buffer.from(JSON.stringify({
+    schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: f.target,
+  }))
+  await writeFile(selection, newerBytes)
+
+  await startup.finishBoot('ready-full')
+
+  const status = await startup.status(await f.resolve())
+  assert.equal(status.phase, 'rolled-back')
+  assert.equal(status.cleanupIncomplete, true)
+  assert.deepEqual(await readFile(selection), newerBytes)
+  assert.deepEqual(await readFile(join(f.target, 'cache', 'session')), f.payload)
+  assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+  assert.deepEqual(f.calls, ['stop', 'relaunch', 'stop', 'relaunch'])
+})
+
 test('restart rolls back when a published selection has an unsupported schema', async t => {
   const f = await fixture(t)
   const selected = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
