@@ -1826,6 +1826,7 @@
         "collapsed-tools-preserve-workspaces-sessions-dock-and-keyboard-access",
         "rc3-grid-owned-tool-rows-use-content-column-with-normal-click-targets",
         "single-footer-dock-entry-with-legacy-shell-fallback",
+        "legacy-dock-entry-uses-the-primary-accessible-action-name-and-follows-late-sidebar-markers",
         "retained-skin-context-hover-remains-stable",
         "dark-dock-skin-palette-meets-text-contrast",
         "small-window-layout-and-expanded-state-restart-restoration"

@@ -23,7 +23,8 @@ function inspectRuntimeShell() {
     mainPreload: Boolean(globalThis.dshDesktop), transportPreload: Boolean(globalThis.dshDesktopTransport),
     bridgeInstalled: Boolean(globalThis.__DSH_TRANSPORT__), boot: state('[data-dsh-boot]'), root: state('#root'),
     frame: state('[data-dsh-frame]'), sidebar: state('[data-pane="sidebar"]'), nativeSidebar: state('[class*="sidebarCol"]'),
-    dockEntry: state('[data-dsh-extension-dock-entry]'), dialog: state('[role="dialog"], dialog[open]'),
+    dockEntry: state('[data-dsh-extension-dock-entry]'), dockFallback: state('[data-dsh-dock-entry]'),
+    dialog: state('[role="dialog"], dialog[open]'),
   }
 }
 

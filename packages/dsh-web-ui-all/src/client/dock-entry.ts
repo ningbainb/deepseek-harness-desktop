@@ -20,15 +20,19 @@ const ICON = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke
 
 /** Build the entry row (a detached button; insert once the shell is up). */
 function createEntry(): HTMLButtonElement {
+  const locale = document.documentElement.lang || navigator.language
+  const labels = /^zh(?:-|$)/iu.test(locale)
+    ? { name: '拓展坞', open: '打开拓展坞', unavailable: '无法打开拓展坞，请重试' }
+    : { name: 'Extension Dock', open: 'Open Extension Dock', unavailable: 'Unable to open the Extension Dock. Try again.' }
   const entry = document.createElement('button')
   entry.type = 'button'
   entry.dataset.dshDockEntry = ''
   entry.className = 'dsh-dock-entry'
-  entry.setAttribute('aria-label', '扩展坞')
-  entry.setAttribute('title', '打开扩展坞')
-  entry.innerHTML = `<span class="dsh-dock-entry-icon">${ICON}</span><span class="dsh-dock-entry-label">扩展坞</span>`
+  entry.setAttribute('aria-label', labels.open)
+  entry.title = labels.open
+  entry.innerHTML = `<span class="dsh-dock-entry-icon">${ICON}</span><span class="dsh-dock-entry-label">${labels.name}</span>`
   entry.addEventListener('click', () => {
-    entry.title = '打开扩展坞'
+    entry.title = labels.open
     const desktop = globalThis as {
       dshDesktop?: { openExtensionDock?: () => Promise<unknown> }
       dshDesktopTransport?: { openExtensions?: (tab?: string) => Promise<unknown> }
@@ -37,12 +41,17 @@ function createEntry(): HTMLButtonElement {
       const opening = typeof desktop.dshDesktop?.openExtensionDock === 'function'
         ? desktop.dshDesktop.openExtensionDock()
         : desktop.dshDesktopTransport?.openExtensions?.()
-      if (opening === undefined) entry.title = '无法打开扩展坞，请重试'
+      if (opening === undefined) {
+        entry.title = labels.unavailable
+        return
+      }
       void Promise.resolve(opening).then(opened => {
-        if (opened === false) entry.title = '无法打开扩展坞，请重试'
-      }).catch(() => { entry.title = '无法打开扩展坞，请重试' })
+        if (opened === false || (opened !== null && typeof opened === 'object' && 'opened' in opened && opened.opened === false)) {
+          entry.title = labels.unavailable
+        }
+      }).catch(() => { entry.title = labels.unavailable })
     } catch {
-      entry.title = '无法打开扩展坞，请重试'
+      entry.title = labels.unavailable
     }
   })
   return entry
@@ -100,7 +109,7 @@ export function mountDockEntry(): () => void {
   const waitObserver = new MutationObserver(() => {
     if (root === undefined || !root.isConnected) tryPlace()
   })
-  waitObserver.observe(document.body, { childList: true, subtree: true })
+  waitObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pane'] })
 
   const rootObserver = new MutationObserver(records => {
     if (root === undefined || !root.isConnected) {
