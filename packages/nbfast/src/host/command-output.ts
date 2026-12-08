@@ -23,6 +23,7 @@ export function denoiseCommandOutput(raw: string, command: string, settings: Fas
   if (rule && !settings[rule]) return undefined
 
   const lines = stripVTControlCharacters(raw).split(/\r\n|[\r\n]/u)
+  const tap = lines[0] === 'TAP version 13'
   const out: string[] = []
   let passing = 0
   let duplicateDiagnostics = 0
@@ -39,6 +40,15 @@ export function denoiseCommandOutput(raw: string, command: string, settings: Fas
     const line = lines[i]
     if (/^\[stderr\]\s*$/iu.test(line)) stderr = true
     if (!stderr && rule === 'test' && isPassingTest(line)) {
+      const title = tap ? /^ok \d+ - (.+)$/u.exec(line)?.[1] : undefined
+      const heading = lines[i - 1]
+      // Only fold the default single-test TAP envelope. Keep custom diagnostics.
+      if (title !== undefined && heading === `# Subtest: ${title}` && out.at(-1) === heading
+        && lines[i + 1] === '  ---' && /^  duration_ms: \d+(?:\.\d+)?(?:e[+-]?\d+)?$/u.test(lines[i + 2] ?? '')
+        && lines[i + 3] === "  type: 'test'" && lines[i + 4] === '  ...') {
+        out.pop()
+        i += 4
+      }
       passing++
       continue
     }

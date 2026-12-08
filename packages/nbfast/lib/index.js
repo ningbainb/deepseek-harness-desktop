@@ -2590,6 +2590,7 @@ function denoiseCommandOutput(raw, command, settings) {
 	const { rule, gitOperation } = ruleFor(command) ?? {};
 	if (rule && !settings[rule]) return void 0;
 	const lines = stripVTControlCharacters(raw).split(/\r\n|[\r\n]/u);
+	const tap = lines[0] === "TAP version 13";
 	const out = [];
 	let passing = 0;
 	let duplicateDiagnostics = 0;
@@ -2605,6 +2606,12 @@ function denoiseCommandOutput(raw, command, settings) {
 		const line = lines[i];
 		if (/^\[stderr\]\s*$/iu.test(line)) stderr = true;
 		if (!stderr && rule === "test" && isPassingTest(line)) {
+			const title = tap ? /^ok \d+ - (.+)$/u.exec(line)?.[1] : void 0;
+			const heading = lines[i - 1];
+			if (title !== void 0 && heading === `# Subtest: ${title}` && out.at(-1) === heading && lines[i + 1] === "  ---" && /^  duration_ms: \d+(?:\.\d+)?(?:e[+-]?\d+)?$/u.test(lines[i + 2] ?? "") && lines[i + 3] === "  type: 'test'" && lines[i + 4] === "  ...") {
+				out.pop();
+				i += 4;
+			}
 			passing++;
 			continue;
 		}

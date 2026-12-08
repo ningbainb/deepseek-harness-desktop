@@ -129,6 +129,31 @@ it('preserves TAP skip and TODO reasons and stderr before carriage returns', () 
   expect(view).toContain('[140 successful test records omitted]')
 })
 
+it('folds the Node TAP timing envelope for successful tests and preserves other diagnostics', () => {
+  const passed = Array.from({ length: 80 }, (_, i) => [
+    `# Subtest: inventory fixture ${i + 1}`, `ok ${i + 1} - inventory fixture ${i + 1}`,
+    '  ---', '  duration_ms: 0.125', "  type: 'test'", '  ...',
+  ]).flat()
+  const details = [
+    '# Subtest: useful passing diagnostic', 'ok 81 - useful passing diagnostic',
+    '  ---', '  duration_ms: 0.5', "  type: 'test'", '  diagnostic: fallback was exercised', '  ...',
+    '# Subtest: skipped fixture', 'ok 82 - skipped fixture # SKIP not supported',
+    '  ---', '  duration_ms: 0.75', "  type: 'test'", '  ...',
+    '# Subtest: broke during export', 'not ok 83 - broke during export',
+    '  ---', '  duration_ms: 0.875', "  type: 'test'", '  error: missing result', '  ...',
+    '1..83', '# pass 81', '# fail 1', '# skipped 1', '[stderr]',
+    '# Subtest: stdout-like text on stderr', 'ok 1 - stdout-like text on stderr',
+    '  ---', '  duration_ms: 0.125', "  type: 'test'", '  ...',
+  ]
+  const raw = ['TAP version 13', ...passed, ...details].join('\r\n')
+  const view = denoiseCommandOutput(raw, 'node --test --test-reporter=tap', settings)
+  expect(view).not.toContain('inventory fixture')
+  expect(view).toContain('[81 successful test records omitted]')
+  expect(view).toContain(details.filter(line => line !== 'ok 81 - useful passing diagnostic').join('\n'))
+  expect(view?.match(/duration_ms: 0\.125/gu)).toHaveLength(1)
+  expect(denoiseCommandOutput(raw, 'node --test', { ...settings, test: false })).toBeUndefined()
+})
+
 it('compacts cargo test success records while keeping failures, ignored tests, and the suite summary', () => {
   const passed = Array.from({ length: 128 }, (_, i) => `test module::case_${i} ... ok`)
   const rest = ['test module::flaky ... ignored, needs network', 'test module::broken ... FAILED',
