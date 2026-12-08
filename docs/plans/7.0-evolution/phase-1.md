@@ -109,6 +109,14 @@ Phase 0 的 [Windows 基线](../../archive/7.0-evolution-phase-0/windows-baselin
 
 Community Home 与档案迁移的 28 项 Node 测试通过。Windows 安装程序的升级及卸载、macOS 与 Linux 原生迁移继续按发布工作流验收。
 
+### Windows 数据目录迁移与原档案回读
+
+移动数据目录先逐项核对复制内容，再用原运行时配置启动所选目标。新进程通过官方 SessionPersistence 列举已存会话。默认 JSONL 由 SDK 校验文件头，带存储路由的会话还逐项核对对应的 `stat`。应用保持工作区入口等待，获锁后验证原事务、目标身份和该运行时的就绪状态再提交。
+
+已重现 SQLite 文件复制后列表可见而会话读取返回 `SESSION_STORAGE_IDENTITY`。目标启动在发布就绪前拒绝失效的路由，通过原迁移事务恢复先前的选择字节并请求重启。目标已被独立选择或内容发生变化时，继续沿用原有的归属校验保护该副本。跨根保留 SQLite 的原存储路由与分支拓扑仍待 SDK 支持或独立重建验收。
+
+Windows 源码 `47dba657` 用独立档案复验两种结果。JSONL 目标完成提交，原目录与目标目录都能读回全部七条原始事件。SQLite 在目标启动时拒绝失效路由，恢复字节一致的原目录选择，重新启动后由真实窗口和官方 SDK 读回全部七条事件。另两项试验通过普通运行时启动和停止，以及中断迁移时保留较新的目录选择并恢复损坏设置。回执为 `windows-relocated-session-catalog-47dba657.json`、`windows-runtime-provider-after-relocation-47dba657.json` 与 `windows-interrupted-settings-relocation-47dba657.log`。
+
 ### Windows 安装事务与卸载检查
 
 源码 `6aca95c0` 的隔离原生 NSIS 用例全部通过，共 19 项。用例使用正式 NSIS 宏和独立注册表路径，覆盖新装、升级、中文路径、旧卸载器错误、被中断事务、损坏负载和恢复。每项均检查会话文件保留。回执为 `windows-installer-lifecycle-nsis-6aca95c0.log`，其应用负载为合成夹具。
