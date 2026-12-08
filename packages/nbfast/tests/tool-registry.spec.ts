@@ -392,6 +392,38 @@ describe('nbfast controller & routes', () => {
     }
   })
 
+  it('folds complete successful TAP records in a truncated stdout preview while preserving the SDK spill notice', async () => {
+    const ctx = new Context() as Context & Record<string, any>
+    const controller = new FastOpsController({ ctx, getSettings: defaultSettings })
+    const stop = controller.mount()
+    try {
+      const success = Array.from({ length: 38 }, (_, id) => [
+        `# Subtest: passing record ${id}`, `ok ${id + 2} - passing record ${id}`, '  ---',
+        '  duration_ms: 0.13', "  type: 'test'", '  ...',
+      ]).flat()
+      const details = ['# Subtest: checkout failed', 'not ok 40 - checkout failed', '  ---',
+        '  duration_ms: 0.21', "  type: 'test'", '  error: receipt missing', '  ...',
+        '1..40', '# tests 40', '# pass 39', '# fail 1', '# skipped 0', '']
+      const preview = ['partial first line', ...success, ...details].join('\r\n')
+      const spillPath = join(tmpdir(), 'fixture', 'complete-stdout.log')
+      const suffix = `\n[output truncated; full output: ${spillPath}]\n[stderr]\nfixture stderr\n[exit code: 1]`
+      const inv = { name: 'pwsh', arguments: { command: 'node --test --test-reporter=tap' }, agent: { session: { id: 'official-tap-spill' } } }
+      const value = { kind: 'foreground', exitCode: 1, signal: null, timedOut: false, stdout: { text: preview, truncated: true, spillPath } }
+      const result = { isError: false, value, content: [{ type: 'text', text: preview + suffix }] }
+      const decide = (input: typeof result) => (ctx as any).waterfall(ctx, 'tools/post-execute', inv, input, async () => ({ kind: 'accept' }))
+
+      const decision = await decide(result)
+      expect(decision).toEqual({ kind: 'accept', content: [{ type: 'text', text: [
+        'partial first line', ...details,
+      ].join('\r\n') + '\n[38 successful test records omitted from the truncated stdout preview]' + suffix }] })
+      expect(controller.cache.stats().totalRefs).toBe(0)
+      expect(await decide({ ...result, value: { ...value, stdout: { ...value.stdout, spillPath: '' } } })).toEqual({ kind: 'accept' })
+      expect(await decide({ ...result, value: { ...value, timedOut: true } })).toEqual({ kind: 'accept' })
+    } finally {
+      stop()
+    }
+  })
+
   it('keeps a concurrent editor change made after the rewrite preflight', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'nbfast-cas-'))
     dirs.push(ws)

@@ -473,6 +473,7 @@
         "committed-nbfast-edits-recheck-the-session-workspace-device-and-write-permission",
         "denoised-output-exact-replay-in-owning-session",
         "denoise-folds-default-successful-node-tap-records-and-retains-failure-diagnostics-and-owned-raw-replay",
+        "denoised-truncated-test-previews-preserve-the-official-spill-reference-and-visible-diagnostics",
         "ascii-command-output-keeps-exact-wire-byte-bounded-rows",
         "published-table-spills-return-a-continuation-offset"
       ],

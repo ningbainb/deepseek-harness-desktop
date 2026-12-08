@@ -2606,9 +2606,7 @@ function denoiseCommandOutput(raw, command, settings) {
 		const line = lines[i];
 		if (/^\[stderr\]\s*$/iu.test(line)) stderr = true;
 		if (!stderr && rule === "test" && isPassingTest(line)) {
-			const title = tap ? /^ok \d+ - (.+)$/u.exec(line)?.[1] : void 0;
-			const heading = lines[i - 1];
-			if (title !== void 0 && heading === `# Subtest: ${title}` && out.at(-1) === heading && lines[i + 1] === "  ---" && /^  duration_ms: \d+(?:\.\d+)?(?:e[+-]?\d+)?$/u.test(lines[i + 2] ?? "") && lines[i + 3] === "  type: 'test'" && lines[i + 4] === "  ...") {
+			if (tap && out.at(-1) === lines[i - 1] && isDefaultTapSuccess(lines, i)) {
 				out.pop();
 				i += 4;
 			}
@@ -2663,6 +2661,28 @@ function denoiseCommandOutput(raw, command, settings) {
 	for (const [kind, count] of statusCounts) if (count > 12) out.push(`[${count - 12} more Git status entries of type ${kind}]`);
 	const text = out.join("\n").trimEnd();
 	return raw.length - text.length >= 220 ? text : void 0;
+}
+/** Fold complete success records in a settled Node TAP preview, preserving the other bytes. */
+function denoiseTestOutputPreview(raw, command, settings) {
+	if (!settings.enabled || !settings.test || raw.length <= MIN_DENOISE_CHARS || ruleFor(command)?.rule !== "test") return void 0;
+	const parts = raw.split(/(\r\n|[\r\n])/u);
+	const lines = parts.filter((_, index) => index % 2 === 0);
+	const summary = lines.slice(-16);
+	if (!summary.some((line) => /^# tests \d+$/u.test(line)) || !summary.some((line) => /^# fail \d+$/u.test(line))) return void 0;
+	const retained = [];
+	let passing = 0;
+	for (let i = 0; i < lines.length; i++) if (isDefaultTapSuccess(lines, i + 1)) {
+		passing++;
+		i += 5;
+	} else retained.push(lines[i], parts[i * 2 + 1] ?? "");
+	if (passing === 0) return void 0;
+	const text = retained.join("") + `\n[${passing} successful test records omitted from the truncated stdout preview]`;
+	return raw.length - text.length >= 220 ? text : void 0;
+}
+function isDefaultTapSuccess(lines, index) {
+	const result = lines[index] ?? "";
+	const title = /^ok \d+ - (.+)$/u.exec(result)?.[1];
+	return title !== void 0 && isPassingTest(result) && lines[index - 1] === `# Subtest: ${title}` && lines[index + 1] === "  ---" && /^  duration_ms: \d+(?:\.\d+)?(?:e[+-]?\d+)?$/u.test(lines[index + 2] ?? "") && lines[index + 3] === "  type: 'test'" && lines[index + 4] === "  ...";
 }
 function isPassingTest(line) {
 	if (/^ok \d+ - /u.test(line)) return !/\s#\s*(?:skip|todo)\b/iu.test(line);
@@ -3775,8 +3795,25 @@ var FastOpsController = class {
 		const original = result.content[0];
 		if (typeof args?.command !== "string" || result.content.length !== 1 || original?.type !== "text") return decision;
 		const shell = result.value;
-		if (shell?.kind !== void 0 && shell.kind !== "foreground" || shell?.stdout?.truncated || shell?.stderr?.truncated || /(?:^|\n)\[output truncated; full output:/u.test(original.text)) return decision;
-		const compact = denoiseCommandOutput(original.text, args.command, this.getSettings().denoise);
+		if (shell?.kind !== void 0 && shell.kind !== "foreground" || shell?.stderr?.truncated) return decision;
+		const settings = this.getSettings();
+		if (shell?.stdout?.truncated) {
+			const { text: preview, spillPath } = shell.stdout;
+			if (!settings.enabled || !this.cacheScope(exec.agent, true) || shell.kind !== "foreground" || !Number.isInteger(shell.exitCode) || shell.signal !== null || shell.timedOut || typeof preview !== "string" || typeof spillPath !== "string" || !isAbsolute(spillPath) || !original.text.startsWith(`${preview}\n[output truncated; full output: ${spillPath}]`)) return decision;
+			const compact = denoiseTestOutputPreview(preview, args.command, settings.denoise);
+			if (compact === void 0) return decision;
+			const text = compact + original.text.slice(preview.length);
+			this.counters.denoiseTokensSaved += Math.max(0, Math.floor((original.text.length - text.length) / 4));
+			return {
+				...decision,
+				content: [{
+					...original,
+					text
+				}]
+			};
+		}
+		if (/(?:^|\n)\[output truncated; full output:/u.test(original.text)) return decision;
+		const compact = denoiseCommandOutput(original.text, args.command, settings.denoise);
 		if (compact === void 0) return decision;
 		const ref = this.putText({
 			agent: exec.agent,

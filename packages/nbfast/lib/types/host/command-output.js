@@ -39,12 +39,7 @@ export function denoiseCommandOutput(raw, command, settings) {
         if (/^\[stderr\]\s*$/iu.test(line))
             stderr = true;
         if (!stderr && rule === 'test' && isPassingTest(line)) {
-            const title = tap ? /^ok \d+ - (.+)$/u.exec(line)?.[1] : undefined;
-            const heading = lines[i - 1];
-            // Only fold the default single-test TAP envelope. Keep custom diagnostics.
-            if (title !== undefined && heading === `# Subtest: ${title}` && out.at(-1) === heading
-                && lines[i + 1] === '  ---' && /^  duration_ms: \d+(?:\.\d+)?(?:e[+-]?\d+)?$/u.test(lines[i + 2] ?? '')
-                && lines[i + 3] === "  type: 'test'" && lines[i + 4] === '  ...') {
+            if (tap && out.at(-1) === lines[i - 1] && isDefaultTapSuccess(lines, i)) {
                 out.pop();
                 i += 4;
             }
@@ -113,6 +108,39 @@ export function denoiseCommandOutput(raw, command, settings) {
     }
     const text = out.join('\n').trimEnd();
     return raw.length - text.length >= 220 ? text : undefined;
+}
+/** Fold complete success records in a settled Node TAP preview, preserving the other bytes. */
+export function denoiseTestOutputPreview(raw, command, settings) {
+    if (!settings.enabled || !settings.test || raw.length <= MIN_DENOISE_CHARS || ruleFor(command)?.rule !== 'test')
+        return undefined;
+    // Keep the separators so that incomplete lines and diagnostics retain their exact spelling.
+    const parts = raw.split(/(\r\n|[\r\n])/u);
+    const lines = parts.filter((_, index) => index % 2 === 0);
+    const summary = lines.slice(-16);
+    if (!summary.some(line => /^# tests \d+$/u.test(line)) || !summary.some(line => /^# fail \d+$/u.test(line)))
+        return undefined;
+    const retained = [];
+    let passing = 0;
+    for (let i = 0; i < lines.length; i++) {
+        if (isDefaultTapSuccess(lines, i + 1)) {
+            passing++;
+            i += 5;
+        }
+        else {
+            retained.push(lines[i], parts[i * 2 + 1] ?? '');
+        }
+    }
+    if (passing === 0)
+        return undefined;
+    const text = retained.join('') + `\n[${passing} successful test records omitted from the truncated stdout preview]`;
+    return raw.length - text.length >= 220 ? text : undefined;
+}
+function isDefaultTapSuccess(lines, index) {
+    const result = lines[index] ?? '';
+    const title = /^ok \d+ - (.+)$/u.exec(result)?.[1];
+    return title !== undefined && isPassingTest(result) && lines[index - 1] === `# Subtest: ${title}`
+        && lines[index + 1] === '  ---' && /^  duration_ms: \d+(?:\.\d+)?(?:e[+-]?\d+)?$/u.test(lines[index + 2] ?? '')
+        && lines[index + 3] === "  type: 'test'" && lines[index + 4] === '  ...';
 }
 function isPassingTest(line) {
     if (/^ok \d+ - /u.test(line))
