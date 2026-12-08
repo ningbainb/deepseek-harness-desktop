@@ -10,6 +10,7 @@ export * from './locales.ts';
 export { MemorySettingsCard } from './MemorySettingsCard.tsx';
 export { QuickSearchDialog, QuickSearchSidebarEntry, openQuickSearch, toggleQuickSearch } from './QuickSearchDialog.tsx';
 export { FilesTreeKnowledgeButton, WorkspaceKnowledgeCount, WorkspaceKnowledgeSection } from './WorkspaceKnowledgeSection.tsx';
+export { TurnReuseEvidence } from './TurnReuseEvidence.tsx';
 declare module '@deepseek-ai/dsh-client-ui-slots' {
     interface LocaleNamespaceMap {
         memory: MemoryLocaleKey;
@@ -46,6 +47,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
             scope: 'session';
             owner: {
                 readonly absolutePath: string;
+            };
+        };
+        'conversation.chat.turnTail': {
+            kind: 'list';
+            scope: 'session';
+            owner: {
+                readonly sessionId?: string;
+                readonly turn?: {
+                    readonly turn?: number;
+                };
             };
         };
     }

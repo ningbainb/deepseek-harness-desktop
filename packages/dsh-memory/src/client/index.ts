@@ -12,12 +12,14 @@ import { MEMORY_SETTINGS_NAMESPACE } from '../core/schema.ts'
 import { MemorySettingsCard } from './MemorySettingsCard.tsx'
 import { QuickSearchDialog, openQuickSearch, toggleQuickSearch } from './QuickSearchDialog.tsx'
 import { FilesTreeKnowledgeButton, WorkspaceKnowledgeCount, WorkspaceKnowledgeSection } from './WorkspaceKnowledgeSection.tsx'
+import { TurnReuseEvidence } from './TurnReuseEvidence.tsx'
 import { en, zh, type MemoryLocaleKey } from './locales.ts'
 
 export * from './locales.ts'
 export { MemorySettingsCard } from './MemorySettingsCard.tsx'
 export { QuickSearchDialog, QuickSearchSidebarEntry, openQuickSearch, toggleQuickSearch } from './QuickSearchDialog.tsx'
 export { FilesTreeKnowledgeButton, WorkspaceKnowledgeCount, WorkspaceKnowledgeSection } from './WorkspaceKnowledgeSection.tsx'
+export { TurnReuseEvidence } from './TurnReuseEvidence.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -34,6 +36,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     }
     'conversation.session.panel.section.actions': { kind: 'keyed'; scope: 'session' }
     'sidebar.right.tab.files.actions': { kind: 'list'; scope: 'session'; owner: { readonly absolutePath: string } }
+    'conversation.chat.turnTail': {
+      kind: 'list'
+      scope: 'session'
+      owner: { readonly sessionId?: string; readonly turn?: { readonly turn?: number } }
+    }
   }
 }
 
@@ -112,6 +119,12 @@ export function apply(ctx: ClientContext): void {
       order: 30,
       locale: 'memory',
     }, FilesTreeKnowledgeButton as never))
+    scope.slots.inject('conversation.chat.turnTail', () => scope.slots.register({
+      name: 'conversation.chat.turnTail',
+      id: 'memory-turn-reuse-evidence',
+      order: 90,
+      locale: 'memory',
+    }, TurnReuseEvidence as never))
     // Memory management and activity stay in settings, not the conversation header.
   })
   ctx.inject(['commandUi' as never], scope => {

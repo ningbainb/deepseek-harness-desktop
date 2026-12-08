@@ -3,11 +3,13 @@ import { MEMORY_SETTINGS_NAMESPACE } from "../core/schema.js";
 import { MemorySettingsCard } from "./MemorySettingsCard.js";
 import { QuickSearchDialog, openQuickSearch, toggleQuickSearch } from "./QuickSearchDialog.js";
 import { FilesTreeKnowledgeButton, WorkspaceKnowledgeCount, WorkspaceKnowledgeSection } from "./WorkspaceKnowledgeSection.js";
+import { TurnReuseEvidence } from "./TurnReuseEvidence.js";
 import { en, zh } from "./locales.js";
 export * from "./locales.js";
 export { MemorySettingsCard } from "./MemorySettingsCard.js";
 export { QuickSearchDialog, QuickSearchSidebarEntry, openQuickSearch, toggleQuickSearch } from "./QuickSearchDialog.js";
 export { FilesTreeKnowledgeButton, WorkspaceKnowledgeCount, WorkspaceKnowledgeSection } from "./WorkspaceKnowledgeSection.js";
+export { TurnReuseEvidence } from "./TurnReuseEvidence.js";
 export const inject = ['slots', 'locale', 'configForms'];
 function settingsBinder(ctx) {
     const compatibility = ctx.get('webUiSettings');
@@ -71,6 +73,12 @@ export function apply(ctx) {
             order: 30,
             locale: 'memory',
         }, FilesTreeKnowledgeButton));
+        scope.slots.inject('conversation.chat.turnTail', () => scope.slots.register({
+            name: 'conversation.chat.turnTail',
+            id: 'memory-turn-reuse-evidence',
+            order: 90,
+            locale: 'memory',
+        }, TurnReuseEvidence));
         // Memory management and activity stay in settings, not the conversation header.
     });
     ctx.inject(['commandUi'], scope => {

@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { carrierKeyOf } from '@deepseek-ai/dsh-scope';
 import z from '@deepseek-ai/schemastery';
 import { DEFAULT_MEMORY_CONFIG, normalizeMemoryConfig, } from "./core/config.js";
@@ -52,6 +55,91 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     let searchBridge;
     const sessionScopes = new Map();
     const sessionsById = new Map();
+    const turnEvidencePath = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'memory', 'turn-evidence.json');
+    const turnEvidenceBySession = new Map();
+    try {
+        const raw = readFileSync(turnEvidencePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+            for (const [sid, turns] of Object.entries(parsed).slice(-64)) {
+                if (!turns || typeof turns !== 'object')
+                    continue;
+                const map = new Map();
+                for (const [tKey, rec] of Object.entries(turns).slice(-64)) {
+                    const turnNum = Number(tKey);
+                    if (!Number.isSafeInteger(turnNum) || turnNum < 0 || !rec || typeof rec !== 'object')
+                        continue;
+                    map.set(turnNum, {
+                        turn: turnNum,
+                        memories: Array.isArray(rec.memories) ? rec.memories.slice(0, 12) : [],
+                        skills: Array.isArray(rec.skills) ? rec.skills.filter(s => typeof s === 'string').slice(0, 12) : [],
+                        recordedAt: typeof rec.recordedAt === 'number' ? rec.recordedAt : Date.now(),
+                    });
+                }
+                if (map.size > 0)
+                    turnEvidenceBySession.set(sid, map);
+            }
+        }
+    }
+    catch {
+        // Missing or unreadable cache starts fresh.
+    }
+    let persistEvidenceTimer;
+    const schedulePersistTurnEvidence = () => {
+        if (persistEvidenceTimer !== undefined)
+            return;
+        persistEvidenceTimer = setTimeout(() => {
+            persistEvidenceTimer = undefined;
+            try {
+                const snapshot = {};
+                for (const [sid, byTurn] of turnEvidenceBySession) {
+                    const entries = {};
+                    for (const [tNum, rec] of byTurn) {
+                        if (rec.memories.length > 0 || rec.skills.length > 0)
+                            entries[String(tNum)] = rec;
+                    }
+                    if (Object.keys(entries).length > 0)
+                        snapshot[sid] = entries;
+                }
+                mkdirSync(dirname(turnEvidencePath), { recursive: true });
+                const tmp = `${turnEvidencePath}.${process.pid}.${Date.now()}.tmp`;
+                writeFileSync(tmp, JSON.stringify(snapshot), 'utf8');
+                renameSync(tmp, turnEvidencePath);
+            }
+            catch {
+                // Non-fatal persistence failure.
+            }
+        }, 350);
+    };
+    ctx.effect(() => () => {
+        if (persistEvidenceTimer !== undefined) {
+            clearTimeout(persistEvidenceTimer);
+            persistEvidenceTimer = undefined;
+        }
+    }, 'memory: turn evidence persistence cleanup');
+    const upsertTurnEvidence = (sessionId, turn) => {
+        let byTurn = turnEvidenceBySession.get(sessionId);
+        if (!byTurn) {
+            byTurn = new Map();
+            turnEvidenceBySession.set(sessionId, byTurn);
+            while (turnEvidenceBySession.size > 64) {
+                const oldest = turnEvidenceBySession.keys().next().value;
+                if (oldest !== undefined)
+                    turnEvidenceBySession.delete(oldest);
+            }
+        }
+        let record = byTurn.get(turn);
+        if (!record) {
+            record = { turn, memories: [], skills: [], recordedAt: Date.now() };
+            byTurn.set(turn, record);
+            while (byTurn.size > 64) {
+                const oldest = byTurn.keys().next().value;
+                if (oldest !== undefined)
+                    byTurn.delete(oldest);
+            }
+        }
+        return record;
+    };
     const currentConfig = () => {
         try {
             return normalizeMemoryConfig(source());
@@ -267,12 +355,81 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         if (key !== undefined && sessionScopes.get(key)?.session === session)
             sessionScopes.delete(key);
     });
+    const NON_SKILL_PATH_TOKENS = new Set([
+        'tmp', 'api', 'docs', 'src', 'lib', 'bin', 'etc', 'usr', 'var', 'opt', 'home', 'app',
+        'dist', 'test', 'tests', 'packages', 'node_modules', 'build', 'public', 'assets', 'config',
+        'scripts', 'logs', 'data', 'dev', 'null', 'root', 'users', 'windows', 'program',
+    ]);
+    const isKnownOrPlausibleSkill = (candidate) => {
+        if (NON_SKILL_PATH_TOKENS.has(candidate))
+            return false;
+        try {
+            const skillsSvc = ctx.get('skills', false);
+            if (typeof skillsSvc?.get === 'function') {
+                const found = skillsSvc.get(candidate);
+                if (found !== undefined && found !== null)
+                    return true;
+            }
+            if (typeof skillsSvc?.list === 'function') {
+                const listed = skillsSvc.list();
+                if (Array.isArray(listed) && listed.length > 0) {
+                    return listed.some(item => typeof item?.name === 'string' && item.name.toLowerCase() === candidate);
+                }
+            }
+        }
+        catch { }
+        // Fallback when skill catalog service is unavailable in minimal test hosts:
+        // require hyphenated/underscored skill names or explicit dsh-* convention.
+        return candidate.includes('-') || candidate.includes('_');
+    };
+    const recordSkillsFromText = (sessionId, turnNo, text) => {
+        if (turnNo === undefined || !text)
+            return;
+        const skillMatches = text.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9_-]{1,63})(?=\s|$|[，。,.!?！？])/giu);
+        for (const match of skillMatches) {
+            const skill = match[1]?.toLowerCase();
+            if (!skill || !isKnownOrPlausibleSkill(skill))
+                continue;
+            const rec = upsertTurnEvidence(sessionId, turnNo);
+            if (!rec.skills.includes(skill)) {
+                rec.skills.push(skill);
+                rec.recordedAt = Date.now();
+                schedulePersistTurnEvidence();
+            }
+        }
+    };
+    ctx.on('tools/post-execute', async (exec, result, next) => {
+        const decision = await next();
+        const toolName = exec.name.toLowerCase();
+        const failed = result?.isError === true
+            || result?.error !== undefined;
+        if (!failed && toolName.includes('skill') && exec.agent?.session?.id) {
+            const sessionId = String(exec.agent.session.id);
+            const entry = sessionsById.get(sessionId);
+            const turnNo = entry?.currentTurn ?? entry?.pendingTurn;
+            const args = exec.arguments;
+            const rawName = typeof args?.name === 'string' ? args.name
+                : typeof args?.skill === 'string' ? args.skill
+                    : typeof args?.skillName === 'string' ? args.skillName : undefined;
+            if (turnNo !== undefined && rawName && /^[a-z0-9][a-z0-9_-]{1,63}$/iu.test(rawName.trim())) {
+                const clean = rawName.trim().toLowerCase();
+                const rec = upsertTurnEvidence(sessionId, turnNo);
+                if (!rec.skills.includes(clean)) {
+                    rec.skills.push(clean);
+                    rec.recordedAt = Date.now();
+                    schedulePersistTurnEvidence();
+                }
+            }
+        }
+        return decision;
+    });
     ctx.on('session/event', function (session, event) {
         const entry = sessionsById.get(String(session.id));
         if (entry?.session !== session)
             return;
         observeGrowthTurn(session, event);
         if (event.type === 'turn/start') {
+            entry.currentTurn = event.data?.turn ?? entry.pendingTurn;
             entry.liveQuery = '';
             delete entry.historicalQuery;
             if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled()) {
@@ -289,12 +446,14 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
                 const passive = entry.passiveTurn;
                 if (passive)
                     observeMemoryPreference(passive, input);
+                recordSkillsFromText(String(session.id), entry.currentTurn ?? entry.pendingTurn, input);
             }
         }
         if (event.type !== 'turn/end')
             return;
         delete entry.pendingQuery;
         delete entry.pendingTurn;
+        delete entry.currentTurn;
         const passive = entry.passiveTurn;
         delete entry.passiveTurn;
         if (!passiveSuggestionsEnabled() || session.header.origin === 'subagent')
@@ -363,8 +522,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         entry.pendingTurn = turn;
         // rc.3 assembles before pre-step admission and user/message commit.
         // Keep only claimed direct-user text; never change the durable log.
-        entry.pendingQuery = [entry.pendingQuery, extractPendingUserQuery(agent.session.header, [message])]
+        const claimed = extractPendingUserQuery(agent.session.header, [message]);
+        entry.pendingQuery = [entry.pendingQuery, claimed]
             .filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
+        if (claimed)
+            recordSkillsFromText(String(agent.session.id), turn, claimed);
     });
     ctx.on('system-prompt/assemble', async (assembly, context, next) => {
         const entry = context.scope === undefined ? undefined : sessionScopes.get(context.scope);
@@ -415,6 +577,17 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         const routes = makeMemoryRoutes({
             service,
             enabled: () => currentConfig().enabled,
+            getTurnEvidence: sessionId => {
+                const byTurn = turnEvidenceBySession.get(sessionId);
+                if (!byTurn)
+                    return {};
+                const result = {};
+                for (const [turn, record] of byTurn) {
+                    if (record.memories.length > 0 || record.skills.length > 0)
+                        result[String(turn)] = record;
+                }
+                return result;
+            },
             suggestTurn: async (context) => {
                 if (!context.sessionId)
                     return false;
@@ -444,7 +617,35 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             const memoryContext = contextForSession(entry.session);
             if (memoryContext === undefined)
                 return '';
-            return service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? '', currentConfig().enabled);
+            const enabled = currentConfig().enabled;
+            let rendered = service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? '', enabled);
+            if (enabled && rendered !== '') {
+                try {
+                    const budgetSvc = ctx.get('contextBudget', false);
+                    const level = budgetSvc?.pressureForSession?.(String(entry.session.id))?.level;
+                    const maxChars = level === 'critical' ? 450 : level === 'elevated' ? 900 : undefined;
+                    if (maxChars !== undefined && rendered.length > maxChars) {
+                        rendered = `${rendered.slice(0, maxChars).trimEnd()}\n…`;
+                    }
+                }
+                catch { }
+            }
+            const turnNo = entry.pendingTurn ?? entry.currentTurn;
+            if (enabled && rendered !== '' && turnNo !== undefined) {
+                try {
+                    const items = service.latestRecallEvidence(memoryContext);
+                    if (items.length > 0) {
+                        const rec = upsertTurnEvidence(String(entry.session.id), turnNo);
+                        rec.memories = [...items];
+                        rec.recordedAt = Date.now();
+                        schedulePersistTurnEvidence();
+                    }
+                }
+                catch {
+                    // Recording verifiable reuse evidence never interrupts prompt preparation.
+                }
+            }
+            return rendered;
         }
         catch {
             return '';

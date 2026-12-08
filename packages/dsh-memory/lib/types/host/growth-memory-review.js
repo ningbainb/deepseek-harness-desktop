@@ -27,7 +27,7 @@ function readFailure(error) {
 /** Recover the authorized exact request body for this review only. */
 export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, persistence, signal }) {
     const source = parseGrowthObservationSource(evidence);
-    if (source?.kind !== 'memory-request')
+    if (source?.kind !== 'memory-request' && source?.kind !== 'correction')
         return { kind: 'unusable' };
     const canRead = async () => {
         try {
@@ -40,7 +40,7 @@ export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, 
     if (!await canRead())
         return { kind: 'deferred' };
     const sessionId = source.sessionId;
-    const { seq, time, inputSeq, inputTime } = source;
+    const { seq, time, inputSeq, inputTime, kind: sourceKind } = source;
     async function readPositions(read) {
         const end = await read(seq, time);
         if (!await canRead())
@@ -52,7 +52,7 @@ export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, 
             return { kind: 'deferred' };
         if (input?.type !== 'user/message')
             return { kind: 'unusable' };
-        const content = directGrowthMemoryRequestBody(input);
+        const content = directGrowthMemoryRequestBody(input, sourceKind);
         if (content === undefined || !safeBody(content))
             return { kind: 'unusable' };
         const contentDigest = createHash('sha256')

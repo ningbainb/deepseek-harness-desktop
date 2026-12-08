@@ -81,6 +81,9 @@ describe('idle growth memory review store', () => {
       await confirm(store, draft)
       await expect(peer.hasReviewedTurn(owner, draft.key)).resolves.toBe(true)
       await expect(store.growthMemoryReviewCandidates(owner, now)).resolves.toEqual([])
+      await peer.setGrowthObservationMode(owner, 'active', 4, now)
+      const correction = await publish(peer)
+      expect(correction.source).toEqual(source(2, 'correction'))
     })
   })
 

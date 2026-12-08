@@ -38,7 +38,7 @@ describe('memory client registration', () => {
     apply(ctx)
 
     expect(locale.register).toHaveBeenCalledWith('memory', expect.any(Object))
-    expect(registration).toHaveLength(5)
+    expect(registration).toHaveLength(6)
     expect(registration.some(item => item.contribution.name === 'conversation.session.header.actions')).toBe(false)
     expect(registration.some(item => item.contribution.name === 'sidebar.footer.action')).toBe(false)
     expect(registration.map(item => item.contribution.name)).toEqual([
@@ -47,12 +47,19 @@ describe('memory client registration', () => {
       'conversation.session.panel.section',
       'conversation.session.panel.section.actions',
       'sidebar.right.tab.files.actions',
+      'conversation.chat.turnTail',
     ])
     expect(registration[0]?.contribution).toMatchObject({
       name: 'web-ui.plugin.item',
       id: 'memory',
       order: 118,
     })
+    expect(registration[5]?.contribution).toMatchObject({
+      name: 'conversation.chat.turnTail',
+      id: 'memory-turn-reuse-evidence',
+      order: 90,
+    })
+    expect(registration[5]?.component).toBeTypeOf('function')
     expect(commands.map(cmd => cmd.name)).toEqual(['search'])
     expect(registration[0]?.component).toBeTypeOf('function')
   })

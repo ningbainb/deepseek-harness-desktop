@@ -207,6 +207,7 @@ describe('qualified growth input', () => {
   it('binds the exact direct text and input identity to the digest', () => {
     expect(readGrowthInputEvidence(input)).toEqual({ kind: 'correction', seq: input.seq, time: input.time, digest: reference.inputDigest })
     expect(directGrowthMemoryRequestBody(input)).toBeUndefined()
+    expect(directGrowthMemoryRequestBody(input, 'correction')).toBe('This project uses pnpm.')
     const memory = message('Please remember: This project uses pnpm.   ')
     expect(readGrowthInputEvidence(memory)).toEqual({
       kind: 'memory-request', seq: input.seq, time: input.time,

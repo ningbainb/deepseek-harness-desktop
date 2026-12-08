@@ -2,13 +2,15 @@
 export const GROWTH_REPORT_PATH = '/api/dsh-task-board/v3/growth-report';
 export const GROWTH_REPORT_MEMORY_SERVICE = 'dshMemoryGrowthReport';
 export function isGrowthReportPeriod(value) {
-    return value === 'day' || value === 'week';
+    return value === 'day' || value === 'week' || value === 'month';
 }
 export function growthReportWindow(period, asOf) {
     const start = new Date(asOf);
     start.setUTCHours(0, 0, 0, 0);
     if (period === 'week')
         start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+    else if (period === 'month')
+        start.setUTCDate(start.getUTCDate() - 29);
     return { period, startAt: start.getTime(), asOf };
 }
 export function isGrowthReportWindow(value) {

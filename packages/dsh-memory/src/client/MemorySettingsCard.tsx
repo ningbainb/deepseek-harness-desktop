@@ -11,6 +11,7 @@ import { normalizeMemoryConfig, type MemoryConfig } from '../core/config.ts'
 import { isMemoryReviewMode } from '../core/review-stats.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
+import { MemoryEmptyArt } from './memory-empty-art.tsx'
 import { MemoryActivityPanel } from './MemoryActivityPanel.tsx'
 import { LocalSearchPanel } from './LocalSearchPanel.tsx'
 import {
@@ -123,7 +124,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     try { return normalizeMemoryConfig(settingsSnapshot.value ?? config) } catch { return config }
   }, [config, settingsSnapshot.value])
   const dock = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('desktop-dock-setting')
-  const [editorOpen, setEditorOpen] = useState(!dock)
+  const [editorOpen, setEditorOpen] = useState(false)
   const [memoryTab, setMemoryTab] = useState<'items' | 'pending'>('items')
   const [cleanDraft, setCleanDraft] = useState(() => JSON.stringify(emptyDraft()))
   const [catalog, setCatalog] = useState<CatalogState>({ status: 'loading' })
@@ -150,7 +151,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const ready = catalog.status === 'ready'
   const { items, pending, retainTurnSuggestions, reviewStats } = ready ? catalog.value : emptyCatalog
   const mayWrite = ready && settingsSnapshot.writable && !saving
-  const editorVisible = ready && editorOpen && (!dock || memoryTab === 'items')
+  const editorVisible = ready && editorOpen && memoryTab === 'items'
   const dirty = editorOpen && JSON.stringify(draft) !== cleanDraft
   const editedItem = editorVisible ? items.find(item => item.id === selectedId && item.updatedAt === draft.expectedUpdatedAt) : undefined
   const editedId = editedItem?.id
@@ -347,7 +348,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     setDraft(emptyDraft())
     setCleanDraft(JSON.stringify(emptyDraft()))
     setDeleteRequested(false)
-    setEditorOpen(!dock)
+    setEditorOpen(false)
   }
 
   const remove = (): void => {
@@ -363,6 +364,25 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const confirm = (entry: PendingMemoryItem): void => {
     const replacement = items.find(item => item.id === replacements[entry.id])
     mutate('/api/dsh-memory/pending/' + encodeURIComponent(entry.id), { operation: 'confirm', ...(replacement ? { replaceId: replacement.id, expectedUpdatedAt: replacement.updatedAt } : {}) }, () => {}, 'settings.confirmed')
+  }
+
+  const confirmAllPending = (): void => {
+    if (!mayWrite || pending.length === 0) return
+    setSaving(true)
+    setError(null)
+    setFeedback(undefined)
+    void (async () => {
+      try {
+        for (const entry of pending) {
+          await postMemoryJson('/api/dsh-memory/pending/' + encodeURIComponent(entry.id), { operation: 'confirm' })
+        }
+        if (mounted.current) load('settings.confirmed')
+      } catch (reason) {
+        if (mounted.current) setError(errorMessage(memoryRequestErrorCode(reason), t))
+      } finally {
+        if (mounted.current) setSaving(false)
+      }
+    })()
   }
 
   const reject = (entry: PendingMemoryItem): void => {
@@ -402,113 +422,193 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
       {ready && settingsSnapshot.status === 'loading' && <p className={styles.muted} role="status">{t('settings.loading')}</p>}
       {error && <p className={styles.error} role="alert">{error}</p>}
 
-      <div className={styles.enableRow}><label className={styles.toggle}>
-        <input type="checkbox" checked={liveConfig.enabled} disabled={!settingsSnapshot.writable || saving} onChange={event => saveConfig(event.target.checked)} />
-        {t('settings.enabled')}
-      </label><p className={styles.muted}>{t('settings.ownerNotice')}</p></div>
-      <label className={styles.toggle}>
-        <input type="checkbox" checked={liveConfig.suggestAfterTurns === true}
-          disabled={!liveConfig.enabled || !settingsSnapshot.writable || saving}
-          onChange={event => saveConfig(event.target.checked, 'suggestAfterTurns')} />
-        {t('search.passiveSuggestions')}
-      </label>
-      {retainTurnSuggestions !== undefined && <div className={styles.enableRow}>
-        <label className={styles.toggle}>
-          <input type="checkbox" checked={retainTurnSuggestions}
-            disabled={!mayWrite || !retainTurnSuggestions && (!liveConfig.enabled || !liveConfig.suggestAfterTurns)}
-            onChange={event => mutate('/api/dsh-memory/pending', { operation: 'retain-turn-suggestions', enabled: event.target.checked }, () => {})} />
-          {t('settings.retainTurnSuggestions')}
+      <div className={styles.enableRow}>
+        <label className={styles.settingRow}>
+          <span className={styles.settingCopy}>
+            <span className={styles.settingTitle}>{t('settings.enabled')}</span>
+            <span className={styles.settingDesc}>{t('settings.ownerNotice')}</span>
+          </span>
+          <input className={styles.switchInput} type="checkbox" aria-label={t('settings.enabled')} checked={liveConfig.enabled} disabled={!settingsSnapshot.writable || saving} onChange={event => saveConfig(event.target.checked)} />
         </label>
-        <p className={styles.muted}>{t('settings.retainTurnSuggestionsNotice')}</p>
-      </div>}
-      {reviewStats && <div className={styles.enableRow}>
-        <label className={styles.field}>
-          <span>{t('settings.localMemoryReview')}</span>
-          <select value={reviewStats.mode} disabled={!mayWrite} onChange={event => {
-            const mode = event.target.value
-            if (isMemoryReviewMode(mode)) mutate('/api/dsh-memory/review-stats', { mode, revision: reviewStats.revision }, () => {})
-          }}>
-            <option value="off">{t('settings.reviewOff')}</option>
-            <option value="active">{t('settings.reviewActive')}</option>
-            <option value="paused">{t('settings.reviewPaused')}</option>
-          </select>
+        <label className={styles.settingRow}>
+          <span className={styles.settingCopy}>
+            <span className={styles.settingTitle}>{t('search.passiveSuggestions')}</span>
+          </span>
+          <input className={styles.switchInput} type="checkbox" aria-label={t('search.passiveSuggestions')} checked={liveConfig.suggestAfterTurns === true}
+            disabled={!liveConfig.enabled || !settingsSnapshot.writable || saving}
+            onChange={event => saveConfig(event.target.checked, 'suggestAfterTurns')} />
         </label>
-        <p className={styles.muted}>{t('settings.localMemoryReviewNotice')}</p>
-        {reviewStats.mode !== 'off' && <p className={styles.muted}>{t('settings.reviewConfirmed')} {reviewStats.confirmed} · {t('settings.reviewDismissed')} {reviewStats.dismissed}</p>}
-      </div>}
+        {retainTurnSuggestions !== undefined && (
+          <label className={styles.settingRow}>
+            <span className={styles.settingCopy}>
+              <span className={styles.settingTitle}>{t('settings.retainTurnSuggestions')}</span>
+              <span className={styles.settingDesc}>{t('settings.retainTurnSuggestionsNotice')}</span>
+            </span>
+            <input className={styles.switchInput} type="checkbox" aria-label={t('settings.retainTurnSuggestions')} checked={retainTurnSuggestions}
+              disabled={!mayWrite || !retainTurnSuggestions && (!liveConfig.enabled || !liveConfig.suggestAfterTurns)}
+              onChange={event => mutate('/api/dsh-memory/pending', { operation: 'retain-turn-suggestions', enabled: event.target.checked }, () => {})} />
+          </label>
+        )}
+        {reviewStats && (
+          <label className={styles.settingRow}>
+            <span className={styles.settingCopy}>
+              <span className={styles.settingTitle}>{t('settings.localMemoryReview')}</span>
+              <span className={styles.settingDesc}>
+                {t('settings.localMemoryReviewNotice')}
+                {reviewStats.mode !== 'off' && ` · ${t('settings.reviewConfirmed')} ${reviewStats.confirmed} · ${t('settings.reviewDismissed')} ${reviewStats.dismissed}`}
+              </span>
+            </span>
+            <select
+              className={styles.compactSelect}
+              aria-label={t('settings.localMemoryReview')}
+              value={reviewStats.mode}
+              disabled={!mayWrite}
+              onChange={event => {
+                const mode = event.target.value
+                if (isMemoryReviewMode(mode)) mutate('/api/dsh-memory/review-stats', { mode, revision: reviewStats.revision }, () => {})
+              }}
+            >
+              <option value="off">{t('settings.reviewOff')}</option>
+              <option value="active">{t('settings.reviewActive')}</option>
+              <option value="paused">{t('settings.reviewPaused')}</option>
+            </select>
+          </label>
+        )}
+      </div>
 
-      {dock && <div className={styles.tabs} role="tablist" aria-label={t('settings.title')} onKeyDown={event => {
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-        event.preventDefault()
-        const next = event.key === 'Home' ? 'items' : event.key === 'End' ? 'pending' : memoryTab === 'items' ? 'pending' : 'items'
-        selectMemoryTab(next)
-        event.currentTarget.querySelectorAll<HTMLButtonElement>('button')[next === 'items' ? 0 : 1]?.focus()
-      }}>
-        <button type="button" id={panelId + '-items-tab'} role="tab" aria-controls={panelId + '-items'} tabIndex={memoryTab === 'items' ? 0 : -1} aria-selected={memoryTab === 'items'} onClick={() => setMemoryTab('items')}>{t('settings.items')}{ready && ` · ${items.length}`}</button>
-        <button type="button" id={panelId + '-pending-tab'} role="tab" aria-controls={panelId + '-pending'} tabIndex={memoryTab === 'pending' ? 0 : -1} aria-selected={memoryTab === 'pending'} onClick={() => selectMemoryTab('pending')}>{t('settings.pending')}{ready && ` · ${pending.length}`}</button>
-      </div>}
-      <section className={styles.section} id={panelId + '-items'} role={dock ? 'tabpanel' : undefined} aria-labelledby={dock ? panelId + '-items-tab' : undefined} hidden={dock && memoryTab !== 'items'}>
-        <header className={styles.sectionHeader}>
-          {!dock && <strong>{t('settings.items')}</strong>}
-          {ready && <span role="status">{filtering ? `${visibleItems.length} / ${items.length}` : items.length} {t('settings.count')}</span>}
-          <button type="button" className={styles.button} disabled={saving || catalog.status === 'loading'} onClick={requestReload}>{t('settings.reload')}</button>
+      <div className={styles.tabsRow}>
+        <div className={styles.tabs} role="tablist" aria-label={t('settings.title')} onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          const next = event.key === 'Home' ? 'items' : event.key === 'End' ? 'pending' : memoryTab === 'items' ? 'pending' : 'items'
+          selectMemoryTab(next)
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('button')[next === 'items' ? 0 : 1]?.focus()
+        }}>
+          <button type="button" id={panelId + '-items-tab'} role="tab" aria-controls={panelId + '-items'} tabIndex={memoryTab === 'items' ? 0 : -1} aria-selected={memoryTab === 'items'} onClick={() => setMemoryTab('items')}>
+            {t('settings.items')}{ready && ` · ${items.length}`}
+          </button>
+          <button type="button" id={panelId + '-pending-tab'} role="tab" aria-controls={panelId + '-pending'} tabIndex={memoryTab === 'pending' ? 0 : -1} aria-selected={memoryTab === 'pending'} onClick={() => selectMemoryTab('pending')}>
+            {t('settings.pending')}
+            {ready && pending.length > 0
+              ? <span className={styles.pendingCountPill}>{pending.length}</span>
+              : ready && ` · 0`}
+          </button>
+        </div>
+        <div className={styles.tabsActions}>
+          <button type="button" className={styles.ghostButton} disabled={saving || catalog.status === 'loading'} onClick={requestReload}>{t('settings.reload')}</button>
           <button type="button" className={styles.primary} disabled={!mayWrite} onClick={create}>{t('settings.new')}</button>
-        </header>
+        </div>
+      </div>
+
+      <section className={styles.section} id={panelId + '-items'} role="tabpanel" aria-labelledby={panelId + '-items-tab'} hidden={memoryTab !== 'items'}>
         {readStatus}
+        {ready && items.length === 0 && pending.length > 0 && (
+          <div className={styles.pendingBanner} role="status">
+            <span>{t('settings.pendingPrompt', { count: pending.length })}</span>
+            <button type="button" className={styles.primary} onClick={() => selectMemoryTab('pending')}>{t('settings.reviewPendingNow')}</button>
+          </div>
+        )}
         {ready && <div className={styles.filterRow}>
-          <input type="search" value={filter} onChange={event => { setFilter(event.target.value); setClearEntries(null) }} placeholder={t('settings.searchPlaceholder')} aria-label={t('settings.search')} />
+          <div className={styles.searchWrap}>
+            <svg className={styles.searchIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" />
+              <path d="m10.5 10.5 3 3" />
+            </svg>
+            <input type="search" value={filter} onChange={event => { setFilter(event.target.value); setClearEntries(null) }} placeholder={t('settings.searchPlaceholder')} aria-label={t('settings.search')} />
+          </div>
           <select className={styles.scopeFilter} aria-label={t('settings.scopeFilter')} value={scopeFilter} onChange={event => { setScopeFilter(event.target.value as typeof scopeFilter); setClearEntries(null) }}>
             {(['all', 'global', 'workspace', 'session'] as const).map(scope => <option key={scope} value={scope}>{t(`settings.${scope}`)} · {scope === 'all' ? items.length : scopeCounts[scope]}</option>)}
           </select>
           {filtering && <button type="button" className={styles.button} onClick={() => { setFilter(''); setScopeFilter('all'); setClearEntries(null) }}>{t('settings.resetFilter')}</button>}
         </div>}
-        {ready && visibleItems.length === 0 && <p className={styles.empty}>{t(items.length === 0 ? 'settings.noItems' : 'settings.noResults')}</p>}
+        {ready && visibleItems.length === 0 && (
+          <div className={styles.emptyState} data-dsh-memory-empty={items.length === 0 ? 'items' : 'results'}>
+            <MemoryEmptyArt className={styles.emptyArt} variant={items.length === 0 ? 'empty' : 'search'} />
+            <p className={styles.emptyText}>{t(items.length === 0 ? 'settings.noItems' : 'settings.noResults')}</p>
+            {items.length === 0 ? (
+              mayWrite && <button type="button" className={styles.primary} onClick={create}>{t('settings.newMemory')}</button>
+            ) : (
+              <button type="button" className={styles.button} onClick={() => { setFilter(''); setScopeFilter('all'); setClearEntries(null) }}>{t('settings.resetFilter')}</button>
+            )}
+          </div>
+        )}
         {visibleItems.length > 0 && <ul className={styles.itemList} aria-label={t('settings.items')}>
-          {visibleItems.map(item => (
-            <li key={item.id}>
-              <button type="button" disabled={saving} aria-pressed={item.id === selectedId} className={item.id === selectedId ? styles.itemSelected : styles.item} onClick={() => select(item)}>
-                <span className={styles.itemContent}>{item.content}</span>
-                <span className={styles.itemMeta}>{[t(`settings.${item.scope}`), item.workspaceId ?? item.sessionId, item.pinned ? t('settings.pinned') : undefined, item.source === 'confirmed-suggestion' ? t('settings.sourceSuggested') : undefined, expiryText(item.expiresAt), ...item.tags].filter(Boolean).join(' · ')}</span>
-              </button>
-            </li>
-          ))}
+          {visibleItems.map(item => {
+            const expiryLabel = expiryText(item.expiresAt)
+            const expired = item.expiresAt !== undefined && item.expiresAt <= expiryNow
+            return (
+              <li key={item.id}>
+                <button type="button" disabled={saving} aria-pressed={item.id === selectedId} className={item.id === selectedId ? styles.itemSelected : styles.item} onClick={() => select(item)}>
+                  <span className={styles.itemContent}>{item.content}</span>
+                  <span className={styles.itemMetaRow}>
+                    <span className={styles.metaPill}>{t(`settings.${item.scope}`)}</span>
+                    {(item.workspaceId ?? item.sessionId) && <span className={styles.metaPillMuted}>{item.workspaceId ?? item.sessionId}</span>}
+                    {item.pinned && <span className={styles.metaPillAccent}>{t('settings.pinned')}</span>}
+                    {item.source === 'confirmed-suggestion' && <span className={styles.metaPillMuted}>{t('settings.sourceSuggested')}</span>}
+                    {expiryLabel && <span className={expired ? styles.metaPillDanger : styles.metaPillWarn}>{expiryLabel}</span>}
+                    {item.tags.map(tag => <span key={tag} className={styles.metaPillTag}>#{tag}</span>)}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
         </ul>}
-        {ready && <div className={styles.actions}><button type="button" className={styles.danger} disabled={!mayWrite || visibleItems.length === 0} onClick={() => { setDeleteRequested(false); setClearEntries([...visibleItems]) }}>{t('settings.clearVisible')}</button></div>}
+        {ready && (
+          <div className={styles.listFooter}>
+            <span className={styles.listCount} role="status">{filtering ? `${visibleItems.length} / ${items.length}` : items.length} {t('settings.count')}</span>
+            {visibleItems.length > 0 && (
+              <button type="button" className={styles.subtleDangerLink} disabled={!mayWrite} onClick={() => { setDeleteRequested(false); setClearEntries([...visibleItems]) }}>{t('settings.clearVisible')}</button>
+            )}
+          </div>
+        )}
         {clearEntries && <div className={styles.notice} role="alert"><p>{t('settings.clearConfirm')} {clearEntries.length} {t('settings.count')}</p><div className={styles.actions}><button type="button" className={styles.button} onClick={() => setClearEntries(null)}>{t('settings.cancelAction')}</button><button type="button" className={styles.danger} disabled={!mayWrite} onClick={clear}>{t('settings.confirmDelete')}</button></div></div>}
       </section>
 
-      <section className={styles.section} id={panelId + '-pending'} role={dock ? 'tabpanel' : undefined} aria-labelledby={dock ? panelId + '-pending-tab' : undefined} hidden={dock && memoryTab !== 'pending'}>
-        <header className={styles.sectionHeader}>{!dock && <strong>{t('settings.pending')}</strong>}{!dock && ready && <span>{pending.length} {t('settings.count')}</span>}{dock && <button type="button" className={styles.button} disabled={saving || catalog.status === 'loading'} onClick={requestReload}>{t('settings.reload')}</button>}</header>
-        {dock && readStatus}
-        {ready && pending.length === 0 && <p className={styles.empty}>{t('settings.noPending')}</p>}
-        {ready && pending.length > 0 && <p className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</p>}
+      <section className={styles.section} id={panelId + '-pending'} role="tabpanel" aria-labelledby={panelId + '-pending-tab'} hidden={memoryTab !== 'pending'}>
+        {ready && pending.length >= 2 && (
+          <div className={styles.pendingToolbar}>
+            <span className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</span>
+            <button type="button" className={styles.primary} disabled={!mayWrite} onClick={confirmAllPending}>{t('settings.confirmAll')}</button>
+          </div>
+        )}
+        {readStatus}
+        {ready && pending.length === 0 && (
+          <div className={styles.emptyState} data-dsh-memory-empty="pending">
+            <MemoryEmptyArt className={styles.emptyArt} variant="pending" />
+            <p className={styles.emptyText}>{t('settings.noPending')}</p>
+          </div>
+        )}
+        {ready && pending.length === 1 && <p className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</p>}
         <div className={styles.pendingList}>
-          {pending.map(entry => (
-            <article className={styles.pendingItem} key={entry.id}>
+          {pending.map(entry => {
+            const scopeMatches = items.filter(item => item.scope === entry.item.scope && item.workspaceId === entry.item.workspaceId && item.sessionId === entry.item.sessionId)
+            return <article className={styles.pendingItem} key={entry.id}>
               <p className={styles.pendingContent}>{entry.item.content}</p>
               <p className={styles.notice}>{t('settings.suggestion')} {t(('settings.' + entry.item.scope) as MemoryLocaleKey)} · {new Date(entry.createdAt).toLocaleString()}</p>
-              <label className={styles.field}><span>{t('settings.replacement')}</span><select value={replacements[entry.id] ?? ''} onChange={event => setReplacements(current => ({ ...current, [entry.id]: event.target.value }))}><option value="">{t('settings.newMemory')}</option>{items.filter(item => item.scope === entry.item.scope && item.workspaceId === entry.item.workspaceId && item.sessionId === entry.item.sessionId).map(item => <option key={item.id} value={item.id}>{t('settings.replaceMemory')}: {item.content.slice(0, 80)}</option>)}</select></label>
-              {replacements[entry.id] && <blockquote>{items.find(item => item.id === replacements[entry.id])?.content}</blockquote>}
+              {scopeMatches.length > 0 && <label className={styles.field}><span>{t('settings.replacement')}</span><select value={replacements[entry.id] ?? ''} onChange={event => setReplacements(current => ({ ...current, [entry.id]: event.target.value }))}><option value="">{t('settings.newMemory')}</option>{scopeMatches.map(item => <option key={item.id} value={item.id}>{t('settings.replaceMemory')}: {item.content.slice(0, 80)}</option>)}</select></label>}
+              {replacements[entry.id] && <blockquote className={styles.pendingQuote}>{items.find(item => item.id === replacements[entry.id])?.content}</blockquote>}
               <div className={styles.actions}>
                 <button type="button" className={styles.primary} disabled={!mayWrite} onClick={() => confirm(entry)}>{t('settings.confirm')}</button>
                 <button type="button" className={styles.button} disabled={!mayWrite} onClick={() => reject(entry)}>{t('settings.reject')}</button>
               </div>
             </article>
-          ))}
+          })}
         </div>
       </section>
 
       <section className={styles.editor} hidden={!editorVisible}>
-        {selectedId && <p className={styles.muted}>{t('settings.updated')} {new Date(draft.expectedUpdatedAt ?? 0).toLocaleString()}</p>}
-        {replacesUpdatedAt !== undefined && <p className={styles.muted} data-memory-replaces-version="true">{
-          Number.isNaN(new Date(replacesUpdatedAt).getTime()) ? t('settings.replacesPreviousVersion')
-            : t('settings.replacesVersion', { date: dateTimeFormatter.format(replacesUpdatedAt) })
-        }</p>}
-        {visibleSource && <div className={styles.actions}>
-          <span className={styles.muted}>{t('settings.turnSource')} {new Date(visibleSource.time).toLocaleString()} · {t('settings.sourceEvent')} {visibleSource.seq}</span>
-          {props.onOpenSession && <button type="button" className={styles.button} onClick={() => props.onOpenSession?.(visibleSource.sessionId)}>{t('settings.openTurnSession')}</button>}
-        </div>}
         <header className={styles.sectionHeader}><strong>{selectedId === undefined ? t('settings.newMemory') : t('settings.edit')}</strong></header>
+        {(selectedId || replacesUpdatedAt !== undefined || visibleSource) && <div className={styles.provenanceBar}>
+          {selectedId && <span>{t('settings.updated')} {new Date(draft.expectedUpdatedAt ?? 0).toLocaleString()}</span>}
+          {replacesUpdatedAt !== undefined && <span data-memory-replaces-version="true">{
+            Number.isNaN(new Date(replacesUpdatedAt).getTime()) ? t('settings.replacesPreviousVersion')
+              : t('settings.replacesVersion', { date: dateTimeFormatter.format(replacesUpdatedAt) })
+          }</span>}
+          {visibleSource && <>
+            <span>{t('settings.turnSource')} {new Date(visibleSource.time).toLocaleString()} · {t('settings.sourceEvent')} {visibleSource.seq}</span>
+            {props.onOpenSession && <button type="button" className={styles.button} onClick={() => props.onOpenSession?.(visibleSource.sessionId)}>{t('settings.openTurnSession')}</button>}
+          </>}
+        </div>}
         <label className={styles.field}><span>{t('settings.scope')}</span><select value={draft.scope} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, scope: event.target.value as MemoryScope }))}><option value="global">{t('settings.global')}</option><option value="workspace">{t('settings.workspace')}</option><option value="session">{t('settings.session')}</option></select></label>
         {draft.scope === 'workspace' && <label className={styles.field}><span>{t('settings.workspaceId')}</span><input value={draft.workspaceId} maxLength={128} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, workspaceId: event.target.value }))} /></label>}
         {draft.scope === 'session' && <label className={styles.field}><span>{t('settings.sessionId')}</span><input value={draft.sessionId} maxLength={128} disabled={saving || !settingsSnapshot.writable} onChange={event => setDraft(current => ({ ...current, sessionId: event.target.value }))} /></label>}

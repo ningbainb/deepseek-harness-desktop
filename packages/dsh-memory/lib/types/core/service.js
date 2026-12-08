@@ -308,10 +308,35 @@ export class MemoryService {
         const status = !enabled ? 'disabled' : !query.trim() ? 'empty-query'
             : cached === undefined ? 'loading' : included.length ? 'ready' : 'no-match';
         const activity = included.map(({ l0, reason, score, reasons }) => ({
-            id: l0.id, updatedAt: l0.updatedAt, truncated: l0.truncated, reason, score, reasons,
+            id: l0.id,
+            updatedAt: l0.updatedAt,
+            truncated: l0.truncated,
+            reason,
+            score,
+            reasons,
+            scope: l0.scope,
+            preview: l0.summary.replace(/\s+/gu, ' ').trim().slice(0, 140),
         }));
         this.recordActivity(context, status, activity);
         return text;
+    }
+    /** Return bounded verifiable metadata for memories applied by the latest prepareRecall. */
+    latestRecallEvidence(context) {
+        if (!this.authorizedContext(context) || !context.sessionId)
+            return [];
+        const entry = this.activity.get(this.activityKey(context));
+        if (!entry || entry.matches.length === 0)
+            return [];
+        return entry.matches
+            .filter(match => typeof match.preview === 'string' && match.preview !== '')
+            .slice(0, 6)
+            .map(match => ({
+            id: match.id,
+            scope: match.scope ?? 'global',
+            preview: match.preview,
+            updatedAt: match.updatedAt,
+            ...(match.reason ? { reason: match.reason } : {}),
+        }));
     }
     /** L2 resolves one explicit version against live storage and current authorization. */
     async readRecall(context, query, id, updatedAt) {

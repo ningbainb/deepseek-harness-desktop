@@ -3,8 +3,8 @@ import { SessionId } from '@deepseek-ai/dsh-session';
 import { parseGrowthCaptureReference } from "../core/growth-observations.js";
 import { extractDirectUserText } from "../core/query.js";
 import { MAX_MEMORY_QUERY_LENGTH } from "../core/schema.js";
-const CORRECTION = /^ {0,3}(?:纠正一下|更正一下|correction)[：:，,][ \t]*(\S.*)$/iu;
-const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu;
+const CORRECTION = /^ {0,3}(?:(?:纠正一下|更正一下|以后请|下次请|下次别|请不要再|correction|from[ \t]+now[ \t]+on)[：:，,]|[ \t]*(?:always|never|don't)[ \t]+(?:use|reply|respond|write|format)\b)[ \t]*(\S.*)$/iu;
+const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住|请帮我记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu;
 function validLocator(value) {
     return Number.isSafeInteger(value) && value >= 0;
 }
@@ -32,9 +32,9 @@ function parseDirectGrowthInput(event) {
         return undefined;
     return { kind: correction === null ? 'memory-request' : 'correction', id, rpcId: source.rpcId, body, rawInput: input.text };
 }
-export function directGrowthMemoryRequestBody(event) {
+export function directGrowthMemoryRequestBody(event, kind = 'memory-request') {
     const input = parseDirectGrowthInput(event);
-    return input?.kind === 'memory-request' ? input.body.trim() : undefined;
+    return input?.kind === kind ? input.body.trim() : undefined;
 }
 export function readGrowthInputEvidence(event) {
     const input = parseDirectGrowthInput(event);

@@ -32,7 +32,7 @@ export function QuickSearchDialog({ t, onOpenSession }) {
     const [workspaceId, setWorkspaceId] = useState('');
     const [status, setStatus] = useState();
     const [hits, setHits] = useState();
-    const [busy, setBusy] = useState(false);
+    const [progress, setProgress] = useState('idle');
     const [error, setError] = useState(false);
     useEffect(() => {
         const node = dialog.current;
@@ -60,33 +60,45 @@ export function QuickSearchDialog({ t, onOpenSession }) {
         if (!open)
             return;
         const trimmed = query.trim();
-        if (!trimmed) {
-            setHits(undefined);
-            setError(false);
+        setHits(undefined);
+        setError(false);
+        setProgress(trimmed ? 'loading' : 'idle');
+        if (!trimmed)
             return;
-        }
         const controller = new AbortController();
-        const timer = setTimeout(() => {
-            setBusy(true);
-            setError(false);
-            void postLocalSearch('sessions', {
-                query: trimmed,
-                workspaceId: workspaceId || undefined,
-                limit: 20,
-            }, controller.signal)
-                .then(result => {
-                if (!controller.signal.aborted)
-                    setHits(result.hits);
-            })
-                .catch(() => {
-                if (!controller.signal.aborted)
-                    setError(true);
-            })
-                .finally(() => {
-                if (!controller.signal.aborted)
-                    setBusy(false);
-            });
-        }, 160);
+        const filter = { workspaceId: workspaceId || undefined };
+        const { signal } = controller;
+        let timer;
+        const search = async (waitForIndex = false) => {
+            try {
+                if (waitForIndex) {
+                    const snapshot = await postLocalSearch('status', filter, signal);
+                    if (signal.aborted)
+                        return;
+                    setStatus(snapshot);
+                    if (snapshot.indexing) {
+                        timer = setTimeout(() => { void search(true); }, 2500);
+                        return;
+                    }
+                }
+                const result = await postLocalSearch('sessions', {
+                    ...filter, query: trimmed, limit: 20,
+                }, signal);
+                if (signal.aborted)
+                    return;
+                setHits(result.hits);
+                setProgress(result.indexing ? 'indexing' : 'idle');
+                if (result.indexing)
+                    timer = setTimeout(() => { void search(true); }, 2500);
+            }
+            catch {
+                if (signal.aborted)
+                    return;
+                setError(true);
+                setProgress('idle');
+            }
+        };
+        timer = setTimeout(() => { void search(); }, 160);
         return () => {
             clearTimeout(timer);
             controller.abort();
@@ -97,7 +109,7 @@ export function QuickSearchDialog({ t, onOpenSession }) {
     return (_jsxs("dialog", { ref: dialog, className: styles.quickDialog, "data-dsh-quick-search-dialog": "true", "aria-label": t('search.quickOpen'), onClose: () => setDialogOpen(false), onClick: event => {
             if (event.target === event.currentTarget)
                 setDialogOpen(false);
-        }, children: [_jsxs("header", { className: styles.quickHeader, children: [_jsxs("div", { className: styles.quickSearchBox, children: [_jsx(SearchGlyph, {}), _jsx("input", { ref: inputRef, type: "search", value: query, maxLength: 1200, "aria-label": t('search.history'), placeholder: t('search.quickPlaceholder'), onChange: event => setQuery(event.target.value) })] }), _jsx("button", { type: "button", className: styles.button, onClick: () => setDialogOpen(false), children: t('search.close') })] }), _jsxs("div", { className: styles.quickControls, children: [_jsxs("select", { "aria-label": t('settings.workspace'), value: workspaceId, onChange: event => setWorkspaceId(event.target.value), children: [_jsx("option", { value: "", children: t('search.allWorkspaces') }), status?.workspaces.map(ws => _jsx("option", { value: ws.id, children: ws.title }, ws.id))] }), status && (_jsxs("div", { className: styles.searchStatus, children: [_jsx("span", { children: status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25' }), _jsxs("span", { children: [t('search.sessionCount'), " ", status.status.counts.sessions] }), _jsxs("span", { children: [t('search.chunkCount'), " ", status.status.counts.knowledge] })] }))] }), _jsxs("div", { className: styles.quickResults, children: [error && _jsx("p", { className: styles.error, role: "alert", children: t('search.unavailable') }), !query.trim() && _jsx("p", { className: styles.muted, children: t('search.quickHint') }), busy && _jsx("p", { className: styles.muted, role: "status", children: t('settings.loading') }), !busy && query.trim() && hits && hits.length === 0 && (_jsx("p", { className: styles.muted, role: "status", children: t('search.noMatches') })), hits && hits.length > 0 && (_jsx("ul", { className: styles.searchHits, "aria-label": t('search.history'), children: hits.map(hit => (_jsx("li", { children: _jsxs("button", { type: "button", className: styles.quickHitBtn, onClick: () => {
+        }, children: [_jsxs("header", { className: styles.quickHeader, children: [_jsxs("div", { className: styles.quickSearchBox, children: [_jsx(SearchGlyph, {}), _jsx("input", { ref: inputRef, type: "search", value: query, maxLength: 1200, "aria-label": t('search.history'), placeholder: t('search.quickPlaceholder'), onChange: event => setQuery(event.target.value) })] }), _jsx("button", { type: "button", className: styles.button, onClick: () => setDialogOpen(false), children: t('search.close') })] }), _jsxs("div", { className: styles.quickControls, children: [_jsxs("select", { "aria-label": t('settings.workspace'), value: workspaceId, onChange: event => setWorkspaceId(event.target.value), children: [_jsx("option", { value: "", children: t('search.allWorkspaces') }), status?.workspaces.map(ws => _jsx("option", { value: ws.id, children: ws.title }, ws.id))] }), status && (_jsxs("div", { className: styles.searchStatus, children: [_jsx("span", { children: status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25' }), _jsxs("span", { children: [t('search.sessionCount'), " ", status.status.counts.sessions] }), _jsxs("span", { children: [t('search.chunkCount'), " ", status.status.counts.knowledge] })] }))] }), _jsxs("div", { className: styles.quickResults, children: [error && _jsx("p", { className: styles.error, role: "alert", children: t('search.unavailable') }), !query.trim() && _jsx("p", { className: styles.muted, children: t('search.quickHint') }), progress !== 'idle' && _jsx("p", { className: styles.muted, role: "status", children: t(progress === 'indexing' ? 'search.indexing' : 'settings.loading') }), progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (_jsx("p", { className: styles.muted, role: "status", children: t('search.noMatches') })), hits && hits.length > 0 && (_jsx("ul", { className: styles.searchHits, "aria-label": t('search.history'), children: hits.map(hit => (_jsx("li", { children: _jsxs("button", { type: "button", className: styles.quickHitBtn, onClick: () => {
                                     onOpenSession?.(hit.sessionId);
                                     setDialogOpen(false);
                                 }, children: [_jsxs("div", { className: styles.quickHitHead, children: [_jsx("strong", { children: hit.title || hit.sessionId }), _jsxs("span", { className: styles.muted, children: [t('search.turn'), " ", hit.turn] })] }), _jsx("p", { className: styles.quickHitExcerpt, children: hit.excerpt }), _jsx("div", { className: styles.searchStatus, children: hit.reasons.map(reason => (_jsx("span", { children: t(('search.reason.' + reason)) }, reason))) })] }) }, `${hit.sessionId}:${hit.seq}:${hit.excerpt}`))) }))] })] }));

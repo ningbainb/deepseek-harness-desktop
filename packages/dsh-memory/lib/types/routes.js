@@ -7,6 +7,7 @@ import { isMemoryReviewMode } from "./core/review-stats.js";
 export const MEMORY_API_PREFIX = '/api/dsh-memory';
 export const MEMORY_ITEMS_PATH = MEMORY_API_PREFIX + '/items';
 export const MEMORY_PENDING_PATH = MEMORY_API_PREFIX + '/pending';
+export const MEMORY_TURN_EVIDENCE_PATH = MEMORY_API_PREFIX + '/turn-evidence';
 const MEMORY_REVIEW_PATH = MEMORY_API_PREFIX + '/review-stats';
 const GROWTH_OBSERVATION_PATH = MEMORY_API_PREFIX + '/growth-observations';
 const GROWTH_MEMORY_REVIEW_PATH = MEMORY_API_PREFIX + '/growth-memory-review';
@@ -216,6 +217,15 @@ export function makeMemoryRoutes(options) {
             catch (error) {
                 writeJson(response, 403, { ok: false, code: genericErrorCode(error) });
             }
+            return;
+        }
+        if (request.method === 'GET' && pathname === MEMORY_TURN_EVIDENCE_PATH) {
+            const sessionId = url.searchParams.get('sessionId')?.trim();
+            if (!sessionId || sessionId.length > 160) {
+                writeJson(response, 400, { ok: false, code: 'invalid-target' });
+                return;
+            }
+            writeJson(response, 200, { ok: true, turns: options.getTurnEvidence?.(sessionId) ?? {} });
             return;
         }
         if (request.method !== 'POST') {

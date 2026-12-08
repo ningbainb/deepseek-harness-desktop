@@ -100,7 +100,7 @@ export declare const zh: {
     readonly 'settings.reviewDismissed': "已忽略";
     readonly 'settings.new': "新建";
     readonly 'settings.search': "搜索记忆";
-    readonly 'settings.searchPlaceholder': "搜索内容、标签或目标 ID";
+    readonly 'settings.searchPlaceholder': "搜索记忆内容或标签…";
     readonly 'settings.resetFilter': "清除筛选";
     readonly 'settings.scope': "适用范围";
     readonly 'settings.global': "全局";
@@ -129,6 +129,9 @@ export declare const zh: {
     readonly 'settings.dismissed': "建议已忽略。";
     readonly 'settings.clear': "清空全部";
     readonly 'settings.confirm': "确认保存";
+    readonly 'settings.confirmAll': "全部确认保存";
+    readonly 'settings.pendingPrompt': "有 {count} 条从对话中发现的记忆建议等待确认";
+    readonly 'settings.reviewPendingNow': "立即查看 →";
     readonly 'settings.reject': "忽略";
     readonly 'settings.noItems': "还没有已保存的记忆。可以新建一条，或确认模型建议。";
     readonly 'settings.noResults': "没有符合当前范围和关键词的记忆。";

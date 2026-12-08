@@ -87,10 +87,12 @@ export function createGrowthTurnObserver(options) {
     }
     return (session, event) => {
         if (event.type === 'turn/start') {
-            if (!validLocator(event.seq) || !validLocator(event.time) || !validLocator(event.data.turn)
+            if (!validLocator(event.seq) || !validLocator(event.time)
                 || event.seq <= (lastStart.get(session) ?? -1))
                 return;
             active.delete(session);
+            if (!validLocator(event.data?.turn))
+                return;
             if (!options.hasActiveGrant() || !isNormalGrowthSessionHeader(session.header))
                 return;
             const context = options.contextFor(session);

@@ -145,6 +145,14 @@ export declare class MemoryService {
     preloadRecall(context: MemoryRequestContext, query: string): Promise<void>;
     /** The official prompt provider reads only a bounded, current L0 projection. */
     prepareRecall(context: MemoryRequestContext, query: string, enabled: boolean): string;
+    /** Return bounded verifiable metadata for memories applied by the latest prepareRecall. */
+    latestRecallEvidence(context: MemoryRequestContext): ReadonlyArray<{
+        id: string;
+        scope: string;
+        preview: string;
+        updatedAt: number;
+        reason?: string;
+    }>;
     /** L2 resolves one explicit version against live storage and current authorization. */
     readRecall(context: MemoryRequestContext, query: string, id: string, updatedAt: number): Promise<MemoryReadResult<MemoryPublicItem | undefined>>;
     private loadRecall;

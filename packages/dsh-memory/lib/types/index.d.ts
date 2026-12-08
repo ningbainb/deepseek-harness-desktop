@@ -24,6 +24,19 @@ export type { MemorySyncSelection, MemorySyncTarget, MemorySyncRecord, MemorySyn
 export type { MemoryTurnSource } from './core/turn-queue.ts';
 export type { MemorySessionLifecycle } from './host/turn-growth-durable-source.ts';
 export declare const Config: z<MemoryConfig>;
+export interface TurnReuseMemoryItem {
+    id: string;
+    scope: string;
+    preview: string;
+    updatedAt: number;
+    reason?: string;
+}
+export interface TurnReuseEvidenceRecord {
+    turn: number;
+    memories: TurnReuseMemoryItem[];
+    skills: string[];
+    recordedAt: number;
+}
 /** Register owner-safe memory prompt, tool, settings and local routes. */
 export declare function apply(ctx: Context, initialConfig?: MemoryConfig): void;
 //# sourceMappingURL=index.d.ts.map

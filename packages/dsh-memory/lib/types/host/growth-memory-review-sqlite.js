@@ -24,7 +24,7 @@ function readSource(row) {
         sessionId: row.session_id, workspaceId: row.workspace_id ?? undefined, seq: row.event_seq, time: row.event_time,
         inputSeq: row.input_seq, inputTime: row.input_time, kind: row.kind,
     });
-    if (source?.kind !== 'memory-request')
+    if (source?.kind !== 'memory-request' && source?.kind !== 'correction')
         throw new Error('Invalid memory review source');
     return source;
 }
@@ -86,14 +86,14 @@ export function openGrowthMemoryReview(db, onDismissed) {
     ON CONFLICT (session_id, event_seq) DO UPDATE SET status = excluded.status, attempts = excluded.attempts,
       retry_at = excluded.retry_at, candidate_id = excluded.candidate_id, created_at = excluded.created_at,
       content_digest = excluded.content_digest`);
-    const liveSource = `o.kind = 'memory-request' AND o.event_time <= :now
+    const liveSource = `o.kind IN ('memory-request', 'correction') AND o.event_time <= :now
     AND o.event_time > max(:observationFrom, g.expired_through)`;
     const enabledSource = `JOIN memory_growth_review_policy_v1 AS p ON p.id = 1 AND p.enabled = 1
     JOIN memory_growth_mode_v1 AS g ON g.id = 1 AND g.mode <> 'off'`;
     const readyRows = `FROM memory_growth_review_work_v1 AS w
     JOIN memory_growth_observation_v1 AS o ON o.session_id = w.session_id AND o.event_seq = w.event_seq
     ${enabledSource}
-    WHERE o.kind = 'memory-request' AND o.event_time > max(:observationFrom, g.expired_through)
+    WHERE o.kind IN ('memory-request', 'correction') AND o.event_time > max(:observationFrom, g.expired_through)
       AND w.status = 'ready' AND w.review_revision = p.revision AND w.created_at > :pendingFrom
       AND NOT EXISTS (SELECT 1 FROM memory_turn_confirmation_v1 AS c WHERE c.digest = w.origin_digest)
       AND NOT EXISTS (SELECT 1 FROM memory_turn_dismissal_v1 AS d WHERE d.digest = w.origin_digest)
@@ -117,7 +117,7 @@ export function openGrowthMemoryReview(db, onDismissed) {
     LEFT JOIN memory_growth_review_work_v1 AS w ON w.session_id = o.session_id AND w.event_seq = o.event_seq
     WHERE ${liveSource} AND g.mode = 'active'
       AND (w.status IS NULL OR (w.status = 'retry' AND w.review_revision = p.revision AND w.retry_at <= :now))`;
-    const nextDue = db.prepare(`${dueWork} ORDER BY o.event_time, o.session_id, o.event_seq LIMIT 1`);
+    const nextDue = db.prepare(`${dueWork} ORDER BY (o.kind = 'memory-request') DESC, o.event_time, o.session_id, o.event_seq LIMIT 1`);
     const exactDue = db.prepare(`${dueWork} AND o.session_id = :sessionId AND o.event_seq = :seq
     AND p.revision = :reviewRevision AND g.revision = :growthRevision`);
     const exactSource = db.prepare(`SELECT ${sourceColumns}, p.revision AS review_revision
@@ -154,7 +154,7 @@ export function openGrowthMemoryReview(db, onDismissed) {
     }
     function currentWork(work, now) {
         const source = parseGrowthObservationSource(work?.source);
-        if (source?.kind !== 'memory-request' || !validTime(now) || !validTime(work.reviewRevision) || !validTime(work.growthRevision))
+        if (source === undefined || !validTime(now) || !validTime(work.reviewRevision) || !validTime(work.growthRevision))
             return undefined;
         const row = exactDue.get({
             ...observationWindow(now), sessionId: source.sessionId, seq: source.seq,

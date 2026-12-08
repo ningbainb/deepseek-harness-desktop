@@ -59,14 +59,14 @@ export async function readGrowthMemoryRequest(
   evidence: GrowthObservationSource, { readEvent, isAllowed, persistence, signal }: GrowthMemoryRequestReader,
 ): Promise<GrowthMemoryReviewRead> {
   const source = parseGrowthObservationSource(evidence)
-  if (source?.kind !== 'memory-request') return { kind: 'unusable' }
+  if (source?.kind !== 'memory-request' && source?.kind !== 'correction') return { kind: 'unusable' }
   const canRead = async () => {
     try { return !signal?.aborted && await isAllowed() && !signal?.aborted }
     catch { return false }
   }
   if (!await canRead()) return { kind: 'deferred' }
   const sessionId = source.sessionId as SessionId
-  const { seq, time, inputSeq, inputTime } = source
+  const { seq, time, inputSeq, inputTime, kind: sourceKind } = source
 
   async function readPositions(read: (seq: SessionSeq, time: number) => Promise<SessionEvent | undefined>): Promise<GrowthMemoryReviewRead> {
     const end = await read(seq as SessionSeq, time)
@@ -76,7 +76,7 @@ export async function readGrowthMemoryRequest(
     const input = await read(inputSeq as SessionSeq, inputTime)
     if (!await canRead()) return { kind: 'deferred' }
     if (input?.type !== 'user/message') return { kind: 'unusable' }
-    const content = directGrowthMemoryRequestBody(input)
+    const content = directGrowthMemoryRequestBody(input, sourceKind)
     if (content === undefined || !safeBody(content)) return { kind: 'unusable' }
     const contentDigest = createHash('sha256')
       .update(JSON.stringify(['growth-memory-request-v1', sessionId, inputSeq, inputTime, content]))

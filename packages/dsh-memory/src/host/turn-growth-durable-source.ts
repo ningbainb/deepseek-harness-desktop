@@ -22,8 +22,8 @@ interface GrowthInputEvidence {
   digest: string
 }
 
-const CORRECTION = /^ {0,3}(?:纠正一下|更正一下|correction)[：:，,][ \t]*(\S.*)$/iu
-const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu
+const CORRECTION = /^ {0,3}(?:(?:纠正一下|更正一下|以后请|下次请|下次别|请不要再|correction|from[ \t]+now[ \t]+on)[：:，,]|[ \t]*(?:always|never|don't)[ \t]+(?:use|reply|respond|write|format)\b)[ \t]*(\S.*)$/iu
+const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住|请帮我记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu
 
 function validLocator(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
@@ -52,9 +52,11 @@ function parseDirectGrowthInput(event: SessionEvent): {
   return { kind: correction === null ? 'memory-request' : 'correction', id, rpcId: source.rpcId, body, rawInput: input.text }
 }
 
-export function directGrowthMemoryRequestBody(event: SessionEvent): string | undefined {
+export function directGrowthMemoryRequestBody(
+  event: SessionEvent, kind: GrowthInputEvidence['kind'] = 'memory-request',
+): string | undefined {
   const input = parseDirectGrowthInput(event)
-  return input?.kind === 'memory-request' ? input.body.trim() : undefined
+  return input?.kind === kind ? input.body.trim() : undefined
 }
 
 export function readGrowthInputEvidence(event: SessionEvent): GrowthInputEvidence | undefined {

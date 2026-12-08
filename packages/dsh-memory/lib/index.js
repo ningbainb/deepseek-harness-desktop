@@ -1,9 +1,11 @@
 import { A as MAX_MEMORY_QUERY_LENGTH, B as containsSensitiveMemoryContent, C as rankMemories, D as MAX_MEMORY_INJECTION_ITEMS, E as MAX_MEMORY_ID_LENGTH, F as MEMORY_SENSITIVE_MESSAGE, G as isSafeMemoryId, H as emptyMemorySnapshot, I as MEMORY_SETTINGS_NAMESPACE, K as normalizeMemorySnapshot, L as MemoryValidationError, M as MAX_MEMORY_TAG_LENGTH, N as MAX_PENDING_MEMORY_SUGGESTIONS, O as MAX_MEMORY_INJECTION_LENGTH, P as MEMORY_SCHEMA_VERSION, R as assertMemoryItem, S as memoryScopeMatches, T as MAX_MEMORY_CONTENT_LENGTH, U as isMemoryScope, V as createMemoryItem, W as isMemorySource, _ as matchesRecallScope, a as growthCaptureRetryDelay, b as summarizeRecall, c as DEFAULT_MEMORY_REVIEW_STATS, d as parseTurnSource, f as memoryIndexGeneration, g as findRecallRecord, h as MAX_MEMORY_L1_SUMMARY_LENGTH, i as DEFAULT_GROWTH_OBSERVATION_STATE, j as MAX_MEMORY_TAGS, k as MAX_MEMORY_ITEMS, l as isMemoryReviewMode, m as MAX_MEMORY_L0_SUMMARY_LENGTH, n as sameGrowthMemoryReviewCandidate, o as parseGrowthCaptureReference, p as MAX_MEMORY_L0_INJECTION_LENGTH, q as toPublicMemoryItem, s as parseGrowthObservationSource, t as DEFAULT_GROWTH_MEMORY_REVIEW_STATE, v as rankIndexedMemories, w as renderMemoryItems, x as MEMORY_PROMPT_SECTION_TEMPLATE, y as renderMemoryRecall, z as assertMemorySnapshot } from "./growth-memory-review-D9uwFtYW.js";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
 import z from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { Worker } from "node:worker_threads";
@@ -687,12 +689,13 @@ function parseSyncPayload(payload, selection) {
 //#region src/core/growth-report.ts
 const GROWTH_REPORT_MEMORY_SERVICE = "dshMemoryGrowthReport";
 function isGrowthReportPeriod(value) {
-	return value === "day" || value === "week";
+	return value === "day" || value === "week" || value === "month";
 }
 function growthReportWindow(period, asOf) {
 	const start = new Date(asOf);
 	start.setUTCHours(0, 0, 0, 0);
 	if (period === "week") start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+	else if (period === "month") start.setUTCDate(start.getUTCDate() - 29);
 	return {
 		period,
 		startAt: start.getTime(),
@@ -984,10 +987,25 @@ var MemoryService = class {
 			truncated: l0.truncated,
 			reason,
 			score,
-			reasons
+			reasons,
+			scope: l0.scope,
+			preview: l0.summary.replace(/\s+/gu, " ").trim().slice(0, 140)
 		}));
 		this.recordActivity(context, status, activity);
 		return text;
+	}
+	/** Return bounded verifiable metadata for memories applied by the latest prepareRecall. */
+	latestRecallEvidence(context) {
+		if (!this.authorizedContext(context) || !context.sessionId) return [];
+		const entry = this.activity.get(this.activityKey(context));
+		if (!entry || entry.matches.length === 0) return [];
+		return entry.matches.filter((match) => typeof match.preview === "string" && match.preview !== "").slice(0, 6).map((match) => ({
+			id: match.id,
+			scope: match.scope ?? "global",
+			preview: match.preview,
+			updatedAt: match.updatedAt,
+			...match.reason ? { reason: match.reason } : {}
+		}));
 	}
 	/** L2 resolves one explicit version against live storage and current authorization. */
 	async readRecall(context, query, id, updatedAt) {
@@ -2696,6 +2714,21 @@ function makeMemoryRoutes(options) {
 			}
 			return;
 		}
+		if (request.method === "GET" && pathname === "/api/dsh-memory/turn-evidence") {
+			const sessionId = url.searchParams.get("sessionId")?.trim();
+			if (!sessionId || sessionId.length > 160) {
+				writeJson(response, 400, {
+					ok: false,
+					code: "invalid-target"
+				});
+				return;
+			}
+			writeJson(response, 200, {
+				ok: true,
+				turns: options.getTurnEvidence?.(sessionId) ?? {}
+			});
+			return;
+		}
 		if (request.method !== "POST") {
 			writeJson(response, 405, {
 				ok: false,
@@ -2883,8 +2916,8 @@ function makeMemoryRoutes(options) {
 }
 //#endregion
 //#region src/host/turn-growth-durable-source.ts
-const CORRECTION = /^ {0,3}(?:纠正一下|更正一下|correction)[：:，,][ \t]*(\S.*)$/iu;
-const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu;
+const CORRECTION = /^ {0,3}(?:(?:纠正一下|更正一下|以后请|下次请|下次别|请不要再|correction|from[ \t]+now[ \t]+on)[：:，,]|[ \t]*(?:always|never|don't)[ \t]+(?:use|reply|respond|write|format)\b)[ \t]*(\S.*)$/iu;
+const MEMORY_REQUEST = /^ {0,3}(?:(?:请记住|记住|请帮我记住)[：:，,]|(?:please[ \t]+)?remember(?:[：:,]|[ \t]+(?:that|to)\b))[ \t]*(\S.*)$/iu;
 function validLocator$1(value) {
 	return Number.isSafeInteger(value) && value >= 0;
 }
@@ -2911,9 +2944,9 @@ function parseDirectGrowthInput(event) {
 		rawInput: input.text
 	};
 }
-function directGrowthMemoryRequestBody(event) {
+function directGrowthMemoryRequestBody(event, kind = "memory-request") {
 	const input = parseDirectGrowthInput(event);
-	return input?.kind === "memory-request" ? input.body.trim() : void 0;
+	return input?.kind === kind ? input.body.trim() : void 0;
 }
 function readGrowthInputEvidence(event) {
 	const input = parseDirectGrowthInput(event);
@@ -3065,8 +3098,9 @@ function createGrowthTurnObserver(options) {
 	}
 	return (session, event) => {
 		if (event.type === "turn/start") {
-			if (!validLocator(event.seq) || !validLocator(event.time) || !validLocator(event.data.turn) || event.seq <= (lastStart.get(session) ?? -1)) return;
+			if (!validLocator(event.seq) || !validLocator(event.time) || event.seq <= (lastStart.get(session) ?? -1)) return;
 			active.delete(session);
+			if (!validLocator(event.data?.turn)) return;
 			if (!options.hasActiveGrant() || !isNormalGrowthSessionHeader(session.header)) return;
 			const context = options.contextFor(session);
 			if (!currentOwner(context, session)) return;
@@ -3192,7 +3226,7 @@ function readFailure(error) {
 /** Recover the authorized exact request body for this review only. */
 async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, persistence, signal }) {
 	const source = parseGrowthObservationSource(evidence);
-	if (source?.kind !== "memory-request") return { kind: "unusable" };
+	if (source?.kind !== "memory-request" && source?.kind !== "correction") return { kind: "unusable" };
 	const canRead = async () => {
 		try {
 			return !signal?.aborted && await isAllowed() && !signal?.aborted;
@@ -3202,7 +3236,7 @@ async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, persist
 	};
 	if (!await canRead()) return { kind: "deferred" };
 	const sessionId = source.sessionId;
-	const { seq, time, inputSeq, inputTime } = source;
+	const { seq, time, inputSeq, inputTime, kind: sourceKind } = source;
 	async function readPositions(read) {
 		const end = await read(seq, time);
 		if (!await canRead()) return { kind: "deferred" };
@@ -3210,7 +3244,7 @@ async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, persist
 		const input = await read(inputSeq, inputTime);
 		if (!await canRead()) return { kind: "deferred" };
 		if (input?.type !== "user/message") return { kind: "unusable" };
-		const content = directGrowthMemoryRequestBody(input);
+		const content = directGrowthMemoryRequestBody(input, sourceKind);
 		if (content === void 0 || !safeBody(content)) return { kind: "unusable" };
 		return {
 			kind: "ready",
@@ -3308,6 +3342,78 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 	let searchBridge;
 	const sessionScopes = /* @__PURE__ */ new Map();
 	const sessionsById = /* @__PURE__ */ new Map();
+	const turnEvidencePath = join(process.env.DSH_HOME?.trim() || join(homedir(), ".dsh"), "memory", "turn-evidence.json");
+	const turnEvidenceBySession = /* @__PURE__ */ new Map();
+	try {
+		const raw = readFileSync(turnEvidencePath, "utf8");
+		const parsed = JSON.parse(raw);
+		if (parsed && typeof parsed === "object") for (const [sid, turns] of Object.entries(parsed).slice(-64)) {
+			if (!turns || typeof turns !== "object") continue;
+			const map = /* @__PURE__ */ new Map();
+			for (const [tKey, rec] of Object.entries(turns).slice(-64)) {
+				const turnNum = Number(tKey);
+				if (!Number.isSafeInteger(turnNum) || turnNum < 0 || !rec || typeof rec !== "object") continue;
+				map.set(turnNum, {
+					turn: turnNum,
+					memories: Array.isArray(rec.memories) ? rec.memories.slice(0, 12) : [],
+					skills: Array.isArray(rec.skills) ? rec.skills.filter((s) => typeof s === "string").slice(0, 12) : [],
+					recordedAt: typeof rec.recordedAt === "number" ? rec.recordedAt : Date.now()
+				});
+			}
+			if (map.size > 0) turnEvidenceBySession.set(sid, map);
+		}
+	} catch {}
+	let persistEvidenceTimer;
+	const schedulePersistTurnEvidence = () => {
+		if (persistEvidenceTimer !== void 0) return;
+		persistEvidenceTimer = setTimeout(() => {
+			persistEvidenceTimer = void 0;
+			try {
+				const snapshot = {};
+				for (const [sid, byTurn] of turnEvidenceBySession) {
+					const entries = {};
+					for (const [tNum, rec] of byTurn) if (rec.memories.length > 0 || rec.skills.length > 0) entries[String(tNum)] = rec;
+					if (Object.keys(entries).length > 0) snapshot[sid] = entries;
+				}
+				mkdirSync(dirname(turnEvidencePath), { recursive: true });
+				const tmp = `${turnEvidencePath}.${process.pid}.${Date.now()}.tmp`;
+				writeFileSync(tmp, JSON.stringify(snapshot), "utf8");
+				renameSync(tmp, turnEvidencePath);
+			} catch {}
+		}, 350);
+	};
+	ctx.effect(() => () => {
+		if (persistEvidenceTimer !== void 0) {
+			clearTimeout(persistEvidenceTimer);
+			persistEvidenceTimer = void 0;
+		}
+	}, "memory: turn evidence persistence cleanup");
+	const upsertTurnEvidence = (sessionId, turn) => {
+		let byTurn = turnEvidenceBySession.get(sessionId);
+		if (!byTurn) {
+			byTurn = /* @__PURE__ */ new Map();
+			turnEvidenceBySession.set(sessionId, byTurn);
+			while (turnEvidenceBySession.size > 64) {
+				const oldest = turnEvidenceBySession.keys().next().value;
+				if (oldest !== void 0) turnEvidenceBySession.delete(oldest);
+			}
+		}
+		let record = byTurn.get(turn);
+		if (!record) {
+			record = {
+				turn,
+				memories: [],
+				skills: [],
+				recordedAt: Date.now()
+			};
+			byTurn.set(turn, record);
+			while (byTurn.size > 64) {
+				const oldest = byTurn.keys().next().value;
+				if (oldest !== void 0) byTurn.delete(oldest);
+			}
+		}
+		return record;
+	};
 	const currentConfig = () => {
 		try {
 			return normalizeMemoryConfig(source());
@@ -3516,11 +3622,94 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		const key = carrierKeyOf(this);
 		if (key !== void 0 && sessionScopes.get(key)?.session === session) sessionScopes.delete(key);
 	});
+	const NON_SKILL_PATH_TOKENS = /* @__PURE__ */ new Set([
+		"tmp",
+		"api",
+		"docs",
+		"src",
+		"lib",
+		"bin",
+		"etc",
+		"usr",
+		"var",
+		"opt",
+		"home",
+		"app",
+		"dist",
+		"test",
+		"tests",
+		"packages",
+		"node_modules",
+		"build",
+		"public",
+		"assets",
+		"config",
+		"scripts",
+		"logs",
+		"data",
+		"dev",
+		"null",
+		"root",
+		"users",
+		"windows",
+		"program"
+	]);
+	const isKnownOrPlausibleSkill = (candidate) => {
+		if (NON_SKILL_PATH_TOKENS.has(candidate)) return false;
+		try {
+			const skillsSvc = ctx.get("skills", false);
+			if (typeof skillsSvc?.get === "function") {
+				const found = skillsSvc.get(candidate);
+				if (found !== void 0 && found !== null) return true;
+			}
+			if (typeof skillsSvc?.list === "function") {
+				const listed = skillsSvc.list();
+				if (Array.isArray(listed) && listed.length > 0) return listed.some((item) => typeof item?.name === "string" && item.name.toLowerCase() === candidate);
+			}
+		} catch {}
+		return candidate.includes("-") || candidate.includes("_");
+	};
+	const recordSkillsFromText = (sessionId, turnNo, text) => {
+		if (turnNo === void 0 || !text) return;
+		const skillMatches = text.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9_-]{1,63})(?=\s|$|[，。,.!?！？])/giu);
+		for (const match of skillMatches) {
+			const skill = match[1]?.toLowerCase();
+			if (!skill || !isKnownOrPlausibleSkill(skill)) continue;
+			const rec = upsertTurnEvidence(sessionId, turnNo);
+			if (!rec.skills.includes(skill)) {
+				rec.skills.push(skill);
+				rec.recordedAt = Date.now();
+				schedulePersistTurnEvidence();
+			}
+		}
+	};
+	ctx.on("tools/post-execute", async (exec, result, next) => {
+		const decision = await next();
+		const toolName = exec.name.toLowerCase();
+		if (!(result?.isError === true || result?.error !== void 0) && toolName.includes("skill") && exec.agent?.session?.id) {
+			const sessionId = String(exec.agent.session.id);
+			const entry = sessionsById.get(sessionId);
+			const turnNo = entry?.currentTurn ?? entry?.pendingTurn;
+			const args = exec.arguments;
+			const rawName = typeof args?.name === "string" ? args.name : typeof args?.skill === "string" ? args.skill : typeof args?.skillName === "string" ? args.skillName : void 0;
+			if (turnNo !== void 0 && rawName && /^[a-z0-9][a-z0-9_-]{1,63}$/iu.test(rawName.trim())) {
+				const clean = rawName.trim().toLowerCase();
+				const rec = upsertTurnEvidence(sessionId, turnNo);
+				if (!rec.skills.includes(clean)) {
+					rec.skills.push(clean);
+					rec.recordedAt = Date.now();
+					schedulePersistTurnEvidence();
+				}
+			}
+		}
+		return decision;
+	});
 	ctx.on("session/event", function(session, event) {
 		const entry = sessionsById.get(String(session.id));
 		if (entry?.session !== session) return;
 		observeGrowthTurn(session, event);
 		if (event.type === "turn/start") {
+			entry.currentTurn = event.data?.turn ?? entry.pendingTurn;
 			entry.liveQuery = "";
 			delete entry.historicalQuery;
 			if (session.header.origin !== "subagent" && passiveSuggestionsEnabled()) entry.passiveTurn = {
@@ -3535,11 +3724,13 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 				entry.liveQuery = [entry.liveQuery, input.trimStart()].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
 				const passive = entry.passiveTurn;
 				if (passive) observeMemoryPreference(passive, input);
+				recordSkillsFromText(String(session.id), entry.currentTurn ?? entry.pendingTurn, input);
 			}
 		}
 		if (event.type !== "turn/end") return;
 		delete entry.pendingQuery;
 		delete entry.pendingTurn;
+		delete entry.currentTurn;
 		const passive = entry.passiveTurn;
 		delete entry.passiveTurn;
 		if (!passiveSuggestionsEnabled() || session.header.origin === "subagent") return;
@@ -3594,7 +3785,9 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		if (entry === void 0) return;
 		if (entry.pendingTurn !== turn) entry.pendingQuery = "";
 		entry.pendingTurn = turn;
-		entry.pendingQuery = [entry.pendingQuery, extractPendingUserQuery(agent.session.header, [message])].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
+		const claimed = extractPendingUserQuery(agent.session.header, [message]);
+		entry.pendingQuery = [entry.pendingQuery, claimed].filter(Boolean).join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);
+		if (claimed) recordSkillsFromText(String(agent.session.id), turn, claimed);
 	});
 	ctx.on("system-prompt/assemble", async (assembly, context, next) => {
 		const entry = context.scope === void 0 ? void 0 : sessionScopes.get(context.scope);
@@ -3636,6 +3829,13 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		const disposers = makeMemoryRoutes({
 			service,
 			enabled: () => currentConfig().enabled,
+			getTurnEvidence: (sessionId) => {
+				const byTurn = turnEvidenceBySession.get(sessionId);
+				if (!byTurn) return {};
+				const result = {};
+				for (const [turn, record] of byTurn) if (record.memories.length > 0 || record.skills.length > 0) result[String(turn)] = record;
+				return result;
+			},
 			suggestTurn: async (context) => {
 				if (!context.sessionId) return false;
 				const snapshot = await ctx.sessionQuery.readSession(context.sessionId);
@@ -3666,7 +3866,24 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			if (entry === void 0) return "";
 			const memoryContext = contextForSession(entry.session);
 			if (memoryContext === void 0) return "";
-			return service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? "", currentConfig().enabled);
+			const enabled = currentConfig().enabled;
+			let rendered = service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? "", enabled);
+			if (enabled && rendered !== "") try {
+				const level = ctx.get("contextBudget", false)?.pressureForSession?.(String(entry.session.id))?.level;
+				const maxChars = level === "critical" ? 450 : level === "elevated" ? 900 : void 0;
+				if (maxChars !== void 0 && rendered.length > maxChars) rendered = `${rendered.slice(0, maxChars).trimEnd()}\n…`;
+			} catch {}
+			const turnNo = entry.pendingTurn ?? entry.currentTurn;
+			if (enabled && rendered !== "" && turnNo !== void 0) try {
+				const items = service.latestRecallEvidence(memoryContext);
+				if (items.length > 0) {
+					const rec = upsertTurnEvidence(String(entry.session.id), turnNo);
+					rec.memories = [...items];
+					rec.recordedAt = Date.now();
+					schedulePersistTurnEvidence();
+				}
+			} catch {}
+			return rendered;
 		} catch {
 			return "";
 		}

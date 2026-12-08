@@ -16,7 +16,7 @@ interface GrowthInputEvidence {
     digest: string;
 }
 export declare function isNormalGrowthSessionHeader(header: SessionHeader): boolean;
-export declare function directGrowthMemoryRequestBody(event: SessionEvent): string | undefined;
+export declare function directGrowthMemoryRequestBody(event: SessionEvent, kind?: GrowthInputEvidence['kind']): string | undefined;
 export declare function readGrowthInputEvidence(event: SessionEvent): GrowthInputEvidence | undefined;
 export declare function openStoredGrowthSource(persistence: GrowthCapturePersistence, id: SessionId, signal?: AbortSignal): Promise<GrowthSourceHandle | undefined>;
 export declare function readExactStoredGrowthEvent(handle: GrowthSourceHandle, seq: number, time: number, signal?: AbortSignal): Promise<SessionEvent | 'missing' | 'invalid'>;
