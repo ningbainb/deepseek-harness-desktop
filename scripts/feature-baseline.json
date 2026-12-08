@@ -1443,6 +1443,7 @@
         "desktop-profile-name-validation-is-shared-by-runtime-startup-recovery-and-diagnostics",
         "desktop-managed-profile-roles-preserve-full-builtins-repair-and-candidate-layouts",
         "direct-startup-verifies-repair-candidates-and-preserves-same-home-fallback",
+        "packaged-smoke-requires-launch-local-renderer-load-confirmation-before-passing",
         "runtime-log-rotation-and-close-release-the-owned-file-writer",
         "startup-diagnostic-exports-atomically-replace-selected-files-and-preserve-long-names",
         "runtime-log-reuses-one-append-handle-and-drains-it-before-rotation-or-exit",

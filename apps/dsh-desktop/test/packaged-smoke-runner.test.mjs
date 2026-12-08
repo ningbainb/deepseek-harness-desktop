@@ -10,6 +10,7 @@ import test from 'node:test'
 import { runPackagedDesktop } from '../scripts/packaged-smoke-runner.mjs'
 
 const qaRoot = new URL('../../../.tmp/release-qa/packaged-smoke/', import.meta.url)
+const readyMarker = 'desktop smoke ready: dsh-runtime://app\n'
 
 async function diagnosticFixture(t) {
   await mkdir(qaRoot, { recursive: true })
@@ -47,6 +48,46 @@ function closeChild(child, code) {
   child.stderr.end()
   child.emit('close', code, null)
 }
+
+function spawnReadyNode(appPath, _args, options) {
+  return spawn(appPath, ['-e', `process.stdout.write(${JSON.stringify(readyMarker)})`], options)
+}
+
+test('a clean exit without this launch reporting readiness fails even without startup timings', async t => {
+  const { root, options } = await diagnosticFixture(t)
+  await mkdir(join(options.userData, 'logs'), { recursive: true })
+  await writeFile(join(options.userData, 'logs', 'runtime.log'), '[startup] renderer-loaded=10ms attempt=1\n')
+  await assert.rejects(runPackagedDesktop({
+    ...options,
+    spawnProcess: smokeChild(child => {
+      child.stderr.write(readyMarker)
+      child.stdout.write('[stdout] ' + readyMarker)
+      child.stdout.write('desktop smoke ready: https://example.test\n')
+      child.stdout.write('x'.repeat(1024))
+      child.stdout.write(readyMarker)
+      exitChild(child, 0)
+      closeChild(child, 0)
+    }),
+  }), /exited before reporting smoke readiness/u)
+  const [run] = await readdir(root)
+  const receipt = JSON.parse(await readFile(join(root, run, 'exit.json'), 'utf8'))
+  assert.equal(receipt.exit.code, 0)
+  assert.equal(receipt.readinessObserved, false)
+  assert.equal(receipt.success, false)
+})
+
+test('a previous release can confirm readiness from its loopback runtime without startup timings', async t => {
+  const { options } = await diagnosticFixture(t)
+  const result = await runPackagedDesktop({
+    ...options,
+    spawnProcess: smokeChild(child => {
+      child.stdout.write('desktop smoke ready: http://127.0.0.1:4317\r\n')
+      exitChild(child, 0)
+      closeChild(child, 0)
+    }),
+  })
+  assert.equal(result.timings, undefined)
+})
 
 test('the total smoke deadline includes an observer still pending after exit and close', async t => {
   const { root, options } = await diagnosticFixture(t)
@@ -125,9 +166,10 @@ test('smoke keeps post-exit stdout, stderr and successful loader warnings in dis
     assert.ok(args.includes('--enable-logging=file'))
     assert.ok(electronLog.startsWith(root))
     return writeFile(electronLog, 'native loader warning\n').then(() => {
-      child.stdout.write('desktop smoke ready\n')
+      child.stdout.write(readyMarker.slice(0, 10))
       exitChild(child, 0)
       setTimeout(() => {
+        child.stdout.write(readyMarker.slice(10))
         child.stdout.write('late stdout\n')
         child.stderr.write('late loader warning\n')
         closeChild(child, 0)
@@ -145,6 +187,7 @@ test('smoke keeps post-exit stdout, stderr and successful loader warnings in dis
     assert.equal(metadata.exit.code, 0)
     assert.equal(metadata.closeObserved, true)
     assert.equal(metadata.stdioDrainTimedOut, false)
+    assert.equal(metadata.readinessObserved, true)
     assert.equal(metadata.success, true)
     assert.deepEqual((await readdir(result.diagnosticsDirectory)).sort(), ['electron.log', 'exit.json', 'runtime.log', 'stderr.log', 'stdout.log'])
   }
@@ -201,6 +244,7 @@ test('diagnostic tails are bounded and redact synthetic credentials without copy
     ...options,
     spawnProcess: smokeChild(async (child, args) => {
       await writeFile(args.find(arg => arg.startsWith('--log-file=')).slice('--log-file='.length), log)
+      child.stdout.write(readyMarker)
       // The credential crosses data chunks; redaction must run on the assembled tail.
       const splitAt = log.indexOf(sensitive) + 15
       child.stdout.write(log.slice(0, splitAt))
@@ -217,6 +261,8 @@ test('diagnostic tails are bounded and redact synthetic credentials without copy
     assert.match(contents.toString(), /loader warning survives/u)
   }
   const metadata = await readFile(join(result.diagnosticsDirectory, 'exit.json'), 'utf8')
+  assert.equal(JSON.parse(metadata).readinessObserved, true)
+  assert.doesNotMatch(await readFile(join(result.diagnosticsDirectory, 'stdout.log'), 'utf8'), /desktop smoke ready:/u)
   assert.equal(metadata.includes(options.userData), false)
   assert.equal(metadata.includes(options.dshHome), false)
   assert.equal((await readdir(root)).includes('do-not-copy.txt'), false)
@@ -247,6 +293,7 @@ for (const requirePermissionPresets of [false, true]) {
       ...(requirePermissionPresets ? { requirePermissionPresets: true } : {}),
       spawnProcess: smokeChild(async child => {
         await writeFile(join(options.userData, 'logs', 'runtime.log'), permissionFailure.replace('@deepseek-ai/dsh-permission-presets', name))
+        child.stdout.write(readyMarker)
         exitChild(child, 0)
         closeChild(child, 0)
       }),
@@ -274,7 +321,7 @@ test('required permission presets allow unrelated loader warnings', async t => {
   await writeFile(join(options.userData, 'logs', 'runtime.log'), warnings)
   const result = await runPackagedDesktop({
     ...options, requirePermissionPresets: true,
-    spawnProcess: smokeChild(child => { exitChild(child, 0); closeChild(child, 0) }),
+    spawnProcess: smokeChild(child => { child.stdout.write(readyMarker); exitChild(child, 0); closeChild(child, 0) }),
   })
   assert.equal(result.runtimeLog, warnings)
 })
@@ -288,6 +335,7 @@ test('required permission presets do not reject an old launch warning left in ru
     ...options, requirePermissionPresets: true,
     spawnProcess: smokeChild(async child => {
       await writeFile(runtimePath, '[startup] current launch ready\n', { flag: 'a' })
+      child.stdout.write(readyMarker)
       exitChild(child, 0)
       closeChild(child, 0)
     }),
@@ -302,6 +350,7 @@ test('required permission presets cannot lose a loader failure to the diagnostic
     ...options, requirePermissionPresets: true,
     spawnProcess: smokeChild(async child => {
       await writeFile(join(options.userData, 'logs', 'runtime.log'), permissionFailure + 'ordinary startup progress\n'.repeat(5000))
+      child.stdout.write(readyMarker)
       exitChild(child, 0)
       closeChild(child, 0)
     }),
@@ -321,7 +370,7 @@ test('environment-configured diagnostics retain a real Node child stdout and std
   // Windows closes the direct Node child's capture pipes at exit even when a
   // descendant inherited them. The controlled-child tests cover that event
   // ordering; this real process verifies environment opt-in and filesystem I/O.
-  const launcher = `setTimeout(() => { process.stdout.write('real stdout\\n'); process.stderr.write('real stderr\\n') }, 25)`
+  const launcher = `setTimeout(() => { process.stdout.write(${JSON.stringify(readyMarker + 'real stdout\n')}); process.stderr.write('real stderr\\n') }, 25)`
   const previous = process.env.DSH_DESKTOP_SMOKE_DIAGNOSTICS
   process.env.DSH_DESKTOP_SMOKE_DIAGNOSTICS = options.diagnosticsDirectory
   try {
@@ -382,6 +431,7 @@ test('packaged smoke runner exposes the spawned process only to an explicit exte
       requireStartupTimings: false,
       diagnosticsDirectory: null, // Node is the stand-in executable, even with CI diagnostics enabled.
       onSpawn: (value) => { observed = value },
+      spawnProcess: spawnReadyNode,
     })
     assert.equal(typeof result.elapsedMs, 'number')
     assert.equal(observed.appPath, process.execPath)
@@ -406,6 +456,7 @@ test('packaged smoke runner can preserve a genuinely empty user data root', asyn
       requireStartupTimings: false,
       seedPrimaryRuntimePermission: false,
       diagnosticsDirectory: null,
+      spawnProcess: spawnReadyNode,
     })
     await assert.rejects(access(userData), error => error?.code === 'ENOENT')
   } finally {

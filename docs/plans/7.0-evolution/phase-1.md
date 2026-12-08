@@ -67,6 +67,8 @@ Windows 隔离试验复现首次写入采集队列失败时，原会话已持久
 
 同一 Windows SDK 试验在已预热的存储逐轮追加五条事件。两次精确位置校验分别触发默认 JSONL 解码全部 100,006 和 100,011 条事件，稳定版本再次读取则命中缓存。回执为 `growth-live-append-redecode-evidence-3176709b.json`。热路径的物理增量读取及首次入队成功前强制退出的恢复仍待验收。冷启动只从已持久化且可再次核验授权的来源继续采集。
 
+源码 `4dd1c489` 的 Windows Electron 官方 SDK 探针核对了刷盘返回值。没有对应写句柄时，SessionStore 与持久化服务的刷盘均返回成功，但权威日志仍可能缺少目标回合。同一序号写入内容不同的来源后，版本和大小变化也无法证明输入摘要一致。现有精确校验在两种情况下都保留原游标。对照持有实际写句柄，从 100,001 条事件追加并刷盘两批各 5 条事件，提交前没有额外读取，冷启动仍能精确验证并拒绝重放。正常 Desktop 观察器需要 SDK 提供绑定会话实例和持久化服务的提交回执，才能使用该热路径。回执为 `growth-warm-durability-contract-evidence-4dd1c489.json`。
+
 实际 `c9332ec6` 旧编译 Memory Worker 与 `18ecddec` 完成七阶段 SQLite v1 往返。旧版读取已验证的证据，暂停和恢复时清除旧待处理项并保留已验证的证据与游标，关闭时清空三类记录。新版重新授权后拒绝重放三个旧引用。每阶段的 SQLite 版本与完整性校验通过。回执为 `windows-growth-capture-v1-roundtrip-18ecddec/report.json`。
 
 已实际验证旧版 `4bf691ad` 编译 Worker 读取并更新同一 v1 SQLite 的记忆。新版重开后核对旧版写入、初始授权和确切引用，拒绝重放并清理撤销的证据。回执为 `conversation-growth-old-worker-roundtrip.json`。 [中英文操作说明](preview-workflows.md)

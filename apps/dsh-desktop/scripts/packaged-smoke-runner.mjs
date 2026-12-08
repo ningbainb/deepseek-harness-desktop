@@ -5,12 +5,14 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { terminateChildProcessTree } from '../src/runtime-controller.mjs'
+import { desktopRuntimeOrigin } from '../src/runtime-origin.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { parseStartupTimings } from './startup-metrics.mjs'
 
 const OUTPUT_LIMIT = 16_384
 const LOG_LIMIT = 65_536
 const CLOSE_DRAIN_LIMIT_MS = 2_000
+const SMOKE_MARKER_LINE_LIMIT = 256
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const QA_ROOT = join(REPOSITORY_ROOT, '.tmp', 'release-qa', 'packaged-smoke')
 const PERMISSION_PRESET_FAILURE = /\bpermission\s+\((?:@deepseek-ai\/dsh-permission-presets|file:[^)\r\n]*\/runtime-permission-presets\.mjs)\):\s*(?:[A-Za-z]*Error\b|[^\r\n]*\bdid not activate\b)/u
@@ -88,6 +90,31 @@ function logTail() {
     },
     text: () => logText(buffer, bytes > LOG_LIMIT),
     get bytes() { return bytes },
+  }
+}
+
+function createSmokeReadiness() {
+  let line = ''
+  let observed = false
+  return {
+    append(chunk) {
+      if (observed) return
+      const fragments = chunk.toString('utf8').split('\n')
+      for (let index = 0; index < fragments.length; index++) {
+        const fragment = fragments[index]
+        line = line !== undefined && line.length + fragment.length <= SMOKE_MARKER_LINE_LIMIT
+          ? line + fragment
+          : undefined
+        if (index === fragments.length - 1) return
+        const origin = line?.match(/^desktop smoke ready: (\S+)\r?$/u)?.[1]
+        if (origin !== undefined && desktopRuntimeOrigin(origin, { loopbackOnly: true }) === origin) {
+          observed = true
+          return
+        }
+        line = ''
+      }
+    },
+    get observed() { return observed },
   }
 }
 
@@ -179,6 +206,7 @@ export async function runPackagedDesktop({
   if (onSpawn !== undefined && typeof onSpawn !== 'function') throw new TypeError('onSpawn must be a function when provided')
   const stdout = logTail()
   const stderr = logTail()
+  const readiness = createSmokeReadiness()
   let child
   let timeout
   let evidenceDirectory
@@ -230,7 +258,10 @@ export async function runPackagedDesktop({
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide,
     })
-    child.stdout.on('data', chunk => stdout.append(chunk))
+    child.stdout.on('data', chunk => {
+      stdout.append(chunk)
+      readiness.append(chunk)
+    })
     child.stderr.on('data', chunk => stderr.append(chunk))
     const closed = new Promise(resolveClose => child.once('close', () => {
       closeObserved = true
@@ -303,6 +334,9 @@ export async function runPackagedDesktop({
         throw new Error(`packaged desktop smoke permission presets did not activate (@deepseek-ai/dsh-permission-presets)\n${await diagnostics()}`)
       }
     }
+    if (!readiness.observed) {
+      throw new Error(`packaged desktop smoke exited before reporting smoke readiness\n${nativeExit}\n${await diagnostics()}`)
+    }
     return Object.freeze({
       elapsedMs,
       runtimeLog,
@@ -339,6 +373,7 @@ export async function runPackagedDesktop({
           timeoutMs, requirePermissionPresets, exit: exit ?? null, exitElapsedMs: exitElapsedMs ?? null,
           elapsedMs: startedAt === undefined ? null : Number((performance.now() - startedAt).toFixed(1)),
           closeObserved: closeObserved && !stdioDrainTimedOut, stdioDrainTimedOut, timedOut,
+          readinessObserved: readiness.observed,
           success: failure === undefined && diagnosticErrors.length === 0, diagnosticErrors, logLimitBytes: LOG_LIMIT,
           stdoutBytes: stdout.bytes, stderrBytes: stderr.bytes,
         }, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
