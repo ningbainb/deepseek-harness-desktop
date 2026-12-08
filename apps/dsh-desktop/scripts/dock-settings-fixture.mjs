@@ -1,3 +1,5 @@
+import { sampleRuntimeShell } from './sidebar-tools-fixture.mjs'
+
 const localizedContexts = new WeakSet()
 
 /** Complete the public first-run step before testing other UI in an unsigned-in profile. */
@@ -12,7 +14,12 @@ export async function dismissFirstRunModelChooserWhenShown(page) {
 export async function openDockTools(app, mainPage) {
   // Tool navigation hides the Dock after focusing the existing main window.
   // Clicking its canonical entry also restores that retained Dock on reentry.
-  await mainPage.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u }).click()
+  try {
+    await mainPage.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u }).click()
+  } catch (error) {
+    console.error('Extension Dock entry state', JSON.stringify(await sampleRuntimeShell(mainPage)))
+    throw error
+  }
   let dock = app.windows().find(page => page.url().includes('/extensions.html'))
   if (!dock) {
     for (let attempt = 0; attempt < 120 && !dock; attempt++) {

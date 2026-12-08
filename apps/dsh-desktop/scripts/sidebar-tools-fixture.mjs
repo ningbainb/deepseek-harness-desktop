@@ -1,8 +1,40 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 export async function expandSidebarTools(page) {
   const toggle = page.locator('[data-dsh-tools-toggle]')
   if (await toggle.count() && await toggle.getAttribute('aria-expanded') === 'false') {
     await toggle.click()
   }
+}
+
+function inspectRuntimeShell() {
+  const state = selector => {
+    const element = document.querySelector(selector)
+    if (!element) return null
+    const { width, height } = element.getBoundingClientRect()
+    const { display, visibility, opacity } = getComputedStyle(element)
+    return { children: element.childElementCount, width, height, display, visibility, opacity,
+      inert: element.hasAttribute('inert'), hidden: element.hasAttribute('hidden'), collapsed: element.hasAttribute('data-sidebar-collapsed') }
+  }
+  return {
+    runtimeDocument: location.protocol === 'dsh-runtime:' && location.hostname === 'app',
+    readyState: document.readyState, documentVisibility: document.visibilityState,
+    viewport: { width: innerWidth, height: innerHeight }, bodyChildren: document.body?.childElementCount ?? 0,
+    mainPreload: Boolean(globalThis.dshDesktop), transportPreload: Boolean(globalThis.dshDesktopTransport),
+    bridgeInstalled: Boolean(globalThis.__DSH_TRANSPORT__), boot: state('[data-dsh-boot]'), root: state('#root'),
+    frame: state('[data-dsh-frame]'), sidebar: state('[data-pane="sidebar"]'), nativeSidebar: state('[class*="sidebarCol"]'),
+    dockEntry: state('[data-dsh-extension-dock-entry]'), dialog: state('[role="dialog"], dialog[open]'),
+  }
+}
+
+export async function sampleRuntimeShell(page) {
+  if (!page) return null
+  const deadline = new AbortController()
+  try {
+    const expired = delay(2_000, null, { signal: deadline.signal, ref: false }).catch(() => null)
+    return await Promise.race([page.evaluate(inspectRuntimeShell), expired])
+  } catch { return null }
+  finally { deadline.abort() }
 }
 
 export async function waitForNativeSidebar(page, { timeout }) {

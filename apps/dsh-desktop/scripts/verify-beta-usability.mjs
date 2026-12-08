@@ -13,7 +13,7 @@ import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { SIDEBAR_TOOLS_SCRIPT } from '../src/sidebar-tools.mjs'
-import { waitForNativeSidebar } from './sidebar-tools-fixture.mjs'
+import { sampleRuntimeShell, waitForNativeSidebar } from './sidebar-tools-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { installObserverAttribution } from './observer-attribution-fixture.mjs'
 
@@ -166,26 +166,8 @@ function watchRuntimeStartup(context) {
 
   function sample(stage, page) {
     const at = elapsedMs()
-    const deadline = new AbortController()
-    const observed = page?.evaluate(() => {
-      const state = selector => {
-        const element = document.querySelector(selector)
-        if (!element) return null
-        const { width, height } = element.getBoundingClientRect()
-        const { display, visibility, opacity } = getComputedStyle(element)
-        return { children: element.childElementCount, width, height, display, visibility, opacity }
-      }
-      const runtimeDocument = location.protocol === 'dsh-runtime:' && location.hostname === 'app'
-      return { runtimeDocument, readyState: document.readyState, bodyChildren: document.body?.childElementCount ?? 0,
-        mainPreload: Boolean(globalThis.dshDesktop), transportPreload: Boolean(globalThis.dshDesktopTransport),
-        bridgeInstalled: Boolean(globalThis.__DSH_TRANSPORT__), boot: state('[data-dsh-boot]'), root: state('#root'),
-        frame: state('[data-dsh-frame]'), sidebar: state('[data-pane="sidebar"]'), nativeSidebar: state('[class*="sidebarCol"]'),
-        dialog: state('[role="dialog"], dialog[open]') }
-    })
-    const expired = delay(2_000, null, { signal: deadline.signal, ref: false }).catch(() => null)
-    startupCaptures.push(Promise.race([observed, expired]).catch(() => null).then(dom => {
-      deadline.abort()
-      receipt.samples.push({ stage, elapsedMs: at, dom: dom ?? null })
+    startupCaptures.push(sampleRuntimeShell(page).then(dom => {
+      receipt.samples.push({ stage, elapsedMs: at, dom })
       save()
     }))
   }
