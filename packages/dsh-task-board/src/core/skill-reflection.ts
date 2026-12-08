@@ -2,15 +2,10 @@ import { parseCalendarEvaluationEvents, type CalendarEvent } from './skill-calen
 import {
   evaluationCallCount, evaluationTrial, isEvaluationDigest, isEvaluationKey, isEvaluationVersion,
   SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_MAX_REPETITIONS, type SkillEvaluationReport,
+  type SkillReflectionKind, type SkillReflectionSuggestion,
 } from './skill-evaluation.ts'
 
-export type SkillReflectionKind = 'calendar-utc-offset' | 'calendar-exclusive-end'
-
-export interface SkillReflectionSuggestion {
-  evaluationId: string
-  kind: SkillReflectionKind
-  supportingCases: number
-}
+export type { SkillReflectionKind, SkillReflectionSuggestion } from './skill-evaluation.ts'
 
 const MINUTE_MS = 60_000
 const DAY_MS = 24 * 60 * MINUTE_MS

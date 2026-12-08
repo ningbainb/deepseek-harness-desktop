@@ -1,4 +1,4 @@
-import { A as MAX_MEMORY_TAGS, B as createMemoryItem, C as renderMemoryItems, D as MAX_MEMORY_INJECTION_LENGTH, E as MAX_MEMORY_INJECTION_ITEMS, F as MEMORY_SETTINGS_NAMESPACE, G as normalizeMemorySnapshot, H as isMemoryScope, I as MemoryValidationError, K as toPublicMemoryItem, L as assertMemoryItem, M as MAX_PENDING_MEMORY_SUGGESTIONS, N as MEMORY_SCHEMA_VERSION, O as MAX_MEMORY_ITEMS, P as MEMORY_SENSITIVE_MESSAGE, R as assertMemorySnapshot, S as rankMemories, T as MAX_MEMORY_ID_LENGTH, U as isMemorySource, V as emptyMemorySnapshot, W as isSafeMemoryId, _ as rankIndexedMemories, a as parseGrowthCaptureReference, b as MEMORY_PROMPT_SECTION_TEMPLATE, c as isMemoryReviewMode, d as memoryIndexGeneration, f as MAX_MEMORY_L0_INJECTION_LENGTH, g as matchesRecallScope, h as findRecallRecord, i as DEFAULT_GROWTH_OBSERVATION_STATE, j as MAX_MEMORY_TAG_LENGTH, k as MAX_MEMORY_QUERY_LENGTH, m as MAX_MEMORY_L1_SUMMARY_LENGTH, n as sameGrowthMemoryReviewCandidate, o as parseGrowthObservationSource, p as MAX_MEMORY_L0_SUMMARY_LENGTH, s as DEFAULT_MEMORY_REVIEW_STATS, t as DEFAULT_GROWTH_MEMORY_REVIEW_STATE, u as parseTurnSource, v as renderMemoryRecall, w as MAX_MEMORY_CONTENT_LENGTH, x as memoryScopeMatches, y as summarizeRecall, z as containsSensitiveMemoryContent } from "./growth-memory-review-r4AjQKbN.js";
+import { A as MAX_MEMORY_QUERY_LENGTH, B as containsSensitiveMemoryContent, C as rankMemories, D as MAX_MEMORY_INJECTION_ITEMS, E as MAX_MEMORY_ID_LENGTH, F as MEMORY_SENSITIVE_MESSAGE, G as isSafeMemoryId, H as emptyMemorySnapshot, I as MEMORY_SETTINGS_NAMESPACE, K as normalizeMemorySnapshot, L as MemoryValidationError, M as MAX_MEMORY_TAG_LENGTH, N as MAX_PENDING_MEMORY_SUGGESTIONS, O as MAX_MEMORY_INJECTION_LENGTH, P as MEMORY_SCHEMA_VERSION, R as assertMemoryItem, S as memoryScopeMatches, T as MAX_MEMORY_CONTENT_LENGTH, U as isMemoryScope, V as createMemoryItem, W as isMemorySource, _ as matchesRecallScope, a as growthCaptureRetryDelay, b as summarizeRecall, c as DEFAULT_MEMORY_REVIEW_STATS, d as parseTurnSource, f as memoryIndexGeneration, g as findRecallRecord, h as MAX_MEMORY_L1_SUMMARY_LENGTH, i as DEFAULT_GROWTH_OBSERVATION_STATE, j as MAX_MEMORY_TAGS, k as MAX_MEMORY_ITEMS, l as isMemoryReviewMode, m as MAX_MEMORY_L0_SUMMARY_LENGTH, n as sameGrowthMemoryReviewCandidate, o as parseGrowthCaptureReference, p as MAX_MEMORY_L0_INJECTION_LENGTH, q as toPublicMemoryItem, s as parseGrowthObservationSource, t as DEFAULT_GROWTH_MEMORY_REVIEW_STATE, v as rankIndexedMemories, w as renderMemoryItems, x as MEMORY_PROMPT_SECTION_TEMPLATE, y as renderMemoryRecall, z as assertMemorySnapshot } from "./growth-memory-review-D9uwFtYW.js";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
 import z from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
@@ -2987,6 +2987,7 @@ async function verifyDurableGrowthCapture(persistence, reference, isCurrent, che
 //#endregion
 //#region src/host/turn-growth-observer.ts
 const MAX_PENDING_CAPTURES = 32;
+const MAX_ADMISSION_ATTEMPTS = 4;
 function validLocator(value) {
 	return Number.isSafeInteger(value) && value >= 0;
 }
@@ -3010,6 +3011,7 @@ function createGrowthTurnObserver(options) {
 	const pending = /* @__PURE__ */ new WeakMap();
 	let pendingCaptures = 0;
 	function stillAuthorized(session, { context, revision }) {
+		if (!options.hasActiveGrant()) return false;
 		const current = options.contextFor(session);
 		if (!currentOwner(current, session) || current.scope.principalId !== context.scope.principalId || current.workspaceId !== context.workspaceId) return false;
 		const grant = options.getGrant(current);
@@ -3030,13 +3032,26 @@ function createGrowthTurnObserver(options) {
 		};
 		const durable = options.durable?.();
 		if (durable) {
-			if (await durable.admit(context, {
+			const reference = {
 				source,
 				startSeq: live.seq,
 				startTime: live.time,
 				turn: live.turn,
 				inputDigest: input.digest
-			}, revision, isCurrent)) durable.wake();
+			};
+			let admitted = false;
+			let admissionFailed = false;
+			for (let attempt = 0; attempt < MAX_ADMISSION_ATTEMPTS && isCurrent(); attempt++) try {
+				admitted = await durable.admit(context, reference, revision, isCurrent);
+				break;
+			} catch {
+				admissionFailed = true;
+				if (attempt + 1 === MAX_ADMISSION_ATTEMPTS || !isCurrent()) break;
+				await new Promise((resolve) => {
+					setTimeout(resolve, growthCaptureRetryDelay(attempt)).unref?.();
+				});
+			}
+			if (admitted || admissionFailed && options.hasActiveGrant()) durable.wake();
 			return;
 		}
 		if (!await options.flush(session) || !isCurrent()) return;

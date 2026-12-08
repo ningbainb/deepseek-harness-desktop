@@ -1,6 +1,6 @@
-import type { MemorySessionLifecycle } from '../index.ts';
-import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource } from '../core/growth-observations.ts';
+import { type GrowthCaptureReference, type GrowthObservationGrant, type GrowthObservationSource } from '../core/growth-observations.ts';
 import type { MemoryRequestContext } from '../core/service.ts';
+import { type MemorySessionLifecycle } from './turn-growth-durable-source.ts';
 export { directGrowthMemoryRequestBody } from './turn-growth-durable-source.ts';
 type Session = MemorySessionLifecycle['session'];
 type SessionEvent = MemorySessionLifecycle['event'];

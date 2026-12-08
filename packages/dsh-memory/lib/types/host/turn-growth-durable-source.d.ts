@@ -1,8 +1,14 @@
-import { SessionId, type SessionEvent, type SessionHeader, type SessionSeq } from '@deepseek-ai/dsh-session';
+import { SessionId, type Session, type SessionEvent, type SessionHeader, type SessionSeq } from '@deepseek-ai/dsh-session';
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query';
 import { type GrowthCaptureReference, type GrowthObservationSource } from '../core/growth-observations.ts';
 export type GrowthCapturePersistence = Pick<SessionPersistence, 'open'>;
 type GrowthSourceHandle = Awaited<ReturnType<GrowthCapturePersistence['open']>>;
+export interface MemorySessionLifecycle {
+    session: Session;
+    event: SessionEvent;
+    readEvent: SessionQueryEngine['readEvent'];
+}
 interface GrowthInputEvidence {
     kind: GrowthObservationSource['kind'];
     seq: SessionSeq;

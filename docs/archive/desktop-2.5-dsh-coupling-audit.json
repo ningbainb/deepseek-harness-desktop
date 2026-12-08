@@ -3839,6 +3839,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-memory/src/host/turn-growth-durable-source.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session-query",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-memory/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",

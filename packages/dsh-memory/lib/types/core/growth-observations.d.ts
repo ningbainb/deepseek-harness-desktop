@@ -32,6 +32,7 @@ export interface GrowthCaptureQueue {
     nextRetryAt?: number;
 }
 export declare const DEFAULT_GROWTH_OBSERVATION_STATE: Readonly<GrowthObservationState>;
+export declare function growthCaptureRetryDelay(attempt: number): number;
 export declare function parseGrowthObservationSource(value: unknown): GrowthObservationSource | undefined;
 export declare function parseGrowthCaptureReference(value: unknown): GrowthCaptureReference | undefined;
 //# sourceMappingURL=growth-observations.d.ts.map

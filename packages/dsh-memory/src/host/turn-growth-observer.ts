@@ -1,7 +1,8 @@
-import type { MemorySessionLifecycle } from '../index.ts'
-import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource } from '../core/growth-observations.ts'
+import {
+  growthCaptureRetryDelay, type GrowthCaptureReference, type GrowthObservationGrant, type GrowthObservationSource,
+} from '../core/growth-observations.ts'
 import type { MemoryRequestContext } from '../core/service.ts'
-import { isNormalGrowthSessionHeader, readGrowthInputEvidence } from './turn-growth-durable-source.ts'
+import { isNormalGrowthSessionHeader, readGrowthInputEvidence, type MemorySessionLifecycle } from './turn-growth-durable-source.ts'
 
 export { directGrowthMemoryRequestBody } from './turn-growth-durable-source.ts'
 
@@ -36,6 +37,7 @@ interface LiveTurn {
 }
 
 const MAX_PENDING_CAPTURES = 32
+const MAX_ADMISSION_ATTEMPTS = 4
 
 function validLocator(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
@@ -63,6 +65,7 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
   let pendingCaptures = 0
 
   function stillAuthorized(session: Session, { context, revision }: LiveTurn): boolean {
+    if (!options.hasActiveGrant()) return false
     const current = options.contextFor(session)
     if (!currentOwner(current, session) || current.scope.principalId !== context.scope.principalId
       || current.workspaceId !== context.workspaceId) return false
@@ -81,9 +84,26 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
     }
     const durable = options.durable?.()
     if (durable) {
-      if (await durable.admit(context, {
+      const reference: GrowthCaptureReference = {
         source, startSeq: live.seq, startTime: live.time, turn: live.turn, inputDigest: input.digest,
-      }, revision, isCurrent)) durable.wake()
+      }
+      // Keep this turn ahead of later turns for the same Session while a
+      // transient write error prevents it from joining the durable queue.
+      let admitted = false
+      let admissionFailed = false
+      for (let attempt = 0; attempt < MAX_ADMISSION_ATTEMPTS && isCurrent(); attempt++) {
+        try {
+          admitted = await durable.admit(context, reference, revision, isCurrent)
+          break
+        } catch {
+          admissionFailed = true
+          if (attempt + 1 === MAX_ADMISSION_ATTEMPTS || !isCurrent()) break
+          await new Promise<void>(resolve => { setTimeout(resolve, growthCaptureRetryDelay(attempt)).unref?.() })
+        }
+      }
+      // A lost Worker reply may leave an admitted row even if the Session
+      // closes. The drain validates the active grant and access to that source.
+      if (admitted || (admissionFailed && options.hasActiveGrant())) durable.wake()
       return
     }
 

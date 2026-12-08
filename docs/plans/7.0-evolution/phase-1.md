@@ -61,6 +61,10 @@ Windows 源码 `fc2424d9` 的空闲复盘回归验证了前台活跃和电池状
 
 Windows 源码 `b1b33c83` 通过正常采集和待结算时的进程中断恢复。正常回归核对四条原始来源。中断回归确认重启后只补记一条，再次启动保持一条，关闭后清理记录和游标。恢复期间模型调用和页面错误均为零。回执为 `windows-conversation-growth-checkpoint-b1b33c83.json`、`windows-growth-checkpoint-recovery-b1b33c83.json` 与 `windows-growth-checkpoint-recovery-proof-b1b33c83.json`。当前编译 Worker 与 `c9332ec6` 的同一七阶段往返也通过，回执为 `windows-growth-capture-v1-roundtrip-b1b33c83/report.json`。
 
+Windows 隔离试验复现首次写入采集队列失败时，原会话已持久化但重启未能恢复采集。当前观察器对短暂写入错误按会话顺序重试，并在每次尝试前核对授权。若 Worker 已提交但回复丢失，仍会唤醒已授权的队列处理。真实 SQLite 故障注入复验中，序号 4 写入失败后恢复并先结算，序号 9 随后推进游标。新进程核对两条官方来源、拒绝重放。258 项 Memory 测试通过。回执为 `growth-admission-recovery-evidence-3176709b.json` 与 `growth-admission-ordered-retry-candidate-evidence.json`。
+
+同一 Windows SDK 试验在已预热的存储逐轮追加五条事件。两次精确位置校验分别触发默认 JSONL 解码全部 100,006 和 100,011 条事件，稳定版本再次读取则命中缓存。回执为 `growth-live-append-redecode-evidence-3176709b.json`。热路径的物理增量读取及首次入队成功前强制退出的恢复仍待验收。冷启动只从已持久化且可再次核验授权的来源继续采集。
+
 实际 `c9332ec6` 旧编译 Memory Worker 与 `18ecddec` 完成七阶段 SQLite v1 往返。旧版读取已验证的证据，暂停和恢复时清除旧待处理项并保留已验证的证据与游标，关闭时清空三类记录。新版重新授权后拒绝重放三个旧引用。每阶段的 SQLite 版本与完整性校验通过。回执为 `windows-growth-capture-v1-roundtrip-18ecddec/report.json`。
 
 已实际验证旧版 `4bf691ad` 编译 Worker 读取并更新同一 v1 SQLite 的记忆。新版重开后核对旧版写入、初始授权和确切引用，拒绝重放并清理撤销的证据。回执为 `conversation-growth-old-worker-roundtrip.json`。 [中英文操作说明](preview-workflows.md)

@@ -10,9 +10,8 @@ import type { MemoryActivity } from './activity.ts';
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts';
 import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts';
-import { type GrowthMemoryReviewState } from './growth-memory-review.ts';
+import { type GrowthMemoryReviewRead, type GrowthMemoryReviewState } from './growth-memory-review.ts';
 import { type GrowthReportSnapshot, type GrowthReportWindow, type MemoryGrowthReport } from './growth-report.ts';
-import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts';
 export interface MemoryDraft {
     id?: string;
     scope: MemoryScope;

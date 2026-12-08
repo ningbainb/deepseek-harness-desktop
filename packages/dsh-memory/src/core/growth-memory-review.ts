@@ -37,6 +37,12 @@ export type GrowthMemoryReviewDecision =
   | { kind: 'unusable' }
   | { kind: 'retry' }
 
+export type GrowthMemoryReviewRead =
+  | { kind: 'ready'; content: string; contentDigest: string }
+  | { kind: 'unusable' }
+  | { kind: 'deferred' }
+  | { kind: 'retry' }
+
 export const DEFAULT_GROWTH_MEMORY_REVIEW_STATE: Readonly<GrowthMemoryReviewState> = {
   enabled: false, revision: 0, pending: 0,
 }

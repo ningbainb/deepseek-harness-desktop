@@ -8,7 +8,7 @@ import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord } from "
 import { renderMemoryItems } from "./rank.js";
 import { MAX_MEMORY_INJECTION_LENGTH } from "./schema.js";
 import { isMemoryReviewMode } from "./review-stats.js";
-import { sameGrowthMemoryReviewCandidate } from "./growth-memory-review.js";
+import { sameGrowthMemoryReviewCandidate, } from "./growth-memory-review.js";
 import { isGrowthReportWindow } from "./growth-report.js";
 export class MemoryAccessError extends Error {
     code;

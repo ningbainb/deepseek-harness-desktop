@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthCaptureReference, parseGrowthObservationSource,
+  DEFAULT_GROWTH_OBSERVATION_STATE, growthCaptureRetryDelay, parseGrowthCaptureReference, parseGrowthObservationSource,
   type GrowthCaptureQueue, type GrowthCaptureReference, type GrowthObservationGrant,
   type GrowthObservationSource, type GrowthObservationState,
 } from '../core/growth-observations.ts'
@@ -9,8 +9,6 @@ import { transaction } from './private-sqlite.ts'
 
 const MAX_OBSERVATIONS = 128
 const MAX_PENDING_CAPTURES = 32
-const FIRST_CAPTURE_RETRY_MS = 1_000
-const MAX_CAPTURE_RETRY_MS = 60_000
 export const GROWTH_OBSERVATION_RETENTION_MS = 30 * 86_400_000
 
 interface StoredGrant extends GrowthObservationGrant {
@@ -184,8 +182,7 @@ export function openGrowthObservations(db: DatabaseSync) {
   }
 
   function backOff(item: GrowthObservationSource, now: number, attempts: number): void {
-    const delay = Math.min(FIRST_CAPTURE_RETRY_MS * 2 ** attempts, MAX_CAPTURE_RETRY_MS)
-    const retryAt = Math.min(now + delay, Number.MAX_SAFE_INTEGER)
+    const retryAt = Math.min(now + growthCaptureRetryDelay(attempts), Number.MAX_SAFE_INTEGER)
     if (updateRetry.run(retryAt, item.sessionId, item.seq).changes !== 1) throw new Error('Could not retry growth capture')
   }
 

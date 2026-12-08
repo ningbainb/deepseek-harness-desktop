@@ -4,6 +4,8 @@ Windows 源码核心回归的快照、重跑与诊断保存在 [Windows 核心�
 
 Windows Desktop 包在源码 `47dba657` 运行完整测试，共 3,372 项，其中 3,365 项通过、3 项按条件跳过、4 项失败。`b9d690ce` 将成长概览和回顾的两条分隔线改为等量留白，并给发布分片测试传入真实模式参数。四项均按原断言复测通过。155 项相关 Desktop 测试及 473 项设置测试通过，Windows 源码复验拓展坞导航、成长入口及重启回读。回执为 `windows-dock-growth-layout-b9d690ce.json` 与 `windows-memory-growth-shortcut-b9d690ce.json`。
 
+源码 `3176709b` 的 Windows Desktop 包完整重跑共 3,384 项。3,381 项通过，3 项按原有条件跳过，失败为零。回执为 `windows-desktop-full-3176709b.log`。
+
 ## 本机文本输入质量
 
 首组 22 条合成会话快照独立冻结。每条比对是否应生成候选以及准确文本，重复三次，逐次检查来源快照保持相等。原始 6.2.3 编译包通过 8 条，`6ecbe8af` 通过 15 条，加入缩进和持久化检查的 `a78758b5` 通过 19 条。余下三条复现 HTML 字面量和跨用户消息丢失偏好的问题。修复后用原输入回归，22 条全部通过。保留冻结语料与首次失败回执 `memory-input-holdout-v1/`，复验见 `memory-input-holdout-v1-recheck/quality-verified.json`。

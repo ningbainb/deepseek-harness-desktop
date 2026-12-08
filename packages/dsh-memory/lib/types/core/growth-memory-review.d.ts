@@ -27,5 +27,16 @@ export type GrowthMemoryReviewDecision = {
 } | {
     kind: 'retry';
 };
+export type GrowthMemoryReviewRead = {
+    kind: 'ready';
+    content: string;
+    contentDigest: string;
+} | {
+    kind: 'unusable';
+} | {
+    kind: 'deferred';
+} | {
+    kind: 'retry';
+};
 export declare const DEFAULT_GROWTH_MEMORY_REVIEW_STATE: Readonly<GrowthMemoryReviewState>;
 //# sourceMappingURL=growth-memory-review.d.ts.map

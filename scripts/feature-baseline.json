@@ -343,6 +343,7 @@
         "separately-authorized-conversation-growth-stores-exact-local-session-evidence",
         "recovers-authorized-conversation-growth-once-from-durable-session-events-after-exit",
         "live-conversation-growth-checkpoints-before-verifying-the-source",
+        "live-conversation-growth-retries-transient-admission-errors-in-session-order",
         "idle-memory-review-publishes-scoped-reference-only-proposals-under-a-separate-grant",
         "growth-memory-review-uses-exact-stored-positions-and-rechecks-candidates-before-publication",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",

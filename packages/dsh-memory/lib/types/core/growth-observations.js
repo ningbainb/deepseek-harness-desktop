@@ -2,6 +2,9 @@ import { isSafeMemoryId } from "./schema.js";
 export const DEFAULT_GROWTH_OBSERVATION_STATE = {
     mode: 'off', revision: 0, corrections: 0, memoryRequests: 0,
 };
+export function growthCaptureRetryDelay(attempt) {
+    return Math.min(1_000 * 2 ** attempt, 60_000);
+}
 function isPosition(value) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }

@@ -1,12 +1,19 @@
 import { createHash } from 'node:crypto'
-import { SessionId, type SessionEvent, type SessionHeader, type SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionEvent, type SessionHeader, type SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { parseGrowthCaptureReference, type GrowthCaptureReference, type GrowthObservationSource } from '../core/growth-observations.ts'
 import { extractDirectUserText } from '../core/query.ts'
 import { MAX_MEMORY_QUERY_LENGTH } from '../core/schema.ts'
 
 export type GrowthCapturePersistence = Pick<SessionPersistence, 'open'>
 type GrowthSourceHandle = Awaited<ReturnType<GrowthCapturePersistence['open']>>
+
+export interface MemorySessionLifecycle {
+  session: Session
+  event: SessionEvent
+  readEvent: SessionQueryEngine['readEvent']
+}
 
 interface GrowthInputEvidence {
   kind: GrowthObservationSource['kind']

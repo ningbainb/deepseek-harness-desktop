@@ -58,6 +58,7 @@ export { makeMemoryRoutes, MEMORY_API_PREFIX } from './routes.ts'
 export { createMemoryTool } from './tools.ts'
 export type { MemorySyncSelection, MemorySyncTarget, MemorySyncRecord, MemorySyncPayload, MemorySyncImportResult, MemorySyncService } from './core/memory-sync.ts'
 export type { MemoryTurnSource } from './core/turn-queue.ts'
+export type { MemorySessionLifecycle } from './host/turn-growth-durable-source.ts'
 
 export const Config: z<MemoryConfig> = z.object({
   version: z.number().step(1).default(1).volatile(),
@@ -75,12 +76,6 @@ interface WorkspaceRegistryLike {
 }
 
 type HostUserScope = Pick<UserScopeService, 'availabilityState' | 'localPrincipal' | 'currentScope' | 'snapshot' | 'canAccess'>
-
-export interface MemorySessionLifecycle {
-  session: Session
-  event: SessionEvent
-  readEvent: Context['sessionQuery']['readEvent']
-}
 
 interface SessionEntry {
   session: Session

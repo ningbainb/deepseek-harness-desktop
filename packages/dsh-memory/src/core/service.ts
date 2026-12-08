@@ -37,9 +37,10 @@ import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
 import { isMemoryReviewMode, type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts'
 import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts'
-import { sameGrowthMemoryReviewCandidate, type GrowthMemoryReviewCandidate, type GrowthMemoryReviewState } from './growth-memory-review.ts'
+import {
+  sameGrowthMemoryReviewCandidate, type GrowthMemoryReviewCandidate, type GrowthMemoryReviewRead, type GrowthMemoryReviewState,
+} from './growth-memory-review.ts'
 import { isGrowthReportWindow, type GrowthReportSnapshot, type GrowthReportWindow, type MemoryGrowthReport } from './growth-report.ts'
-import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts'
 
 export interface MemoryDraft {
   id?: string

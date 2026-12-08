@@ -421,6 +421,9 @@ const DEFAULT_GROWTH_OBSERVATION_STATE = {
 	corrections: 0,
 	memoryRequests: 0
 };
+function growthCaptureRetryDelay(attempt) {
+	return Math.min(1e3 * 2 ** attempt, 6e4);
+}
 function isPosition(value) {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -465,4 +468,4 @@ const DEFAULT_GROWTH_MEMORY_REVIEW_STATE = {
 	pending: 0
 };
 //#endregion
-export { MAX_MEMORY_TAGS as A, createMemoryItem as B, renderMemoryItems as C, MAX_MEMORY_INJECTION_LENGTH as D, MAX_MEMORY_INJECTION_ITEMS as E, MEMORY_SETTINGS_NAMESPACE as F, normalizeMemorySnapshot as G, isMemoryScope as H, MemoryValidationError as I, toPublicMemoryItem as K, assertMemoryItem as L, MAX_PENDING_MEMORY_SUGGESTIONS as M, MEMORY_SCHEMA_VERSION as N, MAX_MEMORY_ITEMS as O, MEMORY_SENSITIVE_MESSAGE as P, assertMemorySnapshot as R, rankMemories as S, MAX_MEMORY_ID_LENGTH as T, isMemorySource as U, emptyMemorySnapshot as V, isSafeMemoryId as W, rankIndexedMemories as _, parseGrowthCaptureReference as a, MEMORY_PROMPT_SECTION_TEMPLATE as b, isMemoryReviewMode as c, memoryIndexGeneration as d, MAX_MEMORY_L0_INJECTION_LENGTH as f, matchesRecallScope as g, findRecallRecord as h, DEFAULT_GROWTH_OBSERVATION_STATE as i, MAX_MEMORY_TAG_LENGTH as j, MAX_MEMORY_QUERY_LENGTH as k, TURN_CANDIDATE_RETENTION_MS as l, MAX_MEMORY_L1_SUMMARY_LENGTH as m, sameGrowthMemoryReviewCandidate as n, parseGrowthObservationSource as o, MAX_MEMORY_L0_SUMMARY_LENGTH as p, sameGrowthMemoryReviewSource as r, DEFAULT_MEMORY_REVIEW_STATS as s, DEFAULT_GROWTH_MEMORY_REVIEW_STATE as t, parseTurnSource as u, renderMemoryRecall as v, MAX_MEMORY_CONTENT_LENGTH as w, memoryScopeMatches as x, summarizeRecall as y, containsSensitiveMemoryContent as z };
+export { MAX_MEMORY_QUERY_LENGTH as A, containsSensitiveMemoryContent as B, rankMemories as C, MAX_MEMORY_INJECTION_ITEMS as D, MAX_MEMORY_ID_LENGTH as E, MEMORY_SENSITIVE_MESSAGE as F, isSafeMemoryId as G, emptyMemorySnapshot as H, MEMORY_SETTINGS_NAMESPACE as I, normalizeMemorySnapshot as K, MemoryValidationError as L, MAX_MEMORY_TAG_LENGTH as M, MAX_PENDING_MEMORY_SUGGESTIONS as N, MAX_MEMORY_INJECTION_LENGTH as O, MEMORY_SCHEMA_VERSION as P, assertMemoryItem as R, memoryScopeMatches as S, MAX_MEMORY_CONTENT_LENGTH as T, isMemoryScope as U, createMemoryItem as V, isMemorySource as W, matchesRecallScope as _, growthCaptureRetryDelay as a, summarizeRecall as b, DEFAULT_MEMORY_REVIEW_STATS as c, parseTurnSource as d, memoryIndexGeneration as f, findRecallRecord as g, MAX_MEMORY_L1_SUMMARY_LENGTH as h, DEFAULT_GROWTH_OBSERVATION_STATE as i, MAX_MEMORY_TAGS as j, MAX_MEMORY_ITEMS as k, isMemoryReviewMode as l, MAX_MEMORY_L0_SUMMARY_LENGTH as m, sameGrowthMemoryReviewCandidate as n, parseGrowthCaptureReference as o, MAX_MEMORY_L0_INJECTION_LENGTH as p, toPublicMemoryItem as q, sameGrowthMemoryReviewSource as r, parseGrowthObservationSource as s, DEFAULT_GROWTH_MEMORY_REVIEW_STATE as t, TURN_CANDIDATE_RETENTION_MS as u, rankIndexedMemories as v, renderMemoryItems as w, MEMORY_PROMPT_SECTION_TEMPLATE as x, renderMemoryRecall as y, assertMemorySnapshot as z };

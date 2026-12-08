@@ -1,6 +1,8 @@
+import { growthCaptureRetryDelay, } from "../core/growth-observations.js";
 import { isNormalGrowthSessionHeader, readGrowthInputEvidence } from "./turn-growth-durable-source.js";
 export { directGrowthMemoryRequestBody } from "./turn-growth-durable-source.js";
 const MAX_PENDING_CAPTURES = 32;
+const MAX_ADMISSION_ATTEMPTS = 4;
 function validLocator(value) {
     return Number.isSafeInteger(value) && value >= 0;
 }
@@ -22,6 +24,8 @@ export function createGrowthTurnObserver(options) {
     const pending = new WeakMap();
     let pendingCaptures = 0;
     function stillAuthorized(session, { context, revision }) {
+        if (!options.hasActiveGrant())
+            return false;
         const current = options.contextFor(session);
         if (!currentOwner(current, session) || current.scope.principalId !== context.scope.principalId
             || current.workspaceId !== context.workspaceId)
@@ -41,9 +45,28 @@ export function createGrowthTurnObserver(options) {
         };
         const durable = options.durable?.();
         if (durable) {
-            if (await durable.admit(context, {
+            const reference = {
                 source, startSeq: live.seq, startTime: live.time, turn: live.turn, inputDigest: input.digest,
-            }, revision, isCurrent))
+            };
+            // Keep this turn ahead of later turns for the same Session while a
+            // transient write error prevents it from joining the durable queue.
+            let admitted = false;
+            let admissionFailed = false;
+            for (let attempt = 0; attempt < MAX_ADMISSION_ATTEMPTS && isCurrent(); attempt++) {
+                try {
+                    admitted = await durable.admit(context, reference, revision, isCurrent);
+                    break;
+                }
+                catch {
+                    admissionFailed = true;
+                    if (attempt + 1 === MAX_ADMISSION_ATTEMPTS || !isCurrent())
+                        break;
+                    await new Promise(resolve => { setTimeout(resolve, growthCaptureRetryDelay(attempt)).unref?.(); });
+                }
+            }
+            // A lost Worker reply may leave an admitted row even if the Session
+            // closes. The drain validates the active grant and access to that source.
+            if (admitted || (admissionFailed && options.hasActiveGrant()))
                 durable.wake();
             return;
         }

@@ -1,7 +1,6 @@
 import { isSkillDraftName } from './skill-candidates.ts'
 import { expectedCalendarEvaluationOutput, parseCalendarEvaluationEvents } from './skill-calendar-evaluation.ts'
 import { expectedEpubEvaluationOutput, parseEpubEvaluationBook } from './skill-epub-evaluation.ts'
-import type { SkillReflectionKind, SkillReflectionSuggestion } from './skill-reflection.ts'
 import type { RoutineModelUsage } from './task-scheduler-contract.ts'
 
 export const TASK_SKILL_EVALUATIONS_PATH = '/api/dsh-task-board/v3/skill-evaluations'
@@ -25,6 +24,14 @@ export interface SkillEvaluationCase {
 }
 
 export type SkillEvaluationGrader = 'calendar-ics' | 'book-epub'
+
+export type SkillReflectionKind = 'calendar-utc-offset' | 'calendar-exclusive-end'
+
+export interface SkillReflectionSuggestion {
+  evaluationId: string
+  kind: SkillReflectionKind
+  supportingCases: number
+}
 
 export function isSkillEvaluationGrader(value: unknown): value is SkillEvaluationGrader {
   return value === 'calendar-ics' || value === 'book-epub'

@@ -1,4 +1,4 @@
-import { G as normalizeMemorySnapshot, L as assertMemoryItem, R as assertMemorySnapshot, a as parseGrowthCaptureReference, c as isMemoryReviewMode, d as memoryIndexGeneration, h as findRecallRecord, i as DEFAULT_GROWTH_OBSERVATION_STATE, l as TURN_CANDIDATE_RETENTION_MS, n as sameGrowthMemoryReviewCandidate, o as parseGrowthObservationSource, r as sameGrowthMemoryReviewSource, s as DEFAULT_MEMORY_REVIEW_STATS, u as parseTurnSource, y as summarizeRecall } from "./growth-memory-review-r4AjQKbN.js";
+import { K as normalizeMemorySnapshot, R as assertMemoryItem, a as growthCaptureRetryDelay, b as summarizeRecall, c as DEFAULT_MEMORY_REVIEW_STATS, d as parseTurnSource, f as memoryIndexGeneration, g as findRecallRecord, i as DEFAULT_GROWTH_OBSERVATION_STATE, l as isMemoryReviewMode, n as sameGrowthMemoryReviewCandidate, o as parseGrowthCaptureReference, r as sameGrowthMemoryReviewSource, s as parseGrowthObservationSource, u as TURN_CANDIDATE_RETENTION_MS, z as assertMemorySnapshot } from "./growth-memory-review-D9uwFtYW.js";
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -260,8 +260,6 @@ function openMemoryReview(db) {
 //#region src/host/growth-observations-sqlite.ts
 const MAX_OBSERVATIONS = 128;
 const MAX_PENDING_CAPTURES = 32;
-const FIRST_CAPTURE_RETRY_MS = 1e3;
-const MAX_CAPTURE_RETRY_MS = 6e4;
 const GROWTH_OBSERVATION_RETENTION_MS = 30 * 864e5;
 function isSafeTimestamp(value) {
 	return Number.isSafeInteger(value) && value >= 0;
@@ -439,8 +437,7 @@ function openGrowthObservations(db) {
 		return matchPending.get(...captureValues(item, revision), now - GROWTH_OBSERVATION_RETENTION_MS, now);
 	}
 	function backOff(item, now, attempts) {
-		const delay = Math.min(FIRST_CAPTURE_RETRY_MS * 2 ** attempts, MAX_CAPTURE_RETRY_MS);
-		const retryAt = Math.min(now + delay, Number.MAX_SAFE_INTEGER);
+		const retryAt = Math.min(now + growthCaptureRetryDelay(attempts), Number.MAX_SAFE_INTEGER);
 		if (updateRetry.run(retryAt, item.sessionId, item.seq).changes !== 1) throw new Error("Could not retry growth capture");
 	}
 	function consume(item) {

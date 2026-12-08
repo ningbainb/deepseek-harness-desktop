@@ -1,22 +1,17 @@
 import { createHash } from 'node:crypto'
-import type { GrowthMemoryReviewDecision, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts'
+import type { GrowthMemoryReviewDecision, GrowthMemoryReviewRead, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts'
 import { parseGrowthObservationSource, type GrowthObservationSource } from '../core/growth-observations.ts'
 import { containsSensitiveMemoryContent } from '../core/schema.ts'
-import type { MemorySessionLifecycle } from '../index.ts'
 import { directGrowthMemoryRequestBody, openStoredGrowthSource, readExactStoredGrowthEvent,
-  type GrowthCapturePersistence } from './turn-growth-durable-source.ts'
+  type GrowthCapturePersistence, type MemorySessionLifecycle } from './turn-growth-durable-source.ts'
 import { readExactGrowthEvent } from './turn-growth-observer.ts'
+
+export type { GrowthMemoryReviewRead } from '../core/growth-memory-review.ts'
 
 type SessionId = MemorySessionLifecycle['session']['id']
 type SessionEvent = MemorySessionLifecycle['event']
 type SessionSeq = SessionEvent['seq']
 type ReviewPermission = () => boolean | Promise<boolean>
-
-export type GrowthMemoryReviewRead =
-  | { kind: 'ready'; content: string; contentDigest: string }
-  | { kind: 'unusable' }
-  | { kind: 'deferred' }
-  | { kind: 'retry' }
 
 export type ReadGrowthMemoryRequest = (
   source: GrowthObservationSource, isAllowed: ReviewPermission, signal?: AbortSignal,

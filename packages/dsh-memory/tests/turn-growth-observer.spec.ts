@@ -95,6 +95,58 @@ describe('local conversation growth evidence', () => {
     expect(run.record).not.toHaveBeenCalled()
   })
 
+  it('retries a failed durable admission before advancing to the next turn', async () => {
+    vi.useFakeTimers()
+    try {
+      const admit = vi.fn<(context: MemoryRequestContext, reference: GrowthCaptureReference) => Promise<boolean>>()
+        .mockRejectedValueOnce(new Error('fixture database temporarily unavailable')).mockResolvedValue(true)
+      const wake = vi.fn()
+      const run = fixture(undefined, undefined, { admit, wake })
+      const secondStart = { ...start, seq: (finish.seq + 1) as SessionSeq, time: 45, data: { turn: 93 } }
+      const secondInput = { ...userInput(explicitMemory), seq: (finish.seq + 2) as SessionSeq, time: 46 }
+      const secondFinish = { ...finish, seq: (finish.seq + 12) as SessionSeq, time: 57, data: { ...finish.data, turn: 93 } }
+      run.deliver(start, run.input, finish, secondStart, secondInput, secondFinish)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(admit.mock.calls.map(([, reference]) => reference.source.seq)).toEqual([finish.seq])
+      expect(wake).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(admit.mock.calls.map(([, reference]) => reference.source.seq)).toEqual([finish.seq, finish.seq, secondFinish.seq])
+      expect(wake).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('discards a failed admission with a withdrawn grant before spending its next retry', async () => {
+    vi.useFakeTimers()
+    try {
+      const admit = vi.fn().mockRejectedValueOnce(new Error('fixture database temporarily unavailable')).mockResolvedValue(true)
+      const wake = vi.fn()
+      const run = fixture(undefined, undefined, { admit, wake })
+      run.deliver(start, run.input, finish)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(admit).toHaveBeenCalledOnce()
+      run.state.grant = { mode: 'off', revision: 5 }
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(admit).toHaveBeenCalledOnce()
+      expect(wake).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each([false, true])('wakes recovery after a lost admission reply with session closed = %s', async closed => {
+    vi.useFakeTimers()
+    try {
+      const admit = vi.fn()
+        .mockRejectedValueOnce(new Error('fixture Worker lost the committed reply')).mockResolvedValue(false)
+      const wake = vi.fn()
+      const run = fixture(undefined, undefined, { admit, wake })
+      run.deliver(start, run.input, finish)
+      await vi.advanceTimersByTimeAsync(0)
+      if (closed) run.state.context = undefined
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(admit).toHaveBeenCalledTimes(closed ? 1 : 2)
+      expect(wake).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
+
   it.each([
     [explicitCorrection, 'correction'],
     [explicitMemory, 'memory-request'],

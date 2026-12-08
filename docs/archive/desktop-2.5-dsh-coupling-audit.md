@@ -14,7 +14,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 507 |
+| public-stable | 508 |
 | public-experimental | 230 |
 | compatibility-patch | 110 |
 | private-high-risk | 1 |
@@ -444,6 +444,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-memory/src/core/query.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | yes |
 | packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | public-stable | yes |
+| packages/dsh-memory/src/host/turn-growth-durable-source.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | public-stable | yes |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
