@@ -342,9 +342,14 @@ async function verifyGrowthContents(growth, taskStatus, recap, firstPass, durati
   if (await growth.evaluate(element => element.open)) await growth.getByRole('button', { name: '刷新成长概览' }).click()
   else await summary.press('Enter')
   const memory = growth.getByRole('region', { name: '记忆复盘', exact: true })
-  await memory.getByRole('status').filter({ hasText: /^已关闭$/u }).waitFor()
+  const memoryMode = memory.getByRole('combobox', { name: '记忆复盘状态', exact: true })
+  await memoryMode.waitFor()
+  await memoryMode.locator('option:checked').filter({ hasText: /^已关闭$/u }).waitFor({ state: 'attached' })
   const tasks = growth.getByRole('region', { name: '任务复盘', exact: true })
-  await tasks.getByRole('status').filter({ hasText: taskStatus }).waitFor()
+  const taskMode = tasks.getByRole('combobox', { name: '任务复盘状态', exact: true })
+  await taskMode.waitFor()
+  await taskMode.locator('option:checked').filter({ hasText: taskStatus }).waitFor({ state: 'attached' })
+  assert.equal(await taskMode.locator('option:checked').textContent(), taskStatus)
   const latest = tasks.getByRole('region', { name: '最近任务复盘', exact: true })
   if (recap) {
     await latest.locator('time').waitFor()
@@ -497,17 +502,17 @@ async function assertGrowthReportPeriod(page, report, period, select, receipt, m
   ])
   assert.equal(response.status(), 200)
   assert.equal(await response.headerValue('cache-control'), 'no-store')
-  const { window: { period: returnedPeriod, startAt, asOf }, tasks, memory, ...otherSources } = await response.json()
+  const { window: { period: returnedPeriod, startAt, asOf }, tasks, memory, trends, failureAttribution, ...otherSources } = await response.json()
   assert.equal(returnedPeriod, period)
   assert.deepEqual(otherSources, {})
   assert.deepEqual(memory, memoryReview ? { decisions: { confirmed: 0, dismissed: 0 } } : undefined)
   assert.ok(Number.isSafeInteger(asOf) && asOf >= requestedAt && asOf <= Date.now())
 
-  const startDate = new Date(startAt)
-  assert.equal(startDate.toISOString().slice(10), 'T00:00:00.000Z')
-  const dayMs = 24 * 60 * 60 * 1_000
-  assert.ok(startAt <= asOf && asOf - startAt < (period === 'day' ? dayMs : 7 * dayMs))
-  if (period === 'week') assert.equal(startDate.getUTCDay(), 1)
+  const expectedStart = new Date(asOf)
+  expectedStart.setUTCHours(0, 0, 0, 0)
+  if (period === 'week') expectedStart.setUTCDate(expectedStart.getUTCDate() - ((expectedStart.getUTCDay() + 6) % 7))
+  if (period === 'month') expectedStart.setUTCDate(expectedStart.getUTCDate() - 29)
+  assert.equal(startAt, expectedStart.getTime(), 'reports use the matching UTC calendar window')
 
   let counts
   // A genuine restart can straddle midnight UTC or the start of a week.
@@ -518,6 +523,11 @@ async function assertGrowthReportPeriod(page, report, period, select, receipt, m
     if (counts.accepted > 0) counts.acceptedDuration = { medianMs: receipt.finishedAt - receipt.startedAt, samples: 1 }
   }
   assert.deepEqual(tasks, counts)
+  assert.deepEqual(trends, counts ? [{
+    day: new Date(receipt.reviewedAt).toISOString().slice(0, 10),
+    accepted: counts.accepted, needsWork: counts.needsWork, confirmedMemories: 0, skillReused: 0,
+  }] : undefined)
+  assert.deepEqual(failureAttribution, counts?.needsWork ? [{ category: 'task-needs-work', count: 1 }] : undefined)
 
   const content = report.locator('[data-dsh-growth-report-content]')
   const empty = report.getByRole('status').filter({ hasText: /^本周期暂无已验证的成长进展$/u })
@@ -562,11 +572,13 @@ async function verifyNativeGrowthReport(page, receipt, { switchPeriods = false, 
   const period = report.getByRole('combobox', { name: '报告周期', exact: true })
   await assertGrowthReportPeriod(page, report, 'day', () => summary.press('Enter'), receipt, memoryReview)
   assert.equal(await period.inputValue(), 'day')
-  assert.deepEqual(await period.locator('option').allTextContents(), ['今天', '本周'])
-  await report.getByText('按 UTC 日期统计，每周从周一开始。', { exact: true }).waitFor()
+  assert.deepEqual(await period.locator('option').allTextContents(), ['今天', '本周', '近 30 天'])
+  await report.getByText('按日汇总本机已核验的成长进展。', { exact: true }).waitFor()
   if (switchPeriods) {
     await assertGrowthReportPeriod(page, report, 'week', () => period.selectOption('week'), receipt, memoryReview)
     assert.equal(await period.inputValue(), 'week')
+    await assertGrowthReportPeriod(page, report, 'month', () => period.selectOption('month'), receipt, memoryReview)
+    assert.equal(await period.inputValue(), 'month')
     await assertGrowthReportPeriod(page, report, 'day', () => period.selectOption('day'), receipt, memoryReview)
     assert.equal(await period.inputValue(), 'day')
   }
@@ -645,7 +657,7 @@ async function verifyGrowthReportWorkflow(page, board, completed, feedbackUrl, s
   assert.equal(fixtureError, undefined)
   assert.deepEqual(rendererErrors, [])
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', growthReport: {
-    periods: ['day', 'week', 'day'], utcWindow: true, excludesUnconsentedApproval: true, needsWorkOnlyHidden: true,
+    periods: ['day', 'week', 'month', 'day'], utcWindow: true, excludesUnconsentedApproval: true, needsWorkOnlyHidden: true,
     accepted: 1, needsWork: 0, readAfterRestart: true, consentRevoked: true, authorizedMemoryCounts: true,
   }, ledgerUnchanged: true, modelTurns, paidRequests: 0, pageErrors: 0 }))
 }
@@ -1515,10 +1527,13 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   }
   assert.equal(new Set(freshExecutions).size, 2)
   const active = await openReviewSettings(board, 'active')
-  await active.dialog.getByText('首次验收通过 1/2', { exact: true }).waitFor()
+  const firstReview = active.dialog.getByText('首次验收通过', { exact: true }).locator('..')
+  await firstReview.getByText('1/2', { exact: true }).waitFor()
   const medianMs = Math.round((durations[0] + durations[1]) / 2)
   const durationText = await page.evaluate(ms => `${(ms / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s`, medianMs)
-  await active.dialog.getByText(`已验收执行的中位耗时 ${durationText}`, { exact: true }).waitFor()
+  const durationCard = active.dialog.locator('[data-task-review-duration]')
+  await durationCard.getByText('已验收执行的中位耗时', { exact: true }).waitFor()
+  await durationCard.getByText(durationText, { exact: true }).waitFor()
   const stats = await page.evaluate(async path => {
     const response = await fetch(path)
     if (!response.ok) throw new Error('Could not read the active review summary')
