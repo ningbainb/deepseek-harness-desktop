@@ -44,3 +44,12 @@ test('private profile files are rejected without reading their contents', async 
   await writeFile(join(root, 'nested', '.credentials.yaml'), 'synthetic fixture')
   await assert.rejects(hygiene.verifyPrivateReleaseFiles(root), /private configuration or test data/)
 })
+
+test('the artifact verifier rejects malformed sanitized translation code', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-invalid-sanitized-script-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'dsh-agent-plugins-market/lib/packages/market-translation/src/runtime/host/machine-translator.js')
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, "export async function googleTranslate() { throw new Error('Google translation is unavailable in this build'); }\nreturn {};\n")
+  await assert.rejects(hygiene.verifyPackagedCredentials(root), /JavaScript syntax/)
+})

@@ -1,3 +1,4 @@
+const { spawnSync } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { lstat, readFile, readdir, realpath, rename, rm, writeFile } = require('node:fs/promises')
 const { dirname, isAbsolute, join, relative, resolve } = require('node:path')
@@ -73,6 +74,16 @@ function assertClean(source, name) {
   }
 }
 
+function assertJavaScriptSyntax(source, name) {
+  const check = spawnSync(process.execPath, ['--input-type=module', '--check'], {
+    input: source,
+    stdio: ['pipe', 'ignore', 'ignore'],
+    timeout: 15_000,
+    windowsHide: true,
+  })
+  if (check.status !== 0) throw new Error('Packaged JavaScript syntax check failed: ' + name)
+}
+
 async function removeBundledClientKeys(directory) {
   let changed = 0
   for await (const { path, name, kind } of packagedScripts(directory)) {
@@ -80,6 +91,7 @@ async function removeBundledClientKeys(directory) {
     const clean = sanitize(original, kind)
     assertClean(clean, name)
     if (clean === original) continue
+    assertJavaScriptSyntax(clean, name)
     const temporary = join(dirname(path), '.dsh-sanitized-' + randomUUID())
     try {
       await writeFile(temporary, clean, { flag: 'wx' })
@@ -94,8 +106,12 @@ async function removeBundledClientKeys(directory) {
 }
 
 async function verifyPackagedCredentials(directory) {
-  for await (const { path, name } of packagedScripts(directory)) {
-    assertClean(await readFile(path, 'utf8'), name)
+  for await (const { path, name, kind } of packagedScripts(directory)) {
+    const source = await readFile(path, 'utf8')
+    assertClean(source, name)
+    if (kind === 'translation' || kind === 'crux' && source.includes('data:application/json,%7B%7D')) {
+      assertJavaScriptSyntax(source, name)
+    }
   }
 }
 
