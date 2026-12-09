@@ -143,6 +143,8 @@
 
 ### 验证
 
+7.0.0 收尾已跑完 Windows 源码回归和桌面端契约测试。源码首轮的 13 项失败均已定向复测通过，保留首轮回执。 [7.0.0 Windows 源码与契约验收](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-7.md#700-windows-源码与契约验收)
+
 Windows 源码 `3176709b` 的 80 组核心回归中，76 组通过、4 组失败，随后四项定向复测均通过。集成候选 `5241804d` 记录的 Windows 阻断问题（bai 首次登录空白根布局、拓展坞兼容锁 `FileLockError`、普通模式 `subagent` 入口与 SDK 类型错误）已在本轮修复并通过定向验证（`verify-bai-onboarding.mjs`、`verify-value-mode-delegation.mjs`、`tsc --noEmit` 与核心单测全部通过，兼容锁零冲突）。 [原始回执与复测记录](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-7.md#windows-核心源码回归的四项失败复测)
 
 本轮在隔离临时 `DSH_HOME` 下使用真实模型 `opencode-go / deepseek-v4.1-flash` 完成端到端实测，覆盖普通模式 `subagent` 与 `pilot_compile_workflow` 工具调用、本机记忆注入与可展开「已复用」证据胶囊、成长中心一键引导与 30 天报告、社区工作包 `dsh-release-review` 真实安装与 `/dsh-release-review` 审阅验收、用量页实时效率统计卡片，以及浅色/深色主题与 520px 窄窗视觉核对。22 类基准五配置完整对照、bai Evolution v1 生产服务端联调，以及 macOS/Linux 原生验收仍待后续门禁完成。 [真实模型复验与工作负载证据](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-7.md#工作负载证据)
@@ -301,6 +303,8 @@ DeepSeek Harness Desktop 7.0.0 advances local autonomous growth, Pilot proactive
 - **Preserve user changes during recovery** Data relocation and plugin recovery keep recoverable data on failure. Concurrent changes to skills, files, or settings are preserved or reported as conflicts.
 
 ### Verification
+
+The Windows source regression and Desktop contract suite completed during 7.0.0 preparation. All 13 initial source failures passed focused rechecks, and the initial results are retained. [Windows source and contract verification for 7.0.0](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-7.md#700-windows-源码与契约验收)
 
 The Windows source regression at `3176709b` completed all 80 suites (76 passes, 4 failures, followed by 4 passing focused rechecks). Windows blockers identified on `5241804d` — bai first-run blank root shell, Extension Dock compatibility lock `FileLockError`, normal-mode `subagent` tool availability, and SDK typecheck errors — have been fixed and verified (`verify-bai-onboarding.mjs`, `verify-value-mode-delegation.mjs`, `tsc --noEmit`, and targeted unit suites passing with zero lock errors). [Original results and focused rechecks](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-7.md#windows-核心源码回归的四项失败复测)
 
