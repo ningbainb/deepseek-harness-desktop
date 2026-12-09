@@ -401,8 +401,8 @@ try {
   const thirdSavedSection = thirdSettings.memory.locator('section').first()
   await thirdSavedSection.getByRole('alert').filter({ hasText: '暂时无法读取记忆。请重新加载。' }).waitFor({ state: 'visible', timeout: 15_000 })
   assert.equal(await thirdSavedSection.getByText('0 条', { exact: true }).count(), 0)
-  assert.equal(await thirdSavedSection.getByRole('button', { name: '新建', exact: true }).isDisabled(), true)
-  assert.equal(await thirdSavedSection.getByRole('button', { name: '重新加载', exact: true }).isEnabled(), true)
+  assert.equal(await thirdSettings.memory.getByRole('button', { name: '新建', exact: true }).isDisabled(), true)
+  assert.equal(await thirdSettings.memory.getByRole('button', { name: '重新加载', exact: true }).isEnabled(), true)
   assert.equal(await readFile(memoryFiles[0], 'utf8'), invalidMemory)
   const corruptPass = { startupAvailable: true, memoryErrorVisible: true, corruptDataPreserved: true }
   const expectedCorruptErrors = third.errors.filter(error => /Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)/u.test(error))
