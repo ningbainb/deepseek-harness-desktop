@@ -1636,7 +1636,9 @@ async function verifyIdleDraftGeneration(page, board, taskId) {
 
   stage = 'idle device generates a durable candidate draft without an editor or model call'
   await setReviewDeviceState('idle', false)
-  await restartRuntime()
+  // Keep the initialized Runtime running so this exercises a real device-state
+  // transition instead of a second cold scheduler start.
+  await waitForReviewDeviceCheck('idle:15')
   const pending = await waitForAsyncPageFunction(page, async path => {
     const response = await fetch(path, { cache: 'no-store' })
     const state = response.ok ? await response.json() : undefined
