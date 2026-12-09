@@ -215,6 +215,10 @@ const CHANNELS = [
   'dock-settings:agent-shell-policy-set',
   'desktop:growth-shortcut-get',
   'desktop:growth-shortcut-set',
+  'desktop:screenshot-shortcut-get',
+  'extensions:screenshot-shortcut-get',
+  'extensions:screenshot-shortcut-set',
+  'extensions:screenshot-shortcut-recording',
   'extensions:preset-export',
   'extensions:preset-select',
   'extensions:preset-import',
@@ -260,6 +264,16 @@ export function registerExtensionIpc({
     beginFeatureChange: async () => { throw new Error('Smart Control is unavailable') },
     test: async () => { throw new Error('Smart Control is unavailable') },
     openPermissionSettings: async () => false,
+  }),
+  screenshotShortcutFeature = Object.freeze({
+    getState: () => Object.freeze({
+      shortcut: 'Alt+Shift+S',
+      defaultShortcut: 'Alt+Shift+S',
+      registered: false,
+      presets: Object.freeze(['Alt+Shift+S', 'Alt+X', 'Alt+A', 'CommandOrControl+Alt+A', 'F1']),
+    }),
+    setShortcut: async () => Object.freeze({ ok: false, error: 'shortcut-unavailable', shortcut: 'Alt+Shift+S', defaultShortcut: 'Alt+Shift+S', registered: false, presets: [] }),
+    setRecording: () => Object.freeze({ shortcut: 'Alt+Shift+S', defaultShortcut: 'Alt+Shift+S', registered: false, presets: [] }),
   }),
   pluginRecovery,
   legacyPluginRecovery,
@@ -822,6 +836,16 @@ export function registerExtensionIpc({
   })
 
   handleExtension('extensions:list', scan)
+  ipcMain.handle('desktop:screenshot-shortcut-get', async event => {
+    surfaceRegistry.assert(event?.sender, DESKTOP_SURFACES.MAIN)
+    if (!event?.senderFrame || event.senderFrame !== event?.sender?.mainFrame) {
+      throw new DesktopContractError(DESKTOP_ERROR_CODES.CAPABILITY_DENIED, 'Screenshot shortcut requires main frame')
+    }
+    return screenshotShortcutFeature.getState()
+  })
+  handleExtension('extensions:screenshot-shortcut-get', () => screenshotShortcutFeature.getState())
+  handleExtension('extensions:screenshot-shortcut-set', (_event, shortcut) => screenshotShortcutFeature.setShortcut(shortcut))
+  handleExtension('extensions:screenshot-shortcut-recording', (_event, recording) => screenshotShortcutFeature.setRecording(recording === true))
   handleExtension('extensions:workbench-suite', async () => {
     const { default: catalog } = await import('@ningbainb/ningbainbdsh/catalog.json', { with: { type: 'json' } })
     return catalog

@@ -449,7 +449,6 @@ ${COMMUNITY_SUITE_PATCH}
   disabled: ${optionalPlugins['dsh-prompt-customizer'] !== true}
 ${contextDefaults ? '- id: dsh-context\n  config:\n    defaultPlacement: sidebar\n' : ''}
 ${renderControlCenterPatch(controlCenterConfiguration).trimEnd()}
-${minimalDefaults ? MINIMAL_PET_OVERRIDES : ''}
 ${DESKTOP_PATCH_END}
 `
 }
@@ -954,7 +953,11 @@ function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options)
       return `${prefix}${quote}ssh${quote}${suffix}`
     },
   )
+  const hadManagedSection = managedBounds !== undefined
   let { managed, remainder } = reconcileManagedPatch(userPatch, desktopPatchConfig(controlCenterConfiguration, options), DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+  if (options.minimalDefaults && !hadManagedSection) {
+    remainder = joinPatchFragments(MINIMAL_PET_OVERRIDES, remainder)
+  }
   if (typeof options.agentTeamEnabled === 'boolean') {
     const { bodyStart, bodyEnd } = managedPatchBounds(managed, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
     const document = parseManagedPatch(managed.slice(bodyStart, bodyEnd))

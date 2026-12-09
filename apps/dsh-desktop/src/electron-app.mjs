@@ -80,7 +80,7 @@ import {
 } from './extensions/qqbot.mjs'
 import { applyQqBotProfileEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { publicUpdateStatus, registerDesktopIpc, registerDesktopStartupIpc } from './ipc.mjs'
-import { installDesktopScreenshotSelection } from './screenshot-selection.mjs'
+import { DesktopScreenshotShortcutStore, installDesktopScreenshotSelection } from './screenshot-selection.mjs'
 import { registerDesktopEncryptedSync } from './sync/desktop.mjs'
 import {
   UNSIGNED_MAC_PREVIEW_REASON,
@@ -1003,6 +1003,8 @@ export async function startElectronApp(metadata) {
     productMetrics,
   })
   const unregisterMainSurface = surfaceRegistry.register(mainWindow.webContents, DESKTOP_SURFACES.MAIN)
+  const screenshotShortcutStore = new DesktopScreenshotShortcutStore(join(dshHome, 'desktop-screenshot-shortcut.json'))
+  const initialScreenshotShortcut = (await screenshotShortcutStore.load()).shortcut
   const screenshotSelection = installDesktopScreenshotSelection({
     window: mainWindow,
     BrowserWindow,
@@ -1011,6 +1013,7 @@ export async function startElectronApp(metadata) {
     nativeImage,
     screen,
     locale: app.getLocale(),
+    initialShortcut: initialScreenshotShortcut,
     onError: error => void logStore.append(`[screenshot-selection] ${error}`).catch(() => {}),
   })
   app.once('will-quit', screenshotSelection.dispose)
@@ -2622,6 +2625,36 @@ export async function startElectronApp(metadata) {
     qqBotBinding,
     agentTeamFeature,
     controlCenterFeature,
+    screenshotShortcutFeature: Object.freeze({
+      getState: () => screenshotSelection.getShortcutState(),
+      setShortcut: async (shortcut) => {
+        const result = screenshotSelection.setShortcut(shortcut)
+        if (result.ok) {
+          await screenshotShortcutStore.save(result.shortcut)
+          const state = screenshotSelection.getShortcutState()
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            try { mainWindow.webContents.send('desktop:screenshot-shortcut-changed', state) } catch {}
+          }
+          const dockWindow = desktopWindowFactory.extensionWindow
+          if (dockWindow && !dockWindow.isDestroyed()) {
+            try { dockWindow.webContents.send('extensions:screenshot-shortcut-changed', state) } catch {}
+          }
+        }
+        return result
+      },
+      setRecording: (recording) => {
+        const nextRecording = recording === true
+        const state = screenshotSelection.setRecording(nextRecording)
+        if (nextRecording) {
+          const dockWindow = desktopWindowFactory.extensionWindow
+          if (dockWindow && !dockWindow.isDestroyed()) {
+            dockWindow.once('closed', () => { screenshotSelection.setRecording(false) })
+            dockWindow.once('blur', () => { screenshotSelection.setRecording(false) })
+          }
+        }
+        return state
+      },
+    }),
     pluginRecovery,
     presetService,
     migrationService,
@@ -2751,6 +2784,25 @@ export async function startElectronApp(metadata) {
       if (runtimeProvider.status.state !== 'ready' || runtimeProvider.status.url !== status.url) return
       try {
         await mainWindow.loadURL(decorateDesktopRuntimeUrl(status.url))
+        if (!isCurrent()) return
+        // Guard against the transient SDK renderer boot-order race where
+        // renderSlot('root') fires before any 'root' shell plugin registers,
+        // leaving the window blank except for top chrome.
+        if (attempt < maxAttempts && !mainWindow.isDestroyed()) {
+          const rootDeadline = performance.now() + 4_500
+          let rootMounted = false
+          while (performance.now() < rootDeadline) {
+            if (!isCurrent() || !mainWindow || mainWindow.isDestroyed()) return
+            rootMounted = await mainWindow.webContents.executeJavaScript(
+              `Boolean(document.querySelector('[data-pane], [data-dsh-frame], [data-dsh-dock-settings], [class*="sidebarCol"], [class*="centerCol"], [data-slot="root"] > *'))`,
+            ).catch(() => true)
+            if (rootMounted) break
+            await new Promise((resolve) => setTimeout(resolve, 250))
+          }
+          if (!rootMounted) {
+            throw new Error('renderer root slot did not mount after load (boot order race)')
+          }
+        }
         if (!isCurrent()) return
         if (sessionRecoverySkippedCount > 0) {
           await notificationService.show(

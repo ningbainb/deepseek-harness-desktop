@@ -104,6 +104,7 @@ const presetConfig = document.querySelector('#preset-config')
 const bundledWorkPacks = document.querySelector('#bundled-work-packs')
 const bundledWorkPacksStatus = document.querySelector('#bundled-work-packs-status')
 let bundledWorkPackCatalog = []
+let installedSkillNames = new Set()
 let activeWorkPackName
 let activePresetPlan
 let activeMigrationPlan
@@ -240,32 +241,160 @@ function renderPresetPlan(plan) {
   presetPlanElement.hidden = false
 }
 
+const WORK_PACK_CATEGORY_LABELS = Object.freeze({
+  developer: '开发者',
+  office: '办公',
+  study: '学习研究',
+  creator: '内容创作',
+})
+
+function workPackEmblemSvg(category) {
+  switch (category) {
+    case 'developer':
+      return `<svg viewBox="0 0 44 44" width="44" height="44" fill="none" aria-hidden="true">
+        <path d="M16 10.5H27.5L32.5 15.5V31.5C32.5 32.6 31.6 33.5 30.5 33.5H16C14.9 33.5 14 32.6 14 31.5V12.5C14 11.4 14.9 10.5 16 10.5Z" fill="var(--harness-bg)" stroke="var(--harness-text)" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M27.5 10.5V15.5H32.5" stroke="var(--harness-text)" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M11 16H14M11 16V14.5M14 27.5H10.5V30" stroke="var(--harness-accent)" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="10.5" cy="13.5" r="2" fill="var(--harness-bg)" stroke="var(--harness-accent)" stroke-width="1.45"/>
+        <circle cx="10.5" cy="30.5" r="2" fill="var(--harness-bg)" stroke="var(--harness-accent)" stroke-width="1.45"/>
+        <path d="M17.5 19H24.5M17.5 22.5H27M17.5 26H22.5" stroke="var(--harness-text-secondary)" stroke-width="1.45" stroke-linecap="round"/>
+        <path d="M31 23.8L36 25.6V29.8C36 32.7 33.8 34.8 31 36C28.2 34.8 26 32.7 26 29.8V25.6L31 23.8Z" fill="color-mix(in srgb, var(--harness-accent) 14%, var(--harness-bg))" stroke="var(--harness-accent)" stroke-width="1.45" stroke-linejoin="round"/>
+        <path d="M29.1 29.8L30.5 31.2L33.2 28.4" stroke="var(--harness-accent)" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`
+    case 'office':
+      return `<svg viewBox="0 0 44 44" width="44" height="44" fill="none" aria-hidden="true">
+        <path d="M13.5 9.5H26L31.5 15V32.5C31.5 33.6 30.6 34.5 29.5 34.5H13.5C12.4 34.5 11.5 33.6 11.5 32.5V11.5C11.5 10.4 12.4 9.5 13.5 9.5Z" fill="var(--harness-bg)" stroke="var(--harness-text)" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M26 9.5V15H31.5" stroke="var(--harness-text)" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M15.2 14H22M15.2 16.8H19.5" stroke="var(--harness-text)" stroke-width="1.4" stroke-linecap="round"/>
+        <rect x="15" y="19.5" width="13" height="7.5" rx="1.2" fill="color-mix(in srgb, var(--harness-accent) 12%, var(--harness-bg))" stroke="var(--harness-accent)" stroke-width="1.25"/>
+        <path d="M15 22.5H28M15 24.8H28M22 19.5V27" stroke="var(--harness-accent)" stroke-width="1.1"/>
+        <path d="M15.2 30H20.5" stroke="var(--harness-text-secondary)" stroke-width="1.4" stroke-linecap="round"/>
+        <circle cx="28" cy="30.5" r="4.5" fill="color-mix(in srgb, var(--harness-success) 16%, var(--harness-bg))" stroke="var(--harness-success)" stroke-width="1.45"/>
+        <path d="M26.2 30.5L27.5 31.8L30 29.2" stroke="var(--harness-success)" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`
+    case 'study':
+      return `<svg viewBox="0 0 44 44" width="44" height="44" fill="none" aria-hidden="true">
+        <path d="M9.5 15.5C13.5 14 18.8 14.5 22 17.2C25.2 14.5 30.5 14 34.5 15.5V31.5C30.5 30 25.2 30.4 22 32.8C18.8 30.4 13.5 30 9.5 31.5V15.5Z" fill="color-mix(in srgb, var(--harness-accent) 14%, var(--harness-bg))" stroke="var(--harness-text)" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M11 14.5C14.8 13.2 19.2 13.8 22 16.5C24.8 13.8 29.2 13.2 33 14.5V29.5C29.2 28.2 24.8 28.8 22 31.2C19.2 28.8 14.8 28.2 11 29.5V14.5Z" fill="var(--harness-bg)" stroke="var(--harness-text)" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M22 16.5V31.2" stroke="var(--harness-text)" stroke-width="1.4"/>
+        <path d="M26.8 14V21.5L29 19.8L31.2 21.5V14.2" fill="color-mix(in srgb, var(--harness-accent) 22%, var(--harness-bg))" stroke="var(--harness-accent)" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M14 19H19M14 22H18.5M14 25H17.5M25 24.2H29.5M25 26.8H28.5" stroke="var(--harness-text-secondary)" stroke-width="1.35" stroke-linecap="round"/>
+      </svg>`
+    case 'creator':
+      return `<svg viewBox="0 0 44 44" width="44" height="44" fill="none" aria-hidden="true">
+        <path d="M24 13H15.5C14.4 13 13.5 13.9 13.5 15V31.5C13.5 32.6 14.4 33.5 15.5 33.5H28.5C29.6 33.5 30.5 32.6 30.5 31.5V23.5" fill="var(--harness-bg)" stroke="var(--harness-text)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="16.8" y="17.2" width="9.5" height="7" rx="1.2" stroke="var(--harness-text-secondary)" stroke-width="1.25"/>
+        <path d="M16.8 27.5H26.5M16.8 30.2H23.2" stroke="var(--harness-text-secondary)" stroke-width="1.35" stroke-linecap="round"/>
+        <path d="M12.2 9.2L13.3 12.1L16.2 13.2L13.3 14.3L12.2 17.2L11.1 14.3L8.2 13.2L11.1 12.1L12.2 9.2Z" fill="color-mix(in srgb, var(--harness-accent) 18%, var(--harness-bg))" stroke="var(--harness-accent)" stroke-width="1.25" stroke-linejoin="round"/>
+        <path d="M32.8 11.2L26.5 17.5L29.5 20.5L35.8 14.2" stroke="var(--harness-text)" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M25.6 18.4L28.6 21.4L24.2 24.4L21.8 25.4L22.8 23L25.6 18.4Z" fill="color-mix(in srgb, var(--harness-accent) 16%, var(--harness-bg))" stroke="var(--harness-text)" stroke-width="1.4" stroke-linejoin="round"/>
+        <path d="M26.5 17.5L29.5 20.5" stroke="var(--harness-accent)" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>`
+    default:
+      return ''
+  }
+}
+
+function workPackDisplayTitle(pack) {
+  const raw = String(pack?.name ?? '')
+  const stripped = raw.replace(/^(?:开发者|办公|学生与研究|学习研究|内容创作者|内容创作)\s*[·•]\s*/u, '').trim()
+  return stripped || raw
+}
+
+function updateWorkPackProgressIndicators() {
+  const total = bundledWorkPackCatalog.length
+  if (!total) return
+  const imported = bundledWorkPackCatalog.filter(pack => installedSkillNames.has(pack.skill)).length
+  const badge = document.querySelector('#bundled-work-packs-progress')
+  if (badge) {
+    badge.textContent = imported > 0 ? `已导入 ${imported} / ${total} 套` : `共 ${total} 套`
+    badge.dataset.imported = String(imported > 0)
+    badge.hidden = false
+  }
+  const shortcutDesc = document.querySelector('#work-packs-shortcut-desc')
+  if (shortcutDesc) {
+    shortcutDesc.textContent = imported > 0
+      ? `内置开发者、办公、学习研究与内容创作 ${total} 套（已导入 ${imported}/${total} 套，含技能 + 操作剧本 + 配套小应用）`
+      : `内置开发者、办公、学习研究与内容创作 ${total} 套（含技能 + 操作剧本 + 配套小应用）`
+  }
+}
+
+function renderBundledWorkPacksList() {
+  if (!bundledWorkPackCatalog.length) return
+  updateWorkPackProgressIndicators()
+  const disabled = document.body.dataset.busy === 'true' ? ' disabled' : ''
+  bundledWorkPacks.innerHTML = bundledWorkPackCatalog.map(pack => {
+    const missing = pack.capabilities.filter(item => !item.available).map(item => item.id)
+    const installed = installedSkillNames.has(pack.skill)
+    const id = escapeHtml(pack.id)
+    const name = escapeHtml(pack.name)
+    const displayTitle = escapeHtml(workPackDisplayTitle(pack))
+    const categoryLabel = escapeHtml(WORK_PACK_CATEGORY_LABELS[pack.category] ?? pack.category ?? '工作包')
+    const action = missing.length ? '查看导入条件' : installed ? '重新检查' : '一键导入'
+    const capabilityNote = missing.length ? ` · 缺少能力：${escapeHtml(missing.join(', '))}` : ''
+    const includes = [
+      `<span class="work-pack-pill">技能 /${escapeHtml(pack.skill)}</span>`,
+      ...(pack.playbook ? [`<span class="work-pack-pill">操作剧本</span>`] : []),
+      ...(pack.miniApp ? [`<span class="work-pack-pill">配套小应用 · ${escapeHtml(pack.miniApp.title)}</span>`] : []),
+    ].join('')
+    const stepsHtml = Array.isArray(pack.playbook?.steps) && pack.playbook.steps.length
+      ? `<div class="work-pack-preview-block"><strong>操作剧本（${pack.playbook.steps.length} 步）</strong><ol>${pack.playbook.steps.map(step => `<li>${escapeHtml(step)}</li>`).join('')}</ol></div>`
+      : ''
+    const miniItemsHtml = Array.isArray(pack.miniApp?.previewItems) && pack.miniApp.previewItems.length
+      ? `<div class="work-pack-preview-block"><strong>配套小应用 · ${escapeHtml(pack.miniApp.title)}</strong><ul>${pack.miniApp.previewItems.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul></div>`
+      : ''
+    const previewHtml = (stepsHtml || miniItemsHtml)
+      ? `<details class="work-pack-preview"><summary>查看剧本步骤与配套小应用</summary><div class="work-pack-preview-body">${stepsHtml}${miniItemsHtml}<p class="work-pack-novice-tip">新手 3 步上手：① 点右侧「一键导入」 → ② 点「复制示例」 → ③ 回到对话粘贴发送即可体验。</p></div></details>`
+      : ''
+    const emblemSvg = workPackEmblemSvg(pack.category)
+    const emblemHtml = emblemSvg
+      ? `<span class="work-pack-emblem" data-work-pack-emblem="${escapeHtml(pack.category ?? '')}" aria-hidden="true">${emblemSvg}</span>`
+      : ''
+    return `<article class="item work-pack-card" data-work-pack-category="${escapeHtml(pack.category ?? '')}" data-work-pack-installed="${installed ? 'true' : 'false'}">
+      <div class="work-pack-head">
+        ${emblemHtml}
+        <div class="work-pack-title-block">
+          <div class="work-pack-meta-row">
+            <span class="work-pack-badge">${categoryLabel}</span>
+            ${installed ? '<span class="work-pack-installed-badge">已导入</span>' : ''}
+          </div>
+          <div class="name-row">
+            <span class="name">${displayTitle}</span>
+            <span class="meta">v${escapeHtml(pack.version)}</span>
+          </div>
+        </div>
+      </div>
+      <div class="work-pack-body">
+        <p class="description">${escapeHtml(pack.description)}</p>
+        <div class="work-pack-pills">${includes}${capabilityNote ? `<span class="meta">${capabilityNote}</span>` : ''}</div>
+        ${previewHtml}
+      </div>
+      <div class="item-actions work-pack-actions">
+        <button type="button" class="secondary" aria-label="复制${name}的试用示例" data-copy-work-pack="${id}">复制试用示例</button>
+        <button type="button" class="${installed ? 'secondary' : 'primary'}" aria-label="${action}：${name}" data-import-work-pack="${id}" data-mutation-control${disabled}>${action}</button>
+      </div>
+    </article>`
+  }).join('')
+}
+
 async function loadBundledWorkPacks() {
   try {
     bundledWorkPackCatalog = await window.dshDesktop.listBundledWorkPacks()
-    const disabled = document.body.dataset.busy === 'true' ? ' disabled' : ''
-    bundledWorkPacks.innerHTML = bundledWorkPackCatalog.map(pack => {
-      const missing = pack.capabilities.filter(item => !item.available).map(item => item.id)
-      const id = escapeHtml(pack.id)
-      const name = escapeHtml(pack.name)
-      const action = missing.length ? '查看导入条件' : '确认导入'
-      const capabilityNote = missing.length ? ` · 缺少能力：${escapeHtml(missing.join(', '))}` : ''
-      return `<article class="item">
-        <div>
-          <div class="name-row"><span class="name">${name}</span><span class="meta">v${escapeHtml(pack.version)}</span></div>
-          <p class="description">${escapeHtml(pack.description)}</p>
-          <p class="meta"><code>/${escapeHtml(pack.skill)}</code>${capabilityNote}</p>
-        </div>
-        <div>
-          <button type="button" class="secondary" aria-label="复制${name}的试用示例" data-copy-work-pack="${id}">复制试用示例</button>
-          <button type="button" class="primary" aria-label="${action}：${name}" data-import-work-pack="${id}" data-mutation-control${disabled}>${action}</button>
-        </div>
-      </article>`
-    }).join('')
+    renderBundledWorkPacksList()
   } catch (error) {
     bundledWorkPacksStatus.textContent = `读取社区工作包失败：${error.message}`
   }
 }
+
+bundledWorkPacksStatus.addEventListener('click', (event) => {
+  const copyBtn = event.target.closest('[data-copy-work-pack-after-import]')
+  if (!copyBtn) return
+  const pack = bundledWorkPackCatalog.find(item => item.id === copyBtn.dataset.copyWorkPackAfterImport)
+  if (!pack) return
+  void window.dshDesktop.copyText(pack.starter)
+    .then(() => notify('已复制示例！现在切回对话窗口直接粘贴发送即可使用。'))
+    .catch(error => notify(error.message, true))
+})
 
 bundledWorkPacks.addEventListener('click', (event) => {
   const button = event.target.closest('[data-copy-work-pack], [data-import-work-pack]')
@@ -285,12 +414,15 @@ bundledWorkPacks.addEventListener('click', (event) => {
       const result = await window.dshDesktop.importBundledWorkPack(pack.id)
       if (result.status === 'review') {
         renderPresetPlan(result.plan)
+        await activateTab(document.getElementById('presets-tab'), true)
         presetPlanElement.scrollIntoView({ block: 'nearest' })
         bundledWorkPacksStatus.textContent = result.plan.capabilities.some(item => !item.available)
           ? '导入需要当前 Runtime 提供预览中列出的能力。'
-          : '发现同名技能。请在预览中选择保留或替换。'
+          : '发现同名技能。请在下方预览中选择保留或替换。'
       } else {
-        bundledWorkPacksStatus.textContent = `${pack.name}已可用。在对话中选取 /${pack.skill}。`
+        installedSkillNames.add(pack.skill)
+        renderBundledWorkPacksList()
+        bundledWorkPacksStatus.innerHTML = `<span class="work-pack-status-row"><span>${escapeHtml(pack.name)}已导入成功！可在对话中输入 <code>/${escapeHtml(pack.skill)}</code> 使用。</span><button type="button" class="secondary work-pack-status-btn" data-copy-work-pack-after-import="${escapeHtml(pack.id)}">复制示例去对话</button></span>`
       }
     } catch (error) {
       bundledWorkPacksStatus.textContent = `导入失败：${error.message}`
@@ -662,6 +794,7 @@ const NATIVE_PLUGINS = [
   {
     id: 'pet',
     packageName: '@linxin666/dsh-pet',
+    author: 'ningbainb',
     category: 'ui',
     icon: 'smile',
   },
@@ -1174,6 +1307,9 @@ async function refresh() {
     renderPlugins(inventory.plugins)
     renderNativePlugins(inventory.plugins)
     skillList.innerHTML = inventory.skills.length ? inventory.skills.map(skillMarkup).join('') : '<p class="empty">尚未发现技能</p>'
+    installedSkillNames = new Set(inventory.skills.map(skill => skill.name).filter(Boolean))
+    if (bundledWorkPackCatalog.length) renderBundledWorkPacksList()
+    else void loadBundledWorkPacks()
     renderMarket()
     if (extensionOperations.busy) setOperationBusy(true)
   } catch (error) {
@@ -1503,7 +1639,7 @@ async function activateTab(tab, focus = false, settingOverride, plugin, userActi
       panel.hidden = !active
       panel.classList.toggle('active', active)
     }
-    if (tab.dataset.tab === 'presets') void loadBundledWorkPacks()
+    if ((tab.dataset.tab === 'work-packs' || tab.dataset.tab === 'presets') && typeof loadBundledWorkPacks === 'function') void loadBundledWorkPacks()
   }
   if (setting) applyPanels()
   else {
@@ -1587,13 +1723,21 @@ for (const button of document.querySelectorAll('[data-open-dock-tab], [data-open
       target.click()
       return
     }
-    void activateTab(target, true, undefined, undefined, button.hasAttribute('data-open-dock-tab'), button.dataset.nativeDestination)
+    const scrollTargetId = button.dataset.scrollTarget
+    void Promise.resolve(activateTab(target, true, undefined, undefined, button.hasAttribute('data-open-dock-tab'), button.dataset.nativeDestination)).then(() => {
+      if (!scrollTargetId) return
+      setTimeout(() => {
+        document.getElementById(scrollTargetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 80)
+    })
   })
 }
 const searchEntries = [
+  ['社区工作包', '工作包 场景工作包 开发者 办公 学习研究 内容创作 发布前变更审阅 费用明细核对 来源证据笔记 可发布内容审稿 操作剧本 小应用 模板 场景', 'work-packs-tab'],
+  ['本机成长中心', '成长 成长中心 本机成长概览 成长报告 复盘 记忆复盘 任务复盘 技能草案 30天 趋势 失败归因', 'personal-prompt-tab', 'personal-prompt'],
   ['皮肤与壁纸', '外观 试穿 配色 背景 Wallpaper 主题 15套皮肤 赛博 二次元', 'skins-page-tab'],
   ['模型与能力', '模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 聚合中转 Model Relay Claude GPT Gemini DeepSeek 一键接入 一键登录 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
-  ['用量与余额', '统计 token 额度 套餐 费用 供应商 缓存命中 消费', 'usage-tab'],
+  ['用量与余额', '统计 token 额度 套餐 费用 供应商 缓存命中 消费 省流 对话缓存 重复操作防护 死循环 效率 委派费用', 'usage-tab'],
   ['会话管理', '聊天历史 搜索 归档 恢复 清理 检查点 导出 回放', 'sessions-tab'],
   ['共享浏览器', '独立组件 下载 取消 重试 浏览器权限 网页抓取', 'shared-browser-tab'],
   ['ningbaiuse', '智能操控 Smart Control Browser Use Computer Use 浏览器 电脑 Playwright Cua 网页操控 填表', 'control-page-tab'],
@@ -1601,27 +1745,28 @@ const searchEntries = [
   ['nbfast', 'fastops fast-ops Fast Ops 省 Token 省token 批量操作 Token-Efficient Batch Toolkit 批量读取 搜索 CAS 编辑 表格 结果缓存 仓库地图 代码大纲', 'fast-ops-tab'],
   ['IM 远程通道中心', 'IM Hub 飞书 钉钉 企业微信 企微 Webhook 双端审批 通知 手机远程', 'im-hub-tab'],
   ['团队功能开关', 'Agent Team 协作 多智能体 团队', 'agent-team-tab'],
-  ['任务看板', '任务 管理 进度 Task Board Kanban 定时 自动化', 'task-board-tool'],
+  ['任务看板', '任务 管理 进度 Task Board Kanban 定时 自动化 工作流 自动工作流 主动工作流 文件监听 网页监控 联动触发 验收 复盘 Pilot', 'task-board-tool'],
   ['SSH 远程开发', '服务器 连接 终端 Remote 主机 OpenSSH', 'ssh-tool'],
   ['模型高级 (Value Mode)', '模型协作 性价比模式 Value Mode 主控 执行模型 成本 策略 提示词定制', 'value-mode-tab'],
   ['回复偏好', '个人偏好 Prompt 提示词 全局 工作区 办公模式 专业模式', 'personal-prompt-tab', 'personal-prompt'],
-  ['记忆', '个人偏好 本地记忆 待确认建议 全局 项目 会话 Memory 知识库', 'personal-prompt-tab', 'memory'],
+  ['记忆', '个人偏好 本地记忆 待确认建议 全局 项目 会话 Memory 知识库 复盘', 'personal-prompt-tab', 'memory'],
   ['图像理解', '视觉模型 图片 端点 截屏 框选截图 扫描 PDF', 'describe-image-tab'],
   ['已安装插件', '社区扩展 更新 卸载 本地目录 办公连接器 隐私防护 私人小应用', 'plugins-tab'],
   ['创意工坊', '创意工坊 插件市场 社区 群友作品 发现', 'market-tab'],
   ['插件设置', '自动更新 未知兼容 开发者 内置能力 维护', 'plugin-settings-tab'],
-  ['插件自带配置', '插件选项 参数 原生设置 隐私 桌宠', 'plugin-options-tab'],
-  ['本地技能', '技能中心 导入技能 Skill', 'skills-local-tab'],
+  ['插件自带配置', '插件选项 参数 原生设置 隐私 桌宠 鲸鱼 桌面宠物 智能下一句', 'plugin-options-tab'],
+  ['本地技能', '技能中心 导入技能 Skill 工作包', 'skills-local-tab'],
   ['技能市场', 'Skills MCP Hooks 套件 来源', 'skill-market-tab'],
   ['QQ 机器人', '绑定 扫码 私聊 群聊', 'qqbot-tab'],
   ['外观与动效', '鲸鱼粒子 主题 粒子背景 动效', 'particle-theme-tab'],
-  ['环境预设', '备份与迁移 导入 导出 Preset dshpack 场景套装', 'presets-tab'],
+  ['环境预设', '备份与迁移 导入 导出 Preset dshpack 场景套装 社区工作包', 'presets-tab'],
   ['对话导入', 'Claude Codex 历史 导入', 'conversation-tab'],
-  ['旧配置迁移', 'Web Profile 迁移', 'migration-tab'],
+  ['旧配置迁移', 'Web Profile 网页版 迁移 旧配置', 'migration-tab'],
   ['诊断与恢复', '故障 隔离 网络 检查 重置 快照 隐私自检', 'recovery-tab'],
   ['数据目录迁移', '迁移 数据目录 缓存 磁盘 Data Location', 'data-location-tab'],
   ['审批收件箱', '多 Agent 待审批 工具调用 Git Diff 工作区变更 Approval Inbox 任务动态', 'agent-inbox-tab'],
   ['Antigravity CLI (Gemini)', '模型 Google Gemini 订阅 agy 供应商 本地助手', 'llm-antigravity-tab'],
+  ['截屏快捷键', '框选截屏 截图 全局快捷键 自定义快捷键 Alt+Shift+S Alt+X F1 shortcut screenshot', 'models-tab', undefined, 'desktop-shortcuts-section'],
   ['存储位置', '程序目录 安装路径 数据 缓存 文件夹', 'desktop-storage-locations'],
 ]
 const dockSearch = document.querySelector('#dock-search')
@@ -1658,20 +1803,22 @@ function renderFeatureSearch() {
   if (!query) return
   const terms = query.split(/\s+/u)
   const matches = []
-  for (const [title, aliases, id, setting] of searchEntries) {
+  for (const [title, aliases, id, setting, scrollTargetId] of searchEntries) {
     const target = document.getElementById(id)
     if (!target) continue
     const group = target.dataset.group ?? target.closest('[data-tab-group]')?.dataset.tabGroup ?? 'desktop-settings'
-    const path = setting === 'memory' ? `${groupTitles[group][1]} › 个人偏好` : groupTitles[group][1]
+    const path = setting === 'memory'
+      ? `${groupTitles[group][1]} › 个人偏好`
+      : groupTitles[group][1]
     const score = searchRank(title.toLowerCase(), `${path} ${aliases}`.toLowerCase(), query, terms)
-    if (Number.isFinite(score)) matches.push({ title, id, setting, target, path, score })
+    if (Number.isFinite(score)) matches.push({ title, id, setting, scrollTargetId, target, path, score })
   }
   matches.sort((left, right) => left.score - right.score)
-  for (const { title, id, setting, target, path } of matches) {
+  for (const { title, id, setting, scrollTargetId, target, path } of matches) {
     const button = document.createElement('button')
     button.type = 'button'
     const label = document.createElement('span')
-    label.id = `dock-result-${id}-${setting ?? 'page'}`
+    label.id = `dock-result-${id}-${setting ?? scrollTargetId ?? 'page'}`
     label.textContent = title
     const location = document.createElement('small')
     location.id = `${label.id}-location`
@@ -1690,7 +1837,12 @@ function renderFeatureSearch() {
         target.open = true
         target.querySelector('summary')?.focus()
       } else {
-        activateTab(target, true, setting, undefined, true)
+        void Promise.resolve(activateTab(target, true, setting, undefined, true)).then(() => {
+          if (!scrollTargetId) return
+          setTimeout(() => {
+            document.getElementById(scrollTargetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }, 80)
+        })
       }
     })
     searchItems.append(button)
@@ -2499,3 +2651,250 @@ bindWorkbenchSuite(document.getElementById('workbench-suite'), {
 activateTab(initialTab, false, initialSetting)
 await refresh()
 void checkPluginUpdates({ silent: true })
+
+{
+  const recorder = document.getElementById('screenshot-shortcut-recorder')
+  const valueEl = document.getElementById('screenshot-shortcut-value')
+  const hintEl = document.getElementById('screenshot-shortcut-hint')
+  const statusEl = document.getElementById('screenshot-shortcut-status')
+  const resetBtn = document.getElementById('screenshot-shortcut-reset')
+  const clearBtn = document.getElementById('screenshot-shortcut-clear')
+  const feedbackEl = document.getElementById('screenshot-shortcut-feedback')
+  const presetChips = Array.from(document.querySelectorAll('[data-shortcut-preset]'))
+
+  if (recorder && valueEl && hintEl && statusEl && resetBtn && clearBtn && feedbackEl) {
+    const isDarwin = /Mac|Darwin/i.test(navigator.platform || navigator.userAgent || '')
+    const SHORTCUT_ERROR_COPY = {
+      'shortcut-unavailable': '该快捷键已被其他软件占用，已保留原快捷键。',
+      'reserved-shortcut': '为避免与系统或复制粘贴等常用快捷键冲突，不支持该组合键。',
+      'modifier-required': '普通按键请搭配 Ctrl 或 Alt 使用，或直接使用 F1–F12 功能键。',
+      'invalid-shortcut': '暂不支持该按键组合，请换一个组合重试。',
+    }
+    const SPECIAL_CODE_KEYS = new Map([
+      ['PrintScreen', 'PrintScreen'],
+      ['Space', 'Space'],
+      ['Tab', 'Tab'],
+      ['Insert', 'Insert'],
+      ['Delete', 'Delete'],
+      ['Home', 'Home'],
+      ['End', 'End'],
+      ['PageUp', 'PageUp'],
+      ['PageDown', 'PageDown'],
+      ['ArrowUp', 'Up'],
+      ['ArrowDown', 'Down'],
+      ['ArrowLeft', 'Left'],
+      ['ArrowRight', 'Right'],
+      ['Minus', 'Minus'],
+      ['Equal', 'Equal'],
+      ['BracketLeft', 'BracketLeft'],
+      ['BracketRight', 'BracketRight'],
+      ['Backslash', 'Backslash'],
+      ['Semicolon', 'Semicolon'],
+      ['Quote', 'Quote'],
+      ['Comma', 'Comma'],
+      ['Period', 'Period'],
+      ['Slash', 'Slash'],
+      ['Backquote', 'Backquote'],
+    ])
+    const MODIFIER_CODES = new Set([
+      'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight',
+      'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight',
+    ])
+
+    let recording = false
+    let saving = false
+    let currentState = {
+      shortcut: 'Alt+Shift+S',
+      defaultShortcut: 'Alt+Shift+S',
+      registered: false,
+    }
+
+    function formatShortcutForDisplay(accelerator) {
+      if (!accelerator) return ''
+      return accelerator
+        .split('+')
+        .map(part => {
+          if (part === 'CommandOrControl') return isDarwin ? 'Cmd' : 'Ctrl'
+          if (part === 'Control') return 'Ctrl'
+          if (part === 'Alt') return isDarwin ? 'Option' : 'Alt'
+          if (part === 'Super') return isDarwin ? 'Cmd' : 'Win'
+          return part
+        })
+        .join('+')
+    }
+
+    function keyTokenFromEvent(event) {
+      const code = event.code || ''
+      if (MODIFIER_CODES.has(code)) return undefined
+      if (/^Key([A-Z])$/u.test(code)) return code.slice(3)
+      if (/^Digit([0-9])$/u.test(code)) return code.slice(5)
+      if (/^F([1-9]|1[0-9]|2[0-4])$/u.test(code)) return code
+      if (SPECIAL_CODE_KEYS.has(code)) return SPECIAL_CODE_KEYS.get(code)
+      const key = event.key || ''
+      if (/^[a-z]$/iu.test(key)) return key.toUpperCase()
+      if (/^[0-9]$/u.test(key)) return key
+      if (/^F([1-9]|1[0-9]|2[0-4])$/iu.test(key)) return key.toUpperCase()
+      return undefined
+    }
+
+    function acceleratorFromKeyEvent(event) {
+      const token = keyTokenFromEvent(event)
+      if (!token) return undefined
+      const mods = []
+      if (event.ctrlKey || event.metaKey) mods.push('CommandOrControl')
+      if (event.altKey) mods.push('Alt')
+      if (event.shiftKey) mods.push('Shift')
+      return mods.length > 0 ? `${mods.join('+')}+${token}` : token
+    }
+
+    function showFeedback(text, tone = 'muted') {
+      if (!text) {
+        feedbackEl.hidden = true
+        feedbackEl.textContent = ''
+        feedbackEl.removeAttribute('data-tone')
+        return
+      }
+      feedbackEl.textContent = text
+      feedbackEl.dataset.tone = tone
+      feedbackEl.hidden = false
+    }
+
+    function renderShortcutState(state) {
+      if (state) currentState = state
+      const active = currentState.shortcut || ''
+      const display = formatShortcutForDisplay(active)
+      valueEl.textContent = recording ? '请按下组合键…' : (display || '已禁用')
+      hintEl.textContent = recording ? 'Esc 取消 · Backspace 禁用' : '点击录制'
+      recorder.dataset.recording = recording ? 'true' : 'false'
+      if (!active) {
+        statusEl.textContent = '已禁用'
+        statusEl.dataset.tone = 'muted'
+      } else if (recording) {
+        statusEl.textContent = '录制中'
+        statusEl.dataset.tone = 'muted'
+      } else if (currentState.registered) {
+        statusEl.textContent = '已生效'
+        statusEl.dataset.tone = 'ok'
+      } else {
+        statusEl.textContent = '已被占用'
+        statusEl.dataset.tone = 'warn'
+      }
+      resetBtn.disabled = saving || active === (currentState.defaultShortcut || 'Alt+Shift+S')
+      clearBtn.disabled = saving || active === ''
+      for (const chip of presetChips) {
+        const preset = chip.dataset.shortcutPreset || ''
+        chip.setAttribute('aria-pressed', active === preset ? 'true' : 'false')
+        chip.disabled = saving
+        if (preset === 'Alt+Shift+S') chip.textContent = `默认 ${formatShortcutForDisplay(preset)}`
+        else if (preset === 'Alt+X') chip.textContent = `双键 ${formatShortcutForDisplay(preset)}`
+        else if (preset === 'F1') chip.textContent = '单键 F1'
+        else chip.textContent = formatShortcutForDisplay(preset)
+      }
+    }
+
+    async function setRecordingMode(next) {
+      const target = next === true
+      if (target === recording) return
+      recording = target
+      renderShortcutState()
+      try {
+        const state = await window.dshDesktop?.setScreenshotShortcutRecording?.(target)
+        if (state && !recording) renderShortcutState(state)
+      } catch {}
+    }
+
+    async function applyShortcut(nextShortcut, successNote) {
+      if (saving) return
+      saving = true
+      recording = false
+      renderShortcutState()
+      try {
+        const result = await window.dshDesktop?.setScreenshotShortcut?.(nextShortcut)
+        if (!result) {
+          showFeedback('当前桌面版本不支持修改全局快捷键。', 'error')
+          return
+        }
+        renderShortcutState(result)
+        if (result.ok) {
+          showFeedback(successNote || (result.shortcut ? `已启用截屏快捷键 ${formatShortcutForDisplay(result.shortcut)}` : '已禁用全局截屏快捷键'), 'ok')
+        } else {
+          showFeedback(SHORTCUT_ERROR_COPY[result.error] || '快捷键设置失败，已保留原设置。', 'error')
+        }
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : '快捷键设置失败。', 'error')
+      } finally {
+        saving = false
+        renderShortcutState()
+      }
+    }
+
+    recorder.addEventListener('click', () => {
+      if (saving) return
+      showFeedback('')
+      void setRecordingMode(!recording)
+    })
+
+    recorder.addEventListener('keydown', (event) => {
+      if (!recording || saving) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        void setRecordingMode(false)
+        showFeedback('已取消录制', 'muted')
+        return
+      }
+      if (MODIFIER_CODES.has(event.code)) {
+        event.preventDefault()
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      if ((event.key === 'Backspace' || event.code === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+        void applyShortcut('', '已禁用全局截屏快捷键')
+        return
+      }
+      const accelerator = acceleratorFromKeyEvent(event)
+      if (!accelerator) {
+        showFeedback(SHORTCUT_ERROR_COPY['invalid-shortcut'], 'error')
+        return
+      }
+      void applyShortcut(accelerator)
+    })
+
+    recorder.addEventListener('blur', () => {
+      if (recording) void setRecordingMode(false)
+    })
+    window.addEventListener('blur', () => {
+      if (recording) void setRecordingMode(false)
+    })
+    window.addEventListener('pagehide', () => {
+      if (recording) void setRecordingMode(false)
+    })
+
+    resetBtn.addEventListener('click', () => {
+      void applyShortcut(currentState.defaultShortcut || 'Alt+Shift+S', `已恢复默认快捷键 ${formatShortcutForDisplay(currentState.defaultShortcut || 'Alt+Shift+S')}`)
+    })
+    clearBtn.addEventListener('click', () => {
+      void applyShortcut('', '已禁用全局截屏快捷键')
+    })
+    for (const chip of presetChips) {
+      chip.addEventListener('click', () => {
+        const preset = chip.dataset.shortcutPreset
+        if (preset) void applyShortcut(preset)
+      })
+    }
+
+    if (typeof window.dshDesktop?.onScreenshotShortcutChanged === 'function') {
+      window.dshDesktop.onScreenshotShortcutChanged(state => {
+        if (!recording && !saving && state) renderShortcutState(state)
+      })
+    }
+    if (typeof window.dshDesktop?.getScreenshotShortcut === 'function') {
+      void window.dshDesktop.getScreenshotShortcut()
+        .then(state => renderShortcutState(state))
+        .catch(() => renderShortcutState())
+    } else {
+      renderShortcutState()
+    }
+  }
+}

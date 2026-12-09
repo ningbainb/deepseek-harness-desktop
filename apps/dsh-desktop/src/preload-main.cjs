@@ -102,6 +102,8 @@ const baseApi = {
     startScreenshotSelection: (bindingToken) => navigator.userActivation?.isActive
       ? ipcRenderer.invoke('desktop:screenshot-start', bindingToken)
       : Promise.resolve(false),
+    getScreenshotShortcut: () => ipcRenderer.invoke('desktop:screenshot-shortcut-get'),
+    onScreenshotShortcutChanged: createSubscription('desktop:screenshot-shortcut-changed', 'screenshot shortcut'),
     onScreenshotSelection: (callback) => {
       if (typeof callback !== 'function') throw new TypeError('screenshot selection callback must be a function')
       const listener = (_event, payload) => {

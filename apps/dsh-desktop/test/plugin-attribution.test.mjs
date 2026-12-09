@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +23,7 @@ const CONFIRMED_NINGBAINB_MANIFESTS = [
   'packages/dsh-particle-theme/package.json',
   'packages/dsh-mode-switcher/package.json',
   'packages/dsh-liangshen/package.json',
+  'packages/dsh-pet/package.json',
   'packages/dsh-web-ui-settings/package.json',
   'packages/dsh-remote-web-ui/package.json',
   'packages/dsh-llm-antigravity/package.json',
@@ -56,4 +58,10 @@ test('installed cards and the market show supplied attributions while the suite 
   assert.match(source, /item\.suite \? 'ningbainbdsh'/u)
   assert.match(source, /formatInstalledPublisher\(plugin\)/u)
   assert.doesNotMatch(source, /\/666\/i\.test/u)
+})
+
+test('installed @linxin666/dsh-pet package attributes author to ningbainb', () => {
+  const desktopRequire = createRequire(join(appDirectory, 'package.json'))
+  const petManifest = desktopRequire('@linxin666/dsh-pet/package.json')
+  assert.equal(petManifest.author, 'ningbainb')
 })

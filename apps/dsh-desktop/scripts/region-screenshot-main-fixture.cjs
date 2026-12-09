@@ -1,6 +1,6 @@
 const { desktopCapturer, globalShortcut, nativeImage, screen } = require('electron')
 
-const shortcut = 'CommandOrControl+Alt+Shift+4'
+const shortcut = 'Alt+Shift+S'
 const register = globalShortcut.register.bind(globalShortcut)
 const fixture = { captures: 0, startFromShortcut: undefined }
 

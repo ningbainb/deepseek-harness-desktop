@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
+  DEFAULT_SCREENSHOT_SHORTCUT,
+  DesktopScreenshotShortcutStore,
+  formatScreenshotShortcutLabel,
   installDesktopScreenshotSelection,
+  normalizeScreenshotShortcut,
   SCREENSHOT_SHORTCUT,
   screenshotCrop,
   screenshotThumbnailSize,
+  validateScreenshotShortcut,
 } from '../src/screenshot-selection.mjs'
 
 function fixture(t) {
@@ -190,4 +198,107 @@ test('renderer loss during hidden recapture restores the window without sending 
   f.contents.emit('render-process-gone')
   assert.equal(f.showCalls(), 1)
   assert.deepEqual(f.frames.map(frame => frame.phase), ['start'])
+})
+
+test('screenshot shortcut defaults to Alt+Shift+S and validates custom accelerators', () => {
+  assert.equal(DEFAULT_SCREENSHOT_SHORTCUT, 'Alt+Shift+S')
+  assert.equal(SCREENSHOT_SHORTCUT, 'Alt+Shift+S')
+  assert.equal(normalizeScreenshotShortcut(undefined), 'Alt+Shift+S')
+  assert.equal(normalizeScreenshotShortcut('ctrl+alt+a'), 'Control+Alt+A')
+  assert.equal(normalizeScreenshotShortcut('cmdorctrl+alt+a'), 'CommandOrControl+Alt+A')
+  assert.equal(normalizeScreenshotShortcut('option+x'), 'Alt+X')
+  assert.equal(normalizeScreenshotShortcut('f1'), 'F1')
+  assert.equal(normalizeScreenshotShortcut(''), '')
+  assert.equal(formatScreenshotShortcutLabel('CommandOrControl+Alt+A', 'win32'), 'Ctrl+Alt+A')
+  assert.equal(formatScreenshotShortcutLabel('CommandOrControl+Alt+A', 'darwin'), 'Cmd+Option+A')
+
+  assert.deepEqual(validateScreenshotShortcut('a'), { ok: false, error: 'modifier-required' })
+  assert.deepEqual(validateScreenshotShortcut('Shift+A'), { ok: false, error: 'modifier-required' })
+  assert.deepEqual(validateScreenshotShortcut('Ctrl+C'), { ok: false, error: 'reserved-shortcut' })
+  assert.deepEqual(validateScreenshotShortcut('Alt+F4'), { ok: false, error: 'reserved-shortcut' })
+  assert.deepEqual(validateScreenshotShortcut('Alt+Shift'), { ok: false, error: 'invalid-shortcut' })
+})
+
+test('DesktopScreenshotShortcutStore persists custom shortcuts and falls back on corrupt files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-screenshot-shortcut-store-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'desktop-screenshot-shortcut.json')
+  const store = new DesktopScreenshotShortcutStore(path)
+
+  assert.deepEqual(await store.load(), { shortcut: 'Alt+Shift+S', customized: false })
+  await store.save('alt+x')
+  assert.deepEqual(await store.load(), { shortcut: 'Alt+X', customized: true })
+  await store.save('')
+  assert.deepEqual(await store.load(), { shortcut: '', customized: true })
+
+  await writeFile(path, '{not json', 'utf8')
+  assert.deepEqual(await store.load(), { shortcut: 'Alt+Shift+S', customized: false })
+})
+
+test('shortcut rebinding supports live updates, recording pause/resume, disable, and conflict rollback', async t => {
+  const f = fixture(t)
+  assert.equal(f.hotkeys.has('Alt+Shift+S'), true)
+
+  f.hotkeys.set('Alt+Q', undefined)
+  const originalRegister = f.hotkeys
+  assert.equal(originalRegister.has('Alt+Shift+S'), true)
+
+  const main = new EventEmitter()
+  const contents = new EventEmitter()
+  contents.ipc = new EventEmitter()
+  contents.ipc.handle = (channel, callback) => contents.ipc.on(channel, callback)
+  contents.ipc.removeHandler = channel => contents.ipc.removeAllListeners(channel)
+  contents.mainFrame = { url: 'dsh-runtime://app/conversation', send() {} }
+  contents.isDestroyed = () => false
+  main.webContents = contents
+  main.isDestroyed = () => false
+
+  const active = new Map()
+  const blocked = new Set(['Alt+Z'])
+  const widget = installDesktopScreenshotSelection({
+    window: main,
+    BrowserWindow: class {},
+    desktopCapturer: { async getSources() { return [] } },
+    globalShortcut: {
+      register(key, cb) {
+        if (blocked.has(key)) return false
+        active.set(key, cb)
+        return true
+      },
+      unregister(key) {
+        active.delete(key)
+      },
+    },
+    screen: new EventEmitter(),
+    nativeImage: {},
+  })
+  t.after(() => widget.dispose())
+
+  assert.equal(active.has('Alt+Shift+S'), true)
+  const pauseState = widget.setRecording(true)
+  assert.equal(pauseState.registered, false)
+  assert.equal(active.has('Alt+Shift+S'), false)
+  const resumeState = widget.setRecording(false)
+  assert.equal(resumeState.registered, true)
+  assert.equal(active.has('Alt+Shift+S'), true)
+
+  const rebound = widget.setShortcut('Alt+X')
+  assert.equal(rebound.ok, true)
+  assert.equal(rebound.shortcut, 'Alt+X')
+  assert.equal(rebound.registered, true)
+  assert.equal(active.has('Alt+Shift+S'), false)
+  assert.equal(active.has('Alt+X'), true)
+
+  const conflict = widget.setShortcut('Alt+Z')
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.error, 'shortcut-unavailable')
+  assert.equal(conflict.shortcut, 'Alt+X')
+  assert.equal(conflict.registered, true)
+  assert.equal(active.has('Alt+X'), true)
+
+  const disabled = widget.setShortcut('')
+  assert.equal(disabled.ok, true)
+  assert.equal(disabled.shortcut, '')
+  assert.equal(disabled.registered, false)
+  assert.equal(active.has('Alt+X'), false)
 })

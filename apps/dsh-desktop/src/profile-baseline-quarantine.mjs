@@ -290,7 +290,10 @@ export class DesktopProfileBaselineQuarantine {
         readFileIfPresent(join(this.dshHome, 'cordis.patch.yml'), 'utf8'),
         readFileIfPresent(join(this.profileDir, 'package.json'), 'utf8'),
       ])
-      if (stripDesktopManagedSections(profilePatch ?? '').length > 0) return true
+      const profileRemainder = stripDesktopManagedSections(profilePatch ?? '')
+      // The SDK removes these opt-outs when pets are enabled. They cannot load a plugin.
+      const disabledPetRows = /^(?:- id: (?:pet|dafeiyu-pet)\r?\n  disabled: true(?:\r?\n|$))+$/u
+      if (profileRemainder.length > 0 && !disabledPetRows.test(profileRemainder)) return true
       if (stripDesktopManagedSections(homePatch ?? '').length > 0) return true
       if (profileManifest === undefined) return false
       try {

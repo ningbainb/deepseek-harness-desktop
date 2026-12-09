@@ -3,12 +3,20 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 let members
 
+/** Pet plugins are composed into the Desktop bundle with explicit row IDs (`pet`, `dafeiyu-pet`)
+ * so their switches in the official Plugins panel must control those exact composed rows. */
+const EXTRA_DESKTOP_FEATURE_ROWS = {
+  '@linxin666/dsh-pet': ['pet'],
+  'dsh-dafeiyu-pet': ['dafeiyu-pet'],
+}
+
 /** Only these exact Desktop composition rows belong to the switch on a native feature card. */
 export function workbenchFeatureRows() {
   const catalog = require('@ningbainb/ningbainbdsh/catalog.json')
-  return Object.fromEntries(catalog.members
+  const fromCatalog = Object.fromEntries(catalog.members
     .filter(member => member.role === 'feature' && member.name.startsWith('@ningbainb/') && member.desktopIds.length)
     .map(member => [member.name, member.desktopIds]))
+  return { ...fromCatalog, ...EXTRA_DESKTOP_FEATURE_ROWS }
 }
 
 // Read the same shipped catalog as the Dock, only when the native inventory is requested.

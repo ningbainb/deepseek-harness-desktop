@@ -72,7 +72,7 @@ async function createAuthenticatedRuntimeFetch(launchUrl) {
   const exchange = await fetch(launchUrl, {
     redirect: 'manual',
     signal: AbortSignal.timeout(5_000),
-  })
+  }).catch(error => { throw new Error('Runtime launch-token exchange failed', { cause: error }) })
   let cookie
   if (exchange.status === 303) {
     assert.equal(new URL(exchange.headers.get('location'), launchUrl).pathname, '/')
@@ -86,7 +86,10 @@ async function createAuthenticatedRuntimeFetch(launchUrl) {
   return async (path = '/', init = {}) => {
     const headers = new Headers(init.headers)
     if (cookie !== undefined) headers.set('cookie', cookie)
-    return fetch(new URL(path, baseUrl), { ...init, headers })
+    const url = new URL(path, baseUrl)
+    return fetch(url, { ...init, headers }).catch(error => {
+      throw new Error(`Runtime ${init.method ?? 'GET'} ${url.pathname} failed: ${error.message}`, { cause: error })
+    })
   }
 }
 

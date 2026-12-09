@@ -16,6 +16,6 @@ export function nextDesktopDefaults(marker, isNewInstallation) {
 /** Other rows may be explicit opt-outs, even inside the managed section after an SDK save. */
 export function retireLegacyMinimalStatsDefault(managedSection) {
   const footer = managedSection.replaceAll('\r\n', '\n').trimEnd()
-  if (!footer.endsWith(`\n${MINIMAL_PET_OVERRIDES}${legacyStatsOverride}`)) return managedSection
+  if (!footer.endsWith(`\n${legacyStatsOverride}`)) return managedSection
   return managedSection.slice(0, managedSection.lastIndexOf('- id: live-stats'))
 }

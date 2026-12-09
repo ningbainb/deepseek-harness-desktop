@@ -263,8 +263,8 @@ const cumulativeTopics = [
     entries: [
       {
         id: 'screenshot',
-        zh: ['增强框选截屏（准星、像素标尺、全屏与隐藏主窗）', '点击输入栏截屏按钮或按 Ctrl+Alt+Shift+4 启动：提供高精度对齐准星、实时物理像素尺寸、一键截取全屏，以及「隐藏主窗重截」抓取底层窗口并直接插入对话。'],
-        en: ['Enhanced region screenshot (crosshair, live size, full-screen & hide-window)', 'Start from the composer or Ctrl+Alt+Shift+4 with alignment crosshairs, live pixel dimensions, one-click full-screen capture, and Hide DSH capture to grab windows behind the app.'],
+        zh: ['增强框选截屏（准星、像素标尺、全屏与隐藏主窗）', '点击输入栏截屏按钮或按 Alt+Shift+S 启动，并可在「拓展坞 → 桌面设置」自由录制自定义全局快捷键或切换快捷预设；支持对齐准星、实时像素尺寸、一键全屏与「隐藏主窗重截」直接插入对话。'],
+        en: ['Enhanced region screenshot (crosshair, live size, full-screen & hide-window)', 'Start from the composer or Alt+Shift+S, or customize the global shortcut in Extension Dock → Desktop Settings; supports alignment crosshairs, live pixel dimensions, full-screen capture, and Hide DSH capture.'],
       },
       {
         id: 'ssh-config',

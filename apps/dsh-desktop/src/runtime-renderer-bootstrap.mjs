@@ -64,6 +64,52 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
     }
     return response
   }
+  async function observeFeatureToggle(input, init) {
+    let entryId
+    let requestedEnabled
+    try {
+      const rawBody = typeof init?.body === 'string'
+        ? init.body
+        : input instanceof target.Request ? await input.clone().text() : undefined
+      if (typeof rawBody === 'string' && rawBody.length <= 16_384) {
+        const parsed = JSON.parse(rawBody)
+        const args = parsed?.payload?.args
+        if (Array.isArray(args)) {
+          if (typeof args[0] === 'string') entryId = args[0]
+          if (typeof args[1] === 'boolean') requestedEnabled = args[1]
+        } else if (args && typeof args === 'object') {
+          const rawId = args.id ?? args.entryId
+          if (typeof rawId === 'string') entryId = rawId
+          if (typeof args.enabled === 'boolean') requestedEnabled = args.enabled
+        }
+      }
+    } catch { /* Never interfere with the underlying SDK RPC. */ }
+    const response = await target.fetch(input, init)
+    if (!entryId || typeof requestedEnabled !== 'boolean' || !response.ok) return response
+    const read = response.json.bind(response)
+    response.json = async () => {
+      const envelope = await read()
+      if (envelope?.type === 'server-response' && envelope.result?.ok) {
+        const nextEnabled = typeof envelope.result.value?.enabled === 'boolean'
+          ? envelope.result.value.enabled
+          : requestedEnabled
+        let changed = false
+        const next = Object.create(null)
+        for (const [pkgName, row] of Object.entries(features)) {
+          if (row && row.entryId === entryId && row.enabled !== nextEnabled) {
+            next[pkgName] = Object.freeze({ ...row, enabled: nextEnabled })
+            changed = true
+          } else {
+            next[pkgName] = row
+          }
+        }
+        if (changed) publishFeatures(next)
+      }
+      return envelope
+    }
+    return response
+  }
+
   let opening = 0
   let quiescing = false
   bridge.onRuntimeStream(frame => {
@@ -291,6 +337,7 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
       if (url.protocol === 'dsh-runtime:' && url.hostname === 'app' && url.pathname.startsWith(pluginApiPrefix)) {
         const operation = url.pathname.slice(pluginApiPrefix.length)
         if (operation === 'listPlugins' && featureIds.size) return readFeatureInventory(forwarded, init)
+        if (operation === 'setPluginEnabled' && featureIds.size) return observeFeatureToggle(forwarded, init)
         if (!pluginReads.has(operation) && !workerPluginControls.has(operation)) return mutatePlugin(url, forwarded, init, operation)
       }
       return target.fetch(forwarded, init)

@@ -330,6 +330,7 @@
       "features": [
         "recent-turn-query-preserves-direct-user-text-and-scope",
         "live-memory-query-folds-only-turn-boundaries-and-direct-user-input",
+        "turn-reuse-evidence-augments-the-turn-tail-without-conversation-actions",
         "deferred-passive-memory-suggestions-revalidate-consent-owner-and-exact-session-evidence",
         "confirmed-turn-receipts-prevent-replaying-approved-passive-memory-after-deletion",
         "owner-consented-turn-candidates-survive-restart-with-bounded-retention-and-source-validation",
@@ -345,6 +346,8 @@
         "live-conversation-growth-checkpoints-before-verifying-the-source",
         "live-conversation-growth-retries-transient-admission-errors-in-session-order",
         "idle-memory-review-publishes-scoped-reference-only-proposals-under-a-separate-grant",
+        "idle-memory-review-prioritizes-explicit-requests-and-revalidates-correction-sources",
+        "growth-report-daily-confirmations-use-the-retained-utc-review-day",
         "growth-memory-review-uses-exact-stored-positions-and-rechecks-candidates-before-publication",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
@@ -1706,6 +1709,7 @@
         "web-profile-import-coordinates-home-patch-recovery-and-preserves-utf8-bom",
         "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
         "four-bundled-work-packs-import-offline-through-preset-verification-without-changing-settings-templates-or-permissions",
+        "work-pack-conflict-review-opens-the-visible-preset-plan-and-preserves-local-skill-bytes",
         "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
         "desktop-runtime-mutations-settle-independently-of-dock-progress-and-preset-notifications",
         "plugin-diagnostics-use-loaded-inventory",
@@ -2001,6 +2005,7 @@
       "e2eScript": "scripts/verify-region-screenshot.mjs",
       "features": [
         "region-screenshot-composer-button-and-desktop-shortcut",
+        "region-screenshot-configurable-shortcut-preserves-the-active-binding-on-conflict",
         "region-screenshot-never-appends-to-a-different-session-after-navigation",
         "region-screenshot-cancel-and-retry",
         "region-screenshot-preserves-draft-text-without-sending"

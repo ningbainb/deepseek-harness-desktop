@@ -70,7 +70,7 @@ try {
   const page = await waitForWindow(runtimeUrl, process.env.CI ? 240_000 : 120_000)
   assert.equal(await application.evaluate(({ globalShortcut }) => (
     typeof globalThis.regionScreenshotFixture?.startFromShortcut === 'function'
-      && globalShortcut.isRegistered('CommandOrControl+Alt+Shift+4')
+      && globalShortcut.isRegistered('Alt+Shift+S')
   )), true, 'the synthetic fixture and native Windows shortcut must be installed before capture')
   let prompts = 0
   page.on('request', request => {

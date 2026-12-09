@@ -214,8 +214,7 @@ export interface BridgeHandlers {
  * @returns the handlers.
  */
 export function makeBridgeHandlers(deps: BridgeDeps): BridgeHandlers {
-  const describe = (): SettingsDescriptor[] => {
-    const descriptors = deps.settings.describe({ redactSecrets: true })
+  const describe = (descriptors = deps.settings.describe({ redactSecrets: true })): SettingsDescriptor[] => {
     const legacy = Object.entries(PROFILE_SETTINGS_NAMESPACE_ALIASES).flatMap(([alias, current]) => {
       if (descriptors.some(descriptor => String(descriptor.ns) === alias)) return []
       const descriptor = descriptors.find(candidate => String(candidate.ns) === current)
@@ -245,12 +244,12 @@ export function makeBridgeHandlers(deps: BridgeDeps): BridgeHandlers {
         return { ok: false, code: 'settings-rejected', message: 'malformed bridge settings request' }
       }
       const { ns } = body
-      const descriptors = describe()
+      const currentDescriptors = deps.settings.describe({ redactSecrets: true })
+      const descriptors = describe(currentDescriptors)
       if (!allowlisted(descriptors).includes(ns)) {
         return { ok: false, code: 'settings-not-exposed', message: 'settings namespace "' + ns + '" is not exposed to configuration clients' }
       }
       const expectedRevision = typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined
-      const currentDescriptors = deps.settings.describe({ redactSecrets: true })
       const target = currentDescriptors.some(descriptor => String(descriptor.ns) === ns)
         ? ns : PROFILE_SETTINGS_NAMESPACE_ALIASES[ns] ?? ns
       try {

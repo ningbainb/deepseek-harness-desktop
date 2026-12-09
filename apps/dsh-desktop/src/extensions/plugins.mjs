@@ -903,12 +903,23 @@ export class PluginManager {
 
   async #writeCompatibilityLock(inventory, expectedProfile) {
     const lock = createDesktopPluginsLock(inventory)
-    await runProfileManifestPublication(this.profileDir, async () => {
-      if (!sameProfileSnapshot(await captureProfileSnapshot(this.profileDir), expectedProfile)) {
-        throw new RestoreProfileConflict('plugin profile changed during compatibility inspection')
+    const maxAttempts = 5
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await runProfileManifestPublication(this.profileDir, async () => {
+          if (!sameProfileSnapshot(await captureProfileSnapshot(this.profileDir), expectedProfile)) {
+            throw new RestoreProfileConflict('plugin profile changed during compatibility inspection')
+          }
+          await writeOrderedJsonAtomic(join(this.profileDir, 'desktop-plugins.lock.json'), lock)
+        }, this.onLockCleanupError)
+        return lock
+      } catch (error) {
+        const isTransientLockError = error instanceof Error
+          && (error.name === 'FileLockError' || error.code === 'FILE_LOCK_TIMEOUT' || error.code === 'EBUSY' || error.code === 'EPERM')
+        if (!isTransientLockError || attempt === maxAttempts) throw error
+        await new Promise((resolve) => setTimeout(resolve, 120 * (2 ** (attempt - 1))))
       }
-      await writeOrderedJsonAtomic(join(this.profileDir, 'desktop-plugins.lock.json'), lock)
-    }, this.onLockCleanupError)
+    }
     return lock
   }
 

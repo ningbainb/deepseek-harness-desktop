@@ -51,6 +51,9 @@ const api = Object.freeze({
   activateSkillMarket: (expectedRevision) => ipcRenderer.invoke('extensions:skill-market-activate', { expectedRevision }),
   openSkill: (id) => ipcRenderer.invoke('extensions:skill-open', id),
   openSkillRoot: () => ipcRenderer.invoke('extensions:skill-root'),
+  getScreenshotShortcut: () => ipcRenderer.invoke('extensions:screenshot-shortcut-get'),
+  setScreenshotShortcut: (shortcut) => ipcRenderer.invoke('extensions:screenshot-shortcut-set', shortcut),
+  setScreenshotShortcutRecording: (recording) => ipcRenderer.invoke('extensions:screenshot-shortcut-recording', recording),
   openProfileDirectory: () => ipcRenderer.invoke('extensions:profile-dir-open'),
   openLogs: () => ipcRenderer.invoke('extensions:logs-open'),
   previewProfileReset: () => ipcRenderer.invoke('extensions:profile-reset-preview'),
@@ -78,6 +81,7 @@ const api = Object.freeze({
   onExtensionNavigate: createSubscription('extensions:navigate', 'extension navigation'),
   onPresetPreview: createSubscription('extensions:preset-preview', 'preset preview'),
   onPluginInstallPrefill: createSubscription('extensions:plugin-install-prefill', 'plugin install prefill'),
+  onScreenshotShortcutChanged: createSubscription('extensions:screenshot-shortcut-changed', 'screenshot shortcut'),
 })
 
 contextBridge.exposeInMainWorld('dshDesktop', api)

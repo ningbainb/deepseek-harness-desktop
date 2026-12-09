@@ -1,7 +1,183 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { writeOrderedJsonAtomic } from './atomic-write-adapter.mjs'
 
-export const SCREENSHOT_SHORTCUT = 'CommandOrControl+Alt+Shift+4'
+export const DEFAULT_SCREENSHOT_SHORTCUT = 'Alt+Shift+S'
+export const SCREENSHOT_SHORTCUT = DEFAULT_SCREENSHOT_SHORTCUT
+export const SCREENSHOT_SHORTCUT_PRESETS = Object.freeze([
+  'Alt+Shift+S',
+  'Alt+X',
+  'Alt+A',
+  'CommandOrControl+Alt+A',
+  'F1',
+])
+
+const MODIFIER_ORDER = Object.freeze(['CommandOrControl', 'Control', 'Alt', 'Shift', 'Super'])
+const PRIMARY_MODIFIERS = new Set(['CommandOrControl', 'Control', 'Alt', 'Super'])
+const MODIFIER_ALIASES = new Map([
+  ['cmdorctrl', 'CommandOrControl'],
+  ['commandorcontrol', 'CommandOrControl'],
+  ['cmd', 'CommandOrControl'],
+  ['command', 'CommandOrControl'],
+  ['meta', 'CommandOrControl'],
+  ['ctrl', 'Control'],
+  ['control', 'Control'],
+  ['alt', 'Alt'],
+  ['option', 'Alt'],
+  ['shift', 'Shift'],
+  ['super', 'Super'],
+  ['win', 'Super'],
+])
+const SPECIAL_KEY_ALIASES = new Map([
+  ['printscreen', 'PrintScreen'],
+  ['prtsc', 'PrintScreen'],
+  ['space', 'Space'],
+  ['tab', 'Tab'],
+  ['insert', 'Insert'],
+  ['delete', 'Delete'],
+  ['home', 'Home'],
+  ['end', 'End'],
+  ['pageup', 'PageUp'],
+  ['pagedown', 'PageDown'],
+  ['up', 'Up'],
+  ['arrowup', 'Up'],
+  ['down', 'Down'],
+  ['arrowdown', 'Down'],
+  ['left', 'Left'],
+  ['arrowleft', 'Left'],
+  ['right', 'Right'],
+  ['arrowright', 'Right'],
+  ['plus', 'Plus'],
+  ['minus', 'Minus'],
+  ['equal', 'Equal'],
+  ['bracketleft', 'BracketLeft'],
+  ['bracketright', 'BracketRight'],
+  ['backslash', 'Backslash'],
+  ['semicolon', 'Semicolon'],
+  ['quote', 'Quote'],
+  ['comma', 'Comma'],
+  ['period', 'Period'],
+  ['slash', 'Slash'],
+  ['backquote', 'Backquote'],
+])
+const BARE_ALLOWED_PATTERN = /^(?:F(?:[1-9]|1[0-9]|2[0-4])|PrintScreen)$/u
+const RESERVED_EXACT_SHORTCUTS = new Set([
+  'Alt+F4',
+  'Alt+Tab',
+  'Alt+Shift+Tab',
+  'CommandOrControl+Tab',
+  'Control+Tab',
+  'Control+Alt+Delete',
+  'CommandOrControl+Alt+Delete',
+])
+const RESERVED_SINGLE_PRIMARY_KEYS = new Set(['C', 'V', 'X', 'A', 'Z', 'Y', 'S', 'W', 'Q'])
+
+function normalizeKeyToken(raw) {
+  if (/^[a-z]$/iu.test(raw)) return raw.toUpperCase()
+  if (/^[0-9]$/u.test(raw)) return raw
+  const fnMatch = /^f([1-9]|1[0-9]|2[0-4])$/iu.exec(raw)
+  if (fnMatch) return `F${fnMatch[1]}`
+  return SPECIAL_KEY_ALIASES.get(raw.toLowerCase())
+}
+
+export function validateScreenshotShortcut(value) {
+  if (value === undefined) return { ok: true, shortcut: DEFAULT_SCREENSHOT_SHORTCUT }
+  if (value === '' || value === null) return { ok: true, shortcut: '' }
+  if (typeof value !== 'string') return { ok: false, error: 'invalid-shortcut' }
+  const trimmed = value.trim()
+  if (!trimmed) return { ok: true, shortcut: '' }
+
+  const rawParts = trimmed.split('+')
+  if (rawParts.some(part => !part.trim())) return { ok: false, error: 'invalid-shortcut' }
+
+  const modifiers = new Set()
+  let keyToken
+  for (const part of rawParts) {
+    const token = part.trim()
+    const mod = MODIFIER_ALIASES.get(token.toLowerCase())
+    if (mod) {
+      modifiers.add(mod)
+      continue
+    }
+    const key = normalizeKeyToken(token)
+    if (!key || keyToken !== undefined) return { ok: false, error: 'invalid-shortcut' }
+    keyToken = key
+  }
+  if (!keyToken) return { ok: false, error: 'invalid-shortcut' }
+  if (modifiers.has('CommandOrControl') && modifiers.has('Control')) {
+    modifiers.delete('Control')
+  }
+
+  const orderedModifiers = MODIFIER_ORDER.filter(mod => modifiers.has(mod))
+  const hasPrimary = orderedModifiers.some(mod => PRIMARY_MODIFIERS.has(mod))
+  if (!hasPrimary && !BARE_ALLOWED_PATTERN.test(keyToken)) {
+    return { ok: false, error: 'modifier-required' }
+  }
+
+  const normalized = orderedModifiers.length > 0
+    ? `${orderedModifiers.join('+')}+${keyToken}`
+    : keyToken
+
+  if (RESERVED_EXACT_SHORTCUTS.has(normalized)) {
+    return { ok: false, error: 'reserved-shortcut' }
+  }
+  if (orderedModifiers.length === 1
+    && (orderedModifiers[0] === 'CommandOrControl' || orderedModifiers[0] === 'Control')
+    && RESERVED_SINGLE_PRIMARY_KEYS.has(keyToken)) {
+    return { ok: false, error: 'reserved-shortcut' }
+  }
+  return { ok: true, shortcut: normalized }
+}
+
+export function normalizeScreenshotShortcut(value) {
+  const result = validateScreenshotShortcut(value)
+  return result.ok ? result.shortcut : undefined
+}
+
+export function formatScreenshotShortcutLabel(shortcut, platform = process.platform) {
+  if (!shortcut) return ''
+  const darwin = platform === 'darwin'
+  return shortcut
+    .split('+')
+    .map(part => {
+      if (part === 'CommandOrControl') return darwin ? 'Cmd' : 'Ctrl'
+      if (part === 'Control') return 'Ctrl'
+      if (part === 'Alt') return darwin ? 'Option' : 'Alt'
+      if (part === 'Super') return darwin ? 'Cmd' : 'Win'
+      return part
+    })
+    .join('+')
+}
+
+export class DesktopScreenshotShortcutStore {
+  constructor(path) {
+    if (typeof path !== 'string' || path.length === 0) throw new TypeError('screenshot shortcut path is required')
+    this.path = path
+  }
+
+  async load() {
+    try {
+      const parsed = JSON.parse(await readFile(this.path, 'utf8'))
+      if (parsed?.schemaVersion === 1) {
+        const checked = validateScreenshotShortcut(parsed.shortcut)
+        if (checked.ok) return { shortcut: checked.shortcut, customized: true }
+      }
+    } catch {}
+    return { shortcut: DEFAULT_SCREENSHOT_SHORTCUT, customized: false }
+  }
+
+  async save(shortcut) {
+    const checked = validateScreenshotShortcut(shortcut)
+    if (!checked.ok) throw new TypeError(`invalid screenshot shortcut: ${checked.error}`)
+    await writeOrderedJsonAtomic(
+      this.path,
+      { schemaVersion: 1, shortcut: checked.shortcut },
+      { mode: 0o600, dirMode: 0o700 },
+    )
+    return checked.shortcut
+  }
+}
 const SCREENSHOT_PNG_LIMIT = 8 * 1024 * 1024
 const SCREENSHOT_MAX_AXIS = 4096
 const SCREENSHOT_PREVIEW_AXIS = 2560
@@ -56,7 +232,8 @@ function runtimeFrame(frame) {
 }
 
 export function installDesktopScreenshotSelection({
-  window, BrowserWindow, desktopCapturer, globalShortcut, screen, nativeImage, locale = 'zh-CN', onError,
+  window, BrowserWindow, desktopCapturer, globalShortcut, screen, nativeImage,
+  locale = 'zh-CN', initialShortcut = SCREENSHOT_SHORTCUT, onError,
 }) {
   const main = window.webContents
   const mainIpc = main.ipc
@@ -252,17 +429,93 @@ export function installDesktopScreenshotSelection({
   main.on('render-process-gone', cancel)
   screen.on('display-removed', onDisplayChange)
   screen.on('display-metrics-changed', onDisplayChange)
+  const initialChecked = validateScreenshotShortcut(initialShortcut)
+  let activeShortcut = initialChecked.ok ? initialChecked.shortcut : DEFAULT_SCREENSHOT_SHORTCUT
   let ownsShortcut = false
-  try {
-    ownsShortcut = globalShortcut.register(SCREENSHOT_SHORTCUT, () => begin()) === true
-  } catch {}
-  if (!ownsShortcut) onError?.('shortcut-unavailable')
+  let recording = false
+
+  function registerAccelerator(accelerator) {
+    if (!accelerator) return false
+    try {
+      return globalShortcut.register(accelerator, () => begin()) === true
+    } catch {
+      return false
+    }
+  }
+
+  function unregisterCurrent() {
+    if (!ownsShortcut || !activeShortcut) return
+    try {
+      globalShortcut.unregister(activeShortcut)
+    } catch {}
+    ownsShortcut = false
+  }
+
+  function getShortcutState() {
+    return Object.freeze({
+      shortcut: activeShortcut,
+      defaultShortcut: DEFAULT_SCREENSHOT_SHORTCUT,
+      registered: ownsShortcut,
+      presets: SCREENSHOT_SHORTCUT_PRESETS,
+    })
+  }
+
+  function setShortcut(nextInput) {
+    if (disposed) return { ok: false, error: 'disposed', ...getShortcutState() }
+    const checked = validateScreenshotShortcut(nextInput)
+    if (!checked.ok) return { ok: false, error: checked.error, ...getShortcutState() }
+    const next = checked.shortcut
+    const prevShortcut = activeShortcut
+    const prevOwned = ownsShortcut
+    if (next === prevShortcut && (next === '' || ownsShortcut || recording)) {
+      if (recording) {
+        recording = false
+        if (next) ownsShortcut = registerAccelerator(next)
+      }
+      return { ok: true, ...getShortcutState() }
+    }
+    unregisterCurrent()
+    recording = false
+    if (next === '') {
+      activeShortcut = ''
+      ownsShortcut = false
+      return { ok: true, ...getShortcutState() }
+    }
+    if (!registerAccelerator(next)) {
+      if (prevShortcut && prevOwned) {
+        ownsShortcut = registerAccelerator(prevShortcut)
+      }
+      return { ok: false, error: 'shortcut-unavailable', attempted: next, ...getShortcutState() }
+    }
+    activeShortcut = next
+    ownsShortcut = true
+    return { ok: true, ...getShortcutState() }
+  }
+
+  function setRecording(active) {
+    if (disposed) return getShortcutState()
+    const next = active === true
+    if (next === recording) return getShortcutState()
+    recording = next
+    if (recording) {
+      unregisterCurrent()
+    } else if (activeShortcut && !ownsShortcut) {
+      ownsShortcut = registerAccelerator(activeShortcut)
+    }
+    return getShortcutState()
+  }
+
+  if (activeShortcut) {
+    ownsShortcut = registerAccelerator(activeShortcut)
+    if (!ownsShortcut) onError?.('shortcut-unavailable')
+  }
 
   const dispose = () => {
     if (disposed) return
     disposed = true
+    recording = false
     cancel()
-    if (ownsShortcut) globalShortcut.unregister(SCREENSHOT_SHORTCUT)
+    unregisterCurrent()
     mainIpc.removeHandler(START)
     mainIpc.removeListener(START_RESULT, acknowledge)
     main.removeListener('did-start-navigation', onNavigation)
@@ -272,5 +525,5 @@ export function installDesktopScreenshotSelection({
     window.removeListener('closed', dispose)
   }
   window.once('closed', dispose)
-  return { dispose }
+  return { dispose, getShortcutState, setShortcut, setRecording }
 }

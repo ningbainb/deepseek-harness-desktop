@@ -32,7 +32,7 @@ export function assertDockPlugin(id, plugin) {
  * outside caller can land on Plugins / Skills / Market / etc. consistently.
  */
 export const DOCK_TAB_IDS = Object.freeze([
-  'plugins', 'skills', 'market', 'presets', 'recovery', 'qqbot',
+  'plugins', 'skills', 'work-packs', 'market', 'presets', 'recovery', 'qqbot',
   'conversation-import', 'migration', 'plugin-settings',
 ])
 
