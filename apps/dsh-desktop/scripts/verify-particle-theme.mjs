@@ -238,8 +238,8 @@ try {
     const namespace = described.value?.namespaces?.find(entry => entry.ns === 'particle-theme')
     return describeResponse.ok && described.ok ? namespace?.value?.enabled : undefined
   })
-  const enabledSelect = particleSettingsCard.locator('#settings-particle-theme-enabled')
-  await enabledSelect.selectOption('false')
+  const enabledToggle = particleSettingsCard.locator('#settings-particle-theme-enabled')
+  await enabledToggle.setChecked(false)
   const disableStarted = performance.now()
   await particleSettingsCard.getByRole('button', { name: /^(?:保存|Save)$/u }).click()
   // Keep the main window in the background. Multiple live Runtime views must
@@ -247,7 +247,7 @@ try {
   await canvas.waitFor({ state: 'detached', timeout: 10_000 })
   assert.equal(await readParticleEnabled(), false)
   const disableMs = performance.now() - disableStarted
-  await enabledSelect.selectOption('true')
+  await enabledToggle.setChecked(true)
   const enableStarted = performance.now()
   await particleSettingsCard.getByRole('button', { name: /^(?:保存|Save)$/u }).click()
   await canvas.waitFor({ state: 'attached', timeout: 10_000 })
