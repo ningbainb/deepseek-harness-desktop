@@ -44,10 +44,12 @@ const rendererDependencies = {
   ],
 }
 const unusedExcalidrawFeature = '\0dsh-excalidraw-unavailable:'
+const excalidrawProductionPath = '/@excalidraw/excalidraw/dist/prod/'
+const upstreamFirebaseConfig = /\bVITE_APP_FIREBASE_CONFIG\s*:\s*(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1\s*,/u
 const offlineExcalidraw = {
   name: 'dsh-excalidraw-offline-export',
   resolveId(source: string, importer: string | undefined) {
-    if (!importer?.replace(/\\/g, '/').includes('/@excalidraw/excalidraw/dist/prod/')) return
+    if (!importer?.replace(/\\/g, '/').includes(excalidrawProductionPath)) return
     // The diagram viewer only exports local vector shapes using system fonts.
     // Editor locale loading and font subsetting are outside this bundle.
     if (/^\.\/locales\/(?!en-)/u.test(source) || /^\.\/subset-(?:shared|worker)\.chunk\.js$/u.test(source)) {
@@ -56,6 +58,17 @@ const offlineExcalidraw = {
   },
   load(id: string) {
     if (id.startsWith(unusedExcalidrawFeature)) return 'export default Object.freeze({})'
+  },
+  transform(code: string, id: string) {
+    if (!id.replace(/\\/g, '/').includes(excalidrawProductionPath) || !upstreamFirebaseConfig.test(code)) return
+    // The local SVG exporter has no use for the upstream Firebase client.
+    return code.replace(upstreamFirebaseConfig, '')
+  },
+  generateBundle(_options: unknown, bundle: Record<string, { type: string; code?: string }>) {
+    const renderer = bundle['excalidraw-renderer.js']
+    if (renderer?.type === 'chunk' && /VITE_APP_FIREBASE_CONFIG|\bAIza[A-Za-z0-9_-]{35}\b/u.test(renderer.code ?? '')) {
+      throw new Error('Offline diagram renderer contains an upstream Firebase configuration')
+    }
   },
 }
 

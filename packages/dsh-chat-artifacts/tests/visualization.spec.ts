@@ -1,7 +1,13 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { readChartSpec, readDiagramSpec } from '../src/core/visualization.ts'
 
 describe('conversation visualization data', () => {
+  it('ships the offline diagram renderer without the upstream Firebase configuration', async () => {
+    const renderer = await readFile(new URL('../lib/excalidraw-renderer.js', import.meta.url), 'utf8')
+    expect(/VITE_APP_FIREBASE_CONFIG|\bAIza[A-Za-z0-9_-]{35}\b/u.test(renderer)).toBe(false)
+  })
+
   it('projects bounded numeric chart data and discards renderer options', () => {
     const chart = readChartSpec(JSON.stringify({
       type: 'bar',

@@ -392,6 +392,7 @@
         "private-application-conversation-card-pins-to-the-sidebar",
         "markdown-mind-maps-render-on-demand-with-collapsible-branches",
         "interactive-echarts-and-excalidraw-render-on-demand-in-isolated-conversation-frames",
+        "offline-excalidraw-bundle-omits-upstream-cloud-configuration",
         "flashcard-grades-persist-fsrs-scheduling-in-private-app-storage",
         "offline-mermaid-and-svg-png-export",
         "editable-docx-download-and-conversation-replay",
