@@ -103,24 +103,31 @@ try {
   assert.equal(await pinnedCard.getByRole('checkbox', { name: '验收任务' }).isChecked(), true)
   await pinnedCard.getByRole('checkbox', { name: '导出时包含我的数据' }).check()
   const path = join(root, 'project.dshapp')
-  await app.evaluate(({ dialog }, filePath) => {
+  const windowId = await (await app.browserWindow(page)).evaluate(window => window.id)
+  await app.evaluate(({ BrowserWindow, dialog }, { windowId, path: filePath }) => {
+    const window = BrowserWindow.fromId(windowId)
+    if (!window) throw new Error('Private app export window was closed')
+    globalThis.__dshPrivateAppExportState = undefined
+    window.webContents.session.once('will-download', (_event, item) => {
+      item.once('done', (_done, state) => { globalThis.__dshPrivateAppExportState = state })
+    })
     const original = dialog.showSaveDialog
     dialog.showSaveDialog = async (_window, options) => {
       dialog.showSaveDialog = original
       globalThis.__dshPrivateAppSuggestedPath = options.defaultPath
       return { canceled: false, filePath }
     }
-  }, path)
+  }, { windowId, path })
   await pinnedCard.getByRole('button', { name: '导出 .dshapp', exact: true }).click()
-  let exported
   const deadline = Date.now() + 30_000
-  while (!exported) {
-    try { exported = JSON.parse(await readFile(path, 'utf8')) }
-    catch (error) {
-      if (Date.now() >= deadline || error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
-      await new Promise(resolve => setTimeout(resolve, 75))
-    }
-  }
+  let exportState
+  do {
+    exportState = await app.evaluate(() => globalThis.__dshPrivateAppExportState)
+    if (exportState !== undefined) break
+    await new Promise(resolve => setTimeout(resolve, 75))
+  } while (Date.now() < deadline)
+  assert.equal(exportState, 'completed', 'native export must finish before its file is imported')
+  const exported = JSON.parse(await readFile(path, 'utf8'))
   assert.match(await app.evaluate(() => globalThis.__dshPrivateAppSuggestedPath), /\.dshapp$/u)
   assert.equal(exported.format, 'dshapp')
   assert.ok(JSON.stringify(exported.entries).includes('验收任务'))
