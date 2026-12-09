@@ -173,13 +173,14 @@ async function verifyTranslationHostWiring() {
   assert.deepEqual((await marketSafetyRead(probePath)).translationRequests, [])
   await setTranslation(true)
   await marketSafetyRead(overviewPath)
-  const enabled = await waitForAsyncPageFunction(page, async description => {
+  const expectedProviders = executable ? ['microsoft'] : ['google', 'microsoft']
+  const enabled = await waitForAsyncPageFunction(page, async ({ description, expectedProviders }) => {
     const probe = await (await fetch('/api/desktop-skill-market-probe')).json()
     // The first catalog batch may contain a preset suite ahead of this fixture.
     const providers = probe.translationRequests?.filter(request => JSON.stringify(request.body).includes(description))
       .map(request => request.provider)
-    return providers?.includes('google') && providers.includes('microsoft') ? probe : undefined
-  }, skillMarketFixtureDescription)
+    return expectedProviders.every(provider => providers?.includes(provider)) ? probe : undefined
+  }, { description: skillMarketFixtureDescription, expectedProviders })
   assert.equal(enabled.settings.translationEnabled, true)
   assert.ok(enabled.translationRequests.every(request => request.method === 'POST'))
   await marketSafetyRead(translationPath, documentTarget)
@@ -203,6 +204,10 @@ async function verifyTranslationHostWiring() {
   await delay(100)
   const disabled = await marketSafetyRead(probePath)
   assert.equal(disabled.settings.translationEnabled, false)
+  if (executable) {
+    assert.ok(disabled.translationRequests.every(request => request.provider === 'microsoft'),
+      'the packaged market must keep Google dormant and translate through Microsoft')
+  }
   assert.equal(disabled.translationRequests.length, count, 'disabled real Catalog reads cannot reach either installed machine provider after cache clearing')
 }
 
