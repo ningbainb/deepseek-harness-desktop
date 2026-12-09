@@ -8,6 +8,7 @@ import YAML from 'yaml'
 import sharp from 'sharp'
 
 import afterPack from './after-pack.cjs'
+import credentialHygiene from './packaged-credential-hygiene.cjs'
 import { verifyAsarIntegrity } from './verify-asar-integrity.mjs'
 import { verifyBrandingAssets } from './verify-branding-assets.mjs'
 import {
@@ -55,6 +56,8 @@ const resources = await resolvePackagedResourcesPath({
   appDir,
   parsed: parsedArguments,
 })
+await credentialHygiene.verifyPackagedCredentials(join(resources, 'app.asar.unpacked', 'node_modules'))
+await credentialHygiene.verifyPrivateReleaseFiles(resources)
 const communityQr = await createCommunityQrImage(resources)
 if (TARGET_PLATFORM.platform === 'win32') {
   const host = join(resources, 'dsh-runtime-console.exe')

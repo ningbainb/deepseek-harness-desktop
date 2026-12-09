@@ -7,6 +7,7 @@ const { isDeepStrictEqual } = require('node:util')
 
 const sharp = require('sharp')
 const { writeWindowsUpdateConfiguration } = require('./packaged-update-config.cjs')
+const { removeBundledClientKeys, verifyPrivateReleaseFiles } = require('./packaged-credential-hygiene.cjs')
 
 // electron-builder cannot always disambiguate pnpm packages that have several
 // peer-dependency snapshots. These are required by the DSH boot graph, so copy
@@ -1231,6 +1232,8 @@ async function afterPack(context) {
   const restoredSkinAssets = await restoreAllBundledSkinAssets(nodeModulesRoot)
   const report = await prunePackagedRuntime(nodeModulesRoot, target)
   await externalizeBrowserElectron(nodeModulesRoot, report)
+  report.sanitizedCredentialFiles = await removeBundledClientKeys(nodeModulesRoot)
+  await verifyPrivateReleaseFiles(dirname(nodeModulesRoot))
   report.restoredPeers = restoredPeers
   report.restoredOfficialManifest = restoredOfficialManifest
   report.restoredNativeBindings = restoredNativeBindings
