@@ -153,6 +153,8 @@ Windows 源码 `3176709b` 的 80 组核心回归中，76 组通过、4 组失败
 
 ### 说明
 
+若旧版桌面端仅识别 `desktop-v*` 更新标签，请从本页下载安装包升级到 7.0.0。本版识别 `v7.0.0` 和已有桌面更新标签。
+
 记忆复盘和任务复盘分别授权。暂停可保留已有复盘记录，关闭会清除相应成长证据。授权使用已保存的记忆后，相关内容可随当前请求发送给所选模型并在回复尾部标明复用出处。获准的个人例行任务与配对技能评测共用本机所有者滚动 24 小时内的 48 次请求额度。 [授权与额度](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-5.md#后台模型请求额度)
 
 在拓展坞移动数据目录时，桌面先核对复制内容，再按官方 SDK 检查原会话在目标中的身份与可读性，验证失败时恢复先前的目录选择。Windows 源码复测覆盖正常 JSONL 提交、会话缺失回退和 SQLite 身份不匹配回退。自动 SQLite 跨根迁移和物理分支拓扑仍待产品验收。 [数据目录迁移与恢复](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-1.md#windows-数据目录迁移与原档案回读)
@@ -309,6 +311,8 @@ End-to-end live verification using `opencode-go / deepseek-v4.1-flash` in isolat
 Download the installer for your system from the GitHub Release and verify it against the accompanying SHA-256 checksums. Windows x64, macOS arm64, and Linux x64 artifacts are verified by their native workflows. [Three-platform release process](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/ci-and-release-testing.md)
 
 ### Notice
+
+If your installed Desktop only recognizes `desktop-v*` update tags, download the installer from this release page to upgrade to 7.0.0. This version recognizes `v7.0.0` and existing Desktop tags.
 
 Memory review and task review have separate permissions. Pausing keeps existing review records available. Turning a review off clears its growth evidence. With permission to use saved memories, relevant content can accompany the current request to the selected model and is surfaced in the per-turn reuse chip. Authorized personal routines and paired skill evaluations share a rolling allowance of 48 requests per local owner over 24 hours. [Authorization and request allowance](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-5.md#后台模型请求额度)
 
