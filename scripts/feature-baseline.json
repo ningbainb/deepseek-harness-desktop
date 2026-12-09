@@ -2183,6 +2183,7 @@
         "windows-candidate-upload-preserves-hidden-runtime-manifests",
         "packed-and-unpacked-asar-integrity-gated-before-windows-installer-compression",
         "bundled-provider-keys-removed-from-packaging-copies",
+        "desktop-shell-disabled-spellcheck-does-not-download-dictionaries",
         "windows-offline-electron-dedup-restores-byte-exact-runtime-before-transaction-commit",
         "windows-compact-runtime-restore-logs-subprocess-output-and-retries-interruption-once",
         "windows-upgrade-stages-owned-legacy-scoped-install-for-rollback",

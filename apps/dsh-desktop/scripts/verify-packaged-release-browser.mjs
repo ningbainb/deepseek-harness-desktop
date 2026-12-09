@@ -179,10 +179,11 @@ ConvertTo-Json -InputObject @($rows.ToArray()) -Compress`
 }
 async function verifyDebugListener(owner) {
   const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    `$ErrorActionPreference='Stop'; ConvertTo-Json -InputObject @(Get-NetTCPConnection -State Listen -LocalPort ${owner.port} | Select-Object LocalAddress,OwningProcess) -Compress`],
+    `$ErrorActionPreference='Stop'; ConvertTo-Json -InputObject @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq ${owner.port} | Select-Object LocalAddress,OwningProcess) -Compress`],
   { windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024 })
   const listeners = JSON.parse(stdout)
-  assert.ok(Array.isArray(listeners) && listeners.length > 0, 'CDP listener missing')
+  assert.ok(Array.isArray(listeners), 'CDP listener inventory is invalid')
+  if (listeners.length === 0) return null
   for (const row of listeners) {
     assert.ok(['127.0.0.1', '::1'].includes(row.LocalAddress), 'CDP must not bind a public interface')
     assert.equal(row.OwningProcess, owner.child.pid, 'CDP port belongs to another process; refuse to attach')
@@ -247,7 +248,7 @@ async function start(name) {
     try { return (await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) })).ok } catch { return false }
   }, `${name}: normal EXE exposes CDP`, startupTimeout)
   await inventory(owner)
-  evidence.debugListeners = await verifyDebugListener(owner)
+  evidence.debugListeners = await waitUntil(() => verifyDebugListener(owner), `${name}: owned loopback CDP listener`, 15000)
   owner.browser = await chromium.connectOverCDP(endpoint, { timeout: 30000 })
   assert.equal(owner.browser.contexts().length, 1, 'Attach to the existing main context; do not create a replacement context')
   const context = owner.browser.contexts()[0]

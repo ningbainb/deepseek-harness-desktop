@@ -157,6 +157,8 @@ Windows 源码 `3176709b` 的 80 组核心回归中，76 组通过、4 组失败
 
 发布包移除了依赖自带的客户端 Key。Chrome DevTools 与 Inspector 的 CrUX 真实用户指标查询已关闭，本地性能录制仍可使用。插件市场的 Google 翻译选项会提示不可用，Microsoft 翻译选项继续可用。bai 凭据由用户在安装后通过本机授权流程添加。
 
+桌面外壳在关闭拼写检查时也会关闭后台词典下载。
+
 若旧版桌面端仅识别 `desktop-v*` 更新标签，请从本页下载安装包升级到 7.0.0。本版识别 `v7.0.0` 和已有桌面更新标签。
 
 记忆复盘和任务复盘分别授权。暂停可保留已有复盘记录，关闭会清除相应成长证据。授权使用已保存的记忆后，相关内容可随当前请求发送给所选模型并在回复尾部标明复用出处。获准的个人例行任务与配对技能评测共用本机所有者滚动 24 小时内的 48 次请求额度。 [授权与额度](https://github.com/ningbainb/deepseek-harness-desktop/blob/v7.0.0/docs/plans/7.0-evolution/phase-5.md#后台模型请求额度)
@@ -319,6 +321,8 @@ Download the installer for your system from the GitHub Release and verify it aga
 ### Notice
 
 Bundled dependency client keys have been removed. Chrome DevTools and Inspector no longer query CrUX field metrics. Local performance traces remain available. The Plugin Market reports Google translation as unavailable and keeps the Microsoft translation option. Users connect to bai after installation through the local authorization flow.
+
+The desktop shell no longer downloads dictionaries in the background when spellchecking is disabled.
 
 If your installed Desktop only recognizes `desktop-v*` update tags, download the installer from this release page to upgrade to 7.0.0. This version recognizes `v7.0.0` and existing Desktop tags.
 

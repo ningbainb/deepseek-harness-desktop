@@ -638,6 +638,14 @@ export async function startElectronApp(metadata) {
   const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net: electronNet, Notification, powerMonitor, protocol: electronProtocol, safeStorage, screen, session: electronSession, shell, Tray, WebContentsView } = electron
   registerDesktopRuntimeScheme(electronProtocol)
   if (process.env.DSH_DESKTOP_USER_DATA) app.setPath('userData', process.env.DSH_DESKTOP_USER_DATA)
+  if (process.platform !== 'darwin') {
+    // Shell windows already disable spellcheck. Clear the session dictionaries
+    // before Chromium can download them for a window or a network-only session.
+    app.on('session-created', (session) => {
+      session.setSpellCheckerLanguages([])
+      session.setSpellCheckerEnabled(false)
+    })
+  }
   const initialUpdateShutdownRequest = parseUpdateShutdownRequest(process.argv)
   const updateShutdownCoordinator = createUpdateShutdownCoordinator({
     initialRequest: initialUpdateShutdownRequest,
