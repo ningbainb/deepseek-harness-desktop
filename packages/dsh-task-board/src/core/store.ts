@@ -10,7 +10,10 @@
  */
 import { isValidCron, isValidTimeZone } from './schedule.ts'
 import { isIsolationMode, normalizeRuntimeProviderEvidence, normalizeTaskRun, type Evidence } from './runs.ts'
-import type { ExecutionRecord, ScheduleLease, ScheduleRule, TaskRecord, TaskStatus, TurnBoundary } from './tasks.ts'
+import type {
+  ExecutionRecord, ScheduleLease, ScheduleRule, TaskRecord, TaskStatus, TurnBoundary,
+  WorkflowApprovalMode, WorkflowDefinition, WorkflowRecoveryAction, WorkflowTriggerKind,
+} from './tasks.ts'
 import { isTaskStatus } from './tasks.ts'
 
 /** Persistence seam for the task ledger. */
@@ -180,6 +183,88 @@ export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
     ...(record.isolationMode === undefined ? {} : { isolationMode: record.isolationMode as TaskRecord['isolationMode'] }),
     ...(runs === undefined ? {} : { runs }),
     ...(normalizeSchedule(record.schedule) === undefined ? {} : { schedule: normalizeSchedule(record.schedule) }),
+    ...(normalizeWorkflow(record.workflow) === undefined ? {} : { workflow: normalizeWorkflow(record.workflow) }),
+  }
+}
+
+const TRIGGER_KINDS = new Set<WorkflowTriggerKind>(['manual', 'cron', 'folder-change', 'web-change', 'task-state'])
+const APPROVAL_MODES = new Set<WorkflowApprovalMode>(['auto', 'before-run', 'before-write'])
+const RECOVERY_ACTIONS = new Set<WorkflowRecoveryAction>(['pause', 'notify', 'fallback-prompt'])
+
+function normalizeWorkflow(value: unknown): WorkflowDefinition | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const row = value as Record<string, unknown>
+  const rawTrigger = typeof row.trigger === 'object' && row.trigger !== null ? row.trigger as Record<string, unknown> : undefined
+  if (!rawTrigger || typeof rawTrigger.kind !== 'string' || !TRIGGER_KINDS.has(rawTrigger.kind as WorkflowTriggerKind)) {
+    return undefined
+  }
+  const kind = rawTrigger.kind as WorkflowTriggerKind
+  const trigger: WorkflowDefinition['trigger'] = { kind }
+  if (kind === 'cron' && typeof rawTrigger.cron === 'string' && isValidCron(rawTrigger.cron)) {
+    trigger.cron = rawTrigger.cron.trim()
+  }
+  if (kind === 'folder-change' && typeof rawTrigger.folderPath === 'string' && rawTrigger.folderPath.trim() !== '') {
+    trigger.folderPath = rawTrigger.folderPath.trim().slice(0, 512)
+  }
+  if (kind === 'web-change' && typeof rawTrigger.url === 'string' && /^https:\/\//iu.test(rawTrigger.url.trim())) {
+    trigger.url = rawTrigger.url.trim().slice(0, 1024)
+    if (typeof rawTrigger.intervalMinutes === 'number' && Number.isSafeInteger(rawTrigger.intervalMinutes)
+      && rawTrigger.intervalMinutes >= 15 && rawTrigger.intervalMinutes <= 10_080) {
+      trigger.intervalMinutes = rawTrigger.intervalMinutes
+    }
+  }
+  if (kind === 'task-state') {
+    if (typeof rawTrigger.sourceTaskId === 'string' && rawTrigger.sourceTaskId.trim() !== '') {
+      trigger.sourceTaskId = rawTrigger.sourceTaskId.trim().slice(0, 128)
+    }
+    if (rawTrigger.onTaskState === 'done' || rawTrigger.onTaskState === 'failed') {
+      trigger.onTaskState = rawTrigger.onTaskState
+    }
+  }
+
+  const rawBudget = typeof row.budget === 'object' && row.budget !== null ? row.budget as Record<string, unknown> : {}
+  const budget: WorkflowDefinition['budget'] = {}
+  if (typeof rawBudget.maxRequests === 'number' && Number.isSafeInteger(rawBudget.maxRequests) && rawBudget.maxRequests > 0 && rawBudget.maxRequests <= 500) {
+    budget.maxRequests = rawBudget.maxRequests
+  }
+  if (typeof rawBudget.maxTokens === 'number' && Number.isSafeInteger(rawBudget.maxTokens) && rawBudget.maxTokens >= 1_000 && rawBudget.maxTokens <= 50_000_000) {
+    budget.maxTokens = rawBudget.maxTokens
+  }
+  if (typeof rawBudget.maxCostUsd === 'number' && Number.isFinite(rawBudget.maxCostUsd) && rawBudget.maxCostUsd > 0 && rawBudget.maxCostUsd <= 1_000) {
+    budget.maxCostUsd = Math.round(rawBudget.maxCostUsd * 10_000) / 10_000
+  }
+
+  const rawApproval = typeof row.approval === 'object' && row.approval !== null ? row.approval as Record<string, unknown> : {}
+  const approvalMode: WorkflowApprovalMode = typeof rawApproval.mode === 'string' && APPROVAL_MODES.has(rawApproval.mode as WorkflowApprovalMode)
+    ? rawApproval.mode as WorkflowApprovalMode
+    : 'before-write'
+
+  const rawRecovery = typeof row.recovery === 'object' && row.recovery !== null ? row.recovery as Record<string, unknown> : {}
+  const maxRetries = typeof rawRecovery.maxRetries === 'number' && Number.isSafeInteger(rawRecovery.maxRetries)
+    ? Math.max(0, Math.min(5, rawRecovery.maxRetries))
+    : 1
+  const backoffSeconds = typeof rawRecovery.backoffSeconds === 'number' && Number.isSafeInteger(rawRecovery.backoffSeconds)
+    ? Math.max(5, Math.min(3600, rawRecovery.backoffSeconds))
+    : 30
+  const onFailure: WorkflowRecoveryAction = typeof rawRecovery.onFailure === 'string' && RECOVERY_ACTIONS.has(rawRecovery.onFailure as WorkflowRecoveryAction)
+    ? rawRecovery.onFailure as WorkflowRecoveryAction
+    : 'notify'
+  const fallbackPrompt = onFailure === 'fallback-prompt' && typeof rawRecovery.fallbackPrompt === 'string' && rawRecovery.fallbackPrompt.trim() !== ''
+    ? rawRecovery.fallbackPrompt.trim().slice(0, 1024)
+    : undefined
+
+  return {
+    trigger,
+    budget,
+    approval: { mode: approvalMode },
+    recovery: {
+      maxRetries,
+      backoffSeconds,
+      onFailure,
+      ...(fallbackPrompt === undefined ? {} : { fallbackPrompt }),
+    },
+    ...(typeof row.intentSummary === 'string' && row.intentSummary.trim() !== '' ? { intentSummary: row.intentSummary.trim().slice(0, 240) } : {}),
+    ...(typeof row.compiledAt === 'number' && Number.isFinite(row.compiledAt) ? { compiledAt: row.compiledAt } : {}),
   }
 }
 

@@ -1,7 +1,7 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { asObject, McpAppError } from "../core/mcp-apps.js";
-import { APP_STORAGE_QUOTA, PRIVATE_APP_API, PRIVATE_APP_STATE_KEY, flashcardGrades, privateAppCardData, } from "../core/private-app.js";
+import { APP_STORAGE_QUOTA, PRIVATE_APP_API, PRIVATE_APP_STATE_KEY, flashcardGrades, nextDueFlashcard, privateAppCardData, } from "../core/private-app.js";
 import { downloadDiagram } from "./diagram-export.js";
 import css from './artifact.module.css';
 const UPDATE = 'dsh-private-app-pin-changed';
@@ -207,7 +207,7 @@ export function PrivateAppCard({ initial, t }) {
     const remaining = Math.max(0, Math.ceil(((state.deadline ?? 0) - now) / 1000));
     const timer = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
     const total = state.entries.reduce((sum, entry) => sum + (entry.cents ?? 0), 0);
-    const due = state.entries.find(item => (item.due ?? 0) <= now);
+    const due = app.kind === 'flashcards' ? nextDueFlashcard(state.entries, now) : undefined;
     const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries;
     const disabled = !ready || pending;
     return _jsxs("section", { className: css.privateApp, "data-private-app-id": app.appId, "aria-label": app.title, children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: app.title }), local && _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => void run(async () => {

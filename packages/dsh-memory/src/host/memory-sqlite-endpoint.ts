@@ -85,11 +85,13 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
     db.exec('BEGIN')
     try {
       const decisions = review.readReport(startAt, asOf)
+      const dailyConfirmed = decisions?.confirmed ? review.readDailyConfirmed(startAt, asOf) : []
       const conversation = growth.readReport(startAt, asOf)
       db.exec('COMMIT')
       if (decisions === undefined && conversation === undefined) return undefined
       return {
         ...(decisions === undefined ? {} : { decisions }),
+        ...(dailyConfirmed.length === 0 ? {} : { dailyConfirmed }),
         ...(conversation === undefined ? {} : { conversation }),
       }
     } catch (error) {

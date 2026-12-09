@@ -200,46 +200,48 @@ export const ValueModeSettingsCard: React.FC<ValueModeSettingsCardProps> = ({
           onClick={() => setShowAdvanced((value) => !value)}
         >
           <span>{dock ? '高级设置与成本护栏' : '高级设置与成本护栏'}</span>
-          <span aria-hidden="true">{showAdvanced ? '▲' : '▼'}</span>
+          <svg className={styles.accordionChevron} data-open={showAdvanced || undefined} width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 4.5 6 7.5 9 4.5" />
+          </svg>
         </button>
         {showAdvanced && (
           <div className={styles.accordionBody}>
-      <div className={styles.section}>
-        <label className={styles.checkboxRow}>
-          <input type="checkbox" checked={resolved.allowReview} onChange={(event) => persist({ allowReview: event.target.checked })} />
-          <span>重要改动完成后保留主控复核</span>
-        </label>
-        <label className={styles.checkboxRow}>
-          <input type="checkbox" checked={resolved.showExpertActivity} onChange={(event) => persist({ showExpertActivity: event.target.checked })} />
-          <span>显式显示主控与子代理活动</span>
-        </label>
-      </div>
+            <div className={styles.switchGroup}>
+              <label className={styles.checkboxRow}>
+                <span>{copy.allowReview}</span>
+                <input className={styles.nativeSwitch} type="checkbox" checked={resolved.allowReview} onChange={(event) => persist({ allowReview: event.target.checked })} />
+              </label>
+              <label className={styles.checkboxRow}>
+                <span>{copy.showExpertActivity}</span>
+                <input className={styles.nativeSwitch} type="checkbox" checked={resolved.showExpertActivity} onChange={(event) => persist({ showExpertActivity: event.target.checked })} />
+              </label>
+            </div>
 
-
             <label className={styles.fieldRow}>
-              <span className={styles.fieldLabel}>主控最大输出 Token:</span>
-              <input type="number" aria-label="主控最大输出 Token" className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxOutputTokens} min={256} max={16384} step={256} onChange={(event) => persist({ maxOutputTokens: Number.parseInt(event.target.value, 10) || 4096 })} />
+              <span className={styles.fieldLabel}>{copy.maxOutputTokens}</span>
+              <input type="number" aria-label={copy.maxOutputTokens} className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxOutputTokens} min={256} max={16384} step={256} onChange={(event) => persist({ maxOutputTokens: Number.parseInt(event.target.value, 10) || 4096 })} />
             </label>
             <label className={styles.fieldRow}>
-              <span className={styles.fieldLabel}>主控上下文最大字符数:</span>
-              <input type="number" aria-label="主控上下文最大字符数" className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxContextChars} min={1000} max={64000} step={1000} onChange={(event) => persist({ maxContextChars: Number.parseInt(event.target.value, 10) || 16000 })} />
+              <span className={styles.fieldLabel}>{copy.maxContextChars}</span>
+              <input type="number" aria-label={copy.maxContextChars} className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxContextChars} min={1000} max={64000} step={1000} onChange={(event) => persist({ maxContextChars: Number.parseInt(event.target.value, 10) || 16000 })} />
             </label>
             <label className={styles.fieldRow}>
-              <span className={styles.fieldLabel}>子代理最大深度:</span>
-              <input type="number" aria-label="子代理最大深度" className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxDepth} min={1} max={2} onChange={(event) => persist({ maxDepth: Number.parseInt(event.target.value, 10) || 1 })} />
+              <span className={styles.fieldLabel}>{copy.maxDepth}</span>
+              <input type="number" aria-label={copy.maxDepth} className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxDepth} min={1} max={2} onChange={(event) => persist({ maxDepth: Number.parseInt(event.target.value, 10) || 1 })} />
             </label>
             <label className={styles.fieldRow}>
-              <span className={styles.fieldLabel}>连续失败升级阈值:</span>
-              <input type="number" aria-label="连续失败升级阈值" className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.consecutiveFailuresThreshold} min={1} max={10} step={1} onChange={(event) => persist({ consecutiveFailuresThreshold: Number.parseInt(event.target.value, 10) || 2 })} />
+              <span className={styles.fieldLabel}>{copy.consecutiveFailuresThreshold}</span>
+              <input type="number" aria-label={copy.consecutiveFailuresThreshold} className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.consecutiveFailuresThreshold} min={1} max={10} step={1} onChange={(event) => persist({ consecutiveFailuresThreshold: Number.parseInt(event.target.value, 10) || 2 })} />
             </label>
             <label className={styles.fieldRow}>
-              <span className={styles.fieldLabel}>每轮最大专家调用数:</span>
-              <input type="number" aria-label="每轮最大专家调用数" className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxExpertCallsPerTurn} min={1} max={10} step={1} onChange={(event) => persist({ maxExpertCallsPerTurn: Number.parseInt(event.target.value, 10) || 3 })} />
+              <span className={styles.fieldLabel}>{copy.maxExpertCallsPerTurn}</span>
+              <input type="number" aria-label={copy.maxExpertCallsPerTurn} className={`${styles.inputNumber} ${a11y.fieldValue}`} value={resolved.maxExpertCallsPerTurn} min={1} max={10} step={1} onChange={(event) => persist({ maxExpertCallsPerTurn: Number.parseInt(event.target.value, 10) || 3 })} />
             </label>
             <label className={styles.fieldRow}>
               <span className={styles.fieldLabel}>{copy.subagentRequestLimit}</span>
               <input
                 type="number"
+                aria-label={copy.subagentRequestLimit}
                 className={`${styles.inputNumber} ${a11y.fieldValue}`}
                 value={resolved.maxSubagentRequestsPerTurn}
                 min={0}

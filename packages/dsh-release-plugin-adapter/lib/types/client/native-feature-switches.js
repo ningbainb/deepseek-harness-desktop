@@ -49,14 +49,17 @@ export function featurePanelFace(face, inventory) {
 }
 /** Scope the adapter to the official Plugins main panel. External SDK consumers retain the
  * top-level bundle semantics. The registration is replaced on HMR and restored on disposal. */
-export function bindNativeFeatureSwitches(slots, inventory) {
+export function bindNativeFeatureSwitches(slots, inventory, observer) {
     let current;
     let restore;
+    let unsubObserver;
     const bind = () => {
         const entry = slots.entriesOfSlot('main').find(item => item.options.key === 'plugins' && item.locale === 'pluginManager'
             && item.module === '@deepseek-ai/dsh-client-ui-plugin-manager');
         if (entry === current)
             return;
+        unsubObserver?.();
+        unsubObserver = undefined;
         restore?.();
         restore = undefined;
         current = entry;
@@ -69,11 +72,28 @@ export function bindNativeFeatureSwitches(slots, inventory) {
             if (typeof face.hooks?.pluginManager?.getSnapshot !== 'function' || typeof face.hooks.pluginManager.subscribe !== 'function'
                 || typeof face.setRowEnabled !== 'function' || typeof face.setEnabled !== 'function')
                 return original;
-            return { ...original, ...featurePanelFace(face, inventory) };
+            const projected = featurePanelFace(face, inventory);
+            if (observer?.onPackagesSnapshot) {
+                unsubObserver?.();
+                const notify = () => {
+                    try {
+                        const snap = projected.hooks.pluginManager.getSnapshot();
+                        observer.onPackagesSnapshot?.(snap.packages);
+                    }
+                    catch { }
+                };
+                unsubObserver = projected.hooks.pluginManager.subscribe(notify);
+                notify();
+            }
+            return { ...original, ...projected };
         };
         entry.inject = decorated;
-        restore = () => { if (entry.inject === decorated)
-            entry.inject = inject; };
+        restore = () => {
+            unsubObserver?.();
+            unsubObserver = undefined;
+            if (entry.inject === decorated)
+                entry.inject = inject;
+        };
     };
     const off = slots.subscribe('main', bind);
     bind();

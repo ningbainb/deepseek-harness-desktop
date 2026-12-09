@@ -55,10 +55,13 @@ test('projects retained review decisions within the owner’s UTC day and week',
 
     expect((await store.growthReport(owner, day))?.report).toEqual({ tasks: {
       accepted: 1, needsWork: 1, firstAccepted: 1, firstReviewed: 2, acceptedDuration: { medianMs: 30, samples: 1 },
-    } })
+    }, trends: [{ day: '2026-12-08', accepted: 1, needsWork: 1, confirmedMemories: 0, skillReused: 0 }] })
     expect((await store.growthReport(owner, week))?.report).toEqual({ tasks: {
       accepted: 2, needsWork: 1, firstAccepted: 2, firstReviewed: 3, acceptedDuration: { medianMs: 20, samples: 2 },
-    } })
+    }, trends: [
+      { day: '2026-12-07', accepted: 1, needsWork: 0, confirmedMemories: 0, skillReused: 0 },
+      { day: '2026-12-08', accepted: 1, needsWork: 1, confirmedMemories: 0, skillReused: 0 },
+    ] })
     const otherSnapshot = await store.growthReport(other, day)
     expect(otherSnapshot?.report.tasks).toMatchObject({ accepted: 1, needsWork: 0, firstAccepted: 1 })
     expect(await store.growthReport(() => undefined, day)).toBeUndefined()

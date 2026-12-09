@@ -196,7 +196,7 @@ describe('private task run evidence', () => {
     ['multipart prompt', (run: ReturnType<typeof calendarRun>) => {
       run.log.find(event => event.type === 'user/message')!.data.content.push({ type: 'text', text: '' })
     }],
-    ['other tool', (run: ReturnType<typeof calendarRun>) => { run.call.data.name = 'shell' }],
+    ['other tool', (run: ReturnType<typeof calendarRun>) => { run.call.data.name = 'unknown_unapproved_tool' }],
     ['unapproved operation', (run: ReturnType<typeof calendarRun>) => { run.call.data.arguments = '{"operation":"unzip"}' }],
     ['destination selector', (run: ReturnType<typeof calendarRun>) => {
       run.call.data.arguments = JSON.stringify({ operation: 'ics', events: [day], destination: 'private-output' })

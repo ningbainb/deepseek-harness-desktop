@@ -36,6 +36,13 @@ export function registerFolderWatcher(ctx: Context): () => void {
       subscribe: (root, change, fault) => nativeWorkspaceWatch.subscribe(root, change, fault),
       subscribeState: stateWatch.subscribe.bind(stateWatch),
       onError: () => ctx.logger?.warn?.('dsh-desktop-compat: folder watch state is unavailable'),
+      onChange: event => {
+        ctx.workflowTriggerCoordinator?.dispatchEvent({
+          kind: 'folder-change',
+          path: event.path,
+          detail: `${event.source} -> ${event.archive}`,
+        })
+      },
     },
   )
   const disposeApproval = ctx.on('tools/pre-execute', async (exec, next) => {

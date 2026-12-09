@@ -1,14 +1,34 @@
 import { PLUGIN_IDS, REQUIREMENTS, STATUS_PATH, assessPlugin } from "./core/contracts.js";
 export const name = 'release-plugin-adapter';
 export const inject = ['connection'];
+function isHostPluginActive(ctx, rowId, packageName) {
+    try {
+        const loader = ctx.get('loader', false);
+        if (typeof loader?.entries !== 'function')
+            return undefined;
+        for (const entry of loader.entries()) {
+            const id = entry?.options?.id;
+            const mod = entry?.options?.name;
+            if (id === rowId || mod === packageName) {
+                if (entry.fiber !== undefined && entry.options?.disabled !== true)
+                    return true;
+            }
+        }
+        return false;
+    }
+    catch {
+        return undefined;
+    }
+}
 /** The existing Connection carrier applies owner authentication before dispatch. */
-export function makeStatusRoute(snapshot) {
+export function makeStatusRoute(snapshot, activeSnapshot) {
     return {
         path: STATUS_PATH, methods: ['GET'], requestBody: 'buffered',
         async fetch(request) {
             if (request.method !== 'GET')
                 return new Response(null, { status: 405, headers: { allow: 'GET' } });
-            return Response.json({ schemaVersion: 1, plugins: snapshot() }, { headers: { 'cache-control': 'no-store' } });
+            const active = activeSnapshot?.();
+            return Response.json(active ? { schemaVersion: 1, plugins: snapshot(), active } : { schemaVersion: 1, plugins: snapshot() }, { headers: { 'cache-control': 'no-store' } });
         },
     };
 }
@@ -27,5 +47,9 @@ export function apply(ctx) {
         }
         return PLUGIN_IDS.map(id => assessPlugin(id, current));
     };
-    ctx.effect(() => ctx.connection.fetch.register(makeStatusRoute(snapshot)), 'release plugins: prerequisite route');
+    const activeSnapshot = () => {
+        const dafeiyu = isHostPluginActive(ctx, 'dafeiyu-pet', 'dsh-dafeiyu-pet');
+        return dafeiyu === undefined ? {} : { 'dafeiyu-pet': dafeiyu };
+    };
+    ctx.effect(() => ctx.connection.fetch.register(makeStatusRoute(snapshot, activeSnapshot)), 'release plugins: prerequisite route');
 }

@@ -3,9 +3,11 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   RELAY_CONFIGURE_PATH,
   RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
+  RELAY_DESKTOP_OVERVIEW_PATH,
   RELAY_FEATURED_MODELS,
   isPendingBaiModel,
   type RelayConnection, type RelayConnectResponse,
+  type RelayDesktopOverviewResponse,
   RELAY_HOME_URL, RELAY_KEYS_URL,
   RELAY_PROVIDER_ID,
   RELAY_REMOVE_PATH,
@@ -134,6 +136,7 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const [expanded, setExpanded] = useState(!compact)
   const [showModels, setShowModels] = useState(false)
   const [status, setStatus] = useState<RelayStatusResponse | null>(null)
+  const [v1Overview, setV1Overview] = useState<RelayDesktopOverviewResponse | null>(null)
   const [apiKey, setApiKey] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -160,6 +163,21 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       const next = await postJson<RelayStatusResponse>(RELAY_STATUS_PATH, {})
       if (revision !== statusRevision.current) return
       setStatus(next)
+      if (next.configured) {
+        void postJson<RelayDesktopOverviewResponse>(RELAY_DESKTOP_OVERVIEW_PATH, {})
+          .then(overview => {
+            if (revision === statusRevision.current && overview.state === 'available') {
+              setV1Overview(overview)
+            } else if (revision === statusRevision.current) {
+              setV1Overview(null)
+            }
+          })
+          .catch(() => {
+            if (revision === statusRevision.current) setV1Overview(null)
+          })
+      } else {
+        setV1Overview(null)
+      }
       if (initialStatus.current && next.configured) setExpanded(false)
       initialStatus.current = false
       setError(undefined)
@@ -418,6 +436,34 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
           </div>
         </div>
       )}
+
+      {authorized && v1Overview?.state === 'available' && (v1Overview.balances?.length || v1Overview.routes?.length) ? (
+        <div className={css.v1OverviewCard} data-dsh-bai-v1-overview="true">
+          <div className={css.v1OverviewHead}>
+            <strong>{isZh ? '账户余额与服务状态' : 'Balance & service status'}</strong>
+            {v1Overview.stale && <span className={css.v1StaleTag}>{isZh ? '上次读取' : 'Cached'}</span>}
+          </div>
+          {v1Overview.balances && v1Overview.balances.length > 0 && (
+            <div className={css.v1BalanceRow}>
+              {v1Overview.balances.map(entry => (
+                <span key={entry.currency} className={css.v1BalanceChip}>
+                  <span>{isZh ? '可用' : 'Available'} {entry.formattedAvailable}</span>
+                  {entry.formattedReserved && <small>{isZh ? `预留 ${entry.formattedReserved}` : `Reserved ${entry.formattedReserved}`}</small>}
+                </span>
+              ))}
+            </div>
+          )}
+          {v1Overview.routes && v1Overview.routes.length > 0 && (
+            <div className={css.v1RouteRow}>
+              {v1Overview.routes.slice(0, 4).map(route => (
+                <span key={`${route.provider}/${route.model}`} className={css.v1RoutePill} data-route-status={route.status}>
+                  {route.model} · {route.status === 'available' ? (isZh ? '正常' : 'OK') : route.status === 'degraded' ? (isZh ? '波动' : 'Degraded') : (isZh ? '不可用' : 'Down')}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
 
       <div className={css.disclosureGroup}>
         <details className={css.detailsDisclosure}>

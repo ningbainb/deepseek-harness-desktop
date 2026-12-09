@@ -118,7 +118,13 @@ function makeLedgerEndpoint(
           if (feedback.review.allowsGrowthReport(principal)) {
             const tasks = feedback.review.growthReport(principal, window)
             if (tasks !== undefined) report.tasks = tasks
-            const skills = skillReleases.growthReport(principal, window)
+            const trends = new Map(feedback.review.growthTrends(principal, window).map(point => [point.day, point]))
+            const { dailyReuse, ...skills } = skillReleases.growthReport(principal, window)
+            for (const { day, count } of dailyReuse) {
+              const point = trends.get(day) ?? { day, accepted: 0, needsWork: 0, confirmedMemories: 0, skillReused: 0 }
+              trends.set(day, { ...point, skillReused: count })
+            }
+            if (trends.size > 0) report.trends = [...trends.values()].sort((left, right) => left.day.localeCompare(right.day))
             const { evaluation, failed } = skillEvaluationGrowthReport(principal, window)
             skills.failed += failed + skillOptimization.growthReportFailures(principal, window)
             if (skills.reused + skills.verified + skills.failed + skills.rolledBack > 0) report.skills = skills

@@ -566,7 +566,7 @@
   position: fixed;
   /* The hint may overlap neighboring footer controls; only dismiss is interactive. */
   pointer-events: none;
-  z-index: 2147483000;
+  z-index: 40;
   display: flex;
   align-items: center;
   gap: 10px;

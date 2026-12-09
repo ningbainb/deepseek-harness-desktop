@@ -6,7 +6,12 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { createDesktopTaskBoardHostScheduleRunner } from './background-scheduler-runner.ts'
-import { installRoutineModelBudgetGate, installTaskRunModelMetering } from './routine-model-budget.ts'
+import {
+  installRoutineModelBudgetGate,
+  installTaskRunModelMetering,
+  reconcileInterruptedRoutineAdmissions,
+  type InterruptedRoutineAdmission,
+} from './routine-model-budget.ts'
 import {
   REQUEST_TARIFF_SOURCE_SERVICE,
   TASK_RUN_MODEL_METER_SERVICE,
@@ -45,6 +50,11 @@ import { registerEncryptedSyncScopeRoute } from './encrypted-sync-scope.ts'
 import { createDesktopSkillDistillationSource, type DesktopSkillDistillationSource } from './skill-distillation-source.ts'
 import { createSkillEvaluationModel } from './skill-evaluation-model.ts'
 import { installSkillReleaseProviders, type SkillReleaseSource } from './skill-release-provider.ts'
+import { registerPilotWorkflowRuntime, type WorkflowTriggerCoordinator } from './workflow-triggers.ts'
+import { installContextBudgetService, type ContextBudgetService } from './context-budget.ts'
+import { installCacheOptimizer, type CacheOptimizerService } from './cache-optimizer.ts'
+import { installLoopGuard, type LoopGuardService } from './loop-guard.ts'
+import { registerEfficiencyStatsRoute } from './efficiency-route.ts'
 
 export const name = 'desktop-compat'
 // The import route resolves the optional log-backed title service through
@@ -63,6 +73,10 @@ declare module '@deepseek-ai/cordis' {
       hasActiveTrial: NonNullable<SkillReleaseSource['hasActiveTrial']>
       ensureProvider: ReturnType<typeof installSkillReleaseProviders>['ensureProvider']
     }
+    workflowTriggerCoordinator?: WorkflowTriggerCoordinator
+    contextBudget?: ContextBudgetService
+    cacheOptimizer?: CacheOptimizerService
+    loopGuard?: LoopGuardService
   }
 }
 
@@ -104,6 +118,11 @@ export function apply(ctx: Context): void {
   installSessionCheckpointRecovery(ctx)
   installSessionTitleCheckpoint(ctx)
   installControlToolApproval(ctx, { lookupConnectorRisk: name => connectorRegistry.matchToolRisk(name) })
+  ctx.effect(() => registerPilotWorkflowRuntime(ctx), 'dsh-desktop-compat: pilot workflow runtime')
+  ctx.effect(() => installContextBudgetService(ctx), 'dsh-desktop-compat: unified context budget')
+  ctx.effect(() => installCacheOptimizer(ctx), 'dsh-desktop-compat: multi-provider cache optimizer')
+  ctx.effect(() => installLoopGuard(ctx), 'dsh-desktop-compat: loop guard')
+  ctx.effect(() => registerEfficiencyStatsRoute(ctx), 'dsh-desktop-compat: efficiency telemetry HTTP route')
   installAgentWslTool(ctx)
   installNingbaiuse(ctx)
   ctx.inject(['attachments', 'llm'], installVisualPreview)
@@ -123,7 +142,10 @@ export function apply(ctx: Context): void {
     if (resolveMeter === undefined) return
     installTaskRunModelMetering(meterCtx, resolveMeter, (provider, model) => {
       const tariff = meterCtx.get(REQUEST_TARIFF_SOURCE_SERVICE as never, false) as RequestTariffSource | undefined
-      return tariff?.(provider, model)
+      const configured = tariff?.(provider, model)
+      if (configured !== undefined) return configured
+      const liveBai = meterCtx.get('baiLiveTariffSource' as never, false) as RequestTariffSource | undefined
+      return liveBai?.(provider, model)
     })
   })
 
@@ -137,6 +159,44 @@ export function apply(ctx: Context): void {
         const budget = schedulerCtx.get('taskBoardRoutineModelBudget' as never, false) as RoutineModelBudgetSource | undefined
         return budget?.(owner)
       })
+      // Reconcile any interrupted routine model admissions left unsettled by a prior crash/restart.
+      let reconcileDisposed = false
+      const runStartupReconcile = (): void => {
+        if (reconcileDisposed) return
+        const budgetSource = schedulerCtx.get('taskBoardRoutineModelBudget' as never, false) as RoutineModelBudgetSource | undefined
+        const budget = budgetSource?.('scheduled-task') as (ReturnType<RoutineModelBudgetSource> & {
+          listUnsettled?: () => Promise<InterruptedRoutineAdmission[]>
+        }) | undefined
+        if (!budget || typeof budget.listUnsettled !== 'function') return
+        void budget.listUnsettled()
+          .then(rows => {
+            if (reconcileDisposed || rows.length === 0) return
+            return reconcileInterruptedRoutineAdmissions(rows, budget, async sessionId => {
+              try {
+                const read = await schedulerCtx.sessionQuery.readSession(sessionId as never)
+                let lastUsage: { inputTokens: number; outputTokens: number; totalTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number } | undefined
+                let outcome: 'completed' | 'truncated' | 'failed' | 'cancelled' = 'cancelled'
+                for (const event of read.events) {
+                  if (event.type === 'assistant/message') {
+                    const usage = (event.data as { usage?: typeof lastUsage } | undefined)?.usage
+                    if (usage && typeof usage.inputTokens === 'number' && typeof usage.outputTokens === 'number') {
+                      lastUsage = usage
+                    }
+                  } else if (event.type === 'turn/end') {
+                    const kind = event.data.reason.kind
+                    outcome = kind === 'completed' ? 'completed' : kind === 'aborted' ? 'cancelled' : 'failed'
+                  }
+                }
+                return { outcome, ...(lastUsage ? { usage: lastUsage } : {}) }
+              } catch {
+                return { outcome: 'cancelled' }
+              }
+            })
+          })
+          .catch(() => {})
+      }
+      const reconcileTimer = setTimeout(runStartupReconcile, 2_500)
+      reconcileTimer.unref()
       const runner = createDesktopTaskBoardHostScheduleRunner({
         agents: schedulerCtx.agents,
         defaultModel: schedulerCtx.agentDefaultModel,
@@ -149,8 +209,14 @@ export function apply(ctx: Context): void {
         personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
         preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt),
         trackRoutineBudget,
+        trackScheduledTaskBudget: trackRoutineBudget,
       })
-      return schedulerCtx.provide('taskBoardHostScheduleRunner', runner)
+      const disposeRunner = schedulerCtx.provide('taskBoardHostScheduleRunner', runner)
+      return () => {
+        reconcileDisposed = true
+        clearTimeout(reconcileTimer)
+        void disposeRunner()
+      }
     })
     ctx.inject(['taskBoardPersonalRoutines', 'userScope'], registerPersonalRoutineTool)
     ctx.inject(['userScope', 'approval'], registerFolderWatcher)

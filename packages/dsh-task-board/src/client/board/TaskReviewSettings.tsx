@@ -54,6 +54,11 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const automation = useSkillAutomationSettings(supportsAutomation)
 
   useEffect(() => {
+    const onOpenReview = (): void => { setOpen(true) }
+    window.addEventListener('dsh:task-board:open-review', onOpenReview)
+    return () => { window.removeEventListener('dsh:task-board:open-review', onOpenReview) }
+  }, [])
+  useEffect(() => {
     if (!open) return
     const controller = new AbortController()
     void fetch(TASK_REVIEW_OPPORTUNITIES_PATH, { signal: controller.signal, cache: 'no-store' })
@@ -302,7 +307,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
       <button className={css.ghostButton} type="button" onClick={() => { setOpen(true) }}>{t('taskReview.title')}</button>
       {open && (
         <div className={css.modalBackdrop} onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
-          <section className={css.modal} role="dialog" aria-modal="true" aria-label={t('taskReview.title')}>
+          <section className={`${css.modal} ${css.reviewModal}`} role="dialog" aria-modal="true" aria-label={t('taskReview.title')}>
             <h2 className={css.modalTitle}>{t('taskReview.title')}</h2>
             {stats == null ? (
               <p className={css.detailText} role="status">
@@ -310,35 +315,44 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
               </p>
             ) : (
               <>
-                <label className={css.field}>
-                  <span className={css.fieldLabel}>{t('taskReview.mode')}</span>
-                  <select className={css.input} value={stats.mode} disabled={saving} onChange={event => {
-                    const mode = event.currentTarget.value
-                    if (isTaskReviewMode(mode)) void setMode(mode)
-                  }}>
-                    <option value="off">{t('taskReview.off')}</option>
-                    <option value="active">{t('taskReview.active')}</option>
-                    <option value="paused">{t('taskReview.paused')}</option>
-                  </select>
-                </label>
-                <p className={css.fieldHint}>{t('taskReview.notice')}</p>
+                <div className={css.nativeSettingGroup}>
+                  <label className={css.nativeSettingRow}>
+                    <span className={css.nativeSettingCopy}>
+                      <span className={css.nativeSettingTitle}>{t('taskReview.mode')}</span>
+                      <span className={css.fieldHint}>{t('taskReview.notice')}</span>
+                    </span>
+                    <select className={css.compactSelect} aria-label={t('taskReview.mode')} value={stats.mode} disabled={saving} onChange={event => {
+                      const mode = event.currentTarget.value
+                      if (isTaskReviewMode(mode)) void setMode(mode)
+                    }}>
+                      <option value="off">{t('taskReview.off')}</option>
+                      <option value="active">{t('taskReview.active')}</option>
+                      <option value="paused">{t('taskReview.paused')}</option>
+                    </select>
+                  </label>
+                </div>
                 {stats.mode !== 'off' && (
-                  <p className={css.detailText} role="status">
-                    {t('taskReview.accepted')} {stats.accepted} · {t('taskReview.needsWork')} {stats.needsWork}
-                  </p>
-                )}
-                {stats.firstReviews && (
-                  <p className={css.detailText}>
-                    {t('taskReview.firstPass')} {stats.firstReviews.accepted}/{stats.firstReviews.accepted + stats.firstReviews.needsWork}
-                  </p>
-                )}
-                {stats.acceptedDuration && (
-                  <p className={css.detailText} data-task-review-duration>
-                    {t('taskReview.medianDuration')} {(stats.acceptedDuration.medianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s
-                  </p>
+                  <div className={css.reviewStatsStrip}>
+                    <div className={css.reviewStatCard} role="status">
+                      <span>{t('taskReview.accepted')} / {t('taskReview.needsWork')}</span>
+                      <strong>{t('taskReview.accepted')} {stats.accepted} · {t('taskReview.needsWork')} {stats.needsWork}</strong>
+                    </div>
+                    {stats.firstReviews && (
+                      <div className={css.reviewStatCard}>
+                        <span>{t('taskReview.firstPass')}</span>
+                        <strong>{stats.firstReviews.accepted}/{stats.firstReviews.accepted + stats.firstReviews.needsWork}</strong>
+                      </div>
+                    )}
+                    {stats.acceptedDuration && (
+                      <div className={css.reviewStatCard} data-task-review-duration>
+                        <span>{t('taskReview.medianDuration')}</span>
+                        <strong>{(stats.acceptedDuration.medianMs / 1_000).toLocaleString(undefined, { maximumFractionDigits: 3 })} s</strong>
+                      </div>
+                    )}
+                  </div>
                 )}
                 {stats.lastRecap && (
-                  <p className={css.detailText}>
+                  <p className={css.fieldHint}>
                     {t('taskReview.lastRecap')} {formatTime(stats.lastRecap.completedAt)}
                     {' · '}{t('taskReview.accepted')} {stats.lastRecap.accepted} · {t('taskReview.needsWork')} {stats.lastRecap.needsWork}
                   </p>

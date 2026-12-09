@@ -28,7 +28,7 @@ import type { TaskRunModelInput, TaskRunModelMeter } from '../core/task-run-mode
 import type { ExecutionRecord, TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
 import type { ScheduledGrowthReceipt, ScheduledGrowthScope, TaskBoardGrowthData } from './scheduled-growth-sqlite.ts'
-import type { RoutineModelAdmission, RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
+import type { RoutineModelAdmission, RoutineModelBudgetCommand, RoutineModelUnsettledRow } from './skill-evaluation-sqlite.ts'
 import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
 import {
@@ -476,18 +476,25 @@ export class HostTaskStoreV3 {
     reviewOwner: () => string | undefined, command: Extract<RoutineModelBudgetCommand, { kind: 'settle' }>,
   ): Promise<void>
   async routineModelBudget(
+    reviewOwner: () => string | undefined, command: Extract<RoutineModelBudgetCommand, { kind: 'list-unsettled' }>,
+  ): Promise<RoutineModelUnsettledRow[]>
+  async routineModelBudget(
     reviewOwner: () => string | undefined, command: RoutineModelBudgetCommand,
-  ): Promise<RoutineModelAdmission | void> {
+  ): Promise<RoutineModelAdmission | RoutineModelUnsettledRow[] | void> {
     const database = this.database
     const owner = reviewOwner()
-    let result: RoutineModelAdmission | void = command.kind === 'admit' ? 'unavailable' : undefined
+    let result: RoutineModelAdmission | RoutineModelUnsettledRow[] | void = command.kind === 'admit'
+      ? 'unavailable'
+      : command.kind === 'list-unsettled'
+        ? []
+        : undefined
     if (database === undefined || owner === undefined) return result
     await this.enqueue(async () => {
       if (reviewOwner() !== owner) return
-      const resolved = await database.call<RoutineModelAdmission | void>('routine-model-budget', owner, this.now(), command)
+      const resolved = await database.call<RoutineModelAdmission | RoutineModelUnsettledRow[] | void>('routine-model-budget', owner, this.now(), command)
         .catch(error => {
           if (command.kind === 'settle') throw error
-          return 'unavailable' as const
+          return command.kind === 'list-unsettled' ? [] : ('unavailable' as const)
         })
       if (reviewOwner() === owner) result = resolved
     })

@@ -62,6 +62,13 @@ export function registerWebChangeWatcher(ctx: Context, runtime?: { fetcher: Publ
     if (authority?.availabilityState() !== 'ready' || authority.localPrincipal().id !== owner) return false
     const scope = authority.desktopScope()
     return scope?.source === 'desktop' && scope.principalId === owner
+  }, Date.now, event => {
+    ctx.workflowTriggerCoordinator?.dispatchEvent({
+      kind: 'web-change',
+      url: event.url,
+      at: event.at,
+      detail: `Webpage updated: ${event.url}`,
+    })
   })
 
   const confirm = async (exec: ToolRunContext, owner: string, en: string, zh: string): Promise<boolean> => {

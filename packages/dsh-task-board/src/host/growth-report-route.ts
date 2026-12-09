@@ -47,12 +47,29 @@ export function makeTaskBoardGrowthReportRoute(
         report.skills = tasks.value.report.skills
         report.evaluation = tasks.value.report.evaluation
         report.automation = tasks.value.readAutomation?.()
+        if (tasks.value.report.trends && tasks.value.report.trends.length > 0) {
+          report.trends = tasks.value.report.trends
+        }
       }
+      const trendByDay = new Map((report.trends ?? []).map(point => [point.day, point]))
       if (memory.status === 'rejected') unavailable.push('memory')
       else if (memory.value?.isCurrent()) {
-        const { decisions, conversation } = memory.value.report
+        const { decisions, conversation, dailyConfirmed } = memory.value.report
         report.memory = { decisions, conversation }
+        for (const { day, count } of dailyConfirmed ?? []) {
+          const point = trendByDay.get(day) ?? { day, accepted: 0, needsWork: 0, confirmedMemories: 0, skillReused: 0 }
+          trendByDay.set(day, { ...point, confirmedMemories: count })
+        }
       }
+      if (trendByDay.size > 0) {
+        report.trends = [...trendByDay.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-31)
+      }
+      const failures: NonNullable<GrowthReport['failureAttribution']> = []
+      if ((report.tasks?.needsWork ?? 0) > 0) failures.push({ category: 'task-needs-work', count: report.tasks!.needsWork })
+      if ((report.automation?.failed ?? 0) > 0) failures.push({ category: 'automation-failed', count: report.automation!.failed })
+      if ((report.skills?.failed ?? 0) > 0) failures.push({ category: 'skill-eval-failed', count: report.skills!.failed })
+      if ((report.skills?.rolledBack ?? 0) > 0) failures.push({ category: 'skill-rollback', count: report.skills!.rolledBack })
+      if (failures.length > 0) report.failureAttribution = failures
       if (unavailable.length > 0) report.unavailable = unavailable
       return writeJson(response, 200, report)
     },

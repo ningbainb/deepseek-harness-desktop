@@ -51,14 +51,16 @@ export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishe
   const state = receipt.decision === 'accepted' ? 'detail.feedback.accepted'
     : receipt.decision === 'needs-work' ? 'detail.feedback.needsWork' : 'detail.feedback.pending'
   return (
-    <section className={css.detailSection} aria-label={t('detail.feedback.title')}>
-      <h4>{t('detail.feedback.title')}</h4>
-      <p className={css.detailText} role="status">{t(state)}</p>
+    <section className={`${css.detailSection} ${css.feedbackCard}`} aria-label={t('detail.feedback.title')}>
+      <div className={css.feedbackHeader}>
+        <h4>{t('detail.feedback.title')}</h4>
+        <p className={css.feedbackBadge} data-decision={receipt.decision ?? 'pending'} role="status">{t(state)}</p>
+      </div>
       <div className={css.moveRow}>
-        <button className={css.ghostButton} type="button" disabled={saving || receipt.decision === 'accepted'} onClick={() => { void submit('accepted') }}>
+        <button className={`${css.ghostButton} ${css.feedbackAcceptBtn}`} type="button" disabled={saving || receipt.decision === 'accepted'} onClick={() => { void submit('accepted') }}>
           {t('detail.feedback.accept')}
         </button>
-        <button className={css.ghostButton} type="button" disabled={saving || receipt.decision === 'needs-work'} onClick={() => { void submit('needs-work') }}>
+        <button className={`${css.ghostButton} ${css.feedbackReviseBtn}`} type="button" disabled={saving || receipt.decision === 'needs-work'} onClick={() => { void submit('needs-work') }}>
           {t('detail.feedback.requestChanges')}
         </button>
         {receipt.decision !== null && (

@@ -21,6 +21,11 @@ interface WatchOptions {
     subscribe: WorkspaceWatchRegistry['subscribe'];
     subscribeState?: WorkspaceWatchRegistry['subscribe'];
     onError?: () => void;
+    onChange?: (event: {
+        path: string;
+        source: string;
+        archive: string;
+    }) => void;
 }
 export declare class FolderWatchRules {
     private readonly resolveWorkspace;

@@ -48,6 +48,79 @@ export const RELAY_REFRESH_INTERVAL_MS = 5 * 60_000
 export const RELAY_CONNECT_PATH = RELAY_API_PREFIX + '/connect'
 export const RELAY_CONNECT_STATUS_PATH = RELAY_API_PREFIX + '/connect/status'
 export const RELAY_CONNECT_CANCEL_PATH = RELAY_API_PREFIX + '/connect/cancel'
+export const RELAY_DESKTOP_OVERVIEW_PATH = RELAY_API_PREFIX + '/desktop/overview'
+export const RELAY_DESKTOP_PRICES_PATH = RELAY_API_PREFIX + '/desktop/prices'
+export const RELAY_DESKTOP_USAGE_PATH = RELAY_API_PREFIX + '/desktop/usage'
+export const RELAY_DESKTOP_GROWTH_RESERVE_PATH = RELAY_API_PREFIX + '/desktop/growth/reserve'
+export const RELAY_DESKTOP_GROWTH_CANCEL_PATH = RELAY_API_PREFIX + '/desktop/growth/cancel'
+
+export type RelayCapabilityAvailability = 'available' | 'unavailable' | 'unconfirmed'
+
+export interface RelayDesktopBalanceEntry {
+  currency: string
+  decimals: number
+  availableMinor: string
+  reservedMinor: string
+  formattedAvailable: string
+  formattedReserved?: string
+}
+
+export interface RelayDesktopPriceEntry {
+  provider: string
+  model: string
+  version: string
+  effectiveAt?: string
+  currency: string
+  inputPerMillion?: number
+  cacheReadPerMillion?: number
+  cacheWritePerMillion?: number
+  outputPerMillion?: number
+  reasoningPerMillion?: number
+}
+
+export interface RelayDesktopServiceRoute {
+  provider: string
+  model: string
+  status: 'available' | 'degraded' | 'unavailable'
+  asOf?: string
+  retryAfterSeconds?: number
+}
+
+export interface RelayDesktopUsageEntry {
+  entryRef: string
+  at: string
+  status: string
+  currency: string
+  amountMinor: string
+  decimals: number
+  requestRef?: string
+  priceVersion?: string
+}
+
+export interface RelayDesktopGrowthReservation {
+  reservationRef: string
+  priceVersion?: string
+  maxRequests?: number
+  maxCostMinor?: string
+  currency?: string
+  expiresAt?: string
+  acceptedCount?: number
+  settledMinor?: string
+  pendingMinor?: string
+  remainingMinor?: string
+  status?: string
+}
+
+export interface RelayDesktopOverviewResponse {
+  ok: true
+  state: RelayCapabilityAvailability
+  asOf?: string
+  stale?: boolean
+  capabilities?: readonly string[]
+  accountRef?: string
+  balances?: readonly RelayDesktopBalanceEntry[]
+  routes?: readonly RelayDesktopServiceRoute[]
+}
 
 export interface RelayConnection {
   phase: 'idle' | 'starting' | 'pending' | 'connecting' | 'connected' | 'failed' | 'expired' | 'cancelled'
@@ -97,7 +170,12 @@ export interface RelayErrorResponse {
   code: string
 }
 
-export type RelayResponse = RelayStatusResponse | RelayConfigureResponse | RelayErrorResponse | RelayConnectResponse
+export type RelayResponse =
+  | RelayStatusResponse
+  | RelayConfigureResponse
+  | RelayErrorResponse
+  | RelayConnectResponse
+  | RelayDesktopOverviewResponse
 
 function safeModelId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined

@@ -21,6 +21,7 @@ import { DELEGATED_COST_SERVICE, DELEGATED_TASK_COST_SERVICE } from "./core/dele
 import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from "./owner-delegated-cost.js";
 import { readValueModeHealth } from "./core/model-selection.js";
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
+import { classifyTaskComplexity } from "./core/adaptive-effort.js";
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters } from "./core/runtime-telemetry.js";
 import { dshHome } from "./dsh-home.js";
 import { syncPresetTrees } from "./sync.js";
@@ -107,16 +108,48 @@ export function apply(ctx, initialConfig = {}) {
     const currentSource = () => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key,
         typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
             ? field.get() : field]));
-    const configuredTariff = (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model);
+    const configuredTariff = (provider, model) => {
+        const manual = resolveRequestTariff(currentSource().requestTariffs, provider, model);
+        if (manual !== undefined)
+            return manual;
+        const liveBai = ctx
+            .get?.('baiLiveTariffSource', false);
+        return liveBai?.(provider, model);
+    };
     ctx.provide('configuredModelRequestTariff', configuredTariff);
     const routedRequestAttempts = new Map();
     const streams = new Map();
     const presetBySessionId = new Map();
+    const complexityBySessionId = new Map();
     let readDelegatedCost;
+    const extractPromptText = (content) => {
+        if (typeof content === 'string')
+            return content;
+        if (!Array.isArray(content))
+            return '';
+        return content
+            .map(part => (typeof part === 'object' && part !== null && 'text' in part && typeof part.text === 'string'
+            ? part.text
+            : ''))
+            .filter(Boolean)
+            .join('\n');
+    };
+    const recordSessionComplexity = (sessionId, promptText, step) => {
+        const complexity = classifyTaskComplexity(promptText, { step });
+        complexityBySessionId.delete(sessionId);
+        complexityBySessionId.set(sessionId, complexity);
+        while (complexityBySessionId.size > MAX_TRACKED_SESSION_PRESETS) {
+            const oldest = complexityBySessionId.keys().next().value;
+            if (typeof oldest !== 'string')
+                break;
+            complexityBySessionId.delete(oldest);
+        }
+    };
     ctx.on('session/disposed', session => {
         const sessionId = String(session.id);
         valueModeState.releaseSession(sessionId);
         presetBySessionId.delete(sessionId);
+        complexityBySessionId.delete(sessionId);
         for (const [key, attempt] of routedRequestAttempts) {
             if (attempt.sessionId === sessionId)
                 routedRequestAttempts.delete(key);
@@ -173,8 +206,16 @@ export function apply(ctx, initialConfig = {}) {
     ctx.on('session/event', (session, event) => {
         if (event.type === 'turn/start')
             liveExpertTurns.set(session, event.data.turn);
-        else if (event.type === 'turn/end' && liveExpertTurns.get(session) === event.data.turn)
-            liveExpertTurns.delete(session);
+        else if (event.type === 'turn/end') {
+            if (liveExpertTurns.get(session) === event.data.turn)
+                liveExpertTurns.delete(session);
+            complexityBySessionId.delete(String(session.id));
+        }
+        else if (event.type === 'user/message') {
+            const text = extractPromptText(event.data?.content);
+            if (text)
+                recordSessionComplexity(String(session.id), text);
+        }
     });
     ctx.tools.register(createConsultExpertTool(ctx, () => currentSource(), session => liveExpertTurns.get(session)));
     ctx.inject(['userScope', 'sessions', 'approval'], ownerCtx => {
@@ -295,7 +336,12 @@ export function apply(ctx, initialConfig = {}) {
             return;
         }
         void reasoningCache.warm(route);
-        const selected = selectRoutedModel(previous, route, reasoningCache.read(route));
+        const isSubagent = agent.session.header.origin === 'subagent';
+        const selected = selectRoutedModel(previous, route, reasoningCache.read(route), {
+            role: isSubagent ? 'subagent' : 'controller',
+            strategy: config.strategy ?? 'balanced',
+            complexity: complexityBySessionId.get(agent.id),
+        });
         if (!sameSelection(current, selected))
             agent.model.select(selected);
         appliedModels.set(agent, { previous, selected });
@@ -335,7 +381,12 @@ export function apply(ctx, initialConfig = {}) {
         if (status === 'running')
             selectModelForStep(agent);
     });
-    ctx.on('agent/inbox/claimed', ({ agent }) => selectModelForStep(agent));
+    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+        const text = extractPromptText(message?.content);
+        if (text)
+            recordSessionComplexity(agent.id, text);
+        selectModelForStep(agent);
+    });
     // The SDK fixes model and effort before this event. Observe the actual route
     // for telemetry without changing the selection that tools and prompts used.
     ctx.on('agent/request', async (payload, next) => {

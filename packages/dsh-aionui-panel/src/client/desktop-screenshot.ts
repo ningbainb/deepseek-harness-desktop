@@ -11,9 +11,16 @@ export type ScreenshotEvent = {
   | { phase: 'error'; message?: string }
 )
 
+export interface ScreenshotShortcutState {
+  shortcut?: string
+  registered?: boolean
+}
+
 export interface ScreenshotBridge {
   startScreenshotSelection(bindingToken: string): Promise<boolean>
   onScreenshotSelection(listener: (event: ScreenshotEvent) => true | undefined): () => void
+  getScreenshotShortcut?(): Promise<ScreenshotShortcutState>
+  onScreenshotShortcutChanged?(listener: (state: ScreenshotShortcutState) => void): () => void
   shellContext?: { platform?: string }
 }
 

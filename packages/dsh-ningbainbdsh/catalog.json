@@ -189,6 +189,7 @@
         "zh": "桌宠随 Agent 的工作状态变化，可起名、抚摸或喂食。",
         "en": "Choose and name a companion that reacts to Agent activity, petting and feeding."
       },
+      "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-pet"
     },
     {

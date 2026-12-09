@@ -28,10 +28,24 @@ export function formatTime(ms: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+function workflowBadgeInfo(kind: NonNullable<TaskRecord['workflow']>['trigger']['kind']): { short: string; full: string } | undefined {
+  switch (kind) {
+    case 'folder-change': return { short: t('card.workflow.folder-change'), full: t('workflow.trigger.folder-change') }
+    case 'web-change': return { short: t('card.workflow.web-change'), full: t('workflow.trigger.web-change') }
+    case 'task-state': return { short: t('card.workflow.task-state'), full: t('workflow.trigger.task-state') }
+    case 'cron': return { short: t('card.scheduled'), full: t('card.scheduled') }
+    default: return undefined
+  }
+}
+
 /** One card in a column. */
 function TaskCardInner({ task, onClick }: { task: TaskRecord; onClick: () => void }) {
   const latest = task.executions[task.executions.length - 1]
   const runs = task.executions.length
+  const workflowKind = task.workflow?.trigger.kind
+  const workflowBadge = workflowKind && workflowKind !== 'manual' && !(workflowKind === 'cron' && task.schedule?.enabled)
+    ? workflowBadgeInfo(workflowKind)
+    : undefined
   return (
     <button
       type="button"
@@ -52,6 +66,11 @@ function TaskCardInner({ task, onClick }: { task: TaskRecord; onClick: () => voi
               : t('card.scheduled')}
           >
             {t('card.scheduled')}
+          </span>
+        )}
+        {workflowBadge !== undefined && (
+          <span className={css.cardWorkflow} title={task.workflow?.intentSummary ?? workflowBadge.full}>
+            {workflowBadge.short}
           </span>
         )}
         {latest !== undefined && (

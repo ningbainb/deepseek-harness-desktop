@@ -11,14 +11,48 @@ import { isValidCron } from '../../core/schedule.ts'
 import { reviewableExecution } from '../../core/run-feedback.ts'
 import { PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED, PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE } from '../../core/task-scheduler-contract.ts'
 import { MANUAL_STATUSES, type ExecutionRecord, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
-import { t, type TaskBoardKey } from '../locales.ts'
+import { describeWorkflow } from '../../core/workflow-compiler.ts'
+import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { formatScheduleTime, formatTime } from './TaskCard.tsx'
 import { EvidencePanel } from './EvidencePanel.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
 import { RunFeedback } from './RunFeedback.tsx'
+import {
+  buildWorkflowFromDraft,
+  workflowDraftFromDefinition,
+  WorkflowRuleFields,
+  type WorkflowDraftState,
+} from './WorkflowFields.tsx'
 import type { PersistenceStatus } from '../../core/persistence.ts'
+
+export interface WorkflowRuntimeInfo {
+  id: string
+  enabled: boolean
+  runsCount: number
+  lastTriggeredAt?: number
+  lastSessionId?: string
+  lastOutcome?: 'succeeded' | 'failed'
+  lastError?: string
+}
+
+export interface WorkflowPendingApproval {
+  workflowId: string
+  title: string
+  eventKind: string
+  approvalMode: string
+  at: number
+  detail?: string
+}
+
+export interface WorkflowTriggerReceiptItem {
+  workflowId: string
+  title: string
+  eventKind: string
+  at: number
+  detail?: string
+}
 
 /** Execution outcome → locale key. */
 const RESULT_KEY: Record<NonNullable<ExecutionRecord['result']>, TaskBoardKey> = {
@@ -191,14 +225,87 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
 }
 
 /** Task detail overlay. */
-export function TaskDetail({ controller, task, evidence, persistence = 'saved' }: { controller: BoardController; task: TaskRecord; evidence?: Evidence; persistence?: PersistenceStatus }) {
+export function TaskDetail({
+  controller,
+  task,
+  evidence,
+  persistence = 'saved',
+  workflowRuntime,
+  workflowTriggers = [],
+  onRefreshWorkflows,
+}: {
+  controller: BoardController
+  task: TaskRecord
+  evidence?: Evidence
+  persistence?: PersistenceStatus
+  workflowRuntime?: WorkflowRuntimeInfo
+  workflowTriggers?: readonly WorkflowTriggerReceiptItem[]
+  onRefreshWorkflows?: () => void
+}) {
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editingWorkflow, setEditingWorkflow] = useState(false)
+  const [wfBusy, setWfBusy] = useState(false)
+  const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition(task.workflow))
   const running = task.status === 'running'
 
   // Keep the overlay in sync if the task record changes underneath.
   const [latest, setLatest] = useState(task)
-  useEffect(() => { setLatest(task) }, [task])
+  useEffect(() => {
+    setLatest(task)
+    setWfDraft(workflowDraftFromDefinition(task.workflow))
+    setEditingWorkflow(false)
+  }, [task])
   const current = latest
+  const workflowEnabled = workflowRuntime?.enabled ?? true
+
+  const syncTaskWorkflow = async (workflow: NonNullable<TaskRecord['workflow']>, enabled: boolean): Promise<void> => {
+    if (typeof fetch !== 'function') return
+    await fetch('/api/dsh-desktop-compat/workflows/sync', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: `task:${current.id}`,
+        title: current.title,
+        prompt: current.prompt || current.title,
+        workflow,
+        enabled,
+      }),
+    }).catch(() => {})
+    onRefreshWorkflows?.()
+  }
+
+  const toggleWorkflowEnabled = async (): Promise<void> => {
+    if (!current.workflow || wfBusy) return
+    setWfBusy(true)
+    try {
+      const nextEnabled = !workflowEnabled
+      if (current.workflow.trigger.kind === 'cron') {
+        controller.setSchedule(current.id, { enabled: nextEnabled })
+      }
+      await syncTaskWorkflow(current.workflow, nextEnabled)
+    } finally {
+      setWfBusy(false)
+    }
+  }
+
+  const saveWorkflowRule = async (): Promise<void> => {
+    if (wfBusy) return
+    const next = buildWorkflowFromDraft(wfDraft, { intentSummary: current.prompt || current.title })
+    if (!next) return
+    setWfBusy(true)
+    try {
+      controller.updateTask(current.id, { workflow: next })
+      if (next.trigger.kind === 'cron' && next.trigger.cron && isValidCron(next.trigger.cron)) {
+        controller.setSchedule(current.id, { cron: next.trigger.cron, enabled: workflowEnabled })
+      } else if (current.schedule?.enabled && next.trigger.kind !== 'cron') {
+        controller.setSchedule(current.id, { enabled: false })
+      }
+      await syncTaskWorkflow(next, workflowEnabled)
+      setEditingWorkflow(false)
+    } finally {
+      setWfBusy(false)
+    }
+  }
   const personalRoutine = current.personalRoutineOwner !== undefined
   const fallbackReason = current.runs?.at(-1)?.fallbackReason
   // The Host also copies the execution error into the run's fallback reason.
@@ -234,7 +341,113 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
             <pre className={css.promptBlock}>{current.prompt !== '' ? current.prompt : current.title}</pre>
           </section>
 
-          <ScheduleSection controller={controller} task={current} />
+          {current.workflow !== undefined ? (
+            current.workflow.trigger.kind === 'cron'
+              ? <ScheduleSection controller={controller} task={current} />
+              : (
+                <details className={css.workflowAccordion}>
+                  <summary className={css.workflowSummary}>
+                    <span>{t('detail.schedule.optional')}</span>
+                  </summary>
+                  <ScheduleSection controller={controller} task={current} />
+                </details>
+              )
+          ) : (
+            <ScheduleSection controller={controller} task={current} />
+          )}
+
+          {current.workflow !== undefined && (
+            <section className={css.detailSection} data-dsh-task-workflow="">
+              <div className={css.workflowDetailHead}>
+                <h4>{t('detail.workflow')}</h4>
+                <div className={css.workflowDetailActions}>
+                  <span className={css.workflowStatusPill} data-enabled={workflowEnabled}>
+                    {t(workflowEnabled ? 'detail.workflow.statusActive' : 'detail.workflow.statusPaused')}
+                  </span>
+                  <button
+                    type="button"
+                    className={css.ghostButton}
+                    disabled={wfBusy}
+                    onClick={() => { void toggleWorkflowEnabled() }}
+                  >
+                    {t(workflowEnabled ? 'detail.workflow.pause' : 'detail.workflow.resume')}
+                  </button>
+                  {!editingWorkflow && (
+                    <button
+                      type="button"
+                      className={css.ghostButton}
+                      disabled={wfBusy}
+                      onClick={() => {
+                        setWfDraft(workflowDraftFromDefinition(current.workflow))
+                        setEditingWorkflow(true)
+                      }}
+                    >
+                      {t('detail.workflow.edit')}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {editingWorkflow ? (
+                <div className={css.workflowEditBox} data-dsh-task-workflow-editor="">
+                  <WorkflowRuleFields draft={wfDraft} onChange={patch => { setWfDraft(prev => ({ ...prev, ...patch })) }} />
+                  <div className={css.workflowEditFooter}>
+                    <button
+                      type="button"
+                      className={css.ghostButton}
+                      disabled={wfBusy}
+                      onClick={() => { setEditingWorkflow(false) }}
+                    >
+                      {t('detail.workflow.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      className={css.primaryButton}
+                      disabled={wfBusy}
+                      onClick={() => { void saveWorkflowRule() }}
+                    >
+                      {t('detail.workflow.save')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <ul className={css.workflowRuleList}>
+                  {describeWorkflow(current.workflow, taskBoardLanguage()).map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              {workflowRuntime?.lastSessionId && (
+                <div className={css.workflowSessionRow}>
+                  <button
+                    type="button"
+                    className={css.linkButton}
+                    onClick={() => { controller.openSession(workflowRuntime.lastSessionId as string) }}
+                    title={workflowRuntime.lastSessionId}
+                  >
+                    {t('detail.workflow.lastSession')} ⌁
+                  </button>
+                  {workflowRuntime.lastOutcome && (
+                    <span className={css.executionBadge} data-result={workflowRuntime.lastOutcome}>
+                      {t(RESULT_KEY[workflowRuntime.lastOutcome])}
+                    </span>
+                  )}
+                </div>
+              )}
+              {workflowRuntime?.lastError && (
+                <p className={css.executionError}>{workflowRuntime.lastError}</p>
+              )}
+              {workflowTriggers.length > 0 && (
+                <ul className={css.workflowTriggerHistory} aria-label={t('detail.workflow.recentTriggers')}>
+                  {workflowTriggers.slice(-3).reverse().map((item, idx) => (
+                    <li key={`${item.at}-${idx}`}>
+                      <span>{formatTime(item.at)}</span>
+                      {item.detail && <span> · {item.detail}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           <section className={css.detailSection}>
             <h4>{t('detail.isolation')}</h4>
@@ -341,6 +554,13 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
           onCancel={() => { setConfirmDelete(false) }}
           onConfirm={() => {
             setConfirmDelete(false)
+            if (typeof fetch === 'function') {
+              void fetch('/api/dsh-desktop-compat/workflows/sync', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ id: `task:${current.id}`, remove: true }),
+              }).catch(() => {})
+            }
             controller.deleteTask(current.id)
             controller.closeTask()
           }}

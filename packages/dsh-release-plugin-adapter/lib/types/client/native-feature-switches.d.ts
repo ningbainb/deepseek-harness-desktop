@@ -49,7 +49,13 @@ type SlotRegistry = {
     entriesOfSlot(key: string): readonly NativeSlotEntry[];
     subscribe(key: string, listener: () => void): () => void;
 };
+export interface PluginManagerObserver {
+    onPackagesSnapshot?: (packages: readonly {
+        name: string;
+        enabled: boolean;
+    }[]) => void;
+}
 /** Scope the adapter to the official Plugins main panel. External SDK consumers retain the
  * top-level bundle semantics. The registration is replaced on HMR and restored on disposal. */
-export declare function bindNativeFeatureSwitches(slots: SlotRegistry, inventory: FeatureInventory): () => void;
+export declare function bindNativeFeatureSwitches(slots: SlotRegistry, inventory: FeatureInventory, observer?: PluginManagerObserver): () => void;
 export {};

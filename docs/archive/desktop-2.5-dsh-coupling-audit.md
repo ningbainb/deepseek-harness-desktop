@@ -1,10 +1,10 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 6.2.3.
+Authoritative Desktop version: 7.0.0.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `c7cf79e245e6d70831040a60a1b5f88e70663a9ba6e6715997400807dba0824f`.
+Lockfile SHA-256: `2631c8aa65f28979eacfbc64ea549fdac7e09ee1d48944310ed01a933d6d4811`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 508 |
 | public-experimental | 230 |
-| compatibility-patch | 110 |
+| compatibility-patch | 119 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -220,6 +220,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-title | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/cache-optimizer.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/capability-request.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-config-store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-file-lock.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
@@ -229,12 +230,14 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/secret-vault.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/context-budget.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/control-tool-approval.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/efficiency-route.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
@@ -289,6 +292,12 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/watch-rule-store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-agent-default-model | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 1 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | no |
@@ -900,7 +909,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | host-service | packages/dsh-personal-prompt/src/index.ts | 1 | sessions |
 | host-service | packages/dsh-pet/src/client/index.ts | 1 | remote |
 | host-service | packages/dsh-privacy-shield/src/client/index.ts | 1 | privacy-shield |
-| host-service | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 1 | locale |
+| host-service | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 1 | dsh-dafeiyu-pet |
 | host-service | packages/dsh-release-plugin-adapter/src/index.ts | 1 | connection |
 | host-service | packages/dsh-remote-web-ui/src/client/index.ts | 1 | workspaces |
 | host-service | packages/dsh-remote-web-ui/src/index.ts | 1 | connection |
@@ -916,6 +925,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | host-service | packages/dsh-win-control/src/client/index.ts | 1 | win-control |
 | host-service | packages/nbfast/src/client/index.ts | 1 | fast-ops |
 | host-service | packages/skins/skin-center/src/client/index.ts | 1 | remote |
+| host-service | scripts/evolution-network-effect-fixture.mjs | 1 | fixture-effect.txt |
 | profile-home | apps/dsh-desktop/scripts/bai-host-probe.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/capture-all-surfaces.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/capture-qqbot-qr-3.3.0.mjs | 1 | DSH_HOME |
@@ -1158,6 +1168,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 4 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 6 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-provider.test.mjs | 5 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-readiness.test.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/runtime-settings-reload.test.mjs | 1 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 3 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/session-preservation.test.mjs | 1 | profileDir |
@@ -1189,7 +1200,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | packages/dsh-desktop-compat/src/skin-state.ts | 7 | profileDir |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 1 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 1 | DSH_PROFILE |
+| profile-home | packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 1 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/tests/evolution-runtime.spec.ts | 4 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 1 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 1 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 5 | profileDir |
@@ -1210,6 +1223,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | packages/dsh-liangshen/src/index.ts | 2 | DSH_HOME |
 | profile-home | packages/dsh-live-stats/src/ledger-store.ts | 2 | DSH_HOME |
 | profile-home | packages/dsh-local-search/tests/embeddings.spec.ts | 1 | DSH_PROFILE |
+| profile-home | packages/dsh-memory/src/index.ts | 1 | DSH_HOME |
 | profile-home | packages/dsh-pet/src/dsh-home.test.ts | 7 | DSH_HOME |
 | profile-home | packages/dsh-pet/src/dsh-home.ts | 3 | DSH_HOME |
 | profile-home | packages/dsh-pet/src/persist.ts | 3 | DSH_HOME |
@@ -1255,6 +1269,9 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | resolveRuntimePackages |
 | profile-home | scripts/audit-dsh-coupling.mjs | 1 | runtimeHome |
 | profile-home | scripts/benchmark-evolution-memory-recall.mjs | 1 | DSH_HOME |
+| profile-home | scripts/benchmark-evolution-network-faults.mjs | 2 | ensureDesktopProfile |
+| profile-home | scripts/benchmark-evolution-network-faults.mjs | 2 | resolveDshCliPath |
+| profile-home | scripts/benchmark-evolution-network-faults.mjs | 2 | resolveRuntimePackages |
 | profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | ensureDesktopProfile |
 | profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | resolveDshCliPath |
 | profile-home | scripts/benchmark-evolution-skill-invocation.mjs | 2 | resolveRuntimePackages |
@@ -1311,6 +1328,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-use-cases.spec.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 10 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 6 | start |
+| runtime-lifecycle | scripts/benchmark-evolution-network-faults.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-skill-invocation.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-task-settlement.mjs | 1 | start |
 | session | apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs | 1 | create |
@@ -1334,6 +1352,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | create |
 | session | packages/dsh-desktop-compat/src/conversation-import-route.ts | 3 | get |
 | session | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 1 | get |
+| session | packages/dsh-desktop-compat/src/loop-guard.ts | 2 | get |
 | session | packages/dsh-desktop-compat/src/mcp-sync/authorization.ts | 1 | get |
 | session | packages/dsh-desktop-compat/src/routine-model-budget.ts | 3 | get |
 | session | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 2 | get |
@@ -1400,6 +1419,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | slot | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 1 | model-preferences.menu.pane |
 | slot | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 1 | sidebar.right.pane.tab |
 | slot | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 1 | web-ui.plugin.item |
+| slot | packages/dsh-memory/src/client/index.ts | 1 | conversation.chat.turnTail |
 | slot | packages/dsh-memory/src/client/index.ts | 1 | conversation.session.panel.section |
 | slot | packages/dsh-memory/src/client/index.ts | 1 | conversation.session.panel.section.actions |
 | slot | packages/dsh-memory/src/client/index.ts | 1 | shell.overlay |

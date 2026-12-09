@@ -41,6 +41,7 @@ export declare const zh: {
     subagentRequestLimit: string;
     subagentRequestLimitHint: string;
     consecutiveFailuresThreshold: string;
+    maxExpertCallsPerTurn: string;
     headerStatusPrefix: string;
     sessionExpertCalls: string;
     sessionExecutorCalls: string;

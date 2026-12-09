@@ -1,3 +1,4 @@
+import { selectAdaptiveReasoningEffort } from "./adaptive-effort.js";
 export function sameModel(left, right) {
     return left?.provider === right.provider && left.model === right.model;
 }
@@ -5,7 +6,7 @@ export function sameSelection(left, right) {
     return sameModel(left, right) && left?.reasoningEffort === right.reasoningEffort;
 }
 /** A selection on this model can override its saved default. Validate every candidate against the destination. */
-export function selectRoutedModel(source, route, reasoning) {
+export function selectRoutedModel(source, route, reasoning, adaptive) {
     const candidates = [
         sameModel(source, route) ? source?.reasoningEffort : undefined,
         route.reasoningEffort?.trim(),
@@ -15,6 +16,12 @@ export function selectRoutedModel(source, route, reasoning) {
         const effort = reasoning?.efforts.find(item => item.id === candidate);
         if (effort)
             return { provider: route.provider, model: route.model, reasoningEffort: effort.id };
+    }
+    const hasExplicitCandidate = candidates.some(candidate => typeof candidate === 'string' && candidate.trim() !== '');
+    if (!hasExplicitCandidate && adaptive) {
+        const adaptiveEffort = selectAdaptiveReasoningEffort({ ...adaptive, reasoning });
+        if (adaptiveEffort)
+            return { provider: route.provider, model: route.model, reasoningEffort: adaptiveEffort };
     }
     return { provider: route.provider, model: route.model };
 }

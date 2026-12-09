@@ -10,6 +10,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { createDesktopClient } from '@ningbainb/dsh-desktop-client'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import css from './agent-inbox.module.css'
+import { InboxEmptyArt } from './empty-state-art.tsx'
 import type { ApprovalItem, ChangesPage, DiffPreview, WorkspaceChanges } from '../core/types.ts'
 
 const zh = {
@@ -397,7 +398,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
         {open && tab === 'activity' && <ActivityPane t={t} sessionTitle={sessionTitle} open={id => { dialog.current?.close(); openSession(id) }} approvals={() => { setTab('approvals'); void refresh() }} />}
         {tab === 'activity' ? null : tab === 'approvals' ? <>
           {items.length === 0 ? <div className={css.emptyState}>
-            <div className={css.emptyIcon} aria-hidden="true"><InboxIcon size={22} /></div>
+            <div className={css.emptyArt} data-dsh-inbox-empty="approvals" aria-hidden="true"><InboxEmptyArt variant="approvals" /></div>
             <strong>{t('empty')}</strong>
             <p>{t('emptyHint')}</p>
           </div> : <ul className={css.list}>{items.map(item => {
@@ -429,7 +430,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
         </> : <>
           {busy && <p className={css.loadingRow} role="status">{t('loading')}</p>}
           {workspaces?.length === 0 ? <div className={css.emptyState}>
-            <div className={css.emptyIcon} aria-hidden="true"><InboxIcon size={22} /></div>
+            <div className={css.emptyArt} data-dsh-inbox-empty="changes" aria-hidden="true"><InboxEmptyArt variant="changes" /></div>
             <strong>{t('none')}</strong>
             <p>{t('noneHint')}</p>
           </div> : <>

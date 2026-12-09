@@ -63,6 +63,24 @@ const exhausted = {
 function isRoutineModelBudgetFailure(code) {
 	return code === exhausted.code || code === unavailable.code;
 }
+/**
+* Reconcile interrupted routine admissions (settled_at IS NULL after crash/restart)
+* against durable session events so unfinished rows settle cleanly with any
+* recorded usage instead of staying permanently unsettled.
+*/
+async function reconcileInterruptedRoutineAdmissions(admissions, budget, readSessionUsage) {
+	let settledCount = 0;
+	for (const row of admissions) try {
+		const observed = await readSessionUsage(row.sessionId);
+		await budget.settle({
+			id: row.id,
+			outcome: observed?.outcome ?? "cancelled",
+			...observed?.usage === void 0 ? {} : { usage: observed.usage }
+		});
+		settledCount += 1;
+	} catch {}
+	return settledCount;
+}
 function finishDenied(failure, signal) {
 	return {
 		type: "finish",
@@ -647,7 +665,9 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 						releaseRoutineBudget = options.trackRoutineBudget(personalOwner, sessionId, input.executionKey);
 					} catch {}
 					if (releaseRoutineBudget === void 0) throw new Error(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE);
-				}
+				} else if (personalOwner === void 0 && options.trackScheduledTaskBudget !== void 0) try {
+					releaseRoutineBudget = options.trackScheduledTaskBudget("scheduled-task", sessionId, input.executionKey);
+				} catch {}
 				const agentOptions = {
 					provider: selection.provider,
 					model: selection.model,
@@ -678,8 +698,8 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 							kind: "deny",
 							reason
 						}), { prepend: true });
-						if (releaseRoutineBudget !== void 0) agentCtx.on("agent/request-error", async ({ failure }, next) => isRoutineModelBudgetFailure(failure.code) ? void 0 : next(), { prepend: true });
 					}
+					if (releaseRoutineBudget !== void 0) agentCtx.on("agent/request-error", async ({ failure }, next) => isRoutineModelBudgetFailure(failure.code) ? void 0 : next(), { prepend: true });
 					return { commit: () => assertReadyToSubmit(agent) };
 				};
 				handle = previous ? await options.agents.resume({
@@ -1417,6 +1437,13 @@ var FolderWatchRules = class {
 				return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature, isCurrent) };
 			});
 			if (result === "revoked") return { revoked: true };
+			if (result === void 0) try {
+				this.watch?.onChange?.({
+					path: `${rule.source}/${name}`,
+					source: rule.source,
+					archive: rule.archive
+				});
+			} catch {}
 			if (this.stopped) break;
 			if (result === "changed") return { nextScan: DEBOUNCE_MS };
 			if (result === "conflict") problem = "An archive name already exists. The source file was kept.";
@@ -1641,7 +1668,14 @@ function registerFolderWatcher(ctx) {
 	}, {
 		subscribe: (root, change, fault) => nativeWorkspaceWatch.subscribe(root, change, fault),
 		subscribeState: stateWatch.subscribe.bind(stateWatch),
-		onError: () => ctx.logger?.warn?.("dsh-desktop-compat: folder watch state is unavailable")
+		onError: () => ctx.logger?.warn?.("dsh-desktop-compat: folder watch state is unavailable"),
+		onChange: (event) => {
+			ctx.workflowTriggerCoordinator?.dispatchEvent({
+				kind: "folder-change",
+				path: event.path,
+				detail: `${event.source} -> ${event.archive}`
+			});
+		}
 	});
 	const disposeApproval = ctx.on("tools/pre-execute", async (exec, next) => {
 		if (exec.name !== NAME) return next();
@@ -1955,14 +1989,16 @@ var WebChangeWatchRules = class {
 	fetcher;
 	ownerAllowed;
 	now;
+	onChange;
 	store;
 	work;
 	active;
 	stopped = false;
-	constructor(file, fetcher, ownerAllowed, now = Date.now) {
+	constructor(file, fetcher, ownerAllowed, now = Date.now, onChange) {
 		this.fetcher = fetcher;
 		this.ownerAllowed = ownerAllowed;
 		this.now = now;
+		this.onChange = onChange;
 		this.store = new WatchRuleStore(file, {
 			decode: (value) => {
 				const document = value;
@@ -2065,6 +2101,7 @@ var WebChangeWatchRules = class {
 			};
 			try {
 				const result = await this.readPage(rule, controller.signal);
+				let changedAt;
 				await this.store.update((rules) => {
 					const beforePublish = () => !this.stopped && !controller.signal.aborted && this.ownerAllowed(rule.owner);
 					const current = rules.find((entry) => entry.id === id);
@@ -2087,6 +2124,7 @@ var WebChangeWatchRules = class {
 								...diffWatchText(current.snapshot.text, result.text)
 							};
 							updated.history = [...current.history, change].slice(-20);
+							changedAt = at;
 						}
 					}
 					return {
@@ -2095,6 +2133,12 @@ var WebChangeWatchRules = class {
 						beforePublish
 					};
 				});
+				if (changedAt !== void 0) try {
+					this.onChange?.({
+						url: rule.url,
+						at: changedAt
+					});
+				} catch {}
 			} finally {
 				this.active = void 0;
 			}
@@ -2172,6 +2216,13 @@ function registerWebChangeWatcher(ctx, runtime) {
 		if (authority?.availabilityState() !== "ready" || authority.localPrincipal().id !== owner) return false;
 		const scope = authority.desktopScope();
 		return scope?.source === "desktop" && scope.principalId === owner;
+	}, Date.now, (event) => {
+		ctx.workflowTriggerCoordinator?.dispatchEvent({
+			kind: "web-change",
+			url: event.url,
+			at: event.at,
+			detail: `Webpage updated: ${event.url}`
+		});
 	});
 	const confirm = async (exec, owner, en, zh) => {
 		const approval = get("approval");
@@ -4918,7 +4969,7 @@ function isLoopbackRequest(request) {
 }
 //#endregion
 //#region src/desktop-json-post.ts
-function writeJson(response, status, value) {
+function writeJson$1(response, status, value) {
 	response.writeHead(status, {
 		"content-type": "application/json; charset=utf-8",
 		"cache-control": "no-store",
@@ -4940,7 +4991,7 @@ function capabilityTokenMatches(expected, supplied) {
 	const equal = timingSafeEqual(expectedBytes, paddedSupplied);
 	return suppliedBytes.length === expectedBytes.length && equal;
 }
-async function readJsonBody$2(request, maxBytes) {
+async function readJsonBody$3(request, maxBytes) {
 	const chunks = [];
 	let size = 0;
 	for await (const chunk of request) {
@@ -4959,7 +5010,7 @@ async function readJsonBody$2(request, maxBytes) {
 function desktopJsonPost(capabilityToken, maxBodyBytes, handleBody) {
 	return async (request, response) => {
 		function reject(status, code, message) {
-			writeJson(response, status, {
+			writeJson$1(response, status, {
 				ok: false,
 				error: {
 					code,
@@ -4971,7 +5022,7 @@ function desktopJsonPost(capabilityToken, maxBodyBytes, handleBody) {
 		if (!capabilityTokenMatches(capabilityToken, request.headers["x-dsh-desktop-workspace-file-open-token"])) return reject(403, "forbidden", "desktop capability required");
 		if (request.method !== "POST") return reject(405, "method-not-allowed", "POST is required");
 		if (!(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return reject(415, "invalid-content-type", "application/json is required");
-		await handleBody(await readJsonBody$2(request, maxBodyBytes), response);
+		await handleBody(await readJsonBody$3(request, maxBodyBytes), response);
 	};
 }
 //#endregion
@@ -5223,14 +5274,14 @@ function createDesktopConversationImportRoute(ctx, { capabilityToken = process.e
 		handler: desktopJsonPost(capabilityToken, MAX_BODY_BYTES$3, async (body, response) => {
 			const requestValue = normalizeRequest$1(body);
 			if (requestValue === void 0) {
-				writeJson(response, 400, failure$1("bad-request", "malformed conversation import request"));
+				writeJson$1(response, 400, failure$1("bad-request", "malformed conversation import request"));
 				return;
 			}
 			try {
 				const result = await importConversationIntoHost(ctx, requestValue, requirePersistence);
-				writeJson(response, result.ok ? 200 : 422, result);
+				writeJson$1(response, result.ok ? 200 : 422, result);
 			} catch (error) {
-				writeJson(response, 500, failure$1("internal-error", error instanceof Error ? error.message : String(error)));
+				writeJson$1(response, 500, failure$1("internal-error", error instanceof Error ? error.message : String(error)));
 			}
 		})
 	};
@@ -5342,10 +5393,10 @@ function createDesktopWorkspaceFileOpenRoute(workspaceRegistry, { capabilityToke
 		handler: desktopJsonPost(capabilityToken, MAX_BODY_BYTES$2, async (body, response) => {
 			const requestValue = normalizeRequest(body);
 			if (requestValue === void 0) {
-				writeJson(response, 400, failure("bad-request", "malformed workspace file request"));
+				writeJson$1(response, 400, failure("bad-request", "malformed workspace file request"));
 				return;
 			}
-			writeJson(response, 200, await resolveDesktopWorkspaceFileOpenTarget(workspaceRegistry, requestValue));
+			writeJson$1(response, 200, await resolveDesktopWorkspaceFileOpenTarget(workspaceRegistry, requestValue));
 		})
 	};
 }
@@ -10782,7 +10833,7 @@ var ConnectorRegistryService = class {
 };
 //#endregion
 //#region src/json-response.ts
-function sendJson(response, statusCode, body) {
+function sendJson$1(response, statusCode, body) {
 	response.writeHead(statusCode, {
 		"content-type": "application/json; charset=utf-8",
 		"cache-control": "no-store"
@@ -10797,7 +10848,7 @@ const LOOPBACK_HOSTS$1 = /* @__PURE__ */ new Set([
 	"::1",
 	"::ffff:127.0.0.1"
 ]);
-async function readJsonBody$1(request) {
+async function readJsonBody$2(request) {
 	const chunks = [];
 	let total = 0;
 	for await (const chunk of request) {
@@ -10831,16 +10882,16 @@ function registerConnectorRoutes(ctx, service) {
 		const action = new URL(request.url ?? "/", "http://localhost").pathname.slice(19);
 		try {
 			if (action === "/state" && request.method === "GET") {
-				sendJson(response, 200, await service.snapshot());
+				sendJson$1(response, 200, await service.snapshot());
 				return;
 			}
 			if (action === "/login-status" && request.method === "GET") {
 				const connectorId = new URL(request.url ?? "/", "http://localhost").searchParams.get("connectorId")?.trim() ?? "";
 				if (!connectorId) {
-					sendJson(response, 400, { error: "connectorId is required" });
+					sendJson$1(response, 400, { error: "connectorId is required" });
 					return;
 				}
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					login: await service.getLoginStatus(connectorId),
 					snapshot: await service.snapshot()
 				});
@@ -10850,32 +10901,32 @@ function registerConnectorRoutes(ctx, service) {
 				response.writeHead(405).end();
 				return;
 			}
-			const body = await readJsonBody$1(request);
+			const body = await readJsonBody$2(request);
 			const connectorId = typeof body.connectorId === "string" ? body.connectorId.trim() : "";
 			if (!connectorId) {
-				sendJson(response, 400, { error: "connectorId is required" });
+				sendJson$1(response, 400, { error: "connectorId is required" });
 				return;
 			}
 			if (action === "/detect") {
-				sendJson(response, 200, await service.detectEnvironment(connectorId));
+				sendJson$1(response, 200, await service.detectEnvironment(connectorId));
 				return;
 			}
 			if (action === "/install") {
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					result: await service.installConnector(connectorId),
 					snapshot: await service.snapshot()
 				});
 				return;
 			}
 			if (action === "/login") {
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					login: await service.startLogin(connectorId),
 					snapshot: await service.snapshot()
 				});
 				return;
 			}
 			if (action === "/configure") {
-				sendJson(response, 200, await service.configure(connectorId, {
+				sendJson$1(response, 200, await service.configure(connectorId, {
 					enabled: typeof body.enabled === "boolean" ? body.enabled : void 0,
 					selectedDriverId: typeof body.selectedDriverId === "string" ? body.selectedDriverId : void 0,
 					customBinaryPath: typeof body.customBinaryPath === "string" ? body.customBinaryPath : void 0,
@@ -10888,19 +10939,19 @@ function registerConnectorRoutes(ctx, service) {
 				return;
 			}
 			if (action === "/verify") {
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					diagnostic: await service.verifyConnection(connectorId),
 					snapshot: await service.snapshot()
 				});
 				return;
 			}
 			if (action === "/disconnect") {
-				sendJson(response, 200, await service.disconnect(connectorId));
+				sendJson$1(response, 200, await service.disconnect(connectorId));
 				return;
 			}
 			response.writeHead(404).end();
 		} catch (error) {
-			sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+			sendJson$1(response, 400, { error: error instanceof Error ? error.message : String(error) });
 		}
 	};
 	return webServer.register({
@@ -12637,7 +12688,7 @@ const LOOPBACK_HOSTS = /* @__PURE__ */ new Set([
 	"::1",
 	"::ffff:127.0.0.1"
 ]);
-async function readJsonBody(request) {
+async function readJsonBody$1(request) {
 	const chunks = [];
 	let total = 0;
 	for await (const chunk of request) {
@@ -12757,7 +12808,7 @@ function registerAcpRoutes(ctx, manager) {
 		const action = new URL(request.url ?? "/", "http://localhost").pathname.slice(12);
 		try {
 			if (action === "/agents" && request.method === "GET") {
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					agents: await manager.listAgents(),
 					probes: await manager.probeAllAgents(),
 					activeSessions: manager.listActiveSessions()
@@ -12765,8 +12816,8 @@ function registerAcpRoutes(ctx, manager) {
 				return;
 			}
 			if (action === "/agents/custom" && request.method === "POST") {
-				const { data: body } = await readJsonBody(request);
-				sendJson(response, 200, { agent: await manager.upsertCustomAgent({
+				const { data: body } = await readJsonBody$1(request);
+				sendJson$1(response, 200, { agent: await manager.upsertCustomAgent({
 					id: String(body.id ?? ""),
 					name: String(body.name ?? ""),
 					command: String(body.command ?? ""),
@@ -12776,17 +12827,17 @@ function registerAcpRoutes(ctx, manager) {
 				return;
 			}
 			if (action === "/agents/custom" && request.method === "DELETE") {
-				const { data: body } = await readJsonBody(request);
-				sendJson(response, 200, { removed: await manager.removeCustomAgent(String(body.id ?? "")) });
+				const { data: body } = await readJsonBody$1(request);
+				sendJson$1(response, 200, { removed: await manager.removeCustomAgent(String(body.id ?? "")) });
 				return;
 			}
 			if (request.method !== "POST") {
 				response.writeHead(405).end();
 				return;
 			}
-			const { data: body, raw } = await readJsonBody(request);
+			const { data: body, raw } = await readJsonBody$1(request);
 			if (action === "/probe/all") {
-				sendJson(response, 200, { probes: await manager.probeAllAgents({
+				sendJson$1(response, 200, { probes: await manager.probeAllAgents({
 					deep: body.deep === true,
 					cwd: probeCwd(body.cwd)
 				}) });
@@ -12794,7 +12845,7 @@ function registerAcpRoutes(ctx, manager) {
 			}
 			if (action === "/probe") {
 				const agentId = typeof body.agentId === "string" && body.agentId.trim() ? body.agentId.trim() : "antigravity";
-				sendJson(response, 200, await manager.probeAgent(agentId, {
+				sendJson$1(response, 200, await manager.probeAgent(agentId, {
 					cwd: probeCwd(body.cwd),
 					commandOverride: agentId === "antigravity" && typeof body.commandOverride === "string" ? body.commandOverride : void 0,
 					force: body.force === true
@@ -12807,7 +12858,7 @@ function registerAcpRoutes(ctx, manager) {
 				const sessionKey = manager.sessionKey(requestedSessionId);
 				const ownerKey = manager.sessionKey("permissions");
 				if (activePrompts.has(sessionKey)) {
-					sendJson(response, 409, { error: "an ACP prompt is already running for this session" });
+					sendJson$1(response, 409, { error: "an ACP prompt is already running for this session" });
 					return;
 				}
 				cancelSessionPermissions(sessionKey);
@@ -12893,18 +12944,18 @@ function registerAcpRoutes(ctx, manager) {
 					await manager.closeSession(info.sessionId);
 					throw error;
 				}
-				sendJson(response, 200, { session: manager.getSessionInfo(info.sessionId) ?? info });
+				sendJson$1(response, 200, { session: manager.getSessionInfo(info.sessionId) ?? info });
 				return;
 			}
 			if (action === "/session/model") {
 				const sessionId = String(body.sessionId ?? "").trim();
 				const modelId = String(body.modelId ?? "").trim();
 				if (!sessionId || !modelId) {
-					sendJson(response, 400, { error: "sessionId and modelId are required" });
+					sendJson$1(response, 400, { error: "sessionId and modelId are required" });
 					return;
 				}
 				await manager.setModel(sessionId, modelId);
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					ok: true,
 					modelId: manager.getSessionInfo(sessionId)?.currentModelId ?? modelId,
 					configOptions: manager.getSessionInfo(sessionId)?.configOptions
@@ -12916,11 +12967,11 @@ function registerAcpRoutes(ctx, manager) {
 				const configId = String(body.configId ?? "").trim();
 				const value = String(body.value ?? "").trim();
 				if (!sessionId || !configId || !value) {
-					sendJson(response, 400, { error: "sessionId, configId, and value are required" });
+					sendJson$1(response, 400, { error: "sessionId, configId, and value are required" });
 					return;
 				}
 				await manager.setConfigOption(sessionId, configId, value);
-				sendJson(response, 200, {
+				sendJson$1(response, 200, {
 					ok: true,
 					configOptions: manager.getSessionInfo(sessionId)?.configOptions
 				});
@@ -12934,7 +12985,7 @@ function registerAcpRoutes(ctx, manager) {
 				const permEntry = pendingPermissions.get(permissionId);
 				if (permEntry?.ownerKey === ownerKey) {
 					if (!cancel && !permEntry.options.has(optionId)) {
-						sendJson(response, 400, { error: "permission option is invalid" });
+						sendJson$1(response, 400, { error: "permission option is invalid" });
 						return;
 					}
 					clearTimeout(permEntry.timer);
@@ -12943,7 +12994,7 @@ function registerAcpRoutes(ctx, manager) {
 						outcome: "selected",
 						optionId
 					} });
-					sendJson(response, 200, { resolved: true });
+					sendJson$1(response, 200, { resolved: true });
 					return;
 				}
 				const writeEntry = pendingHostApprovals.get(permissionId);
@@ -12951,24 +13002,24 @@ function registerAcpRoutes(ctx, manager) {
 					clearTimeout(writeEntry.timer);
 					pendingHostApprovals.delete(permissionId);
 					writeEntry.resolve(!cancel && optionId === "allow");
-					sendJson(response, 200, { resolved: true });
+					sendJson$1(response, 200, { resolved: true });
 					return;
 				}
-				sendJson(response, 404, { error: "permission request not found or expired" });
+				sendJson$1(response, 404, { error: "permission request not found or expired" });
 				return;
 			}
 			if (action === "/session/prompt") {
 				const sessionId = String(body.sessionId ?? "").trim();
 				const text = typeof body.text === "string" ? body.text.trim() : "";
 				if (!sessionId || !text) {
-					sendJson(response, 400, { error: "sessionId and text are required" });
+					sendJson$1(response, 400, { error: "sessionId and text are required" });
 					return;
 				}
 				const source = invocationSource("prompt", request, raw);
 				manager.assertPromptAllowed(sessionId, source);
 				const sessionKey = manager.sessionKey(sessionId);
 				if (activePrompts.has(sessionKey)) {
-					sendJson(response, 409, { error: "an ACP prompt is already running for this session" });
+					sendJson$1(response, 409, { error: "an ACP prompt is already running for this session" });
 					return;
 				}
 				response.writeHead(200, {
@@ -13078,12 +13129,12 @@ function registerAcpRoutes(ctx, manager) {
 				cancelSessionPermissions(sessionKey);
 				const result = action === "/session/cancel" ? { cancelled: Boolean(prompt) || manager.cancelSession(sessionId) } : { closed: await manager.closeSession(sessionId) };
 				if (prompt) await prompt.drained;
-				sendJson(response, 200, result);
+				sendJson$1(response, 200, result);
 				return;
 			}
 			response.writeHead(404).end();
 		} catch (error) {
-			if (!response.headersSent) sendJson(response, error instanceof AcpComplianceError ? 403 : 400, { error: error instanceof Error ? error.message : String(error) });
+			if (!response.headersSent) sendJson$1(response, error instanceof AcpComplianceError ? 403 : 400, { error: error instanceof Error ? error.message : String(error) });
 			else if (!response.writableEnded) response.end();
 		}
 	};
@@ -13110,7 +13161,7 @@ function registerEncryptedSyncScopeRoute(ctx) {
 		path: ENCRYPTED_SYNC_SCOPE_PATH,
 		handler: desktopJsonPost(token, 1024, async (body, response) => {
 			const candidate = body;
-			const deny = () => writeJson(response, 403, { ok: false });
+			const deny = () => writeJson$1(response, 403, { ok: false });
 			if (!candidate || Object.keys(candidate).length !== 1 || typeof candidate.sessionId !== "string" || !validId.test(candidate.sessionId)) return deny();
 			const user = ctx.get("userScope", false);
 			const owner = user?.desktopScope();
@@ -13126,7 +13177,7 @@ function registerEncryptedSyncScopeRoute(ctx) {
 				kind: "workspace",
 				workspaceId: String(item.id)
 			}).allowed);
-			writeJson(response, 200, {
+			writeJson$1(response, 200, {
 				ok: true,
 				owner: owner.principalId,
 				workspaceId: workspaces?.length === 1 ? workspaces[0]?.id : void 0,
@@ -13138,8 +13189,9 @@ function registerEncryptedSyncScopeRoute(ctx) {
 //#endregion
 //#region src/skill-distillation-source.ts
 const WINDOW_AFTER = 50;
-const MAX_STEPS = 4;
-const MAX_CALLS = 12;
+const MAX_UTILITY_STEPS = 4;
+const MAX_STEPS = 8;
+const MAX_CALLS = 24;
 const MAX_ARGUMENT_BYTES = 768 * 1024;
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
 const ID = /^[a-z0-9][a-z0-9._:-]{0,159}$/iu;
@@ -13148,6 +13200,51 @@ const INVALID_PATH_PART = /[<>:"|?*\x00-\x1f\x7f\ufffd]|[. ]$/u;
 const DEVICE_PATH = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?: *\.|$)/iu;
 const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
 const DATE_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/u;
+const GENERAL_TOOL_KINDS = {
+	read: "file-ops",
+	edit: "file-ops",
+	write: "file-ops",
+	apply_patch: "file-ops",
+	str_replace_editor: "file-ops",
+	multi_edit: "file-ops",
+	fast_read: "file-ops",
+	fast_read_files: "file-ops",
+	fast_edit_batch: "file-ops",
+	fast_replace: "file-ops",
+	fast_ast_rewrite: "file-ops",
+	fast_search: "file-ops",
+	fast_find: "file-ops",
+	fast_discover: "file-ops",
+	fast_stat: "file-ops",
+	fast_result: "file-ops",
+	fast_follow: "file-ops",
+	fast_glob: "file-ops",
+	find_files: "file-ops",
+	list_dir: "file-ops",
+	bash: "shell-test",
+	pwsh: "shell-test",
+	shell: "shell-test",
+	run_command: "shell-test",
+	wsl: "shell-test",
+	desktop_wsl: "shell-test",
+	create_xlsx: "spreadsheet",
+	fast_read_table: "spreadsheet",
+	fast_analyze_table: "spreadsheet",
+	create_docx: "document",
+	create_pptx: "document",
+	create_pdf: "document",
+	create_artifact: "document",
+	git_diff: "code-review",
+	fast_diff: "code-review",
+	fast_outline: "code-review",
+	fast_ast_search: "code-review",
+	fast_repo_map: "code-review",
+	code_review: "code-review",
+	fast_symbols: "code-review"
+};
+function isSupportedToolName(name) {
+	return name === "utility_kit" || typeof name === "string" && Object.hasOwn(GENERAL_TOOL_KINDS, name);
+}
 function record(value) {
 	return isPlainRecord(value) ? value : void 0;
 }
@@ -13211,10 +13308,14 @@ function calendarArguments(value) {
 		const form = calendarForm(event.start);
 		forms.add(event.end === void 0 || calendarForm(event.end) === form ? form : void 0);
 	}
-	if (forms.has(void 0)) return { operation: "ics" };
+	if (forms.has(void 0)) return {
+		operation: "ics",
+		isUtility: true
+	};
 	return {
 		operation: "ics",
-		kind: forms.size > 1 ? "calendar-mixed" : forms.has("timed") ? "calendar-timed" : "calendar-all-day"
+		kind: forms.size > 1 ? "calendar-mixed" : forms.has("timed") ? "calendar-timed" : "calendar-all-day",
+		isUtility: true
 	};
 }
 function epubArguments(value) {
@@ -13234,7 +13335,17 @@ function epubArguments(value) {
 	}
 	return true;
 }
-function operationArguments(raw) {
+function operationArguments(toolName, raw) {
+	if (toolName !== "utility_kit") {
+		const general = GENERAL_TOOL_KINDS[toolName];
+		if (!general) return void 0;
+		if (typeof raw === "string" && Buffer.byteLength(raw) > MAX_ARGUMENT_BYTES) return void 0;
+		return {
+			operation: general,
+			kind: general,
+			isUtility: false
+		};
+	}
 	const args = jsonRecord(raw, MAX_ARGUMENT_BYTES);
 	if (!args) return;
 	const { operation } = args;
@@ -13253,7 +13364,8 @@ function operationArguments(raw) {
 				"filename"
 			]) && epubArguments(args.book)) return {
 				operation,
-				kind: "epub"
+				kind: "epub",
+				isUtility: true
 			};
 			break;
 		case "zip":
@@ -13263,7 +13375,8 @@ function operationArguments(raw) {
 				"filename"
 			]) && Array.isArray(args.paths) && args.paths.length > 0 && args.paths.length <= 128 && args.paths.every(workspacePath)) return {
 				operation,
-				kind: "zip"
+				kind: "zip",
+				isUtility: true
 			};
 			break;
 	}
@@ -13360,8 +13473,8 @@ function readSteps(window, input) {
 			}
 			case "tool/call": {
 				const call = event.data;
-				if (!stepOpen || !promptSeen || call?.turn !== turn || call.step !== step || call.name !== "utility_kit" || !text(call.callId, 160) || calls.has(call.callId) || ++callCount > MAX_CALLS) return;
-				const operation = operationArguments(call.arguments);
+				if (!stepOpen || !promptSeen || call?.turn !== turn || call.step !== step || !isSupportedToolName(call.name) || !text(call.callId, 160) || calls.has(call.callId) || ++callCount > MAX_CALLS) return;
+				const operation = operationArguments(call.name, call.arguments);
 				if (!operation) return;
 				calls.set(call.callId, {
 					...operation,
@@ -13380,25 +13493,36 @@ function readSteps(window, input) {
 				if (result.error !== void 0) return;
 				if (message.isError) {
 					const content = message.content;
-					if (result.meta != null || !Array.isArray(content) || content.length !== 1 || content[0]?.type !== "text" || !text(content[0].text, 4096) || !content[0].text.startsWith("Error: ")) return;
+					if (call.isUtility) {
+						if (result.meta != null || !Array.isArray(content) || content.length !== 1 || content[0]?.type !== "text" || !text(content[0].text, 4096) || !content[0].text.startsWith("Error: ")) return;
+					} else if (!Array.isArray(content) || content.length === 0) return;
 					failures.set(call.operation, event.seq);
 					break;
 				}
-				if (!call.kind || !witnessedArtifact(message.content, result.meta, call.operation)) return;
+				if (!call.kind) return;
+				if (call.isUtility) {
+					if (!witnessedArtifact(message.content, result.meta, call.operation)) return;
+				} else if (!Array.isArray(message.content) || message.content.length === 0) return;
 				const lastFailure = failures.get(call.operation);
 				const recovered = lastFailure !== void 0 && lastFailure < call.seq;
 				if (recovered) failures.delete(call.operation);
-				steps.push({
-					kind: call.kind,
-					recovered,
-					seq: call.seq
-				});
-				if (steps.length > MAX_STEPS) return;
+				const previous = steps.at(-1);
+				if (!call.isUtility && previous && previous.kind === call.kind) {
+					if (recovered) previous.recovered = true;
+				} else {
+					steps.push({
+						kind: call.kind,
+						recovered,
+						seq: call.seq
+					});
+					const allUtility = steps.every((stepItem) => stepItem.kind === "calendar-all-day" || stepItem.kind === "calendar-timed" || stepItem.kind === "calendar-mixed" || stepItem.kind === "epub" || stepItem.kind === "zip");
+					if (steps.length > (allUtility ? MAX_UTILITY_STEPS : MAX_STEPS)) return;
+				}
 				break;
 			}
 			case "assistant/message": {
 				const content = event.data?.message?.content;
-				if (!stepOpen || !promptSeen || event.data?.turn !== turn || event.data.step !== step || event.data.interrupted || !Array.isArray(content) || content.length > 256 || content.some((part) => part?.type === "tool-call" && part.name !== "utility_kit")) return;
+				if (!stepOpen || !promptSeen || event.data?.turn !== turn || event.data.step !== step || event.data.interrupted || !Array.isArray(content) || content.length > 256 || content.some((part) => part?.type === "tool-call" && !isSupportedToolName(part.name))) return;
 				break;
 			}
 			default: if (event.type === "session/end-seed" || /^(?:tool|tool-workflow|command)\//u.test(event.type)) return;
@@ -14233,6 +14357,1587 @@ function installSkillReleaseProviders(ctx, source) {
 		}
 	};
 }
+//#endregion
+//#region src/workflow-triggers.ts
+/**
+* Pilot Proactive Workflow Runtime:
+* 1. Registers the `pilot_compile_workflow` tool so agents can deterministically
+*    compile user automation requests into structured trigger / budget / approval
+*    / recovery specs and request explicit confirmation before arming.
+* 2. Coordinates proactive triggers across folder changes, webpage changes, and
+*    task-state transitions while enforcing budget caps, approval modes, and
+*    bounded retry/recovery rules.
+*/
+const PILOT_WORKFLOW_TOOL = "pilot_compile_workflow";
+const PILOT_WORKFLOWS_PATH = "/api/dsh-desktop-compat/workflows";
+const PILOT_WORKFLOWS_SYNC_PATH = "/api/dsh-desktop-compat/workflows/sync";
+const PILOT_WORKFLOWS_APPROVE_PATH = "/api/dsh-desktop-compat/workflows/approve";
+const HTTPS_URL_RE = /https:\/\/[^\s"'`<>()[\]，。；！]+/iu;
+const FOLDER_PREFIX_RE = /["'`]?([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)["'`]?\s*(?:目录|文件夹|路径|folder|directory)\b/iu;
+const FOLDER_AFTER_QUOTED_RE = /(?:目录|文件夹|路径|folder|directory|path|dir)\s*(?:[:：=]\s*["'`]?|["'`])([A-Za-z0-9._\u4e00-\u9fff/-]{1,200})["'`]?/iu;
+const FOLDER_AFTER_ASCII_RE = /(?:目录|文件夹|路径|folder|directory|path|dir)\s+([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)/iu;
+const CRON_RE = /\b([0-9*/,-]+\s+[0-9*/,-]+\s+[0-9*/,-]+\s+[0-9*/,-]+\s+[0-9*/,-]+)\b/u;
+function extractFolderPath(text) {
+	const candidate = FOLDER_PREFIX_RE.exec(text)?.[1] ?? FOLDER_AFTER_QUOTED_RE.exec(text)?.[1] ?? FOLDER_AFTER_ASCII_RE.exec(text)?.[1];
+	if (!candidate || /^https?:/iu.test(candidate)) return void 0;
+	if (/^(?:变化|变更|新增|更新|修改|发生|出现)/u.test(candidate)) return void 0;
+	return candidate;
+}
+function clampInt(value, min, max) {
+	return Math.max(min, Math.min(max, Math.round(value)));
+}
+function compilePilotWorkflowIntent(intent, now = Date.now()) {
+	const text = intent.trim();
+	let trigger = { kind: "manual" };
+	const urlMatch = HTTPS_URL_RE.exec(text);
+	if (urlMatch && /(?:网页|网站|页面|链接|监控|变化|更新|watch|monitor|webpage|website|url|changes?)/iu.test(text)) {
+		const minMatch = /(?:每|every\s*)(\d+)\s*(?:分钟|min(?:ute)?s?)/iu.exec(text);
+		const hrMatch = /(?:每|every\s*)(\d+)\s*(?:小时|h(?:our)?s?)/iu.exec(text);
+		trigger = {
+			kind: "web-change",
+			url: urlMatch[0],
+			intervalMinutes: minMatch ? clampInt(Number(minMatch[1]), 15, 10080) : hrMatch ? clampInt(Number(hrMatch[1]) * 60, 15, 10080) : 60
+		};
+	} else if (/(?:当|如果|每当|监控|监听|when|whenever|watch)\s*.*?(?:文件夹|目录|文件|folder|directory|files?)\s*.*?(?:变化|变更|新增|更新|出现|修改|change|added|updated|created|modified)/iu.test(text)) {
+		const folderPath = extractFolderPath(text);
+		trigger = {
+			kind: "folder-change",
+			...folderPath ? { folderPath } : {}
+		};
+	} else if (/(?:当|如果|每当|when|after)\s*.*?(?:任务|task)\s*.*?(?:完成|成功|失败|报错|done|succeeds?|completed?|fails?|failed)/iu.test(text)) {
+		const failed = /(?:失败|报错|fails?|failed)/iu.test(text);
+		trigger = {
+			kind: "task-state",
+			sourceTaskId: /(?:任务|task)\s*[#:]?\s*([a-z0-9][a-z0-9._-]{2,64})/iu.exec(text)?.[1] ?? "*",
+			onTaskState: failed ? "failed" : "done"
+		};
+	} else {
+		const explicitCron = CRON_RE.exec(text);
+		if (explicitCron) trigger = {
+			kind: "cron",
+			cron: explicitCron[1]
+		};
+		else if (/(?:每小时|hourly|every\s+hour)/iu.test(text)) trigger = {
+			kind: "cron",
+			cron: "0 * * * *"
+		};
+		else {
+			const dailyZh = /(?:每天|每日)\s*(?:早上|上午|晚上|下午)?\s*(\d{1,2})\s*(?:点|:|：)\s*(\d{1,2})?/u.exec(text);
+			if (dailyZh) {
+				let hour = clampInt(Number(dailyZh[1]), 0, 23);
+				if (/(?:晚上|下午)/u.test(dailyZh[0]) && hour < 12) hour += 12;
+				trigger = {
+					kind: "cron",
+					cron: `${dailyZh[2] ? clampInt(Number(dailyZh[2]), 0, 59) : 0} ${hour} * * *`
+				};
+			}
+		}
+	}
+	const reqMatch = /(?:最多|上限|limit|max)\s*(\d+)\s*(?:次请求|次调用|次|requests?|calls?)/iu.exec(text);
+	const costMatch = /\$(\d+(?:\.\d{1,4})?)/u.exec(text);
+	const budget = {
+		maxRequests: reqMatch ? clampInt(Number(reqMatch[1]), 1, 500) : 12,
+		...costMatch && Number(costMatch[1]) > 0 ? { maxCostUsd: Math.min(1e3, Number(costMatch[1])) } : {}
+	};
+	const approvalMode = /(?:运行前审批|执行前确认|每次确认|approve\s+before\s+run)/iu.test(text) ? "before-run" : /(?:自动执行|无需审批|免审批|auto[- ]?run|no\s+approval)/iu.test(text) ? "auto" : "before-write";
+	const retryMatch = /(?:重试|retry|retries)\s*(\d+)/iu.exec(text);
+	const onFailure = /(?:失败.*?暂停|pause\s+on\s+fail)/iu.test(text) ? "pause" : /(?:失败.*?改用|降级|fallback)/iu.test(text) ? "fallback-prompt" : "notify";
+	const firstLine = text.split(/\r?\n/u)[0]?.trim() ?? "";
+	const title = firstLine.length > 0 ? firstLine.length <= 40 ? firstLine : `${firstLine.slice(0, 38)}…` : `工作流 ${new Date(now).toISOString().slice(0, 10)}`;
+	return {
+		title,
+		prompt: text || title,
+		trigger,
+		budget,
+		approval: { mode: approvalMode },
+		recovery: {
+			maxRetries: retryMatch ? clampInt(Number(retryMatch[1]), 0, 5) : 1,
+			backoffSeconds: 30,
+			onFailure,
+			...onFailure === "fallback-prompt" ? { fallbackPrompt: "总结失败原因并输出可手动继续的检查清单。" } : {}
+		}
+	};
+}
+function createWorkflowTriggerCoordinator(onTriggered) {
+	const workflows = /* @__PURE__ */ new Map();
+	const receipts = [];
+	const matchEvent = (event) => {
+		const matched = [];
+		for (const spec of workflows.values()) {
+			if (!spec.enabled || spec.trigger.kind !== event.kind) continue;
+			if (event.kind === "folder-change") {
+				if (!spec.trigger.folderPath || !event.path) continue;
+				const normRule = spec.trigger.folderPath.replace(/\\/gu, "/").replace(/^\/+|\/+$/gu, "");
+				const normPath = event.path.replace(/\\/gu, "/").replace(/^\/+/gu, "");
+				if (normPath === normRule || normPath.startsWith(`${normRule}/`)) matched.push(structuredClone(spec));
+			} else if (event.kind === "web-change") {
+				if (spec.trigger.url && event.url === spec.trigger.url) matched.push(structuredClone(spec));
+			} else if (event.kind === "task-state") {
+				const idMatches = !spec.trigger.sourceTaskId || spec.trigger.sourceTaskId === "*" || spec.trigger.sourceTaskId === event.taskId;
+				const stateMatches = !spec.trigger.onTaskState || spec.trigger.onTaskState === event.taskState;
+				if (idMatches && stateMatches) matched.push(structuredClone(spec));
+			}
+		}
+		return matched;
+	};
+	return {
+		register(spec) {
+			workflows.set(spec.id, structuredClone(spec));
+		},
+		remove(id) {
+			return workflows.delete(id);
+		},
+		list() {
+			return [...workflows.values()].map((item) => structuredClone(item));
+		},
+		evaluateBudget(id, usage) {
+			const spec = workflows.get(id);
+			if (!spec || !spec.enabled) return {
+				allowed: false,
+				reason: "Workflow is missing or paused."
+			};
+			if (spec.budget.maxRequests !== void 0 && (usage.requests ?? 0) >= spec.budget.maxRequests) return {
+				allowed: false,
+				reason: `Request cap reached (${spec.budget.maxRequests}).`
+			};
+			if (spec.budget.maxTokens !== void 0 && (usage.tokens ?? 0) >= spec.budget.maxTokens) return {
+				allowed: false,
+				reason: `Token cap reached (${spec.budget.maxTokens}).`
+			};
+			if (spec.budget.maxCostUsd !== void 0 && (usage.costUsd ?? 0) >= spec.budget.maxCostUsd) return {
+				allowed: false,
+				reason: `Cost cap reached ($${spec.budget.maxCostUsd}).`
+			};
+			return { allowed: true };
+		},
+		recordOutcome(id, outcome, error, meta) {
+			const spec = workflows.get(id);
+			if (!spec) return { action: "done" };
+			spec.runsCount += 1;
+			spec.lastTriggeredAt = Date.now();
+			spec.lastOutcome = outcome;
+			if (meta?.sessionId) spec.lastSessionId = meta.sessionId;
+			if (outcome === "succeeded") {
+				spec.consecutiveFailures = 0;
+				spec.lastError = void 0;
+				return { action: "done" };
+			}
+			spec.consecutiveFailures += 1;
+			spec.lastError = error?.slice(0, 400);
+			if (spec.consecutiveFailures <= spec.recovery.maxRetries) return {
+				action: "retry",
+				retryAfterMs: spec.recovery.backoffSeconds * 1e3 * Math.pow(2, spec.consecutiveFailures - 1)
+			};
+			if (spec.recovery.onFailure === "pause") {
+				spec.enabled = false;
+				return { action: "pause" };
+			}
+			if (spec.recovery.onFailure === "fallback-prompt") return {
+				action: "fallback-prompt",
+				fallbackPrompt: spec.recovery.fallbackPrompt
+			};
+			return { action: "notify" };
+		},
+		matchEvent,
+		dispatchEvent(event) {
+			const at = event.at ?? Date.now();
+			const matched = matchEvent(event);
+			const emitted = [];
+			for (const spec of matched) {
+				const live = workflows.get(spec.id);
+				if (live) live.lastTriggeredAt = at;
+				const receipt = {
+					workflowId: spec.id,
+					title: spec.title,
+					eventKind: event.kind,
+					approvalMode: spec.approval.mode,
+					at,
+					...event.detail ? { detail: event.detail.slice(0, 200) } : {}
+				};
+				receipts.push(receipt);
+				while (receipts.length > 32) receipts.shift();
+				emitted.push(receipt);
+				try {
+					onTriggered?.(receipt);
+				} catch {}
+			}
+			return emitted;
+		},
+		recentTriggers() {
+			return receipts.map((item) => ({ ...item }));
+		}
+	};
+}
+const TRIGGER_ZH_LABELS = {
+	manual: "手动执行",
+	cron: "按时间自动运行",
+	"folder-change": "文件夹有变动时运行",
+	"web-change": "网页内容更新时运行",
+	"task-state": "任务状态变化时运行"
+};
+const APPROVAL_ZH_LABELS = {
+	"before-write": "改动文件前先询问",
+	"before-run": "每次运行前先询问",
+	auto: "免确认自动执行"
+};
+function resolveWorkflowStorePath() {
+	return join(process.env.DSH_HOME?.trim() || join(homedir(), ".dsh"), "pilot-workflows.json");
+}
+function loadPersistedWorkflows(filePath) {
+	try {
+		const raw = readFileSync(filePath, "utf8");
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter((item) => typeof item === "object" && item !== null && typeof item.id === "string" && typeof item.title === "string" && typeof item.trigger === "object" && item.trigger !== null).slice(0, 64);
+	} catch {
+		return [];
+	}
+}
+function savePersistedWorkflows(filePath, specs) {
+	try {
+		mkdirSync(dirname(filePath), { recursive: true });
+		const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+		writeFileSync(tmp, JSON.stringify(specs.slice(0, 64), null, 2), "utf8");
+		renameSync(tmp, filePath);
+	} catch {}
+}
+function isLoopback(address) {
+	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+function sendJson(response, status, payload) {
+	const body = JSON.stringify(payload);
+	response.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store",
+		"content-length": Buffer.byteLength(body, "utf8")
+	});
+	response.end(body);
+}
+async function readJsonBody(request) {
+	const chunks = [];
+	let total = 0;
+	for await (const chunk of request) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		total += buf.length;
+		if (total > 64 * 1024) throw new Error("Body too large");
+		chunks.push(buf);
+	}
+	return chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+}
+const MAX_ACTIVE_FOLDER_WATCHERS = 16;
+const MAX_ACTIVE_WEB_POLLERS = 16;
+const FOLDER_WATCH_DEBOUNCE_MS = 1200;
+const WORKFLOW_RESTRICTED_PROVIDERS = /* @__PURE__ */ new Set(["antigravity-cli"]);
+const WORKFLOW_WRITE_TOOLS = /* @__PURE__ */ new Set([
+	"edit",
+	"write",
+	"multi_edit",
+	"edit_file",
+	"write_file",
+	"fs_edit",
+	"fs_write",
+	"apply_patch",
+	"str_replace_editor",
+	"fast_edit_batch",
+	"fast_replace",
+	"fast_ast_rewrite",
+	"bash",
+	"pwsh",
+	"shell",
+	"run_command",
+	"wsl",
+	"desktop_wsl"
+]);
+function isContainedPath(parentDir, candidatePath) {
+	const rel = relative(resolve(parentDir), resolve(candidatePath));
+	return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
+}
+function resolveContainedFolder(folderPath, workspaces) {
+	const trimmed = folderPath.trim();
+	if (!trimmed) return void 0;
+	const candidates = [];
+	if (isAbsolute(trimmed)) {
+		const abs = resolve(trimmed);
+		for (const ws of workspaces) if (isContainedPath(ws.path, abs)) {
+			candidates.push({
+				dir: abs,
+				workspacePath: resolve(ws.path)
+			});
+			break;
+		}
+	} else for (const ws of workspaces) {
+		const target = resolve(ws.path, trimmed);
+		if (isContainedPath(ws.path, target)) candidates.push({
+			dir: target,
+			workspacePath: resolve(ws.path)
+		});
+	}
+	for (const item of candidates) try {
+		if (existsSync(item.dir) && lstatSync(item.dir).isDirectory()) return item;
+	} catch {}
+}
+function isIgnoredWatchFilename(filename) {
+	if (!filename) return false;
+	const norm = filename.replace(/\\/gu, "/");
+	return /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/u.test(norm) || /\.(?:tmp|swp|swx|part|crdownload)$/iu.test(norm);
+}
+function registerPilotWorkflowRuntime(ctx) {
+	const storePath = resolveWorkflowStorePath();
+	let disposed = false;
+	const webTransport = createWebChangeTransport();
+	const folderWatchers = /* @__PURE__ */ new Map();
+	const webPollers = /* @__PURE__ */ new Map();
+	const retryTimers = /* @__PURE__ */ new Map();
+	const inFlightWorkflows = /* @__PURE__ */ new Set();
+	const pendingApprovals = /* @__PURE__ */ new Map();
+	const activeRunBudgets = /* @__PURE__ */ new Map();
+	const getWorkspaces = () => {
+		try {
+			const registry = ctx.get("workspaceRegistry", false);
+			return typeof registry?.list === "function" ? registry.list() : [];
+		} catch {
+			return [];
+		}
+	};
+	const stopFolderWatcher = (id) => {
+		const entry = folderWatchers.get(id);
+		if (!entry) return;
+		folderWatchers.delete(id);
+		if (entry.debounce) clearTimeout(entry.debounce);
+		try {
+			entry.watcher.close();
+		} catch {}
+	};
+	const stopWebPoller = (id) => {
+		const entry = webPollers.get(id);
+		if (!entry) return;
+		webPollers.delete(id);
+		clearInterval(entry.timer);
+		entry.abort.abort();
+	};
+	const clearRetryTimer = (id) => {
+		const timer = retryTimers.get(id);
+		if (!timer) return;
+		retryTimers.delete(id);
+		clearTimeout(timer);
+	};
+	const disposeBudgetGuard = ctx.on("llm/stream", async function* (request, next) {
+		const sessionId = request.sessionId ? String(request.sessionId) : void 0;
+		const budget = sessionId ? activeRunBudgets.get(sessionId) : void 0;
+		if (!budget) {
+			yield* next();
+			return;
+		}
+		if (budget.requests >= budget.maxRequests) {
+			yield {
+				type: "finish",
+				reason: {
+					kind: "error",
+					failure: {
+						code: "PILOT_WORKFLOW_REQUEST_CAP",
+						message: `Pilot workflow request cap (${budget.maxRequests}) reached.`
+					}
+				}
+			};
+			return;
+		}
+		budget.requests += 1;
+		yield* next();
+	}, { global: true });
+	let coordinator;
+	const executeWorkflow = async (workflowId, receipt, options = {}) => {
+		if (disposed || inFlightWorkflows.has(workflowId)) return;
+		const spec = coordinator.list().find((item) => item.id === workflowId);
+		if (!spec || !spec.enabled) return;
+		if (spec.approval.mode === "before-run" && !options.approved) {
+			pendingApprovals.set(workflowId, receipt);
+			ctx.emit?.("pilot/workflow-approval-required", {
+				workflowId,
+				title: spec.title,
+				receipt
+			});
+			return;
+		}
+		const budgetCheck = coordinator.evaluateBudget(spec.id, {
+			requests: 0,
+			tokens: 0,
+			costUsd: 0
+		});
+		if (!budgetCheck.allowed) {
+			coordinator.recordOutcome(spec.id, "failed", budgetCheck.reason ?? "Budget exceeded");
+			syncWatchers();
+			return;
+		}
+		const agents = ctx.get("agents", false);
+		const defaultModel = ctx.get("agentDefaultModel", false);
+		const sessions = ctx.get("sessions", false);
+		if (!agents || !defaultModel) return;
+		const selection = defaultModel.currentSelection();
+		const provider = selection.provider?.trim() ?? "";
+		const model = selection.model?.trim() ?? "";
+		if (!provider || !model || WORKFLOW_RESTRICTED_PROVIDERS.has(provider)) return;
+		const workspaces = getWorkspaces();
+		const cwd = (spec.trigger.folderPath ? resolveContainedFolder(spec.trigger.folderPath, workspaces) : void 0)?.workspacePath ?? workspaces[0]?.path;
+		if (!cwd) return;
+		inFlightWorkflows.add(workflowId);
+		const sessionId = SessionId(`pilot-wf-${spec.id.replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 32)}-${Date.now().toString(36)}`);
+		const maxRequests = Math.max(1, spec.budget.maxRequests ?? 12);
+		activeRunBudgets.set(String(sessionId), {
+			requests: 0,
+			maxRequests
+		});
+		let handle;
+		let outcome = "failed";
+		let errorMessage;
+		try {
+			const promptBody = options.promptOverride ?? spec.prompt;
+			const composedPrompt = `[Pilot Workflow: ${spec.title}]\nTrigger: ${receipt.eventKind}${receipt.detail ? ` (${receipt.detail})` : ""}\n\n${promptBody}`;
+			handle = await agents.create({
+				sessionId,
+				meta: { cwd },
+				agentOptions: {
+					provider,
+					model,
+					...selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}
+				},
+				setup: (agentCtx) => {
+					installModelSelection(agentCtx);
+					if (spec.approval.mode === "before-write") agentCtx.on("tools/pre-execute", async (exec, next) => {
+						if (WORKFLOW_WRITE_TOOLS.has(exec.name)) return {
+							kind: "deny",
+							reason: `Pilot workflow "${spec.title}" uses before-write approval: mutating tool "${exec.name}" is blocked during unattended execution. Summarize proposed changes for user review instead.`
+						};
+						return next();
+					}, { prepend: true });
+					agentCtx.on("agent/request-error", async ({ failure }, next) => failure.code === "PILOT_WORKFLOW_REQUEST_CAP" ? void 0 : next(), { prepend: true });
+				}
+			});
+			const { agent } = handle;
+			agent.followup(freezeMessage({
+				id: MessageId(`pilot-wf-msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`),
+				role: "user",
+				content: [{
+					type: "text",
+					text: composedPrompt
+				}],
+				source: { kind: "user" }
+			}));
+			await agent.whenIdle();
+			await sessions?.flush?.(agent.session).catch(() => {});
+			outcome = "succeeded";
+		} catch (error) {
+			outcome = "failed";
+			errorMessage = error instanceof Error ? error.message : String(error);
+		} finally {
+			activeRunBudgets.delete(String(sessionId));
+			await handle?.dispose().catch(() => {});
+			inFlightWorkflows.delete(workflowId);
+		}
+		if (disposed) return;
+		const recovery = coordinator.recordOutcome(spec.id, outcome, errorMessage, { sessionId: String(sessionId) });
+		if (recovery.action === "pause") syncWatchers();
+		else if (recovery.action === "retry" && recovery.retryAfterMs && recovery.retryAfterMs > 0) {
+			clearRetryTimer(spec.id);
+			const timer = setTimeout(() => {
+				retryTimers.delete(spec.id);
+				executeWorkflow(spec.id, receipt, { approved: options.approved });
+			}, Math.min(recovery.retryAfterMs, 10 * 6e4));
+			timer.unref();
+			retryTimers.set(spec.id, timer);
+		} else if (recovery.action === "fallback-prompt" && !options.isFallback && recovery.fallbackPrompt) executeWorkflow(spec.id, receipt, {
+			approved: true,
+			promptOverride: recovery.fallbackPrompt,
+			isFallback: true
+		});
+		else if (recovery.action === "notify") ctx.emit?.("pilot/workflow-failed", {
+			workflowId: spec.id,
+			title: spec.title,
+			error: errorMessage ?? "Workflow failed"
+		});
+	};
+	const syncWatchers = () => {
+		if (disposed) return;
+		const specs = coordinator.list();
+		const desiredFolders = /* @__PURE__ */ new Set();
+		const desiredWeb = /* @__PURE__ */ new Set();
+		const workspaces = getWorkspaces();
+		for (const spec of specs) {
+			if (!spec.enabled) continue;
+			if (spec.trigger.kind === "folder-change" && spec.trigger.folderPath) {
+				desiredFolders.add(spec.id);
+				const resolved = resolveContainedFolder(spec.trigger.folderPath, workspaces);
+				const existing = folderWatchers.get(spec.id);
+				if (!resolved) {
+					stopFolderWatcher(spec.id);
+					continue;
+				}
+				if (existing && existing.path === resolved.dir) continue;
+				stopFolderWatcher(spec.id);
+				if (folderWatchers.size >= MAX_ACTIVE_FOLDER_WATCHERS) continue;
+				try {
+					const ruleFolderPath = spec.trigger.folderPath;
+					const wfId = spec.id;
+					const watcher = watch(resolved.dir, {
+						recursive: process.platform !== "linux",
+						persistent: false
+					}, (_eventType, filename) => {
+						const name = Buffer.isBuffer(filename) ? filename.toString("utf8") : filename;
+						if (isIgnoredWatchFilename(name)) return;
+						const entry = folderWatchers.get(wfId);
+						if (!entry) return;
+						if (entry.debounce) clearTimeout(entry.debounce);
+						entry.debounce = setTimeout(() => {
+							entry.debounce = void 0;
+							if (disposed) return;
+							const rel = name ? `${ruleFolderPath.replace(/[\\/]+$/u, "")}/${name.replace(/\\/gu, "/")}` : ruleFolderPath;
+							coordinator.dispatchEvent({
+								kind: "folder-change",
+								path: rel,
+								detail: name ? `Changed: ${name}` : `Changed in ${ruleFolderPath}`
+							});
+						}, FOLDER_WATCH_DEBOUNCE_MS);
+						entry.debounce.unref();
+					});
+					watcher.on("error", () => {
+						stopFolderWatcher(wfId);
+					});
+					folderWatchers.set(spec.id, {
+						path: resolved.dir,
+						watcher
+					});
+				} catch {}
+			} else if (spec.trigger.kind === "web-change" && spec.trigger.url) {
+				let safeUrl;
+				try {
+					safeUrl = publicWatchUrl(spec.trigger.url).href;
+				} catch {
+					stopWebPoller(spec.id);
+					continue;
+				}
+				desiredWeb.add(spec.id);
+				const intervalMs = clampInt(spec.trigger.intervalMinutes ?? 60, 15, 10080) * 6e4;
+				const existing = webPollers.get(spec.id);
+				if (existing && existing.url === safeUrl && existing.intervalMs === intervalMs) continue;
+				stopWebPoller(spec.id);
+				if (webPollers.size >= MAX_ACTIVE_WEB_POLLERS) continue;
+				const abort = new AbortController();
+				const wfId = spec.id;
+				const ruleUrl = spec.trigger.url;
+				const pollerState = {
+					url: safeUrl,
+					intervalMs,
+					abort,
+					timer: void 0
+				};
+				const pollOnce = async () => {
+					if (disposed || abort.signal.aborted) return;
+					try {
+						const hash = watchContentHash(normalizeWatchPage((await webTransport.fetch(safeUrl, abort.signal)).html));
+						if (pollerState.lastHash === void 0) {
+							pollerState.lastHash = hash;
+							return;
+						}
+						if (pollerState.lastHash !== hash) {
+							pollerState.lastHash = hash;
+							coordinator.dispatchEvent({
+								kind: "web-change",
+								url: ruleUrl,
+								detail: `Webpage updated (${safeUrl})`
+							});
+						}
+					} catch {}
+				};
+				pollerState.timer = setInterval(() => {
+					pollOnce();
+				}, intervalMs);
+				pollerState.timer.unref();
+				webPollers.set(wfId, pollerState);
+				pollOnce();
+			}
+		}
+		for (const id of [...folderWatchers.keys()]) if (!desiredFolders.has(id)) stopFolderWatcher(id);
+		for (const id of [...webPollers.keys()]) if (!desiredWeb.has(id)) stopWebPoller(id);
+	};
+	const baseCoordinator = createWorkflowTriggerCoordinator((receipt) => {
+		ctx.emit?.("pilot/workflow-triggered", receipt);
+		executeWorkflow(receipt.workflowId, receipt);
+	});
+	for (const saved of loadPersistedWorkflows(storePath)) baseCoordinator.register(saved);
+	const persist = () => {
+		savePersistedWorkflows(storePath, baseCoordinator.list());
+	};
+	coordinator = {
+		register(spec) {
+			baseCoordinator.register(spec);
+			persist();
+			syncWatchers();
+		},
+		remove(id) {
+			const removed = baseCoordinator.remove(id);
+			stopFolderWatcher(id);
+			stopWebPoller(id);
+			clearRetryTimer(id);
+			pendingApprovals.delete(id);
+			if (removed) persist();
+			return removed;
+		},
+		list: () => baseCoordinator.list(),
+		evaluateBudget: (id, usage) => baseCoordinator.evaluateBudget(id, usage),
+		recordOutcome(id, outcome, error, meta) {
+			const result = baseCoordinator.recordOutcome(id, outcome, error, meta);
+			persist();
+			if (result.action === "pause") syncWatchers();
+			return result;
+		},
+		matchEvent: (event) => baseCoordinator.matchEvent(event),
+		dispatchEvent(event) {
+			const emitted = baseCoordinator.dispatchEvent(event);
+			if (emitted.length > 0) persist();
+			return emitted;
+		},
+		recentTriggers: () => baseCoordinator.recentTriggers()
+	};
+	syncWatchers();
+	const deferredSyncTimer = setTimeout(syncWatchers, 3e3);
+	deferredSyncTimer.unref();
+	const disposeService = ctx.provide("workflowTriggerCoordinator", coordinator);
+	const disposeTaskFinishedListener = ctx.on("task-board/execution-finished", (payload) => {
+		const taskState = payload?.status === "failed" ? "failed" : "done";
+		coordinator.dispatchEvent({
+			kind: "task-state",
+			taskId: typeof payload?.taskId === "string" ? payload.taskId : void 0,
+			taskState,
+			detail: payload?.title ? `${payload.title} (${taskState})` : `Task ${taskState}`
+		});
+	});
+	const disposeTaskDeletedListener = ctx.on("task-board/task-deleted", (taskId) => {
+		if (typeof taskId === "string" && taskId.trim()) coordinator.remove(`task:${taskId}`);
+	});
+	const webServer = ctx.get("webServer", false);
+	const routeDisposers = [];
+	if (typeof webServer?.register === "function") {
+		routeDisposers.push(webServer.register({
+			kind: "exact",
+			path: PILOT_WORKFLOWS_PATH,
+			handler(request, response) {
+				if (!isLoopback(request.socket?.remoteAddress)) {
+					sendJson(response, 403, { ok: false });
+					return;
+				}
+				if (request.method !== "GET") {
+					sendJson(response, 405, { ok: false });
+					return;
+				}
+				sendJson(response, 200, {
+					ok: true,
+					workflows: coordinator.list(),
+					recentTriggers: coordinator.recentTriggers(),
+					pendingApprovals: [...pendingApprovals.values()]
+				});
+			}
+		}));
+		routeDisposers.push(webServer.register({
+			kind: "exact",
+			path: PILOT_WORKFLOWS_APPROVE_PATH,
+			async handler(request, response) {
+				if (!isLoopback(request.socket?.remoteAddress)) {
+					sendJson(response, 403, { ok: false });
+					return;
+				}
+				if (request.method !== "POST") {
+					sendJson(response, 405, { ok: false });
+					return;
+				}
+				try {
+					const body = await readJsonBody(request);
+					const workflowId = typeof body.workflowId === "string" && body.workflowId.trim() ? body.workflowId.trim() : void 0;
+					if (!workflowId) {
+						sendJson(response, 400, {
+							ok: false,
+							error: "missing-workflow-id"
+						});
+						return;
+					}
+					const pending = pendingApprovals.get(workflowId);
+					if (!pending) {
+						sendJson(response, 404, {
+							ok: false,
+							error: "no-pending-approval"
+						});
+						return;
+					}
+					pendingApprovals.delete(workflowId);
+					if (body.decision === "deny") {
+						sendJson(response, 200, {
+							ok: true,
+							decision: "denied",
+							workflowId
+						});
+						return;
+					}
+					executeWorkflow(workflowId, pending, { approved: true });
+					sendJson(response, 200, {
+						ok: true,
+						decision: "approved",
+						workflowId
+					});
+				} catch {
+					sendJson(response, 400, {
+						ok: false,
+						error: "invalid-payload"
+					});
+				}
+			}
+		}));
+		routeDisposers.push(webServer.register({
+			kind: "exact",
+			path: PILOT_WORKFLOWS_SYNC_PATH,
+			async handler(request, response) {
+				if (!isLoopback(request.socket?.remoteAddress)) {
+					sendJson(response, 403, { ok: false });
+					return;
+				}
+				if (request.method !== "POST") {
+					sendJson(response, 405, { ok: false });
+					return;
+				}
+				try {
+					const body = await readJsonBody(request);
+					const id = typeof body.id === "string" && body.id.trim() ? body.id.trim().slice(0, 80) : void 0;
+					if (!id) {
+						sendJson(response, 400, {
+							ok: false,
+							error: "missing-id"
+						});
+						return;
+					}
+					if (body.remove === true) {
+						sendJson(response, 200, {
+							ok: true,
+							removed: coordinator.remove(id)
+						});
+						return;
+					}
+					const workflow = body.workflow;
+					const trigger = workflow?.trigger;
+					if (!workflow || !trigger || typeof trigger.kind !== "string" || trigger.kind === "manual") {
+						coordinator.remove(id);
+						sendJson(response, 200, {
+							ok: true,
+							synced: false
+						});
+						return;
+					}
+					const budget = workflow.budget ?? {};
+					const approval = workflow.approval ?? { mode: "before-write" };
+					const recovery = workflow.recovery ?? {
+						maxRetries: 1,
+						backoffSeconds: 30,
+						onFailure: "notify"
+					};
+					const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 80) : id;
+					const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim().slice(0, 4e3) : title;
+					const existing = coordinator.list().find((item) => item.id === id);
+					const spec = {
+						id,
+						title,
+						prompt,
+						trigger,
+						budget,
+						approval,
+						recovery,
+						enabled: body.enabled !== false,
+						runsCount: existing?.runsCount ?? 0,
+						consecutiveFailures: existing?.consecutiveFailures ?? 0,
+						...existing?.lastTriggeredAt !== void 0 ? { lastTriggeredAt: existing.lastTriggeredAt } : {},
+						...existing?.lastSessionId !== void 0 ? { lastSessionId: existing.lastSessionId } : {},
+						...existing?.lastOutcome !== void 0 ? { lastOutcome: existing.lastOutcome } : {},
+						...existing?.lastError !== void 0 ? { lastError: existing.lastError } : {}
+					};
+					coordinator.register(spec);
+					sendJson(response, 200, {
+						ok: true,
+						synced: true,
+						id: spec.id
+					});
+				} catch {
+					sendJson(response, 400, {
+						ok: false,
+						error: "invalid-payload"
+					});
+				}
+			}
+		}));
+	}
+	const disposeTool = ctx.tools.register(defineTool({
+		name: PILOT_WORKFLOW_TOOL,
+		description: "Compile a user automation intent into a structured Pilot workflow with explicit trigger (cron, folder-change, web-change, task-state, or manual), execution budget cap, approval gate, and failure recovery rule. Optionally arm the workflow after explicit user approval.",
+		parameters: {
+			action: {
+				type: "string",
+				enum: [
+					"compile",
+					"arm",
+					"list",
+					"remove"
+				],
+				required: true
+			},
+			intent: {
+				type: "string",
+				description: "Natural-language workflow intent (Chinese or English). Required for compile and arm."
+			},
+			id: {
+				type: "string",
+				description: "Workflow ID to remove. Required for remove."
+			}
+		},
+		output: {
+			schema: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					workflow: {
+						type: "object",
+						additionalProperties: true
+					},
+					workflows: {
+						type: "array",
+						items: {
+							type: "object",
+							additionalProperties: true
+						}
+					},
+					armed: { type: "boolean" },
+					removed: { type: "boolean" }
+				}
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: JSON.stringify(value)
+			}]
+		},
+		async execute(args, exec) {
+			const toRecord = (value) => JSON.parse(JSON.stringify(value));
+			if (args.action === "list") return { workflows: coordinator.list().map(toRecord) };
+			if (args.action === "remove") {
+				if (!args.id) throw new Error("Workflow ID is required.");
+				return { removed: coordinator.remove(args.id) };
+			}
+			if (!args.intent?.trim()) throw new Error("A workflow intent description is required.");
+			const compiled = compilePilotWorkflowIntent(args.intent);
+			if (args.action === "compile") return {
+				workflow: toRecord(compiled),
+				armed: false
+			};
+			const scope = routineScope(ctx, exec);
+			if (!scope || !exec.agent) throw new Error("Arming a Pilot workflow requires an authorized Desktop owner session.");
+			const approval = ctx.get("approval", false);
+			if (!approval) throw new Error("Approval is unavailable for this Desktop session.");
+			const en = `Arm workflow "${compiled.title}" (trigger: ${compiled.trigger.kind}, approval: ${compiled.approval.mode}, max requests: ${compiled.budget.maxRequests ?? "default"})?`;
+			const zh = `确认启用自动工作流「${compiled.title}」？（触发方式：${TRIGGER_ZH_LABELS[compiled.trigger.kind]}，确认策略：${APPROVAL_ZH_LABELS[compiled.approval.mode]}，请求上限：${compiled.budget.maxRequests ?? "默认"} 次）`;
+			if (await approval.request({
+				agent: exec.agent,
+				callId: exec.callId,
+				signal: exec.signal,
+				toolName: "pilot_compile_workflow",
+				reason: en,
+				displayReason: {
+					en,
+					zh,
+					"zh-CN": zh
+				}
+			}) !== "allowed-once") throw new Error("Workflow activation was not approved.");
+			const spec = {
+				...compiled,
+				id: `wf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+				enabled: true,
+				runsCount: 0,
+				consecutiveFailures: 0
+			};
+			coordinator.register(spec);
+			if (spec.trigger.kind === "cron" && spec.trigger.cron) {
+				const routines = ctx.get("taskBoardPersonalRoutines", false);
+				if (typeof routines?.create === "function") await routines.create({
+					owner: scope.principalId,
+					title: spec.title,
+					prompt: spec.prompt,
+					cron: spec.trigger.cron
+				}).catch(() => void 0);
+			}
+			return {
+				workflow: toRecord(spec),
+				armed: true
+			};
+		}
+	}));
+	return () => {
+		disposed = true;
+		clearTimeout(deferredSyncTimer);
+		for (const id of [...folderWatchers.keys()]) stopFolderWatcher(id);
+		for (const id of [...webPollers.keys()]) stopWebPoller(id);
+		for (const id of [...retryTimers.keys()]) clearRetryTimer(id);
+		pendingApprovals.clear();
+		activeRunBudgets.clear();
+		disposeBudgetGuard();
+		disposeTool();
+		disposeTaskFinishedListener();
+		disposeTaskDeletedListener();
+		for (const dispose of routeDisposers) dispose();
+		disposeService();
+	};
+}
+//#endregion
+//#region src/context-budget.ts
+const CJK_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/gu;
+const CODE_PUNCT_RE = /[{}[\]()<>:=;,.+\-*/!&|^~?%#@\\]/gu;
+const FAMILY_RATES = {
+	deepseek: {
+		cjkCharsPerToken: 1.55,
+		latinCharsPerToken: 3.9,
+		codeCharsPerToken: 3.1
+	},
+	claude: {
+		cjkCharsPerToken: 1.45,
+		latinCharsPerToken: 3.8,
+		codeCharsPerToken: 3
+	},
+	gpt: {
+		cjkCharsPerToken: 1.6,
+		latinCharsPerToken: 4,
+		codeCharsPerToken: 3.2
+	},
+	gemini: {
+		cjkCharsPerToken: 1.65,
+		latinCharsPerToken: 4,
+		codeCharsPerToken: 3.2
+	},
+	generic: {
+		cjkCharsPerToken: 1.5,
+		latinCharsPerToken: 3.8,
+		codeCharsPerToken: 3.1
+	}
+};
+function classifyModelFamily(modelId) {
+	const lower = (modelId ?? "").toLowerCase();
+	if (lower.includes("deepseek")) return "deepseek";
+	if (lower.includes("claude") || lower.includes("sonnet") || lower.includes("opus") || lower.includes("haiku")) return "claude";
+	if (lower.includes("gpt") || lower.includes("o1") || lower.includes("o3") || lower.includes("o4") || lower.includes("codex")) return "gpt";
+	if (lower.includes("gemini")) return "gemini";
+	return "generic";
+}
+/** Estimate tokens distinguishing CJK, code syntax, and Latin prose per model family. */
+function estimateTextTokensForModel(text, modelId) {
+	if (!text) return 0;
+	const family = classifyModelFamily(modelId);
+	const rates = FAMILY_RATES[family];
+	const cjkCount = text.match(CJK_RE)?.length ?? 0;
+	const codeCount = text.match(CODE_PUNCT_RE)?.length ?? 0;
+	const remaining = Math.max(0, text.length - cjkCount - codeCount);
+	const total = cjkCount / rates.cjkCharsPerToken + codeCount / rates.codeCharsPerToken + remaining / rates.latinCharsPerToken;
+	return Math.max(1, Math.ceil(total));
+}
+function allocateContextBudget(contextWindow, modelId, maxOutputTokens) {
+	const safeWindow = Number.isFinite(contextWindow) && contextWindow >= 8192 ? Math.floor(contextWindow) : 128e3;
+	const family = classifyModelFamily(modelId);
+	const outputReserve = Math.min(Math.floor(safeWindow * .25), Math.max(2048, Number.isFinite(maxOutputTokens) && (maxOutputTokens ?? 0) > 0 ? Math.floor(maxOutputTokens) : 8192));
+	const usable = Math.max(4096, safeWindow - outputReserve);
+	const systemBudget = Math.floor(usable * .12);
+	const memoryBudget = Math.min(12e3, Math.floor(usable * .08));
+	const toolsBudget = Math.floor(usable * .15);
+	return {
+		family,
+		contextWindow: safeWindow,
+		outputReserve,
+		systemBudget,
+		memoryBudget,
+		toolsBudget,
+		historyBudget: Math.max(2048, usable - systemBudget - memoryBudget - toolsBudget),
+		compressionThreshold: Math.floor(usable * .82)
+	};
+}
+function assessContextPressure(usedTokens, allocation) {
+	const usableTokens = Math.max(1, allocation.contextWindow - allocation.outputReserve);
+	const safeUsed = Math.max(0, Number.isFinite(usedTokens) ? Math.floor(usedTokens) : 0);
+	const utilization = Math.min(1, safeUsed / usableTokens);
+	const level = utilization >= .85 ? "critical" : utilization >= .7 ? "elevated" : "normal";
+	return {
+		level,
+		usedTokens: safeUsed,
+		usableTokens,
+		utilization,
+		shouldCompact: safeUsed >= allocation.compressionThreshold || level === "critical",
+		trimMemoryHint: level !== "normal"
+	};
+}
+function createContextBudgetService(readStats = () => ({
+	monitoredRequests: 0,
+	elevatedCount: 0,
+	criticalCount: 0,
+	maxUtilization: 0,
+	latestLevel: "normal"
+}), readSessionPressure = () => void 0) {
+	return {
+		classifyFamily: classifyModelFamily,
+		estimateTextTokens: estimateTextTokensForModel,
+		allocate: allocateContextBudget,
+		assessPressure: assessContextPressure,
+		pressureForSession: readSessionPressure,
+		stats: readStats
+	};
+}
+function defaultContextWindowForFamily(family) {
+	switch (family) {
+		case "claude": return 2e5;
+		case "gemini": return 1e6;
+		case "gpt": return 128e3;
+		case "deepseek": return 128e3;
+		default: return 128e3;
+	}
+}
+const MAX_TRACKED_CONTEXT_SESSIONS = 64;
+const MAX_CACHED_MODEL_WINDOWS = 128;
+function installContextBudgetService(ctx) {
+	const counters = {
+		monitoredRequests: 0,
+		elevatedCount: 0,
+		criticalCount: 0,
+		maxUtilization: 0,
+		latestLevel: "normal"
+	};
+	const sessionPressures = /* @__PURE__ */ new Map();
+	const modelWindows = /* @__PURE__ */ new Map();
+	const pendingLookups = /* @__PURE__ */ new Set();
+	const warmModelWindow = (provider, model) => {
+		if (!provider || !model) return;
+		const key = `${provider}:${model}`;
+		if (modelWindows.has(key) || pendingLookups.has(key)) return;
+		const llm = ctx.get("llm", false);
+		if (typeof llm?.resolveModelInfo !== "function") return;
+		pendingLookups.add(key);
+		Promise.resolve().then(() => llm.resolveModelInfo(provider, model, AbortSignal.timeout(2500))).then((info) => {
+			const win = info?.context?.contextWindow;
+			if (typeof win === "number" && Number.isFinite(win) && win >= 8192) {
+				modelWindows.set(key, Math.floor(win));
+				while (modelWindows.size > MAX_CACHED_MODEL_WINDOWS) {
+					const oldest = modelWindows.keys().next().value;
+					if (oldest === void 0) break;
+					modelWindows.delete(oldest);
+				}
+			}
+		}).catch(() => {}).finally(() => {
+			pendingLookups.delete(key);
+		});
+	};
+	const disposeAdapters = ctx.on("llm/adapters-updated", () => {
+		modelWindows.clear();
+	});
+	const disposeSessionEnd = ctx.on("session/disposed", (session) => {
+		sessionPressures.delete(String(session.id));
+	});
+	const disposeStream = ctx.on("llm/stream", async function* (request, next) {
+		warmModelWindow(request.provider, request.model);
+		let lastUsage;
+		try {
+			for await (const chunk of next()) {
+				if (chunk.type === "usage") lastUsage = chunk.usage;
+				yield chunk;
+			}
+		} finally {
+			if (lastUsage) {
+				const used = Math.max(0, Number(lastUsage.inputTokens ?? 0) || 0) + Math.max(0, Number(lastUsage.cacheReadTokens ?? 0) || 0) + Math.max(0, Number(lastUsage.cacheWriteTokens ?? 0) || 0);
+				if (used > 0) {
+					const family = classifyModelFamily(request.model);
+					const routeKey = request.provider && request.model ? `${request.provider}:${request.model}` : "";
+					const pressure = assessContextPressure(used, allocateContextBudget((routeKey ? modelWindows.get(routeKey) : void 0) ?? defaultContextWindowForFamily(family), request.model, request.maxTokens));
+					counters.monitoredRequests += 1;
+					counters.latestLevel = pressure.level;
+					counters.maxUtilization = Math.max(counters.maxUtilization, Math.round(pressure.utilization * 1e3) / 1e3);
+					if (pressure.level === "elevated") counters.elevatedCount += 1;
+					if (pressure.level === "critical") counters.criticalCount += 1;
+					const sessionId = request.sessionId ? String(request.sessionId) : void 0;
+					if (sessionId) {
+						sessionPressures.delete(sessionId);
+						sessionPressures.set(sessionId, pressure);
+						while (sessionPressures.size > MAX_TRACKED_CONTEXT_SESSIONS) {
+							const oldest = sessionPressures.keys().next().value;
+							if (oldest === void 0) break;
+							sessionPressures.delete(oldest);
+						}
+					}
+				}
+			}
+		}
+	}, { global: true });
+	const dispose = ctx.provide("contextBudget", createContextBudgetService(() => ({ ...counters }), (sessionId) => sessionPressures.get(sessionId)));
+	return () => {
+		disposeStream();
+		disposeSessionEnd();
+		disposeAdapters();
+		dispose();
+	};
+}
+//#endregion
+//#region src/cache-optimizer.ts
+/**
+* Multi-provider prompt-cache discipline & observability middleware.
+* Tracks cache-read hit efficiency across DeepSeek, Claude, GPT, and Gemini
+* without mutating message order or breaking existing adapters.
+*/
+function emptyFamily() {
+	return {
+		requests: 0,
+		cacheHitRequests: 0,
+		inputTokens: 0,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0
+	};
+}
+function createByFamily() {
+	return {
+		deepseek: emptyFamily(),
+		claude: emptyFamily(),
+		gpt: emptyFamily(),
+		gemini: emptyFamily(),
+		generic: emptyFamily()
+	};
+}
+const MAX_TRACKED_PREFIX_SESSIONS = 128;
+function extractLeadingSystemText(request) {
+	if (typeof request.system === "string" && request.system.trim() !== "") return request.system;
+	if (!Array.isArray(request.messages) || request.messages.length === 0) return void 0;
+	const first = request.messages[0];
+	if (!first || first.role !== "system") return void 0;
+	if (typeof first.content === "string") return first.content;
+	if (Array.isArray(first.content)) {
+		const parts = [];
+		for (const part of first.content) if (typeof part === "string") parts.push(part);
+		else if (part && typeof part === "object" && typeof part.text === "string") parts.push(part.text);
+		return parts.length > 0 ? parts.join("\n") : void 0;
+	}
+}
+function installCacheOptimizer(ctx) {
+	let byFamily = createByFamily();
+	let prefixBustCount = 0;
+	const sessionPrefix = /* @__PURE__ */ new Map();
+	const observePrefixStability = (request) => {
+		const sessionId = request.sessionId ? String(request.sessionId) : void 0;
+		if (!sessionId) return;
+		const systemText = extractLeadingSystemText(request);
+		if (!systemText) return;
+		const hash = createHash("sha256").update(systemText).digest("hex").slice(0, 16);
+		const model = request.model ?? "";
+		const prev = sessionPrefix.get(sessionId);
+		if (prev && prev.model === model && prev.hash !== hash) prefixBustCount += 1;
+		sessionPrefix.delete(sessionId);
+		sessionPrefix.set(sessionId, {
+			model,
+			hash
+		});
+		while (sessionPrefix.size > MAX_TRACKED_PREFIX_SESSIONS) {
+			const oldest = sessionPrefix.keys().next().value;
+			if (oldest === void 0) break;
+			sessionPrefix.delete(oldest);
+		}
+	};
+	const recordUsage = (model, usage) => {
+		if (!usage) return;
+		const family = classifyModelFamily(model);
+		const bucket = byFamily[family];
+		const input = Math.max(0, Number(usage.inputTokens ?? 0) || 0);
+		const cacheRead = Math.max(0, Number(usage.cacheReadTokens ?? 0) || 0);
+		const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens ?? 0) || 0);
+		bucket.requests += 1;
+		if (cacheRead > 0) bucket.cacheHitRequests += 1;
+		bucket.inputTokens += input;
+		bucket.cacheReadTokens += cacheRead;
+		bucket.cacheWriteTokens += cacheWrite;
+	};
+	const service = {
+		snapshot() {
+			let totalRequests = 0;
+			let totalInputTokens = 0;
+			let totalCacheReadTokens = 0;
+			let totalCacheWriteTokens = 0;
+			for (const bucket of Object.values(byFamily)) {
+				totalRequests += bucket.requests;
+				totalInputTokens += bucket.inputTokens;
+				totalCacheReadTokens += bucket.cacheReadTokens;
+				totalCacheWriteTokens += bucket.cacheWriteTokens;
+			}
+			const denom = totalInputTokens + totalCacheReadTokens + totalCacheWriteTokens;
+			return {
+				totalRequests,
+				totalInputTokens,
+				totalCacheReadTokens,
+				totalCacheWriteTokens,
+				hitRatio: denom > 0 ? Math.round(totalCacheReadTokens / denom * 1e3) / 1e3 : 0,
+				prefixBustCount,
+				byFamily: structuredClone(byFamily)
+			};
+		},
+		reset() {
+			byFamily = createByFamily();
+			prefixBustCount = 0;
+			sessionPrefix.clear();
+		}
+	};
+	const disposeSessionEnd = ctx.on("session/disposed", (session) => {
+		sessionPrefix.delete(String(session.id));
+	});
+	const disposeStream = ctx.on("llm/stream", async function* (request, next) {
+		observePrefixStability(request);
+		let lastUsage;
+		try {
+			for await (const chunk of next()) {
+				if (chunk.type === "usage") lastUsage = chunk.usage;
+				yield chunk;
+			}
+		} finally {
+			recordUsage(request.model, lastUsage);
+		}
+	}, { global: true });
+	const disposeService = ctx.provide("cacheOptimizer", service);
+	return () => {
+		disposeStream();
+		disposeSessionEnd();
+		disposeService();
+	};
+}
+//#endregion
+//#region src/loop-guard.ts
+/**
+* Loop Guard middleware: detects and breaks three unproductive tool loops
+* inside an active turn without interfering with valid retries or mutations:
+* 1. Repeated identical reads of an unchanged file range (>= 2 prior reads).
+* 2. Repeated identical failing tool calls (>= 2 consecutive identical failures).
+* 3. Redundant delegations (`subagent` / `subagent_fork` / `consult_expert`)
+*    with the exact same normalized prompt in the same turn.
+*/
+const READ_TOOLS = /* @__PURE__ */ new Set([
+	"read",
+	"fast_read",
+	"read_file",
+	"fs_read",
+	"fast_read_files"
+]);
+const WRITE_OR_MUTATION_TOOLS = /* @__PURE__ */ new Set([
+	"edit",
+	"write",
+	"multi_edit",
+	"edit_file",
+	"write_file",
+	"fs_edit",
+	"fs_write",
+	"apply_patch",
+	"str_replace_editor",
+	"fast_edit_batch",
+	"fast_replace",
+	"fast_ast_rewrite",
+	"bash",
+	"pwsh",
+	"shell",
+	"run_command",
+	"wsl",
+	"desktop_wsl"
+]);
+const DELEGATION_TOOLS = /* @__PURE__ */ new Set([
+	"subagent",
+	"subagent_fork",
+	"consult_expert"
+]);
+function canonicalize(value, depth = 0) {
+	if (depth > 8 || value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) return value.map((item) => canonicalize(item, depth + 1));
+	const sorted = {};
+	for (const key of Object.keys(value).sort()) sorted[key] = canonicalize(value[key], depth + 1);
+	return sorted;
+}
+function stableHash(value) {
+	const text = typeof value === "string" ? value : JSON.stringify(canonicalize(value ?? null));
+	return createHash("sha256").update(text).digest("hex").slice(0, 24);
+}
+function normalizePathKey(rawPath) {
+	return rawPath.trim().replace(/\\/gu, "/").toLowerCase();
+}
+function targetFromRecord(record) {
+	const rawPath = record.path ?? record.Path ?? record.file_path ?? record.filePath ?? record.file;
+	if (typeof rawPath !== "string" || rawPath.trim() === "") return void 0;
+	const pathKey = normalizePathKey(rawPath);
+	const start = record.offset ?? record.start_line ?? record.StartLine ?? record.startLine ?? "";
+	const end = record.limit ?? record.end_line ?? record.EndLine ?? record.endLine ?? "";
+	return {
+		pathKey,
+		rangeKey: `${pathKey}|${String(start)}|${String(end)}`
+	};
+}
+function readTargetsFromArgs(args) {
+	if (!args || typeof args !== "object" || Array.isArray(args)) return [];
+	const record = args;
+	const single = targetFromRecord(record);
+	if (single) return [single];
+	const batch = Array.isArray(record.files) ? record.files : Array.isArray(record.paths) ? record.paths : void 0;
+	if (!batch || batch.length === 0) return [];
+	const out = [];
+	for (const item of batch) if (typeof item === "string" && item.trim() !== "") {
+		const pathKey = normalizePathKey(item);
+		out.push({
+			pathKey,
+			rangeKey: `${pathKey}||`
+		});
+	} else if (item && typeof item === "object" && !Array.isArray(item)) {
+		const parsed = targetFromRecord(item);
+		if (parsed) out.push(parsed);
+	}
+	return out;
+}
+function mutatedPathsFromArgs(args) {
+	if (!args || typeof args !== "object" || Array.isArray(args)) return [];
+	const record = args;
+	const single = targetFromRecord(record);
+	if (single) return [single.pathKey];
+	const list = Array.isArray(record.edits) ? record.edits : Array.isArray(record.files) ? record.files : Array.isArray(record.paths) ? record.paths : void 0;
+	if (!list || list.length === 0) return [];
+	const paths = [];
+	for (const item of list) if (typeof item === "string" && item.trim() !== "") paths.push(normalizePathKey(item));
+	else if (item && typeof item === "object" && !Array.isArray(item)) {
+		const parsed = targetFromRecord(item);
+		if (parsed) paths.push(parsed.pathKey);
+	}
+	return paths;
+}
+function delegationPromptKey(args) {
+	if (!args || typeof args !== "object" || Array.isArray(args)) return void 0;
+	const record = args;
+	const prompt = record.prompt ?? record.Prompt ?? record.question ?? record.task;
+	if (typeof prompt !== "string" || prompt.trim() === "") return void 0;
+	return stableHash(prompt.trim().replace(/\s+/gu, " ").toLowerCase());
+}
+function normalizeErrorSignature(raw) {
+	return raw.trim().replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/gu, "<ts>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, "<uuid>").replace(/\b(?:req|call|pid|id)[=:\s_-]*[0-9a-f]{6,}\b/giu, "<id>").replace(/\b\d+(?:\.\d+)?\s*(?:ms|s)\b/giu, "<dur>").replace(/\s+/gu, " ").slice(0, 160);
+}
+function extractErrorMessage(err) {
+	if (typeof err === "string" && err.trim()) return err.trim();
+	if (err && typeof err === "object" && !Array.isArray(err)) {
+		const rec = err;
+		if (typeof rec.message === "string" && rec.message.trim()) return rec.message.trim();
+		if (typeof rec.info?.message === "string" && rec.info.message.trim()) return rec.info.message.trim();
+		if (typeof rec.code === "string" && rec.code.trim()) return rec.code.trim();
+	}
+}
+function extractResultError(result) {
+	if (!result || typeof result !== "object") return void 0;
+	const row = result;
+	if (!(row.isError === true || row.error !== void 0)) return void 0;
+	const errMsg = extractErrorMessage(row.error);
+	if (errMsg) return normalizeErrorSignature(errMsg);
+	if (Array.isArray(row.content)) {
+		const firstText = row.content.find((item) => typeof item === "object" && item !== null && item.type === "text" && typeof item.text === "string");
+		if (firstText?.text) return normalizeErrorSignature(firstText.text);
+	}
+	return "tool-error";
+}
+function installLoopGuard(ctx) {
+	const sessions = /* @__PURE__ */ new Map();
+	const counters = {
+		blockedReads: 0,
+		blockedRetries: 0,
+		blockedDelegations: 0
+	};
+	const stateFor = (sessionId) => {
+		let state = sessions.get(sessionId);
+		if (!state) {
+			state = {
+				readCounts: /* @__PURE__ */ new Map(),
+				failureCounts: /* @__PURE__ */ new Map(),
+				delegationKeys: /* @__PURE__ */ new Set(),
+				inFlightDelegationKeys: /* @__PURE__ */ new Set(),
+				lastCallKeyByCallId: /* @__PURE__ */ new Map()
+			};
+			sessions.set(sessionId, state);
+		}
+		return state;
+	};
+	const clearSession = (sessionId) => {
+		sessions.delete(sessionId);
+	};
+	const disposeSessionEnd = ctx.on("session/disposed", (session) => {
+		clearSession(String(session.id));
+	});
+	const disposeTurnEvent = ctx.on("session/event", (session, event) => {
+		if (event.type === "turn/end") clearSession(String(session.id));
+	});
+	const disposePre = ctx.on("tools/pre-execute", async (exec, next) => {
+		const sessionId = exec.agent?.session?.id ? String(exec.agent.session.id) : void 0;
+		if (!sessionId) return next();
+		const state = stateFor(sessionId);
+		const toolName = exec.name;
+		if (WRITE_OR_MUTATION_TOOLS.has(toolName)) {
+			const mutated = mutatedPathsFromArgs(exec.arguments);
+			if (mutated.length > 0) {
+				for (const pathKey of mutated) for (const key of state.readCounts.keys()) if (key.startsWith(`${pathKey}|`)) state.readCounts.delete(key);
+			} else state.readCounts.clear();
+		}
+		const readTargets = READ_TOOLS.has(toolName) ? readTargetsFromArgs(exec.arguments) : [];
+		if (readTargets.length > 0) {
+			if (readTargets.every((target) => (state.readCounts.get(target.rangeKey) ?? 0) >= 2)) {
+				counters.blockedReads += 1;
+				return {
+					kind: "deny",
+					reason: `Loop Guard: this exact file range (${readTargets.length === 1 ? readTargets[0].pathKey : `${readTargets.length} files`}) was already read ${Math.min(...readTargets.map((target) => state.readCounts.get(target.rangeKey) ?? 0))} times in this turn without any modification. Reuse the earlier output or inspect a different range.`
+				};
+			}
+		}
+		const argsKey = `${toolName}:${stableHash(exec.arguments)}`;
+		const priorFailure = state.failureCounts.get(argsKey);
+		if (priorFailure && priorFailure.count >= 2) {
+			counters.blockedRetries += 1;
+			return {
+				kind: "deny",
+				reason: `Loop Guard: identical ${toolName} call already failed ${priorFailure.count} times (${priorFailure.lastError}). Inspect the error and adjust arguments or approach before retrying.`
+			};
+		}
+		let pendingDelegationKey;
+		if (DELEGATION_TOOLS.has(toolName)) {
+			const promptKey = delegationPromptKey(exec.arguments);
+			if (promptKey) {
+				const key = `${toolName}:${promptKey}`;
+				if (state.delegationKeys.has(key) || state.inFlightDelegationKeys.has(key)) {
+					counters.blockedDelegations += 1;
+					return {
+						kind: "deny",
+						reason: `Loop Guard: a ${toolName} call with the same prompt already ran in this turn. Reuse its result or narrow the task before delegating again.`
+					};
+				}
+				state.inFlightDelegationKeys.add(key);
+				pendingDelegationKey = key;
+			}
+		}
+		if (exec.callId) state.lastCallKeyByCallId.set(exec.callId, {
+			toolName,
+			argsKey,
+			...readTargets.length > 0 ? { readKeys: readTargets.map((target) => target.rangeKey) } : {},
+			...pendingDelegationKey ? { delegationKey: pendingDelegationKey } : {}
+		});
+		const decision = await next();
+		if (decision && typeof decision === "object" && "kind" in decision && decision.kind === "deny") {
+			if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey);
+			if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId);
+		}
+		return decision;
+	});
+	const disposePost = ctx.on("tools/post-execute", async (exec, result, next) => {
+		const decision = await next();
+		const sessionId = exec.agent?.session?.id ? String(exec.agent.session.id) : void 0;
+		if (!sessionId || !exec.callId) return decision;
+		const state = sessions.get(sessionId);
+		const meta = state?.lastCallKeyByCallId.get(exec.callId);
+		if (!state || !meta) return decision;
+		state.lastCallKeyByCallId.delete(exec.callId);
+		if (meta.delegationKey) state.inFlightDelegationKeys.delete(meta.delegationKey);
+		const errorSig = extractResultError(result);
+		if (errorSig) {
+			const prev = state.failureCounts.get(meta.argsKey);
+			state.failureCounts.set(meta.argsKey, {
+				count: prev && prev.lastError === errorSig ? prev.count + 1 : 1,
+				lastError: errorSig
+			});
+		} else {
+			state.failureCounts.delete(meta.argsKey);
+			if (meta.delegationKey) state.delegationKeys.add(meta.delegationKey);
+			if (meta.readKeys) for (const rangeKey of meta.readKeys) state.readCounts.set(rangeKey, (state.readCounts.get(rangeKey) ?? 0) + 1);
+		}
+		return decision;
+	});
+	const service = {
+		stats: () => ({ ...counters }),
+		resetSession: clearSession
+	};
+	const disposeService = ctx.provide("loopGuard", service);
+	return () => {
+		disposePre();
+		disposePost();
+		disposeSessionEnd();
+		disposeTurnEvent();
+		disposeService();
+	};
+}
+//#endregion
+//#region src/efficiency-route.ts
+const EFFICIENCY_STATS_PATH = "/api/dsh-desktop-compat/efficiency-stats";
+function isLoopbackAddress(address) {
+	if (!address) return false;
+	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+function writeJson(response, status, payload) {
+	const body = JSON.stringify(payload);
+	response.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store",
+		"content-length": Buffer.byteLength(body, "utf8")
+	});
+	response.end(body);
+}
+function registerEfficiencyStatsRoute(ctx) {
+	const webServer = ctx.get("webServer", false);
+	if (typeof webServer?.register !== "function") return () => {};
+	const route = {
+		kind: "exact",
+		path: EFFICIENCY_STATS_PATH,
+		handler(request, response) {
+			if (!isLoopbackAddress(request.socket?.remoteAddress)) {
+				writeJson(response, 403, {
+					ok: false,
+					code: "forbidden"
+				});
+				return;
+			}
+			if (request.method !== "GET") {
+				writeJson(response, 405, {
+					ok: false,
+					code: "method-not-allowed"
+				});
+				return;
+			}
+			const cache = ctx.get("cacheOptimizer", false)?.snapshot();
+			const contextBudget = ctx.get("contextBudget", false)?.stats();
+			const loopGuard = ctx.get("loopGuard", false)?.stats();
+			const coordinator = ctx.get("workflowTriggerCoordinator", false);
+			const list = coordinator?.list() ?? [];
+			const recentTriggers = coordinator?.recentTriggers?.() ?? [];
+			writeJson(response, 200, {
+				ok: true,
+				cache: cache ?? {
+					totalRequests: 0,
+					totalInputTokens: 0,
+					totalCacheReadTokens: 0,
+					totalCacheWriteTokens: 0,
+					hitRatio: 0,
+					prefixBustCount: 0,
+					byFamily: {}
+				},
+				contextBudget: contextBudget ?? {
+					monitoredRequests: 0,
+					elevatedCount: 0,
+					criticalCount: 0,
+					maxUtilization: 0,
+					latestLevel: "normal"
+				},
+				loopGuard: loopGuard ?? {
+					blockedReads: 0,
+					blockedRetries: 0,
+					blockedDelegations: 0
+				},
+				workflows: {
+					armed: list.filter((item) => item.enabled).length,
+					total: list.length,
+					recentTriggerCount: recentTriggers.length
+				}
+			});
+		}
+	};
+	return webServer.register(route);
+}
 const PATCH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -14514,6 +16219,11 @@ function apply(ctx) {
 	installSessionCheckpointRecovery(ctx);
 	installSessionTitleCheckpoint(ctx);
 	installControlToolApproval(ctx, { lookupConnectorRisk: (name) => connectorRegistry.matchToolRisk(name) });
+	ctx.effect(() => registerPilotWorkflowRuntime(ctx), "dsh-desktop-compat: pilot workflow runtime");
+	ctx.effect(() => installContextBudgetService(ctx), "dsh-desktop-compat: unified context budget");
+	ctx.effect(() => installCacheOptimizer(ctx), "dsh-desktop-compat: multi-provider cache optimizer");
+	ctx.effect(() => installLoopGuard(ctx), "dsh-desktop-compat: loop guard");
+	ctx.effect(() => registerEfficiencyStatsRoute(ctx), "dsh-desktop-compat: efficiency telemetry HTTP route");
 	installAgentWslTool(ctx);
 	installNingbaiuse(ctx);
 	ctx.inject(["attachments", "llm"], installVisualPreview);
@@ -14526,7 +16236,9 @@ function apply(ctx) {
 		const resolveMeter = meterCtx.get(TASK_RUN_MODEL_METER_SERVICE, false);
 		if (resolveMeter === void 0) return;
 		installTaskRunModelMetering(meterCtx, resolveMeter, (provider, model) => {
-			return meterCtx.get(REQUEST_TARIFF_SOURCE_SERVICE, false)?.(provider, model);
+			const configured = meterCtx.get(REQUEST_TARIFF_SOURCE_SERVICE, false)?.(provider, model);
+			if (configured !== void 0) return configured;
+			return meterCtx.get("baiLiveTariffSource", false)?.(provider, model);
 		});
 	});
 	if (process.env.DSH_DESKTOP_BACKGROUND_AUTOMATION === "1") {
@@ -14541,6 +16253,37 @@ function apply(ctx) {
 			const trackRoutineBudget = installRoutineModelBudgetGate(schedulerCtx, (owner) => {
 				return schedulerCtx.get("taskBoardRoutineModelBudget", false)?.(owner);
 			});
+			let reconcileDisposed = false;
+			const runStartupReconcile = () => {
+				if (reconcileDisposed) return;
+				const budget = schedulerCtx.get("taskBoardRoutineModelBudget", false)?.("scheduled-task");
+				if (!budget || typeof budget.listUnsettled !== "function") return;
+				budget.listUnsettled().then((rows) => {
+					if (reconcileDisposed || rows.length === 0) return;
+					return reconcileInterruptedRoutineAdmissions(rows, budget, async (sessionId) => {
+						try {
+							const read = await schedulerCtx.sessionQuery.readSession(sessionId);
+							let lastUsage;
+							let outcome = "cancelled";
+							for (const event of read.events) if (event.type === "assistant/message") {
+								const usage = event.data?.usage;
+								if (usage && typeof usage.inputTokens === "number" && typeof usage.outputTokens === "number") lastUsage = usage;
+							} else if (event.type === "turn/end") {
+								const kind = event.data.reason.kind;
+								outcome = kind === "completed" ? "completed" : kind === "aborted" ? "cancelled" : "failed";
+							}
+							return {
+								outcome,
+								...lastUsage ? { usage: lastUsage } : {}
+							};
+						} catch {
+							return { outcome: "cancelled" };
+						}
+					});
+				}).catch(() => {});
+			};
+			const reconcileTimer = setTimeout(runStartupReconcile, 2500);
+			reconcileTimer.unref();
 			const runner = createDesktopTaskBoardHostScheduleRunner({
 				agents: schedulerCtx.agents,
 				defaultModel: schedulerCtx.agentDefaultModel,
@@ -14552,9 +16295,15 @@ function apply(ctx) {
 				canReviewOnDevice: schedulerCtx.get("desktopReviewDeviceGate"),
 				personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
 				preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt),
-				trackRoutineBudget
+				trackRoutineBudget,
+				trackScheduledTaskBudget: trackRoutineBudget
 			});
-			return schedulerCtx.provide("taskBoardHostScheduleRunner", runner);
+			const disposeRunner = schedulerCtx.provide("taskBoardHostScheduleRunner", runner);
+			return () => {
+				reconcileDisposed = true;
+				clearTimeout(reconcileTimer);
+				disposeRunner();
+			};
 		});
 		ctx.inject(["taskBoardPersonalRoutines", "userScope"], registerPersonalRoutineTool);
 		ctx.inject(["userScope", "approval"], registerFolderWatcher);

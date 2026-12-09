@@ -102,6 +102,57 @@ export interface ScheduleRule {
   lastFailure?: ScheduleFailure
 }
 
+export type WorkflowTriggerKind = 'manual' | 'cron' | 'folder-change' | 'web-change' | 'task-state'
+
+export interface WorkflowTriggerSpec {
+  kind: WorkflowTriggerKind
+  /** 5-field cron expression when kind === 'cron'. */
+  cron?: string
+  /** Workspace-relative folder path when kind === 'folder-change'. */
+  folderPath?: string
+  /** Public HTTPS URL when kind === 'web-change'. */
+  url?: string
+  /** Check interval in minutes for web-change triggers. */
+  intervalMinutes?: number
+  /** Upstream task ID (or '*' for any task) when kind === 'task-state'. */
+  sourceTaskId?: string
+  /** Upstream state transition to react to when kind === 'task-state'. */
+  onTaskState?: 'done' | 'failed'
+}
+
+export interface WorkflowBudgetSpec {
+  maxRequests?: number
+  maxTokens?: number
+  maxCostUsd?: number
+}
+
+export type WorkflowApprovalMode = 'auto' | 'before-run' | 'before-write'
+
+export interface WorkflowApprovalSpec {
+  mode: WorkflowApprovalMode
+}
+
+export type WorkflowRecoveryAction = 'pause' | 'notify' | 'fallback-prompt'
+
+export interface WorkflowRecoverySpec {
+  maxRetries: number
+  backoffSeconds: number
+  onFailure: WorkflowRecoveryAction
+  fallbackPrompt?: string
+}
+
+/** Structured Pilot automation workflow compiled from user intent or form input. */
+export interface WorkflowDefinition {
+  trigger: WorkflowTriggerSpec
+  budget: WorkflowBudgetSpec
+  approval: WorkflowApprovalSpec
+  recovery: WorkflowRecoverySpec
+  /** Compact summary of the original user intent. */
+  intentSummary?: string
+  /** Compilation timestamp (ms epoch). */
+  compiledAt?: number
+}
+
 /** One task on the board. */
 export interface TaskRecord extends ScheduledTask {
   /** Stable task id (uuid). */
@@ -122,6 +173,8 @@ export interface TaskRecord extends ScheduledTask {
   runs?: TaskRunReference[]
   /** Optional scheduled-run rule (absent on tasks without a schedule). */
   schedule?: ScheduleRule
+  /** Optional Pilot workflow definition (triggers, budget, approval, recovery). */
+  workflow?: WorkflowDefinition
 }
 
 /** Input for creating a task. */
@@ -131,6 +184,7 @@ export interface NewTaskInput {
   prompt: string
   projectId?: string
   isolationMode?: IsolationMode
+  workflow?: WorkflowDefinition
 }
 
 /** The five kanban columns, in display order. */
@@ -176,7 +230,17 @@ export function createTask(input: NewTaskInput, now: number, id: string): TaskRe
     executions: [],
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.isolationMode === undefined ? {} : { isolationMode: input.isolationMode }),
+    ...(input.workflow === undefined ? {} : { workflow: structuredClone(input.workflow) }),
   }
+}
+
+/** Attach or clear a workflow definition on a task. */
+export function withWorkflow(task: TaskRecord, workflow: WorkflowDefinition | undefined, now: number): TaskRecord {
+  if (workflow === undefined) {
+    const { workflow: _removed, ...rest } = task
+    return { ...rest, updatedAt: now }
+  }
+  return { ...task, updatedAt: now, workflow: structuredClone(workflow) }
 }
 
 /** Effective input to the shared-workspace session driver. */

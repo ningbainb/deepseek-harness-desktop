@@ -97,6 +97,7 @@ export class WebChangeWatchRules {
     private readonly fetcher: PublicWebWatchFetch,
     private readonly ownerAllowed: (owner: string) => boolean,
     private readonly now = Date.now,
+    private readonly onChange?: (event: { url: string; at: number }) => void,
   ) {
     this.store = new WatchRuleStore(file, {
       decode: value => {
@@ -181,6 +182,7 @@ export class WebChangeWatchRules {
       this.active = { id, controller }
       try {
         const result = await this.readPage(rule, controller.signal)
+        let changedAt: number | undefined
         await this.store.update(rules => {
           const beforePublish = () => !this.stopped && !controller.signal.aborted && this.ownerAllowed(rule.owner)
           const current = rules.find(entry => entry.id === id)
@@ -198,10 +200,14 @@ export class WebChangeWatchRules {
             if (current.snapshot && current.snapshot.hash !== result.hash) {
               const change = { at, previousHash: current.snapshot.hash, currentHash: result.hash, ...diffWatchText(current.snapshot.text, result.text) }
               updated.history = [...current.history, change].slice(-MAX_HISTORY)
+              changedAt = at
             }
           }
           return { next: rules.map(entry => entry === current ? updated : entry), result: undefined, beforePublish }
         })
+        if (changedAt !== undefined) {
+          try { this.onChange?.({ url: rule.url, at: changedAt }) } catch {}
+        }
       } finally {
         this.active = undefined
       }

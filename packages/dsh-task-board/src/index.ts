@@ -62,6 +62,7 @@ export * from './core/store-v3.ts'
 export * from './core/evidence.ts'
 export * from './core/review.ts'
 export * from './core/worktree-execution.ts'
+export * from './core/workflow-compiler.ts'
 export * from './host/v3-file-store.ts'
 export * from './host/durable-scheduler.ts'
 export * from './core/scheduler-authority.ts'
@@ -79,6 +80,8 @@ export const TASK_BOARD_SETTINGS_NAMESPACE = 'task-board'
 declare module '@deepseek-ai/cordis' {
   interface Events {
     'workbench/task-changed'(sessionId: string): void
+    'task-board/execution-finished'(event: { taskId: string; status: 'done' | 'failed'; title: string; sessionId: string }): void
+    'task-board/task-deleted'(taskId: string): void
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
   }
   interface Context {
@@ -155,7 +158,11 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     await v3Store.close()
   }, 'task-board: v3 ledger database')
   ctx.effect(() => {
-    const board = boardActivity(v3Store, sessionId => ctx.emit('workbench/task-changed', sessionId))
+    const board = boardActivity(v3Store, sessionId => ctx.emit('workbench/task-changed', sessionId), {
+      onExecutionFinished: event => ctx.emit('task-board/execution-finished', event),
+      onTaskDeleted: taskId => ctx.emit('task-board/task-deleted', taskId),
+    })
+    void board.source.read().catch(() => {})
     const dispose = ctx.provide('workbenchBoard', board.source)
     return () => { dispose(); board.dispose() }
   })
@@ -223,12 +230,18 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       return typeof source === 'function' ? source as GrowthReportMemorySource : undefined
     })
     const routineBudget: RoutineModelBudgetSource = principal => {
-      const currentOwner = () => owner() === principal ? principal : undefined
-      if (currentOwner() === undefined) return undefined
+      const activeOwner = owner()
+      if (activeOwner === undefined) return undefined
+      const resolvedPrincipal = principal === activeOwner || principal === 'scheduled-task'
+        ? activeOwner
+        : undefined
+      if (resolvedPrincipal === undefined) return undefined
+      const currentOwner = () => owner() === resolvedPrincipal ? resolvedPrincipal : undefined
       return {
         admit: request => v3Store.routineModelBudget(currentOwner, { kind: 'admit', request }),
-        settle: result => v3Store.routineModelBudget(() => principal, { kind: 'settle', result }),
-      }
+        settle: result => v3Store.routineModelBudget(() => resolvedPrincipal, { kind: 'settle', result }),
+        listUnsettled: () => v3Store.routineModelBudget(currentOwner, { kind: 'list-unsettled' }),
+      } as ReturnType<RoutineModelBudgetSource>
     }
     const disposeRoutineBudget = feedbackCtx.provide('taskBoardRoutineModelBudget', routineBudget)
     const skillDraftArchive = () => {

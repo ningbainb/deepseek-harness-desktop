@@ -27,9 +27,12 @@ export function createSchemaOptions(ctx: Context): SchemaOptions {
     const generation = ++revision
     let next = new Map<string, string>()
     try {
-      const manager = ctx.get('remote')?.pluginManager as {
-        listBundles(): Promise<{ ok: boolean; value?: readonly Bundle[] }>
+      const remote = ctx.get('remote') as unknown as {
+        pluginManager?: {
+          listBundles(): Promise<{ ok: boolean; value?: readonly Bundle[] }>
+        }
       } | undefined
+      const manager = remote?.pluginManager
       const result = await manager?.listBundles()
       if (result?.ok && Array.isArray(result.value)) {
         for (const bundle of result.value as readonly Bundle[]) {
@@ -77,7 +80,10 @@ export function createSchemaOptions(ctx: Context): SchemaOptions {
       if (listeners.size === 1) {
         unsubscribe = mirror.subscribe(notify)
         const invalidate = () => { owners.clear(); notify(); void refresh() }
-        unsubscribePackages = ctx.get('remote')?.$on?.('plugin-manager/changed', invalidate)
+        const remoteEvents = ctx.get('remote') as unknown as {
+          $on?(event: string, listener: () => void): () => void
+        } | undefined
+        unsubscribePackages = remoteEvents?.$on?.('plugin-manager/changed', invalidate)
         removeReset = ctx.on?.('connection/reset', invalidate)
         void mirror.ensure().catch(() => {})
         void refresh()

@@ -144,11 +144,14 @@ describe('balance overview surface', () => {
     vi.stubGlobal('fetch', fetcher)
     const view = render(<DelegatedCostSettingsEntry t={key => zh[key]} />)
     expect(await view.findByText('USD 0.0001745')).toBeTruthy()
-    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/live-stats/stats?delegatedCost=1'])
-    const signal = fetcher.mock.calls[0]?.[1].signal
-    expect(signal?.aborted).toBe(false)
+    expect(new Set(fetcher.mock.calls.map(([url]) => url))).toEqual(new Set([
+      '/api/live-stats/stats?delegatedCost=1',
+      '/api/dsh-desktop-compat/efficiency-stats',
+    ]))
+    const signals = fetcher.mock.calls.map(([, init]) => init.signal)
+    expect(signals.every(signal => signal?.aborted === false)).toBe(true)
     view.unmount()
-    expect(signal?.aborted).toBe(true)
+    expect(signals.every(signal => signal?.aborted === true)).toBe(true)
   })
 
   it('shows reported and estimated usage with unknown reasoning kept explicit', () => {

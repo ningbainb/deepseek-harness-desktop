@@ -1612,6 +1612,78 @@ function readValueModeHealth(config, llm) {
 	};
 }
 //#endregion
+//#region src/core/adaptive-effort.ts
+const EFFORT_RANK = [
+	"minimal",
+	"none",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max"
+];
+function rankEffort(id) {
+	const lower = id.toLowerCase();
+	const idx = EFFORT_RANK.indexOf(lower);
+	return idx === -1 ? 3 : idx;
+}
+function pickNearest(efforts, preferred) {
+	if (!efforts.length) return void 0;
+	for (const candidate of preferred) {
+		const exact = efforts.find((item) => item.id.toLowerCase() === candidate);
+		if (exact) return exact.id;
+	}
+	const sorted = [...efforts].sort((a, b) => rankEffort(a.id) - rankEffort(b.id));
+	const targetRank = rankEffort(preferred[0] ?? "medium");
+	let best = sorted[0];
+	let bestDiff = Math.abs(rankEffort(best.id) - targetRank);
+	for (const item of sorted.slice(1)) {
+		const diff = Math.abs(rankEffort(item.id) - targetRank);
+		if (diff < bestDiff) {
+			best = item;
+			bestDiff = diff;
+		}
+	}
+	return best.id;
+}
+const COMPLEX_KEYWORDS_RE = /(?:架构|重构|排查|根因|死锁|内存泄漏|并发|竞态|迁移|全量|设计方案|性能优化|安全审计|回归|深入分析|全面|逐个|architecture|refactor|root\s*cause|deadlock|memory\s*leak|race\s*condition|benchmark|migration|end[- ]to[- ]end|multi[- ]file|security\s*audit|debug|investigate|optimize)/iu;
+const SIMPLE_LEADING_RE = /^(?:hi|hello|hey|thanks|thank\s+you|ok|yes|no|你好|您好|谢谢|好的|帮我翻译|翻译一下|总结一下|解释一下|什么是|查看|列出|看看)\b/iu;
+/**
+* Lightweight deterministic prompt/turn complexity classifier so Value Mode
+* adapts reasoning effort dynamically without adding model latency.
+*/
+function classifyTaskComplexity(prompt, options) {
+	if (typeof options?.step === "number" && options.step >= 6) return "complex";
+	const text = typeof prompt === "string" ? prompt.trim() : "";
+	if (!text) return "standard";
+	const codeBlockCount = (text.match(/```/gu)?.length ?? 0) / 2;
+	const lineCount = text.split(/\r?\n/u).length;
+	if (text.length >= 600 || codeBlockCount >= 2 || lineCount >= 18 || COMPLEX_KEYWORDS_RE.test(text)) return "complex";
+	if (text.length <= 140 && codeBlockCount === 0 && lineCount <= 2 && (SIMPLE_LEADING_RE.test(text) || text.length <= 48)) return "simple";
+	return "standard";
+}
+function selectAdaptiveReasoningEffort(input) {
+	const efforts = input.reasoning?.efforts;
+	if (!efforts || efforts.length === 0) return void 0;
+	const complexity = input.complexity ?? "standard";
+	if (input.role === "subagent") {
+		if (input.strategy === "saver") return pickNearest(efforts, [
+			"low",
+			"minimal",
+			"medium"
+		]);
+		if (input.strategy === "powerful") return pickNearest(efforts, complexity === "complex" ? ["high", "medium"] : ["medium", "high"]);
+		return pickNearest(efforts, complexity === "complex" ? ["medium", "low"] : ["low", "medium"]);
+	}
+	if (input.strategy === "saver") return pickNearest(efforts, complexity === "complex" ? ["medium", "low"] : ["low", "medium"]);
+	if (input.strategy === "powerful") return pickNearest(efforts, complexity === "simple" ? ["high", "medium"] : [
+		"max",
+		"xhigh",
+		"high"
+	]);
+	return pickNearest(efforts, complexity === "complex" ? ["high", "medium"] : complexity === "simple" ? ["low", "medium"] : ["medium", "high"]);
+}
+//#endregion
 //#region src/core/routed-call.ts
 function sameModel(left, right) {
 	return left?.provider === right.provider && left.model === right.model;
@@ -1620,7 +1692,7 @@ function sameSelection(left, right) {
 	return sameModel(left, right) && left?.reasoningEffort === right.reasoningEffort;
 }
 /** A selection on this model can override its saved default. Validate every candidate against the destination. */
-function selectRoutedModel(source, route, reasoning) {
+function selectRoutedModel(source, route, reasoning, adaptive) {
 	const candidates = [
 		sameModel(source, route) ? source?.reasoningEffort : void 0,
 		route.reasoningEffort?.trim(),
@@ -1632,6 +1704,17 @@ function selectRoutedModel(source, route, reasoning) {
 			provider: route.provider,
 			model: route.model,
 			reasoningEffort: effort.id
+		};
+	}
+	if (!candidates.some((candidate) => typeof candidate === "string" && candidate.trim() !== "") && adaptive) {
+		const adaptiveEffort = selectAdaptiveReasoningEffort({
+			...adaptive,
+			reasoning
+		});
+		if (adaptiveEffort) return {
+			provider: route.provider,
+			model: route.model,
+			reasoningEffort: adaptiveEffort
 		};
 	}
 	return {
@@ -2174,16 +2257,38 @@ function syncBundledPreset(ctx) {
 */
 function apply(ctx, initialConfig = {}) {
 	const currentSource = () => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key, typeof field === "object" && field !== null && "get" in field && typeof field.get === "function" ? field.get() : field]));
-	const configuredTariff = (provider, model) => resolveRequestTariff(currentSource().requestTariffs, provider, model);
+	const configuredTariff = (provider, model) => {
+		const manual = resolveRequestTariff(currentSource().requestTariffs, provider, model);
+		if (manual !== void 0) return manual;
+		const liveBai = ctx.get?.("baiLiveTariffSource", false);
+		return liveBai?.(provider, model);
+	};
 	ctx.provide("configuredModelRequestTariff", configuredTariff);
 	const routedRequestAttempts = /* @__PURE__ */ new Map();
 	const streams = /* @__PURE__ */ new Map();
 	const presetBySessionId = /* @__PURE__ */ new Map();
+	const complexityBySessionId = /* @__PURE__ */ new Map();
 	let readDelegatedCost;
+	const extractPromptText = (content) => {
+		if (typeof content === "string") return content;
+		if (!Array.isArray(content)) return "";
+		return content.map((part) => typeof part === "object" && part !== null && "text" in part && typeof part.text === "string" ? part.text : "").filter(Boolean).join("\n");
+	};
+	const recordSessionComplexity = (sessionId, promptText, step) => {
+		const complexity = classifyTaskComplexity(promptText, { step });
+		complexityBySessionId.delete(sessionId);
+		complexityBySessionId.set(sessionId, complexity);
+		while (complexityBySessionId.size > MAX_TRACKED_SESSION_PRESETS) {
+			const oldest = complexityBySessionId.keys().next().value;
+			if (typeof oldest !== "string") break;
+			complexityBySessionId.delete(oldest);
+		}
+	};
 	ctx.on("session/disposed", (session) => {
 		const sessionId = String(session.id);
 		valueModeState.releaseSession(sessionId);
 		presetBySessionId.delete(sessionId);
+		complexityBySessionId.delete(sessionId);
 		for (const [key, attempt] of routedRequestAttempts) if (attempt.sessionId === sessionId) routedRequestAttempts.delete(key);
 		for (const [key, { attempt }] of streams) if (attempt.sessionId === sessionId) streams.delete(key);
 	});
@@ -2217,7 +2322,13 @@ function apply(ctx, initialConfig = {}) {
 	const liveExpertTurns = /* @__PURE__ */ new WeakMap();
 	ctx.on("session/event", (session, event) => {
 		if (event.type === "turn/start") liveExpertTurns.set(session, event.data.turn);
-		else if (event.type === "turn/end" && liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session);
+		else if (event.type === "turn/end") {
+			if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session);
+			complexityBySessionId.delete(String(session.id));
+		} else if (event.type === "user/message") {
+			const text = extractPromptText(event.data?.content);
+			if (text) recordSessionComplexity(String(session.id), text);
+		}
 	});
 	ctx.tools.register(createConsultExpertTool(ctx, () => currentSource(), (session) => liveExpertTurns.get(session)));
 	ctx.inject([
@@ -2315,7 +2426,8 @@ function apply(ctx, initialConfig = {}) {
 	});
 	function selectModelForStep(agent) {
 		const applied = appliedModels.get(agent);
-		const route = routeFor(agent, effectiveConfigFor(agent));
+		const config = effectiveConfigFor(agent);
+		const route = routeFor(agent, config);
 		if (!route && !applied) return;
 		const current = agent.model.current();
 		const previous = applied && sameSelection(current, applied.selected) ? applied.previous : current;
@@ -2325,7 +2437,12 @@ function apply(ctx, initialConfig = {}) {
 			return;
 		}
 		reasoningCache.warm(route);
-		const selected = selectRoutedModel(previous, route, reasoningCache.read(route));
+		const isSubagent = agent.session.header.origin === "subagent";
+		const selected = selectRoutedModel(previous, route, reasoningCache.read(route), {
+			role: isSubagent ? "subagent" : "controller",
+			strategy: config.strategy ?? "balanced",
+			complexity: complexityBySessionId.get(agent.id)
+		});
 		if (!sameSelection(current, selected)) agent.model.select(selected);
 		appliedModels.set(agent, {
 			previous,
@@ -2355,7 +2472,11 @@ function apply(ctx, initialConfig = {}) {
 	ctx.on("agent/status", ({ agent, status }) => {
 		if (status === "running") selectModelForStep(agent);
 	});
-	ctx.on("agent/inbox/claimed", ({ agent }) => selectModelForStep(agent));
+	ctx.on("agent/inbox/claimed", ({ agent, message }) => {
+		const text = extractPromptText(message?.content);
+		if (text) recordSessionComplexity(agent.id, text);
+		selectModelForStep(agent);
+	});
 	ctx.on("agent/request", async (payload, next) => {
 		const resolved = await next();
 		const { agent, signal } = payload;

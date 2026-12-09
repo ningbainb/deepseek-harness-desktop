@@ -31,10 +31,10 @@
 .error {
   box-sizing: border-box;
   padding: 9px 12px;
-  border: 1px solid rgba(248, 113, 113, 0.38);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #e05252) 32%, transparent);
   border-radius: 8px;
-  background: rgba(127, 29, 29, 0.22);
-  color: #fecaca;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e05252) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary, #e05252);
   font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;

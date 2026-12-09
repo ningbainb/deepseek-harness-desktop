@@ -10,6 +10,7 @@ import { TokenHeatmap } from './TokenHeatmap.tsx'
 import { UsageTrendChart } from './UsageTrendChart.tsx'
 import { ModelBreakdownChart } from './ModelBreakdownChart.tsx'
 import { DelegatedCostCard } from './DelegatedCostCard.tsx'
+import { EfficiencyTelemetryCard } from './EfficiencyTelemetryCard.tsx'
 import css from './balance.module.css'
 import { zh, type SettingsCardKey } from './locales.ts'
 
@@ -166,6 +167,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
           </div>
 
           {delegatedCost && <DelegatedCostCard cost={delegatedCost} t={t} />}
+          <EfficiencyTelemetryCard refreshKey={state.lastUpdated} />
 
           <div className={css.noticeBox}>
             <span className={css.noticeIcon} aria-hidden="true">

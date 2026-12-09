@@ -22,6 +22,8 @@ export function openMemoryReview(db) {
     FROM memory_review_mode_v1 p LEFT JOIN memory_review_daily_v1 d
       ON p.mode <> 'off' AND d.day BETWEEN ? AND ?
     WHERE p.id = 1 GROUP BY p.mode, p.revision`);
+    const dailyConfirmed = db.prepare(`SELECT day, confirmed FROM memory_review_daily_v1
+    WHERE day BETWEEN ? AND ? AND confirmed > 0 ORDER BY day`);
     const record = db.prepare(`INSERT INTO memory_review_daily_v1 VALUES (?, ?, ?)
     ON CONFLICT(day) DO UPDATE SET confirmed = confirmed + excluded.confirmed, dismissed = dismissed + excluded.dismissed`);
     const expire = db.prepare('DELETE FROM memory_review_daily_v1 WHERE day NOT BETWEEN ? AND ?');
@@ -48,6 +50,10 @@ export function openMemoryReview(db) {
         readReport(startAt, asOf) {
             const { mode, confirmed, dismissed } = readDays(Math.floor(startAt / DAY_MS), Math.floor(asOf / DAY_MS));
             return mode === 'off' ? undefined : { confirmed, dismissed };
+        },
+        readDailyConfirmed(startAt, asOf) {
+            return dailyConfirmed.all(Math.floor(startAt / DAY_MS), Math.floor(asOf / DAY_MS))
+                .map(row => ({ day: new Date(Number(row.day) * DAY_MS).toISOString().slice(0, 10), count: Number(row.confirmed) }));
         },
         setMode(mode, expectedRevision, now) {
             return transaction(db, () => {

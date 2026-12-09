@@ -63,7 +63,7 @@ export function withSettingsOnboardingPriority<Props extends SettingsProps>(Comp
     }
     const includeDelegatedCosts = (id: string | undefined, section: ReactNode) =>
       id === 'dsh-usage' && settingsOpen
-        ? <>{section}{renderNative?.('desktop.usage.delegated-cost', {})}</>
+        ? <>{renderNative?.('desktop.usage.delegated-cost', {})}{section}</>
         : section
     const renderSlot: NonNullable<typeof renderNative> = (key, owner, options) => {
       if (key === 'settings.section') {

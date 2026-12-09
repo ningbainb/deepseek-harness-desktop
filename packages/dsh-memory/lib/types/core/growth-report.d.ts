@@ -9,11 +9,16 @@ export interface GrowthReportWindow {
 export declare function isGrowthReportPeriod(value: unknown): value is GrowthReportPeriod;
 export declare function growthReportWindow(period: GrowthReportPeriod, asOf: number): GrowthReportWindow;
 export declare function isGrowthReportWindow(value: unknown): value is GrowthReportWindow;
+export interface GrowthReportDailyCount {
+    day: string;
+    count: number;
+}
 export interface MemoryGrowthReport {
     decisions?: {
         confirmed: number;
         dismissed: number;
     };
+    dailyConfirmed?: GrowthReportDailyCount[];
     conversation?: {
         corrections: number;
         memoryRequests: number;

@@ -8,7 +8,17 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import { isPlainRecord } from './plain-record.mjs'
 
 export interface SkillDistillationStep {
-  kind: 'calendar-all-day' | 'calendar-timed' | 'calendar-mixed' | 'epub' | 'zip'
+  kind:
+    | 'calendar-all-day'
+    | 'calendar-timed'
+    | 'calendar-mixed'
+    | 'epub'
+    | 'zip'
+    | 'file-ops'
+    | 'shell-test'
+    | 'spreadsheet'
+    | 'document'
+    | 'code-review'
   recovered: boolean
 }
 
@@ -32,9 +42,10 @@ type Services = {
   workspaceRegistry: Pick<Context['workspaceRegistry'], 'list'>
 }
 
-const WINDOW_AFTER = 50 // The default maximum context radius of SDK readEvent.
-const MAX_STEPS = 4
-const MAX_CALLS = 12
+const WINDOW_AFTER = 50
+const MAX_UTILITY_STEPS = 4
+const MAX_STEPS = 8
+const MAX_CALLS = 24
 const MAX_ARGUMENT_BYTES = 768 * 1024
 const MAX_FILE_BYTES = 40 * 1024 * 1024
 const ID = /^[a-z0-9][a-z0-9._:-]{0,159}$/iu
@@ -44,9 +55,58 @@ const DEVICE_PATH = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|c
 const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u
 const DATE_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/u
 
-type Operation = 'ics' | 'epub' | 'zip'
-type OperationEvidence = { operation: Operation; kind?: SkillDistillationStep['kind'] }
+type UtilityOperation = 'ics' | 'epub' | 'zip'
+type GeneralOperation = 'file-ops' | 'shell-test' | 'spreadsheet' | 'document' | 'code-review'
+type Operation = UtilityOperation | GeneralOperation
+type OperationEvidence = { operation: Operation; kind?: SkillDistillationStep['kind']; isUtility: boolean }
 type MatchedCall = OperationEvidence & { seq: number; settled: boolean }
+
+const GENERAL_TOOL_KINDS: Readonly<Record<string, GeneralOperation>> = {
+  read: 'file-ops',
+  edit: 'file-ops',
+  write: 'file-ops',
+  apply_patch: 'file-ops',
+  str_replace_editor: 'file-ops',
+  multi_edit: 'file-ops',
+  fast_read: 'file-ops',
+  fast_read_files: 'file-ops',
+  fast_edit_batch: 'file-ops',
+  fast_replace: 'file-ops',
+  fast_ast_rewrite: 'file-ops',
+  fast_search: 'file-ops',
+  fast_find: 'file-ops',
+  fast_discover: 'file-ops',
+  fast_stat: 'file-ops',
+  fast_result: 'file-ops',
+  fast_follow: 'file-ops',
+  fast_glob: 'file-ops',
+  find_files: 'file-ops',
+  list_dir: 'file-ops',
+  bash: 'shell-test',
+  pwsh: 'shell-test',
+  shell: 'shell-test',
+  run_command: 'shell-test',
+  wsl: 'shell-test',
+  desktop_wsl: 'shell-test',
+  create_xlsx: 'spreadsheet',
+  fast_read_table: 'spreadsheet',
+  fast_analyze_table: 'spreadsheet',
+  create_docx: 'document',
+  create_pptx: 'document',
+  create_pdf: 'document',
+  create_artifact: 'document',
+  git_diff: 'code-review',
+  fast_diff: 'code-review',
+  fast_outline: 'code-review',
+  fast_ast_search: 'code-review',
+  fast_repo_map: 'code-review',
+  code_review: 'code-review',
+  fast_symbols: 'code-review',
+}
+
+function isSupportedToolName(name: unknown): name is string {
+  return name === 'utility_kit' || (typeof name === 'string' && Object.hasOwn(GENERAL_TOOL_KINDS, name))
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return isPlainRecord(value) ? value as Record<string, unknown> : undefined
@@ -83,7 +143,7 @@ function workspacePath(value: unknown): value is string {
     && part.toLowerCase() !== '.git' && Buffer.byteLength(part) <= 240 && !INVALID_PATH_PART.test(part) && !DEVICE_PATH.test(part))
 }
 
-function filename(value: unknown, operation: Operation): value is string {
+function filename(value: unknown, operation: UtilityOperation): value is string {
   return workspacePath(value) && !/[\\/]/u.test(value) && value.toLowerCase().endsWith(`.${operation}`)
 }
 
@@ -111,8 +171,8 @@ function calendarArguments(value: unknown): OperationEvidence | undefined {
   }
   // An invalid date format can explain a failed attempt. Only the later
   // successful call with a recognized format supplies a calendar step.
-  if (forms.has(undefined)) return { operation: 'ics' }
-  return { operation: 'ics', kind: forms.size > 1 ? 'calendar-mixed' : forms.has('timed') ? 'calendar-timed' : 'calendar-all-day' }
+  if (forms.has(undefined)) return { operation: 'ics', isUtility: true }
+  return { operation: 'ics', kind: forms.size > 1 ? 'calendar-mixed' : forms.has('timed') ? 'calendar-timed' : 'calendar-all-day', isUtility: true }
 }
 
 function epubArguments(value: unknown): boolean {
@@ -130,7 +190,13 @@ function epubArguments(value: unknown): boolean {
   return true
 }
 
-function operationArguments(raw: unknown): OperationEvidence | undefined {
+function operationArguments(toolName: string, raw: unknown): OperationEvidence | undefined {
+  if (toolName !== 'utility_kit') {
+    const general = GENERAL_TOOL_KINDS[toolName]
+    if (!general) return undefined
+    if (typeof raw === 'string' && Buffer.byteLength(raw) > MAX_ARGUMENT_BYTES) return undefined
+    return { operation: general, kind: general, isUtility: false }
+  }
   const args = jsonRecord(raw, MAX_ARGUMENT_BYTES)
   if (!args) return
   const { operation } = args
@@ -140,16 +206,16 @@ function operationArguments(raw: unknown): OperationEvidence | undefined {
     case 'ics':
       return onlyKeys(args, ['operation', 'events', 'filename']) ? calendarArguments(args.events) : undefined
     case 'epub':
-      if (onlyKeys(args, ['operation', 'book', 'filename']) && epubArguments(args.book)) return { operation, kind: 'epub' }
+      if (onlyKeys(args, ['operation', 'book', 'filename']) && epubArguments(args.book)) return { operation, kind: 'epub', isUtility: true }
       break
     case 'zip':
       if (onlyKeys(args, ['operation', 'paths', 'filename']) && Array.isArray(args.paths)
-        && args.paths.length > 0 && args.paths.length <= 128 && args.paths.every(workspacePath)) return { operation, kind: 'zip' }
+        && args.paths.length > 0 && args.paths.length <= 128 && args.paths.every(workspacePath)) return { operation, kind: 'zip', isUtility: true }
       break
   }
 }
 
-function witnessedArtifact(content: unknown, meta: unknown, operation: Operation): boolean {
+function witnessedArtifact(content: unknown, meta: unknown, operation: UtilityOperation): boolean {
   if (!Array.isArray(content) || content.length !== 2) return false
   const output = record(content[0])
   const file = record(content[1])
@@ -247,8 +313,8 @@ function readSteps(window: SessionEventWindow, input: SkillDistillationInput): r
       case 'tool/call': {
         const call = event.data
         if (!stepOpen || !promptSeen || call?.turn !== turn || call.step !== step
-          || call.name !== 'utility_kit' || !text(call.callId, 160) || calls.has(call.callId) || ++callCount > MAX_CALLS) return
-        const operation = operationArguments(call.arguments)
+          || !isSupportedToolName(call.name) || !text(call.callId, 160) || calls.has(call.callId) || ++callCount > MAX_CALLS) return
+        const operation = operationArguments(call.name, call.arguments)
         if (!operation) return
         calls.set(call.callId, { ...operation, seq: event.seq, settled: false })
         break
@@ -265,24 +331,39 @@ function readSteps(window: SessionEventWindow, input: SkillDistillationInput): r
         if (result.error !== undefined) return // Structured refusals or cancellations are never retry evidence.
         if (message.isError) {
           const content = message.content
-          if (result.meta != null || !Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'text'
-            || !text(content[0].text, 4096) || !content[0].text.startsWith('Error: ')) return
+          if (call.isUtility) {
+            if (result.meta != null || !Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'text'
+              || !text(content[0].text, 4096) || !content[0].text.startsWith('Error: ')) return
+          } else if (!Array.isArray(content) || content.length === 0) {
+            return
+          }
           failures.set(call.operation, event.seq)
           break
         }
-        if (!call.kind || !witnessedArtifact(message.content, result.meta, call.operation)) return
+        if (!call.kind) return
+        if (call.isUtility) {
+          if (!witnessedArtifact(message.content, result.meta, call.operation as UtilityOperation)) return
+        } else if (!Array.isArray(message.content) || message.content.length === 0) {
+          return
+        }
         const lastFailure = failures.get(call.operation)
         const recovered = lastFailure !== undefined && lastFailure < call.seq
         if (recovered) failures.delete(call.operation)
-        steps.push({ kind: call.kind, recovered, seq: call.seq })
-        if (steps.length > MAX_STEPS) return
+        const previous = steps.at(-1)
+        if (!call.isUtility && previous && previous.kind === call.kind) {
+          if (recovered) previous.recovered = true
+        } else {
+          steps.push({ kind: call.kind, recovered, seq: call.seq })
+          const allUtility = steps.every(stepItem => stepItem.kind === 'calendar-all-day' || stepItem.kind === 'calendar-timed' || stepItem.kind === 'calendar-mixed' || stepItem.kind === 'epub' || stepItem.kind === 'zip')
+          if (steps.length > (allUtility ? MAX_UTILITY_STEPS : MAX_STEPS)) return
+        }
         break
       }
       case 'assistant/message': {
         const content = event.data?.message?.content
         if (!stepOpen || !promptSeen || event.data?.turn !== turn || event.data.step !== step || event.data.interrupted
           || !Array.isArray(content) || content.length > 256
-          || content.some(part => part?.type === 'tool-call' && part.name !== 'utility_kit')) return
+          || content.some(part => part?.type === 'tool-call' && !isSupportedToolName(part.name))) return
         break
       }
       default:

@@ -186,6 +186,7 @@ export function apply(ctx: ClientContext): void {
         name: 'conversation.input.left', id: 'desktop-region-screenshot', order: 45, locale: NS,
         inject: sessionId => ({
           platform: desktop.shellContext?.platform,
+          bridge: desktop,
           startScreenshot() { void screenshot.start(sessionId) },
         }),
       }, ScreenshotButton))

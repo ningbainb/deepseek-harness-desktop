@@ -496,7 +496,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
         </div>
         <div className={styles.tabsActions}>
           <button type="button" className={styles.ghostButton} disabled={saving || catalog.status === 'loading'} onClick={requestReload}>{t('settings.reload')}</button>
-          <button type="button" className={styles.primary} disabled={!mayWrite} onClick={create}>{t('settings.new')}</button>
+          {memoryTab === 'items' && <button type="button" className={styles.primary} disabled={!mayWrite} onClick={create}>{t('settings.new')}</button>}
         </div>
       </div>
 

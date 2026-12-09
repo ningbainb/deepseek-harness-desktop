@@ -1,0 +1,332 @@
+/**
+ * Loop Guard middleware: detects and breaks three unproductive tool loops
+ * inside an active turn without interfering with valid retries or mutations:
+ * 1. Repeated identical reads of an unchanged file range (>= 2 prior reads).
+ * 2. Repeated identical failing tool calls (>= 2 consecutive identical failures).
+ * 3. Redundant delegations (`subagent` / `subagent_fork` / `consult_expert`)
+ *    with the exact same normalized prompt in the same turn.
+ */
+import { createHash } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+
+export interface LoopGuardStats {
+  blockedReads: number
+  blockedRetries: number
+  blockedDelegations: number
+}
+
+export interface LoopGuardService {
+  stats(): LoopGuardStats
+  resetSession(sessionId: string): void
+}
+
+const READ_TOOLS = new Set(['read', 'fast_read', 'read_file', 'fs_read', 'fast_read_files'])
+const WRITE_OR_MUTATION_TOOLS = new Set([
+  'edit', 'write', 'multi_edit', 'edit_file', 'write_file', 'fs_edit', 'fs_write',
+  'apply_patch', 'str_replace_editor', 'fast_edit_batch', 'fast_replace', 'fast_ast_rewrite',
+  'bash', 'pwsh', 'shell', 'run_command', 'wsl', 'desktop_wsl',
+])
+const DELEGATION_TOOLS = new Set(['subagent', 'subagent_fork', 'consult_expert'])
+
+interface ReadTarget {
+  pathKey: string
+  rangeKey: string
+}
+
+interface SessionLoopState {
+  readCounts: Map<string, number>
+  failureCounts: Map<string, { count: number; lastError: string }>
+  delegationKeys: Set<string>
+  inFlightDelegationKeys: Set<string>
+  lastCallKeyByCallId: Map<string, {
+    toolName: string
+    argsKey: string
+    readKeys?: string[]
+    delegationKey?: string
+  }>
+}
+
+function canonicalize(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map(item => canonicalize(item, depth + 1))
+  const sorted: Record<string, unknown> = {}
+  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    sorted[key] = canonicalize((value as Record<string, unknown>)[key], depth + 1)
+  }
+  return sorted
+}
+
+function stableHash(value: unknown): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(canonicalize(value ?? null))
+  return createHash('sha256').update(text).digest('hex').slice(0, 24)
+}
+
+function normalizePathKey(rawPath: string): string {
+  return rawPath.trim().replace(/\\/gu, '/').toLowerCase()
+}
+
+function targetFromRecord(record: Record<string, unknown>): ReadTarget | undefined {
+  const rawPath = record.path ?? record.Path ?? record.file_path ?? record.filePath ?? record.file
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') return undefined
+  const pathKey = normalizePathKey(rawPath)
+  const start = record.offset ?? record.start_line ?? record.StartLine ?? record.startLine ?? ''
+  const end = record.limit ?? record.end_line ?? record.EndLine ?? record.endLine ?? ''
+  return { pathKey, rangeKey: `${pathKey}|${String(start)}|${String(end)}` }
+}
+
+function readTargetsFromArgs(args: unknown): ReadTarget[] {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return []
+  const record = args as Record<string, unknown>
+  const single = targetFromRecord(record)
+  if (single) return [single]
+  const batch = Array.isArray(record.files)
+    ? record.files
+    : Array.isArray(record.paths)
+      ? record.paths
+      : undefined
+  if (!batch || batch.length === 0) return []
+  const out: ReadTarget[] = []
+  for (const item of batch) {
+    if (typeof item === 'string' && item.trim() !== '') {
+      const pathKey = normalizePathKey(item)
+      out.push({ pathKey, rangeKey: `${pathKey}||` })
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const parsed = targetFromRecord(item as Record<string, unknown>)
+      if (parsed) out.push(parsed)
+    }
+  }
+  return out
+}
+
+function mutatedPathsFromArgs(args: unknown): string[] {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return []
+  const record = args as Record<string, unknown>
+  const single = targetFromRecord(record)
+  if (single) return [single.pathKey]
+  const list = Array.isArray(record.edits)
+    ? record.edits
+    : Array.isArray(record.files)
+      ? record.files
+      : Array.isArray(record.paths)
+        ? record.paths
+        : undefined
+  if (!list || list.length === 0) return []
+  const paths: string[] = []
+  for (const item of list) {
+    if (typeof item === 'string' && item.trim() !== '') {
+      paths.push(normalizePathKey(item))
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const parsed = targetFromRecord(item as Record<string, unknown>)
+      if (parsed) paths.push(parsed.pathKey)
+    }
+  }
+  return paths
+}
+
+function delegationPromptKey(args: unknown): string | undefined {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
+  const record = args as Record<string, unknown>
+  const prompt = record.prompt ?? record.Prompt ?? record.question ?? record.task
+  if (typeof prompt !== 'string' || prompt.trim() === '') return undefined
+  const normalized = prompt.trim().replace(/\s+/gu, ' ').toLowerCase()
+  return stableHash(normalized)
+}
+
+function normalizeErrorSignature(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/gu, '<ts>')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, '<uuid>')
+    .replace(/\b(?:req|call|pid|id)[=:\s_-]*[0-9a-f]{6,}\b/giu, '<id>')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:ms|s)\b/giu, '<dur>')
+    .replace(/\s+/gu, ' ')
+    .slice(0, 160)
+}
+
+function extractErrorMessage(err: unknown): string | undefined {
+  if (typeof err === 'string' && err.trim()) return err.trim()
+  if (err && typeof err === 'object' && !Array.isArray(err)) {
+    const rec = err as { message?: unknown; code?: unknown; info?: { message?: unknown } }
+    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message.trim()
+    if (typeof rec.info?.message === 'string' && rec.info.message.trim()) return rec.info.message.trim()
+    if (typeof rec.code === 'string' && rec.code.trim()) return rec.code.trim()
+  }
+  return undefined
+}
+
+function extractResultError(result: unknown): string | undefined {
+  if (!result || typeof result !== 'object') return undefined
+  const row = result as { isError?: unknown; error?: unknown; content?: unknown }
+  const isError = row.isError === true || row.error !== undefined
+  if (!isError) return undefined
+  const errMsg = extractErrorMessage(row.error)
+  if (errMsg) return normalizeErrorSignature(errMsg)
+  if (Array.isArray(row.content)) {
+    const firstText = row.content.find(
+      item => typeof item === 'object' && item !== null && (item as { type?: unknown }).type === 'text' && typeof (item as { text?: unknown }).text === 'string',
+    ) as { text?: string } | undefined
+    if (firstText?.text) return normalizeErrorSignature(firstText.text)
+  }
+  return 'tool-error'
+}
+
+export function installLoopGuard(ctx: Context): () => void {
+  const sessions = new Map<string, SessionLoopState>()
+  const counters: LoopGuardStats = { blockedReads: 0, blockedRetries: 0, blockedDelegations: 0 }
+
+  const stateFor = (sessionId: string): SessionLoopState => {
+    let state = sessions.get(sessionId)
+    if (!state) {
+      state = {
+        readCounts: new Map(),
+        failureCounts: new Map(),
+        delegationKeys: new Set(),
+        inFlightDelegationKeys: new Set(),
+        lastCallKeyByCallId: new Map(),
+      }
+      sessions.set(sessionId, state)
+    }
+    return state
+  }
+
+  const clearSession = (sessionId: string): void => {
+    sessions.delete(sessionId)
+  }
+
+  const disposeSessionEnd = ctx.on('session/disposed', session => {
+    clearSession(String(session.id))
+  })
+
+  const disposeTurnEvent = ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/end') clearSession(String(session.id))
+  })
+
+  const disposePre = ctx.on('tools/pre-execute', async (exec, next) => {
+    const sessionId = exec.agent?.session?.id ? String(exec.agent.session.id) : undefined
+    if (!sessionId) return next()
+    const state = stateFor(sessionId)
+    const toolName = exec.name
+
+    // Any mutating tool invalidates cached unchanged-file read tracking.
+    if (WRITE_OR_MUTATION_TOOLS.has(toolName)) {
+      const mutated = mutatedPathsFromArgs(exec.arguments)
+      if (mutated.length > 0) {
+        for (const pathKey of mutated) {
+          for (const key of state.readCounts.keys()) {
+            if (key.startsWith(`${pathKey}|`)) state.readCounts.delete(key)
+          }
+        }
+      } else {
+        state.readCounts.clear()
+      }
+    }
+
+    // 1. Repeated identical unchanged file reads (block on 3rd identical read).
+    const readTargets = READ_TOOLS.has(toolName) ? readTargetsFromArgs(exec.arguments) : []
+    if (readTargets.length > 0) {
+      const allRepeated = readTargets.every(target => (state.readCounts.get(target.rangeKey) ?? 0) >= 2)
+      if (allRepeated) {
+        counters.blockedReads += 1
+        const label = readTargets.length === 1 ? readTargets[0]!.pathKey : `${readTargets.length} files`
+        const minPrior = Math.min(...readTargets.map(target => state.readCounts.get(target.rangeKey) ?? 0))
+        return {
+          kind: 'deny',
+          reason: `Loop Guard: this exact file range (${label}) was already read ${minPrior} times in this turn without any modification. Reuse the earlier output or inspect a different range.`,
+        }
+      }
+    }
+
+    // 2. Repeated identical failing tool calls (block on 3rd consecutive identical failure).
+    const argsKey = `${toolName}:${stableHash(exec.arguments)}`
+    const priorFailure = state.failureCounts.get(argsKey)
+    if (priorFailure && priorFailure.count >= 2) {
+      counters.blockedRetries += 1
+      return {
+        kind: 'deny',
+        reason: `Loop Guard: identical ${toolName} call already failed ${priorFailure.count} times (${priorFailure.lastError}). Inspect the error and adjust arguments or approach before retrying.`,
+      }
+    }
+
+    // 3. Redundant delegation with identical prompt in the same turn (completed or in-flight).
+    let pendingDelegationKey: string | undefined
+    if (DELEGATION_TOOLS.has(toolName)) {
+      const promptKey = delegationPromptKey(exec.arguments)
+      if (promptKey) {
+        const key = `${toolName}:${promptKey}`
+        if (state.delegationKeys.has(key) || state.inFlightDelegationKeys.has(key)) {
+          counters.blockedDelegations += 1
+          return {
+            kind: 'deny',
+            reason: `Loop Guard: a ${toolName} call with the same prompt already ran in this turn. Reuse its result or narrow the task before delegating again.`,
+          }
+        }
+        state.inFlightDelegationKeys.add(key)
+        pendingDelegationKey = key
+      }
+    }
+
+    if (exec.callId) {
+      state.lastCallKeyByCallId.set(exec.callId, {
+        toolName,
+        argsKey,
+        ...(readTargets.length > 0 ? { readKeys: readTargets.map(target => target.rangeKey) } : {}),
+        ...(pendingDelegationKey ? { delegationKey: pendingDelegationKey } : {}),
+      })
+    }
+    const decision = await next()
+    // If a downstream pre-execute hook denied this call, post-execute will not run;
+    // release the in-flight delegation marker so a corrected or approved retry can proceed.
+    if (decision && typeof decision === 'object' && 'kind' in decision && (decision as { kind?: unknown }).kind === 'deny') {
+      if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey)
+      if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId)
+    }
+    return decision
+  })
+
+  const disposePost = ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
+    const sessionId = exec.agent?.session?.id ? String(exec.agent.session.id) : undefined
+    if (!sessionId || !exec.callId) return decision
+    const state = sessions.get(sessionId)
+    const meta = state?.lastCallKeyByCallId.get(exec.callId)
+    if (!state || !meta) return decision
+    state.lastCallKeyByCallId.delete(exec.callId)
+    if (meta.delegationKey) {
+      state.inFlightDelegationKeys.delete(meta.delegationKey)
+    }
+
+    const errorSig = extractResultError(result)
+    if (errorSig) {
+      const prev = state.failureCounts.get(meta.argsKey)
+      state.failureCounts.set(meta.argsKey, {
+        count: prev && prev.lastError === errorSig ? prev.count + 1 : 1,
+        lastError: errorSig,
+      })
+    } else {
+      state.failureCounts.delete(meta.argsKey)
+      if (meta.delegationKey) {
+        state.delegationKeys.add(meta.delegationKey)
+      }
+      if (meta.readKeys) {
+        for (const rangeKey of meta.readKeys) {
+          state.readCounts.set(rangeKey, (state.readCounts.get(rangeKey) ?? 0) + 1)
+        }
+      }
+    }
+    return decision
+  })
+
+  const service: LoopGuardService = {
+    stats: () => ({ ...counters }),
+    resetSession: clearSession,
+  }
+  const disposeService = ctx.provide('loopGuard' as never, service)
+
+  return () => {
+    disposePre()
+    disposePost()
+    disposeSessionEnd()
+    disposeTurnEvent()
+    void disposeService()
+  }
+}

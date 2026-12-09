@@ -131,8 +131,9 @@ export function openSkillTrialObservations(db: DatabaseSync) {
           AND other.id <> o.id AND other.finished_at <= $asOf)
   `
   const reusedInWindow = db.prepare(`
-    SELECT count(*) AS reused FROM (${exactGrowthVotes})
+    SELECT (finished_at / 86400000) AS utc_day, count(*) AS reused FROM (${exactGrowthVotes})
     WHERE decision = 'accepted' AND finished_at >= $startAt
+    GROUP BY utc_day ORDER BY utc_day
   `)
   const verifiedInWindow = db.prepare(`
     WITH exact_votes AS (${exactGrowthVotes}), ranked AS (
@@ -190,7 +191,10 @@ export function openSkillTrialObservations(db: DatabaseSync) {
       const bounds = { owner, startAt, asOf, retainedSince: asOf - TASK_REVIEW_RETENTION_MS }
       const changes: GrowthReportSkillChange[] = verifiedInWindow.all(bounds)
         .map(row => ({ name: String(row.name), kind: 'stable', version: Number(row.version), occurredAt: Number(row.proven_at) }))
-      return { reused: Number(reusedInWindow.get(bounds)!.reused), changes }
+      const dailyReuse = reusedInWindow.all(bounds).map(row => ({
+        day: new Date(Number(row.utc_day) * 86_400_000).toISOString().slice(0, 10), count: Number(row.reused),
+      }))
+      return { reused: dailyReuse.reduce((total, day) => total + day.count, 0), changes, dailyReuse }
     },
     summary(principal: string, name: string, version: number, digestValue: string, recording: boolean): SkillTrialUseSummary {
       const row = summarize.get(principal, name, version, digestValue)!

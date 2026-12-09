@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { DelegatedCostEstimate } from '../delegated-cost.ts'
 import type { SettingsCardKey } from './locales.ts'
 import { fetchUsageStats, type UsageStatsResponse } from './usage-stats.ts'
+import { EfficiencyTelemetryCard } from './EfficiencyTelemetryCard.tsx'
 import css from './balance.module.css'
 
 type Localized = { t: (key: SettingsCardKey) => string }
@@ -40,5 +41,10 @@ export function DelegatedCostSettingsEntry({ t }: Localized) {
     }).catch(() => {})
     return () => request.abort()
   }, [])
-  return cost ? <DelegatedCostCard cost={cost} t={t} /> : null
+  return (
+    <>
+      {cost ? <DelegatedCostCard cost={cost} t={t} /> : null}
+      <EfficiencyTelemetryCard />
+    </>
+  )
 }

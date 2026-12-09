@@ -1,5 +1,6 @@
 import { useActivity, type ReadActivity } from '../workbench/use-activity.ts'
 import css from './agent-inbox.module.css'
+import { InboxEmptyArt } from './empty-state-art.tsx'
 
 const read: ReadActivity = async (cursor, signal) => {
   const query = cursor ? '?' + new URLSearchParams({ cursor }) : ''
@@ -15,7 +16,13 @@ export function ActivityPane({ t, open, sessionTitle, approvals }: {
 }) {
   const { snapshot, failed } = useActivity(read)
   if (!snapshot) return <p className={css.activityMessage} role="status">{t(failed ? 'activityOffline' : 'loading')}</p>
-  if (!snapshot.rows.length) return <p className={css.activityMessage} role="status">{t(snapshot.boardFailed ? 'ledgerUnavailable' : 'activityEmpty')}</p>
+  if (!snapshot.rows.length) {
+    if (snapshot.boardFailed) return <p className={css.activityMessage} role="status">{t('ledgerUnavailable')}</p>
+    return <div className={css.emptyState} data-dsh-inbox-empty="activity">
+      <div className={css.emptyArt} aria-hidden="true"><InboxEmptyArt variant="activity" /></div>
+      <strong role="status">{t('activityEmpty')}</strong>
+    </div>
+  }
   return <>
     {snapshot.boardFailed && <p role="status" className={css.mutedLine}>{t('ledgerUnavailable')}</p>}
     <ul className={css.activityList}>{snapshot.rows.map(row => {

@@ -25,7 +25,12 @@ export interface SkillEvaluationCase {
 
 export type SkillEvaluationGrader = 'calendar-ics' | 'book-epub'
 
-export type SkillReflectionKind = 'calendar-utc-offset' | 'calendar-exclusive-end'
+export type SkillReflectionKind =
+  | 'calendar-utc-offset'
+  | 'calendar-exclusive-end'
+  | 'missing-verification'
+  | 'tool-error-recovery'
+  | 'format-mismatch'
 
 export interface SkillReflectionSuggestion {
   evaluationId: string

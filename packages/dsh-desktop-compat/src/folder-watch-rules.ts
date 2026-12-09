@@ -34,6 +34,7 @@ interface WatchOptions {
   subscribe: WorkspaceWatchRegistry['subscribe']
   subscribeState?: WorkspaceWatchRegistry['subscribe']
   onError?: () => void
+  onChange?: (event: { path: string; source: string; archive: string }) => void
 }
 
 interface RuleObservation {
@@ -436,6 +437,9 @@ export class FolderWatchRules {
         return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature, isCurrent) }
       })
       if (result === 'revoked') return { revoked: true }
+      if (result === undefined) {
+        try { this.watch?.onChange?.({ path: `${rule.source}/${name}`, source: rule.source, archive: rule.archive }) } catch {}
+      }
       if (this.stopped) break
       if (result === 'changed') return { nextScan: DEBOUNCE_MS }
       if (result === 'conflict') problem = 'An archive name already exists. The source file was kept.'

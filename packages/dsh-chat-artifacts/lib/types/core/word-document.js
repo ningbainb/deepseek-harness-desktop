@@ -39,7 +39,7 @@ export function isWordDocumentDraft(value) {
         && (draft.review === undefined || (draft.review === true && splitWordDocumentSections(draft.body).length <= WORD_REVIEW_SECTION_LIMIT));
 }
 export function parseWordDocumentHeading(line) {
-    const match = /^(#{1,3}) +(.*)$/u.exec(line);
+    const match = /^(#{1,3})[\t\p{Zs}]+(.*)$/u.exec(line);
     const label = match?.[2].trim();
     return match && label ? { level: match[1].length, label } : undefined;
 }

@@ -297,6 +297,20 @@ export function apply(ctx: ClientContext): void {
       try {
         disposers.push(mountSidebarEntry(controller))
         disposers.push(mountBoard(controller))
+        const onOpenBoard = (event: Event): void => {
+          event.preventDefault()
+          controller.openBoard()
+          const detail = (event as CustomEvent<{ taskId?: unknown; openReview?: unknown }>).detail
+          if (typeof detail?.taskId === 'string') {
+            controller.openTask(detail.taskId)
+          } else if (detail?.openReview === true) {
+            queueMicrotask(() => {
+              window.dispatchEvent(new CustomEvent('dsh:task-board:open-review'))
+            })
+          }
+        }
+        window.addEventListener('dsh:task-board:open', onOpenBoard)
+        disposers.push(() => { window.removeEventListener('dsh:task-board:open', onOpenBoard) })
         const desktop = (window as typeof window & {
           dshDesktop?: {
             onDeepLink?: (listener: (link: unknown) => void) => () => void

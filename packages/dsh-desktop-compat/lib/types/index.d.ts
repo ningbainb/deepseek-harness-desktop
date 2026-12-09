@@ -2,6 +2,10 @@ import type { Context } from '@deepseek-ai/cordis';
 import { type DesktopSkillDistillationSource } from './skill-distillation-source.ts';
 import { createSkillEvaluationModel } from './skill-evaluation-model.ts';
 import { installSkillReleaseProviders, type SkillReleaseSource } from './skill-release-provider.ts';
+import { type WorkflowTriggerCoordinator } from './workflow-triggers.ts';
+import { type ContextBudgetService } from './context-budget.ts';
+import { type CacheOptimizerService } from './cache-optimizer.ts';
+import { type LoopGuardService } from './loop-guard.ts';
 export declare const name = "desktop-compat";
 export declare const inject: string[];
 declare module '@deepseek-ai/cordis' {
@@ -14,6 +18,10 @@ declare module '@deepseek-ai/cordis' {
             hasActiveTrial: NonNullable<SkillReleaseSource['hasActiveTrial']>;
             ensureProvider: ReturnType<typeof installSkillReleaseProviders>['ensureProvider'];
         };
+        workflowTriggerCoordinator?: WorkflowTriggerCoordinator;
+        contextBudget?: ContextBudgetService;
+        cacheOptimizer?: CacheOptimizerService;
+        loopGuard?: LoopGuardService;
     }
 }
 /** Install Desktop-only compatibility behavior through public DSH hooks. */

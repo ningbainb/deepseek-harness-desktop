@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import type { GrowthReportWindow, TaskBoardGrowthReport } from '../core/growth-report.ts'
+import type { GrowthReportTrendPoint, GrowthReportWindow, TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import {
@@ -99,6 +99,14 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
     WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision IS NOT NULL
     ORDER BY s.sequence DESC LIMIT ?
+  `)
+  const listDailyTrend = db.prepare(`
+    SELECT (s.reviewed_at / ${DAY_MS}) AS utc_day,
+      count(*) FILTER (WHERE f.decision = 'accepted') AS accepted,
+      count(*) FILTER (WHERE f.decision = 'needs-work') AS needs_work
+    FROM task_review_sources_v1 s JOIN task_run_feedback f ON ${RECEIPT_JOIN}
+    WHERE s.principal_id = ? AND s.reviewed_at BETWEEN ? AND ? AND f.decision IS NOT NULL
+    GROUP BY utc_day ORDER BY utc_day ASC LIMIT 31
   `)
   const listAcceptedTaskSources = db.prepare(`
     SELECT s.sequence, s.execution_id, s.source_version
@@ -244,6 +252,16 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
       const firstAccepted = Number(row?.first_accepted ?? 0)
       return { accepted, needsWork, firstAccepted, firstReviewed: firstAccepted + Number(row?.first_needs_work ?? 0),
         ...(acceptedDuration === undefined ? {} : { acceptedDuration }) }
+    },
+    growthTrends(principalId: string, { startAt, asOf }: GrowthReportWindow): GrowthReportTrendPoint[] {
+      const rows = listDailyTrend.all(principalId, startAt, asOf)
+      return rows.map(row => ({
+        day: new Date(Number(row.utc_day) * DAY_MS).toISOString().slice(0, 10),
+        accepted: Number(row.accepted ?? 0),
+        needsWork: Number(row.needs_work ?? 0),
+        confirmedMemories: 0,
+        skillReused: 0,
+      }))
     },
     distillation(principalId: string, taskId: string, revision: number, now: number,
       findOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>): SkillDistillationEvidence | undefined {

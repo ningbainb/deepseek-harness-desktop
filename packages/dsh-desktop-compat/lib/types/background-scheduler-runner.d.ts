@@ -85,6 +85,8 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
         model: string;
     }, prompt: string) => string | undefined;
     trackRoutineBudget?: TrackRoutineModelBudget;
+    /** Optional budget tracker for non-personal project scheduled tasks (best-effort; never blocks when accounting is unavailable). */
+    trackScheduledTaskBudget?: TrackRoutineModelBudget;
     now?: () => number;
     createSessionId?: (executionKey: string) => string;
     availableMemory?: () => number;

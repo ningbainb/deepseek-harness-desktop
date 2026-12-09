@@ -58,7 +58,7 @@ patchedDependencies:
   '@linxin666/dsh-client-ui-model-capabilities@0.4.4': 2eadf7794ca78e064a7d1a67ab1811a0d5daaf8cebfa9e2d2a7b07da8279cf3d
   '@linxin666/dsh-client-ui-skin-center': eca3644ecdae745244653945887330ce49923726c43e2c7428b59f23e3da54a0
   '@linxin666/dsh-desktop-launcher@0.3.13': a2d8080ff8fd7e9480adbfbcd25f967db526048a3e9d8cdcae82faf3d483d3c0
-  '@linxin666/dsh-pet@0.4.4': 1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab
+  '@linxin666/dsh-pet@0.4.4': 3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c
   '@linxin666/dsh-usage@0.4.10': d3227af845d85c781a0be4028906e13ffb1ef77ca71abc46ef1ab78a931c0f46
   '@local/dsh-prompt-pilot@1.2.3': 4c8b9b11473732195174a7f37375a830eb5ec6c034f846eaae649f392c6952c1
   dsh-agent-plugins-market@0.11.1: 1a433029a195ea716f858b14672a041631034bc01967e3785552e38611c4c95f
@@ -464,7 +464,7 @@ importers:
         version: link:../../packages/dsh-particle-theme
       '@linxin666/dsh-pet':
         specifier: 0.4.4
-        version: 0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@linxin666/dsh-release-plugin-adapter':
         specifier: workspace:@ningbainb/dsh-release-plugin-adapter@*
         version: link:../../packages/dsh-release-plugin-adapter
@@ -1242,7 +1242,7 @@ importers:
         version: 5.7.3
       vitest:
         specifier: ^3.0.0
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.3.0))(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.1)
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.3.0))(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.0)
 
   packages/dsh-desktop-pipe-webserver:
     devDependencies:
@@ -2017,7 +2017,7 @@ importers:
         version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792))
       '@linxin666/dsh-pet':
         specifier: 0.4.4
-        version: 0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@linxin666/dsh-session-archive':
         specifier: 0.4.4
         version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792))(react@18.3.1)
@@ -3114,7 +3114,7 @@ importers:
         version: link:../dsh-personal-prompt
       '@ningbainb/dsh-pet':
         specifier: npm:@linxin666/dsh-pet@0.4.4
-        version: '@linxin666/dsh-pet@0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(070361f1ac4550825e5b1517900ca033))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)'
+        version: '@linxin666/dsh-pet@0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(070361f1ac4550825e5b1517900ca033))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)'
       '@ningbainb/dsh-privacy-shield':
         specifier: workspace:*
         version: link:../dsh-privacy-shield
@@ -21105,7 +21105,7 @@ snapshots:
       '@deepseek-ai/dsh': 0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792)
       '@deepseek-ai/schemastery': 3.20.0-alpha.1
 
-  '@linxin666/dsh-pet@0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@linxin666/dsh-pet@0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@deepseek-ai/dsh': 0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563)
       '@deepseek-ai/schemastery': 3.20.0-alpha.1
@@ -21113,7 +21113,7 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  '@linxin666/dsh-pet@0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(070361f1ac4550825e5b1517900ca033))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@linxin666/dsh-pet@0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(070361f1ac4550825e5b1517900ca033))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@deepseek-ai/dsh': 0.2.3-alpha.2(070361f1ac4550825e5b1517900ca033)
       '@deepseek-ai/schemastery': 3.20.0-alpha.1
@@ -21121,7 +21121,7 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  '@linxin666/dsh-pet@0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@linxin666/dsh-pet@0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@deepseek-ai/dsh': 0.2.3-alpha.2(5e03e7152bb65976363542ffc289a792)
       '@deepseek-ai/schemastery': 3.20.0-alpha.1
@@ -21180,7 +21180,7 @@ snapshots:
       '@linxin666/dsh-client-ui-web-ui-settings': link:packages/dsh-web-ui-settings
       '@linxin666/dsh-i18n': 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))
       '@linxin666/dsh-liangshen': 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))
-      '@linxin666/dsh-pet': 0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@linxin666/dsh-pet': 0.4.4(patch_hash=3f639c2ca9fa542949690a6520984b1a396dcc80de9bc88d7c5b2f08b9f94f3c)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@linxin666/dsh-remote-web-ui': link:packages/dsh-remote-web-ui
       '@linxin666/dsh-session-archive': 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
       '@linxin666/dsh-ssh': link:packages/dsh-ssh
@@ -22453,6 +22453,14 @@ snapshots:
       magic-string: 0.30.21
     optionalDependencies:
       vite: 7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.32.0)(yaml@2.9.1)
+
+  '@vitest/mocker@3.2.7(vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))':
+    dependencies:
+      '@vitest/spy': 3.2.7
+      estree-walker: 3.0.3
+      magic-string: 0.30.21
+    optionalDependencies:
+      vite: 7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)
 
   '@vitest/mocker@3.2.7(vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))':
     dependencies:
@@ -27101,6 +27109,27 @@ snapshots:
       - tsx
       - yaml
 
+  vite-node@3.2.4(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.0):
+    dependencies:
+      cac: 6.7.14
+      debug: 4.4.3(supports-color@7.2.0)
+      es-module-lexer: 1.7.0
+      pathe: 2.0.3
+      vite: 7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)
+    transitivePeerDependencies:
+      - '@types/node'
+      - jiti
+      - less
+      - lightningcss
+      - sass
+      - sass-embedded
+      - stylus
+      - sugarss
+      - supports-color
+      - terser
+      - tsx
+      - yaml
+
   vite-node@3.2.4(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.1):
     dependencies:
       cac: 6.7.14
@@ -27157,6 +27186,21 @@ snapshots:
       jiti: 2.7.0
       lightningcss: 1.32.0
       yaml: 2.9.1
+
+  vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0):
+    dependencies:
+      esbuild: 0.28.2
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
+      postcss: 8.5.26
+      rollup: 4.62.4
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 22.20.1
+      fsevents: 2.3.3
+      jiti: 2.7.0
+      lightningcss: 1.33.0
+      yaml: 2.9.0
 
   vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1):
     dependencies:
@@ -27259,6 +27303,49 @@ snapshots:
       '@types/debug': 4.1.13
       '@types/node': 22.20.1
       jsdom: 25.0.1(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - jiti
+      - less
+      - lightningcss
+      - msw
+      - sass
+      - sass-embedded
+      - stylus
+      - sugarss
+      - supports-color
+      - terser
+      - tsx
+      - yaml
+
+  vitest@3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.3.0))(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.0):
+    dependencies:
+      '@types/chai': 5.2.3
+      '@vitest/expect': 3.2.7
+      '@vitest/mocker': 3.2.7(vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
+      '@vitest/pretty-format': 3.2.7
+      '@vitest/runner': 3.2.7
+      '@vitest/snapshot': 3.2.7
+      '@vitest/spy': 3.2.7
+      '@vitest/utils': 3.2.7
+      chai: 5.3.3
+      debug: 4.4.3(supports-color@7.2.0)
+      expect-type: 1.4.0
+      magic-string: 0.30.21
+      pathe: 2.0.3
+      picomatch: 4.0.7
+      std-env: 3.10.0
+      tinybench: 2.9.0
+      tinyexec: 0.3.2
+      tinyglobby: 0.2.17
+      tinypool: 1.1.1
+      tinyrainbow: 2.0.0
+      vite: 7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)
+      vite-node: 3.2.4(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.0)
+      why-is-node-running: 2.3.0
+    optionalDependencies:
+      '@types/debug': 4.1.13
+      '@types/node': 22.20.1
+      jsdom: 29.1.1(@noble/hashes@2.3.0)
     transitivePeerDependencies:
       - jiti
       - less

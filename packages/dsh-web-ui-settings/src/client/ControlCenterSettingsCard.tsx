@@ -140,14 +140,19 @@ export function ControlCenterSettingsCard({ intro = zh.controlIntro }: { intro?:
 
   return <div className={css.controlCenter} data-control-center>
     <section className={css.controlHero}>
-      <div><h1>ningbaiuse</h1><p>{intro}</p></div>
-      <span className={css.controlSafety}>默认关闭</span>
+      <div>
+        <div className={css.controlHeroTitleRow}>
+          <h1>ningbaiuse</h1>
+          <span className={css.controlSafety}>默认关闭</span>
+        </div>
+        <p>{intro}</p>
+      </div>
     </section>
     <div className={css.controlGrid}>
       <section className={css.controlCard} data-control-kind="browser">
         <header><div><span>Browser Use</span><h2>浏览器操控</h2></div><strong data-state={status.browser.state}>{stateText(status.browser.state)}</strong></header>
         <p>默认使用 Playwright MCP，在可见的独立浏览器窗口中运行，每个会话互相隔离。</p>
-        <label>Provider<select value={status.browser.provider} disabled={busy === 'browser' || status.browser.enabled} onChange={event => { void update('browser', false, event.target.value) }}>
+        <label>运行引擎<select value={status.browser.provider} disabled={busy === 'browser' || status.browser.enabled} onChange={event => { void update('browser', false, event.target.value) }}>
           <option value="playwright">Playwright MCP（推荐）</option><option value="chrome-devtools">Chrome DevTools MCP（诊断）</option><option value="stagehand">Stagehand（需要独立凭据）</option>
         </select></label>
         <small>已发现：{status.browser.browsers?.map(item => item.label).join('、') || '未发现 Chrome、Edge 或 Chromium'}</small>
@@ -156,7 +161,7 @@ export function ControlCenterSettingsCard({ intro = zh.controlIntro }: { intro?:
       <section className={css.controlCard} data-control-kind="computer">
         <header><div><span>Computer Use</span><h2>电脑操控</h2></div><strong data-state={status.computer.state}>{stateText(status.computer.state)}</strong></header>
         <p>默认使用随包安装的 Cua Driver Native。截图和窗口检查不会输入内容；鼠标和键盘操作逐次确认。</p>
-        <label>Provider<select value={status.computer.provider} disabled={busy === 'computer' || status.computer.enabled} onChange={event => { void update('computer', false, event.target.value) }}>
+        <label>运行引擎<select value={status.computer.provider} disabled={busy === 'computer' || status.computer.enabled} onChange={event => { void update('computer', false, event.target.value) }}>
           <option value="cua-native">Cua Driver Native（推荐）</option><option value="cua-mcp">外置 Cua Driver MCP（隔离回退）</option>
         </select></label>
         <small>平台能力按当前系统和图形会话真实探测，不假定三端完全一致。</small>

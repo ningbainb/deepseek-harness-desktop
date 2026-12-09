@@ -82,10 +82,10 @@ describe('private Memory growth report', () => {
     await observe(10, asOf, 'correction')
     await observe(12, asOf + 1, 'memory-request')
     await expect(readReport(day)).resolves.toEqual({
-      decisions: { confirmed: 1, dismissed: 0 }, conversation: { corrections: 1, memoryRequests: 1 },
+      decisions: { confirmed: 1, dismissed: 0 }, dailyConfirmed: [{ day: '2026-12-08', count: 1 }], conversation: { corrections: 1, memoryRequests: 1 },
     })
     await expect(readReport(week)).resolves.toEqual({
-      decisions: { confirmed: 1, dismissed: 1 }, conversation: { corrections: 3, memoryRequests: 1 },
+      decisions: { confirmed: 1, dismissed: 1 }, dailyConfirmed: [{ day: '2026-12-08', count: 1 }], conversation: { corrections: 3, memoryRequests: 1 },
     })
   })
 
@@ -97,11 +97,11 @@ describe('private Memory growth report', () => {
     await store.setTurnRetention(owner, true)
     await decide(1, dayStart, 'confirmed')
     await store.setReviewMode(owner, 'paused', 1, dayStart)
-    await expect(readReport(day)).resolves.toEqual({ decisions: { confirmed: 1, dismissed: 0 } })
+    await expect(readReport(day)).resolves.toEqual({ decisions: { confirmed: 1, dismissed: 0 }, dailyConfirmed: [{ day: '2026-12-08', count: 1 }] })
 
     await store.setGrowthObservationMode(owner, 'active', 0, dayStart)
     await expect(readReport(day)).resolves.toEqual({
-      decisions: { confirmed: 1, dismissed: 0 }, conversation: { corrections: 0, memoryRequests: 0 },
+      decisions: { confirmed: 1, dismissed: 0 }, dailyConfirmed: [{ day: '2026-12-08', count: 1 }], conversation: { corrections: 0, memoryRequests: 0 },
     })
     await observe(2, dayStart + 1, 'memory-request')
     await store.setGrowthObservationMode(owner, 'paused', 1, dayStart + 2)

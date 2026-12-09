@@ -35,6 +35,39 @@ export function isRoutineModelBudgetFailure(code: string): boolean {
   return code === exhausted.code || code === unavailable.code
 }
 
+export interface InterruptedRoutineAdmission {
+  id: string
+  sessionId: string
+  startedAt: number
+}
+
+/**
+ * Reconcile interrupted routine admissions (settled_at IS NULL after crash/restart)
+ * against durable session events so unfinished rows settle cleanly with any
+ * recorded usage instead of staying permanently unsettled.
+ */
+export async function reconcileInterruptedRoutineAdmissions(
+  admissions: readonly InterruptedRoutineAdmission[],
+  budget: Pick<RoutineModelBudget, 'settle'>,
+  readSessionUsage: (sessionId: string) => Promise<{ outcome: RequestOutcome; usage?: TokenUsage } | undefined>,
+): Promise<number> {
+  let settledCount = 0
+  for (const row of admissions) {
+    try {
+      const observed = await readSessionUsage(row.sessionId)
+      await budget.settle({
+        id: row.id,
+        outcome: observed?.outcome ?? 'cancelled',
+        ...(observed?.usage === undefined ? {} : { usage: observed.usage }),
+      })
+      settledCount += 1
+    } catch {
+      // Leave row for the next recovery pass if storage is temporarily unavailable.
+    }
+  }
+  return settledCount
+}
+
 function finishDenied(failure: LlmFailure, signal?: AbortSignal): StreamChunk {
   return { type: 'finish', reason: signal?.aborted
     ? { kind: 'aborted', failure: cancelled }

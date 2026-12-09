@@ -35,6 +35,9 @@ export function PrivacyDockBadge({ t, surface = 'dock' }) {
         const anchor = trigger.current;
         if (!visible || !menu || !anchor)
             return;
+        const composer = surface === 'dock' && mode === 'preview'
+            ? anchor.closest('[data-conversation-content]')?.querySelector('[data-composer-card]')
+            : undefined;
         // The native top layer escapes the composer's clipping containers and
         // retains the surrounding skin and keyboard tab order.
         menu.setAttribute('popover', 'manual');
@@ -43,18 +46,22 @@ export function PrivacyDockBadge({ t, surface = 'dock' }) {
             if (!menu || !anchor)
                 return;
             const rect = anchor.getBoundingClientRect();
-            const above = rect.top - 14;
+            // A hover preview must leave the active input and send controls reachable.
+            const aboveEdge = Math.min(rect.top, composer?.getBoundingClientRect().top ?? rect.top);
+            const above = aboveEdge - 14;
             const below = window.innerHeight - rect.bottom - 14;
             const placeAbove = above >= below;
             menu.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px';
             const idealLeft = surface === 'hero' ? rect.right - menu.offsetWidth : rect.left;
             menu.style.left = Math.max(8, Math.min(idealLeft, window.innerWidth - menu.offsetWidth - 8)) + 'px';
             menu.style.top = placeAbove ? 'auto' : Math.max(8, rect.bottom + 6) + 'px';
-            menu.style.bottom = placeAbove ? Math.max(8, window.innerHeight - rect.top + 6) + 'px' : 'auto';
+            menu.style.bottom = placeAbove ? Math.max(8, window.innerHeight - aboveEdge + 6) + 'px' : 'auto';
         }
         place();
         const observer = new ResizeObserver(place);
         observer.observe(anchor);
+        if (composer)
+            observer.observe(composer);
         window.addEventListener('resize', place);
         window.addEventListener('scroll', place, true);
         return () => {
@@ -64,7 +71,7 @@ export function PrivacyDockBadge({ t, surface = 'dock' }) {
             if (menu.matches(':popover-open'))
                 menu.hidePopover();
         };
-    }, [visible, surface]);
+    }, [visible, mode, surface]);
     useEffect(() => {
         if (!visible)
             return;

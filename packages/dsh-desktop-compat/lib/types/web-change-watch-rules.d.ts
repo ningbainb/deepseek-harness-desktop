@@ -25,11 +25,15 @@ export declare class WebChangeWatchRules {
     private readonly fetcher;
     private readonly ownerAllowed;
     private readonly now;
+    private readonly onChange?;
     private readonly store;
     private work?;
     private active?;
     private stopped;
-    constructor(file: string, fetcher: PublicWebWatchFetch, ownerAllowed: (owner: string) => boolean, now?: () => number);
+    constructor(file: string, fetcher: PublicWebWatchFetch, ownerAllowed: (owner: string) => boolean, now?: () => number, onChange?: ((event: {
+        url: string;
+        at: number;
+    }) => void) | undefined);
     stop(): void;
     create(owner: string, input: string, intervalMinutes: number, signal: AbortSignal, approve: (url: string, intervalMinutes: number) => Promise<boolean>): Promise<RuleSummary>;
     list(owner: string): Promise<RuleSummary[]>;

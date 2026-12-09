@@ -20,6 +20,18 @@ const guidance: Record<SkillReflectionKind, Record<'zh' | 'en', string>> = {
     en: 'For an all-day event with an inclusive date range, use the day after the last included date as the exclusive end date. Verify that `DTEND;VALUE=DATE` has that date.',
     zh: '全天事件使用含首尾日期的区间时，将最后一个包含日期的次日作为排他的结束日。核对导出文件中的 `DTEND;VALUE=DATE` 是否为该日期。',
   },
+  'missing-verification': {
+    en: 'Before finishing, run a targeted local verification step (re-read modified files, validate generated outputs, or run focused tests) and report the exact verified evidence.',
+    zh: '在结束任务前，务必执行定向本地核验（复读修改片段、校验产物或运行定向测试），并在结论中列出可核对的验证结果。',
+  },
+  'tool-error-recovery': {
+    en: 'When a tool call fails, inspect the exact error message and re-read affected paths or arguments before retrying; never repeat an identical failing call without changing inputs.',
+    zh: '当工具调用报错时，先根据错误信息复核路径或参数再重试，避免使用相同参数重复触发同一种失败。',
+  },
+  'format-mismatch': {
+    en: 'Explicitly check the requested output schema, units, headers, and field names against the user prompt before finalizing the result.',
+    zh: '在输出最终结果前，逐项对照用户要求核对输出格式、字段名、表头与单位，确保结构完全一致。',
+  },
 }
 
 function eventsByMetadata(events: readonly CalendarEvent[]): Map<string, CalendarEvent[]> {
@@ -133,4 +145,29 @@ export function applySkillReflection(body: string, kind: SkillReflectionKind, lo
   const separator = body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n'
   const revised = body + separator + rule[locale]
   return revised.length <= MAX_SKILL_BODY_LENGTH ? revised : undefined
+}
+
+export type GeneralSkillReflectionKind = 'missing-verification' | 'tool-error-recovery' | 'format-mismatch'
+
+/** Summarize repeated non-calendar tool task failures into one concrete revision suggestion. */
+export function suggestGeneralSkillReflection(
+  evaluationId: string,
+  failures: readonly { inputDigest: string; kind: GeneralSkillReflectionKind }[],
+): SkillReflectionSuggestion | undefined {
+  if (!isEvaluationKey(evaluationId) || failures.length < 2) return undefined
+  const counts = new Map<GeneralSkillReflectionKind, Set<string>>()
+  for (const item of failures) {
+    if (!isEvaluationDigest(item.inputDigest)) continue
+    let seen = counts.get(item.kind)
+    if (!seen) {
+      seen = new Set<string>()
+      counts.set(item.kind, seen)
+    }
+    seen.add(item.inputDigest)
+  }
+  let best: { kind: GeneralSkillReflectionKind; count: number } | undefined
+  for (const [kind, inputs] of counts) {
+    if (inputs.size >= 2 && (!best || inputs.size > best.count)) best = { kind, count: inputs.size }
+  }
+  return best ? { evaluationId, kind: best.kind, supportingCases: best.count } : undefined
 }

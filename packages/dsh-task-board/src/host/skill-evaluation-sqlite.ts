@@ -13,8 +13,12 @@ import { transaction } from './private-sqlite.ts'
 import { hasReflectionHoldoutEvidence, readSkillReflection } from './skill-reflection-sqlite.ts'
 import type { SkillOptimizationLedger } from './skill-optimization-sqlite.ts'
 
-export type RoutineModelBudgetCommand = { kind: 'admit'; request: RoutineModelRequest }
+export type RoutineModelUnsettledRow = { id: string; sessionId: string; startedAt: number }
+
+export type RoutineModelBudgetCommand =
+  | { kind: 'admit'; request: RoutineModelRequest }
   | { kind: 'settle'; result: RoutineModelRequestSettlement }
+  | { kind: 'list-unsettled' }
 
 export type RoutineModelAdmission = Awaited<ReturnType<RoutineModelBudget['admit']>>
 
@@ -147,6 +151,10 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
   const settleRoutine = db.prepare(`UPDATE task_routine_model_requests_v1
     SET settled_at = coalesce(settled_at, ?), outcome = coalesce(outcome, ?), usage = coalesce(usage, ?)
     WHERE principal_id = ? AND id = ? AND (settled_at IS NULL OR usage IS NULL)`)
+  const listUnsettledRoutines = db.prepare(`SELECT id, session_id AS sessionId, admitted_at AS startedAt
+    FROM task_routine_model_requests_v1
+    WHERE principal_id = ? AND settled_at IS NULL
+    ORDER BY admitted_at ASC LIMIT 64`)
   // Old hosts recorded the number of attempted requests in the receipt. Use
   // their lease end as the latest possible admission time for those requests.
   const committed = db.prepare(`SELECT
@@ -230,8 +238,16 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
     return { limit: BACKGROUND_MODEL_REQUEST_LIMIT, remaining, windowMs: BACKGROUND_MODEL_BUDGET_WINDOW_MS }
   }
 
-  function routineModelBudget(principal: string, now: number, command: RoutineModelBudgetCommand): RoutineModelAdmission | void {
+  function routineModelBudget(
+    principal: string,
+    now: number,
+    command: RoutineModelBudgetCommand,
+  ): RoutineModelAdmission | RoutineModelUnsettledRow[] | void {
     return transaction(db, () => {
+      if (command.kind === 'list-unsettled') {
+        const rows = listUnsettledRoutines.all(principal) as Array<{ id: string; sessionId: string; startedAt: number }>
+        return rows.map(row => ({ id: String(row.id), sessionId: String(row.sessionId), startedAt: Number(row.startedAt) }))
+      }
       if (command.kind === 'settle') {
         const { id, outcome, usage } = command.result
         settleRoutine.run(now, outcome, serializeRoutineUsage(usage), principal, id)

@@ -40,7 +40,7 @@ export function registerStarterPromptDock(ctx: Context): () => void {
     locale: 'work-mode',
     inject: sessionId => ({
       draftPrompt(prompt: string) {
-        const binding = ctx.sessions.binding(sessionId)
+        const binding = ctx.sessions.binding(sessionId as Parameters<typeof ctx.sessions.binding>[0])
         if (!binding) return
         const shell = ctx.conversation.input.for(binding.ctx)
         const currentDraft = shell.state.getSnapshot().draft.trim()

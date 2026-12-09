@@ -1,7 +1,7 @@
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm as SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { BooleanField, PluginSettingsCard, ValueField } from './PluginSettingsCard.tsx'
+import { PluginSettingsCard } from './PluginSettingsCard.tsx'
 import {
   booleanField,
   CardForm,
@@ -10,6 +10,7 @@ import {
   type CardShell,
   type FieldState,
 } from './settings-form.ts'
+import controlsCss from './particle-controls.module.css'
 
 export interface ParticleThemeSettings {
   enabled?: boolean
@@ -59,15 +60,61 @@ export type ParticleThemeSettingsCardProps =
   & PropsLocale<'particle-theme'>
   & InjectFace<ParticleThemeSettingsCardFace>
 
+function SliderField({
+  id, label, hint, state, min, max, step, fallback, formatValue, disabled, overriddenLabel, resetLabel, onEdit, onReset,
+}: {
+  id: string
+  label: string
+  hint: string
+  state: FieldState
+  min: number
+  max: number
+  step: number
+  fallback: number
+  formatValue: (value: number) => string
+  disabled: boolean
+  overriddenLabel: string
+  resetLabel: string
+  onEdit: (text: string) => void
+  onReset: () => void
+}) {
+  const parsed = Number(state.text)
+  const numeric = Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback
+  return (
+    <div className={controlsCss.sliderField}>
+      <div className={controlsCss.sliderHead}>
+        <div className={controlsCss.sliderHeadLeft}>
+          <label className={controlsCss.label} htmlFor={id}>{label}</label>
+          {state.overridden && (
+            <span className={controlsCss.badges}>
+              <span className={controlsCss.badge}>{overriddenLabel}</span>
+              <button type="button" className={controlsCss.reset} disabled={disabled} onClick={onReset}>{resetLabel}</button>
+            </span>
+          )}
+        </div>
+        <span className={controlsCss.sliderValue}>{formatValue(numeric)}</span>
+      </div>
+      <input
+        id={id}
+        type="range"
+        className={controlsCss.slider}
+        min={min}
+        max={max}
+        step={step}
+        value={numeric}
+        disabled={disabled}
+        onChange={event => { onEdit(event.currentTarget.value) }}
+      />
+      <p className={controlsCss.hint}>{hint}</p>
+    </div>
+  )
+}
+
 export function ParticleThemeSettingsCard(props: ParticleThemeSettingsCardProps) {
   const { t } = props
   const state = props.useParticleThemeSettingsCard((snapshot: ParticleThemeSettingsCardState) => snapshot)
-  const common = {
-    overriddenLabel: t('settings.overridden'),
-    resetLabel: t('settings.reset'),
-    invalidLabel: t('settings.invalidNumber'),
-    disabled: !state.writable,
-  }
+  const disabled = !state.writable
+  const enabledChecked = state.enabled.text === 'true'
   return (
     <PluginSettingsCard
       t={t}
@@ -77,45 +124,81 @@ export function ParticleThemeSettingsCard(props: ParticleThemeSettingsCardProps)
       onSave={props.save}
       onDiscard={props.discard}
     >
-      <BooleanField
-        id="settings-particle-theme-enabled"
-        label={t('settings.enabled')}
-        hint={t('settings.enabledHint')}
-        inheritLabel={t('settings.inherit')}
-        onLabel={t('settings.on')}
-        offLabel={t('settings.off')}
-        {...common}
-        {...state.enabled}
-        onEdit={text => { props.edit('enabled', text) }}
-        onReset={() => { props.resetField('enabled') }}
-      />
-      <ValueField
+      <label className={controlsCss.toggleRow} htmlFor="settings-particle-theme-enabled">
+        <span className={controlsCss.toggleCopy}>
+          <span className={controlsCss.toggleTitleRow}>
+            <span className={controlsCss.label}>{t('settings.enabled')}</span>
+            {state.enabled.overridden && (
+              <span className={controlsCss.badges}>
+                <span className={controlsCss.badge}>{t('settings.overridden')}</span>
+                <button
+                  type="button"
+                  className={controlsCss.reset}
+                  disabled={disabled}
+                  onClick={event => { event.preventDefault(); props.resetField('enabled') }}
+                >
+                  {t('settings.reset')}
+                </button>
+              </span>
+            )}
+          </span>
+          <span className={controlsCss.hint}>{t('settings.enabledHint')}</span>
+        </span>
+        <input
+          id="settings-particle-theme-enabled"
+          type="checkbox"
+          className={controlsCss.pillSwitch}
+          aria-label={t('settings.enabled')}
+          checked={enabledChecked}
+          disabled={disabled}
+          onChange={event => { props.edit('enabled', event.currentTarget.checked ? 'true' : 'false') }}
+        />
+      </label>
+      <SliderField
         id="settings-particle-theme-density"
         label={t('settings.density')}
         hint={t('settings.densityHint')}
-        numeric
-        {...common}
-        {...state.density}
+        state={state.density}
+        min={0.35}
+        max={1.5}
+        step={0.05}
+        fallback={1}
+        formatValue={v => `${v.toFixed(2)}×`}
+        disabled={disabled}
+        overriddenLabel={t('settings.overridden')}
+        resetLabel={t('settings.reset')}
         onEdit={text => { props.edit('density', text) }}
         onReset={() => { props.resetField('density') }}
       />
-      <ValueField
+      <SliderField
         id="settings-particle-theme-opacity"
         label={t('settings.opacity')}
         hint={t('settings.opacityHint')}
-        numeric
-        {...common}
-        {...state.opacity}
+        state={state.opacity}
+        min={0.08}
+        max={0.55}
+        step={0.01}
+        fallback={0.26}
+        formatValue={v => `${Math.round(v * 100)}%`}
+        disabled={disabled}
+        overriddenLabel={t('settings.overridden')}
+        resetLabel={t('settings.reset')}
         onEdit={text => { props.edit('opacity', text) }}
         onReset={() => { props.resetField('opacity') }}
       />
-      <ValueField
+      <SliderField
         id="settings-particle-theme-speed"
         label={t('settings.speed')}
         hint={t('settings.speedHint')}
-        numeric
-        {...common}
-        {...state.speed}
+        state={state.speed}
+        min={0.4}
+        max={1.6}
+        step={0.05}
+        fallback={1}
+        formatValue={v => `${v.toFixed(2)}×`}
+        disabled={disabled}
+        overriddenLabel={t('settings.overridden')}
+        resetLabel={t('settings.reset')}
         onEdit={text => { props.edit('speed', text) }}
         onReset={() => { props.resetField('speed') }}
       />

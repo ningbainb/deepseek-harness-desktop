@@ -311,13 +311,18 @@ html[data-dsh-balance-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh
 }
 
 .delegatedCostCard {
+  margin-top: 12px;
   margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-base));
+  gap: 6px;
 }
 
 .delegatedCostAmounts {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: 6px 16px;
   overflow-wrap: anywhere;
 }
 
@@ -601,6 +606,79 @@ html[data-dsh-balance-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh
   border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #ef4444) 30%, transparent);
   border-radius: 8px;
   color: var(--dsw-alias-state-error-primary, #ef4444);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.efficiencyWrap {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.efficiencyStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.efficiencyCell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2));
+  min-width: 0;
+  transition: border-color 140ms ease;
+}
+
+.efficiencyCell:hover {
+  border-color: var(--dsw-alias-border-l3, var(--dsw-alias-label-dimmed));
+}
+
+.efficiencyLabelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.efficiencyIcon {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.efficiencyValueRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.efficiencyStatusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dsw-alias-state-success-primary, #10a37f);
+}
+
+.efficiencyValue {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+.efficiencyHint {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 28%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 8%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 1.5;
 }

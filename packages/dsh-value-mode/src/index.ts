@@ -44,6 +44,7 @@ import { DELEGATED_COST_SERVICE, DELEGATED_TASK_COST_SERVICE, type DelegatedCost
 import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from './owner-delegated-cost.ts'
 import { readValueModeHealth } from './core/model-selection.ts'
 import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
+import { classifyTaskComplexity, type AdaptiveComplexity } from './core/adaptive-effort.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters, type RouteParameters } from './core/runtime-telemetry.ts'
 import { dshHome } from './dsh-home.ts'
 import { syncPresetTrees } from './sync.ts'
@@ -158,19 +159,49 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   const currentSource = (): ValueModeConfig => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key,
     typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
       ? field.get() : field]))
-  const configuredTariff = (provider: string, model: string) => resolveRequestTariff(currentSource().requestTariffs, provider, model)
+  const configuredTariff = (provider: string, model: string) => {
+    const manual = resolveRequestTariff(currentSource().requestTariffs, provider, model)
+    if (manual !== undefined) return manual
+    const liveBai = (ctx as unknown as { get?: (name: string, required?: boolean) => unknown })
+      .get?.('baiLiveTariffSource', false) as ((provider: string, model: string) => ReturnType<typeof resolveRequestTariff>) | undefined
+    return liveBai?.(provider, model)
+  }
   ctx.provide('configuredModelRequestTariff', configuredTariff)
 
   type RoutedAttempt = { timestamp: number; params: RouteParameters; sessionId: string }
   const routedRequestAttempts = new Map<string, RoutedAttempt>()
   const streams = new Map<string, { key: string; attempt: RoutedAttempt; usage?: TokenUsage }>()
   const presetBySessionId = new Map<string, string | null>()
+  const complexityBySessionId = new Map<string, AdaptiveComplexity>()
   let readDelegatedCost: ((sessionId: string) => SubagentBudgetCostSummary | undefined) | undefined
+
+  const extractPromptText = (content: unknown): string => {
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+      .map(part => (typeof part === 'object' && part !== null && 'text' in part && typeof (part as { text?: unknown }).text === 'string'
+        ? (part as { text: string }).text
+        : ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  const recordSessionComplexity = (sessionId: string, promptText: string, step?: number): void => {
+    const complexity = classifyTaskComplexity(promptText, { step })
+    complexityBySessionId.delete(sessionId)
+    complexityBySessionId.set(sessionId, complexity)
+    while (complexityBySessionId.size > MAX_TRACKED_SESSION_PRESETS) {
+      const oldest = complexityBySessionId.keys().next().value
+      if (typeof oldest !== 'string') break
+      complexityBySessionId.delete(oldest)
+    }
+  }
 
   ctx.on('session/disposed', session => {
     const sessionId = String(session.id)
     valueModeState.releaseSession(sessionId)
     presetBySessionId.delete(sessionId)
+    complexityBySessionId.delete(sessionId)
     for (const [key, attempt] of routedRequestAttempts) {
       if (attempt.sessionId === sessionId) routedRequestAttempts.delete(key)
     }
@@ -232,7 +263,13 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   const liveExpertTurns = new WeakMap<Agent['session'], number>()
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') liveExpertTurns.set(session, event.data.turn)
-    else if (event.type === 'turn/end' && liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session)
+    else if (event.type === 'turn/end') {
+      if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session)
+      complexityBySessionId.delete(String(session.id))
+    } else if (event.type === 'user/message') {
+      const text = extractPromptText((event.data as { content?: unknown } | undefined)?.content)
+      if (text) recordSessionComplexity(String(session.id), text)
+    }
   })
   ctx.tools.register(createConsultExpertTool(ctx, () => currentSource(), session => liveExpertTurns.get(session)))
 
@@ -349,7 +386,12 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     }
 
     void reasoningCache.warm(route)
-    const selected = selectRoutedModel(previous, route, reasoningCache.read(route))
+    const isSubagent = agent.session.header.origin === 'subagent'
+    const selected = selectRoutedModel(previous, route, reasoningCache.read(route), {
+      role: isSubagent ? 'subagent' : 'controller',
+      strategy: config.strategy ?? 'balanced',
+      complexity: complexityBySessionId.get(agent.id),
+    })
     if (!sameSelection(current, selected)) agent.model.select(selected)
     appliedModels.set(agent, { previous, selected })
   }
@@ -388,7 +430,11 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'running') selectModelForStep(agent)
   })
-  ctx.on('agent/inbox/claimed', ({ agent }) => selectModelForStep(agent))
+  ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    const text = extractPromptText((message as { content?: unknown } | undefined)?.content)
+    if (text) recordSessionComplexity(agent.id, text)
+    selectModelForStep(agent)
+  })
 
   // The SDK fixes model and effort before this event. Observe the actual route
   // for telemetry without changing the selection that tools and prompts used.

@@ -1,5 +1,6 @@
 import type { LlmCallConfig, LlmModelReasoningInfo, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection } from './config.ts'
+import { selectAdaptiveReasoningEffort, type AdaptiveReasoningInput } from './adaptive-effort.ts'
 
 export type AgentModelSelection = Pick<LlmCallConfig, 'provider' | 'model' | 'reasoningEffort'>
 export type ConfiguredRoute = ModelRouteSelection & { provider: string; model: string }
@@ -17,6 +18,7 @@ export function selectRoutedModel(
   source: AgentModelSelection | undefined,
   route: ConfiguredRoute,
   reasoning: LlmModelReasoningInfo | undefined,
+  adaptive?: Omit<AdaptiveReasoningInput, 'reasoning'>,
 ): AgentModelSelection {
   const candidates = [
     sameModel(source, route) ? source?.reasoningEffort : undefined,
@@ -26,6 +28,11 @@ export function selectRoutedModel(
   for (const candidate of candidates) {
     const effort = reasoning?.efforts.find(item => item.id === candidate)
     if (effort) return { provider: route.provider, model: route.model, reasoningEffort: effort.id }
+  }
+  const hasExplicitCandidate = candidates.some(candidate => typeof candidate === 'string' && candidate.trim() !== '')
+  if (!hasExplicitCandidate && adaptive) {
+    const adaptiveEffort = selectAdaptiveReasoningEffort({ ...adaptive, reasoning })
+    if (adaptiveEffort) return { provider: route.provider, model: route.model, reasoningEffort: adaptiveEffort }
   }
   return { provider: route.provider, model: route.model }
 }

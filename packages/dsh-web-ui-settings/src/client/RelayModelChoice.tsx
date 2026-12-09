@@ -19,9 +19,14 @@ export function RelayModelChoice({ models, scope, snapshot, t, buttonSize = 'md'
   t: (key: RelayLocaleKey) => string
 }) {
   const [choice, setChoice] = useState<{ id: string; revision?: number }>()
+  const [query, setQuery] = useState('')
   const [result, setResult] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const currentId = snapshot?.value?.provider === RELAY_PROVIDER_ID ? snapshot.value.model : undefined
   const selectedId = choice?.id ?? currentId
+  const normalizedQuery = query.trim().toLowerCase()
+  const visibleModels = normalizedQuery === ''
+    ? models
+    : models.filter(model => model.name.toLowerCase().includes(normalizedQuery) || model.id.toLowerCase().includes(normalizedQuery))
   const listed = models.some(model => model.id === selectedId)
   const writable = snapshot?.status === 'ready' && snapshot.writable && scope?.mutate !== undefined
   const canApply = writable && listed && choice?.revision !== undefined && choice.id !== currentId && (result === 'idle' || result === 'failed')
@@ -40,14 +45,30 @@ export function RelayModelChoice({ models, scope, snapshot, t, buttonSize = 'md'
     setResult('failed')
   }
   return <div className={`${css.form} ${css.modelChoicePanel}`}>
+    {models.length > 6 && (
+      <div className={css.modelSearchWrap}>
+        <svg className={css.modelSearchIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="m10.5 10.5 3 3" />
+        </svg>
+        <input
+          type="search"
+          className={`${css.input} ${css.modelSearchInput}`}
+          value={query}
+          placeholder={t('chooseModel')}
+          aria-label={t('chooseModel')}
+          onChange={event => setQuery(event.currentTarget.value)}
+        />
+      </div>
+    )}
     <label className={css.label}>{t('models')}
-      <select className={`${css.input} ${css.modelSelect}`} size={Math.min(5, Math.max(2, models.length))}
-        autoFocus value={listed ? selectedId : ''} disabled={result === 'saving'} onChange={event => {
+      <select className={`${css.input} ${css.modelSelect}`} size={Math.min(6, Math.max(2, visibleModels.length))}
+        autoFocus value={visibleModels.some(model => model.id === selectedId) ? selectedId : ''} disabled={result === 'saving'} onChange={event => {
           setChoice({ id: event.currentTarget.value, revision: snapshot?.revision })
           setResult('idle')
         }}>
         <option value="" disabled hidden>{t('chooseModel')}</option>
-        {models.map(model => <option key={model.id} value={model.id} title={model.id}>{model.name}</option>)}
+        {visibleModels.map(model => <option key={model.id} value={model.id} title={model.id}>{model.name}</option>)}
       </select>
     </label>
     {writable

@@ -52,6 +52,19 @@ export function estimateTextBlockTokens(characters: number, spec: EstimatorSpec)
   return Math.ceil(characters / spec.charsPerToken) + spec.blockOverhead
 }
 
+const CJK_CHAR_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/gu
+
+/** CJK-aware per-model text token estimate for mixed Chinese/English/code content. */
+export function estimateTextTokensByModel(text: string, modelId?: string): number {
+  if (!text) return 0
+  const lower = (modelId ?? '').toLowerCase()
+  const cjkRate = lower.includes('claude') ? 1.45 : lower.includes('deepseek') ? 1.55 : 1.6
+  const latinRate = lower.includes('claude') ? 3.8 : 4.0
+  const cjkCount = text.match(CJK_CHAR_RE)?.length ?? 0
+  const nonCjk = Math.max(0, text.length - cjkCount)
+  return Math.max(1, Math.ceil((cjkCount / cjkRate) + (nonCjk / latinRate)))
+}
+
 /** Estimate one tool call from its accumulated name and argument sizes.
  * @param nameCharacters - accumulated tool-name character count.
  * @param argumentCharacters - accumulated JSON-argument character count.

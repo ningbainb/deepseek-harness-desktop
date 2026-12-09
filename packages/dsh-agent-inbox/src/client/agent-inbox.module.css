@@ -450,9 +450,14 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 12px 0;
+  gap: 8px;
+  padding: 22px 16px;
   text-align: center;
+}
+.emptyArt {
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
 }
 .emptyIcon {
   display: grid;

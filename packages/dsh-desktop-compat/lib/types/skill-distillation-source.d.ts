@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query';
 export interface SkillDistillationStep {
-    kind: 'calendar-all-day' | 'calendar-timed' | 'calendar-mixed' | 'epub' | 'zip';
+    kind: 'calendar-all-day' | 'calendar-timed' | 'calendar-mixed' | 'epub' | 'zip' | 'file-ops' | 'shell-test' | 'spreadsheet' | 'document' | 'code-review';
     recovered: boolean;
 }
 interface SkillDistillationInput {

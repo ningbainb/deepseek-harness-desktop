@@ -21,6 +21,7 @@ async function request(route: ReturnType<typeof makeTaskBoardGrowthReportRoute>,
 it('selects UTC dates and anchors the week to Monday across calendar years', () => {
   const sunday = Date.parse('2027-01-03T23:59:59.999Z')
   expect(growthReportWindow('week', sunday)).toEqual({ period: 'week', startAt: Date.parse('2026-12-28'), asOf: sunday })
+  expect(growthReportWindow('month', sunday)).toEqual({ period: 'month', startAt: Date.parse('2026-12-05'), asOf: sunday })
   expect(growthReportWindow('day', sunday).startAt).toBe(Date.parse('2027-01-03'))
   expect(growthReportWindow('week', sunday + 1).startAt).toBe(sunday + 1)
 })
@@ -35,7 +36,7 @@ it('requires admitted owner, a trusted request and current Desktop owner scope b
   expect((await request(route, 'period=week', { method: 'POST' })).status).toBe(403)
   expect((await request(route, 'period=week', { method: 'DELETE' })).status).toBe(405)
   expect((await request(route, 'period=week&period=day')).status).toBe(400)
-  expect((await request(route, 'period=month')).status).toBe(400)
+  expect((await request(route, 'period=year')).status).toBe(400)
   owner.mockReturnValue(undefined)
   expect((await request(route)).status).toBe(403)
   expect(readTasks).not.toHaveBeenCalled()
@@ -55,7 +56,9 @@ it('keeps available owner evidence on optional source failure and rechecks owner
   const readMemory = vi.fn(async () => { throw new Error('SQLite source unavailable') })
   const route = makeTaskBoardGrowthReportRoute(readTasks, owner, () => readMemory)
   expect(await request(route)).toEqual(expect.objectContaining({
-    status: 200, headers: expect.objectContaining({ 'cache-control': 'no-store' }), body: { window, tasks, unavailable: ['memory'] },
+    status: 200, headers: expect.objectContaining({ 'cache-control': 'no-store' }), body: {
+      window, tasks, failureAttribution: [{ category: 'task-needs-work', count: 1 }], unavailable: ['memory'],
+    },
   }))
   expect(readMemory).toHaveBeenCalledWith('desktop-owner', window)
 
@@ -64,6 +67,28 @@ it('keeps available owner evidence on optional source failure and rechecks owner
     return { report: { decisions: { confirmed: 3, dismissed: 0 } }, isCurrent: () => false }
   })
   expect(await request(changedOwnerRoute)).toMatchObject({ status: 403, body: { code: 'forbidden' } })
+})
+
+it('accepts the 30-day period and forwards the exact UTC window to both sources', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2027-01-03T23:59:59.999Z'))
+  const readTasks = vi.fn(async () => undefined)
+  const readMemory = vi.fn(async () => undefined)
+  const route = makeTaskBoardGrowthReportRoute(readTasks, () => 'desktop-owner', () => readMemory)
+  const window = growthReportWindow('month', Date.now())
+  expect(await request(route, 'period=month')).toMatchObject({ status: 200, body: { window } })
+  expect(readTasks).toHaveBeenCalledWith(expect.any(Function), window)
+  expect(readMemory).toHaveBeenCalledWith('desktop-owner', window)
+})
+
+it('uses dated review evidence instead of assigning period totals to a day', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-12-08T01:02:03Z'))
+  const monday = { day: '2026-12-07', accepted: 1, needsWork: 0, confirmedMemories: 0, skillReused: 1 }
+  const route = makeTaskBoardGrowthReportRoute(async () => ({ report: { trends: [monday] }, isCurrent: () => true }),
+    () => 'desktop-owner', () => async () => ({
+      report: { decisions: { confirmed: 3, dismissed: 0 }, dailyConfirmed: [{ day: monday.day, count: 3 }] },
+      isCurrent: () => true,
+    }))
+  expect((await request(route)).body.trends).toEqual([{ ...monday, confirmedMemories: 3 }])
 })
 
 it('drops a source whose consent changed while the other source was reading', async () => {

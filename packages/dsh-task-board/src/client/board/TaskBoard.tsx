@@ -9,10 +9,27 @@ import { COLUMNS, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { NewTaskModal } from './NewTaskModal.tsx'
-import { TaskCard } from './TaskCard.tsx'
-import { TaskDetail } from './TaskDetail.tsx'
+import { formatTime, TaskCard } from './TaskCard.tsx'
+import {
+  TaskDetail,
+  type WorkflowPendingApproval,
+  type WorkflowRuntimeInfo,
+  type WorkflowTriggerReceiptItem,
+} from './TaskDetail.tsx'
 import { TaskReviewSettings } from './TaskReviewSettings.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
+import { EmptyStateWhaleArt } from './empty-state-art.tsx'
+
+const PILOT_WORKFLOWS_PATH = '/api/dsh-desktop-compat/workflows'
+const PILOT_WORKFLOWS_APPROVE_PATH = '/api/dsh-desktop-compat/workflows/approve'
+
+interface WorkflowsState {
+  workflows: readonly WorkflowRuntimeInfo[]
+  recentTriggers: readonly WorkflowTriggerReceiptItem[]
+  pendingApprovals: readonly WorkflowPendingApproval[]
+}
+
+const EMPTY_WORKFLOWS: WorkflowsState = { workflows: [], recentTriggers: [], pendingApprovals: [] }
 
 /** Column status → locale key. */
 const STATUS_KEY: Record<TaskStatus, TaskBoardKey> = {
@@ -50,7 +67,63 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   )
   const [filter, setFilter] = useState('')
   const [showNew, setShowNew] = useState(false)
+  const [wfState, setWfState] = useState<WorkflowsState>(EMPTY_WORKFLOWS)
+  const [wfRefresh, setWfRefresh] = useState(0)
+  const [decidingId, setDecidingId] = useState<string>()
+  const refreshWorkflows = useCallback((): void => { setWfRefresh(value => value + 1) }, [])
+  useEffect(() => {
+    if (typeof fetch !== 'function') return
+    let disposed = false
+    let activeController: AbortController | undefined
+    const loadWorkflows = async (): Promise<void> => {
+      activeController?.abort()
+      const abort = new AbortController()
+      activeController = abort
+      try {
+        const res = await fetch(PILOT_WORKFLOWS_PATH, { signal: abort.signal, cache: 'no-store' })
+        if (!res.ok || disposed || abort.signal.aborted) return
+        const body = await res.json() as Partial<WorkflowsState> & { ok?: boolean }
+        if (body?.ok !== true || disposed || abort.signal.aborted) return
+        setWfState({
+          workflows: Array.isArray(body.workflows) ? body.workflows : [],
+          recentTriggers: Array.isArray(body.recentTriggers) ? body.recentTriggers : [],
+          pendingApprovals: Array.isArray(body.pendingApprovals) ? body.pendingApprovals : [],
+        })
+      } catch {
+        // Ignore when compat route is absent (e.g. standalone unit tests).
+      }
+    }
+    void loadWorkflows()
+    const timer = setInterval(() => { void loadWorkflows() }, 15_000)
+    const onFocus = (): void => { void loadWorkflows() }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      disposed = true
+      activeController?.abort()
+      clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [wfRefresh])
+  const decideApproval = async (workflowId: string, decision: 'approve' | 'deny'): Promise<void> => {
+    if (typeof fetch !== 'function' || decidingId === workflowId) return
+    setDecidingId(workflowId)
+    try {
+      await fetch(PILOT_WORKFLOWS_APPROVE_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workflowId, decision }),
+      })
+      refreshWorkflows()
+    } catch {
+      // Ignore network transient failures; user can retry.
+    } finally {
+      setDecidingId(undefined)
+    }
+  }
   const selected = selectedTaskOf(snapshot)
+  const selectedWfId = selected ? `task:${selected.id}` : undefined
+  const selectedWorkflowRuntime = selectedWfId ? wfState.workflows.find(item => item.id === selectedWfId) : undefined
+  const selectedWorkflowTriggers = selectedWfId ? wfState.recentTriggers.filter(item => item.workflowId === selectedWfId) : []
   const worktreeAvailability = controller.getWorktreeAvailability()
   const visible = snapshot.tasks.filter(task => matchesFilter(task, filter))
   const openTask = useCallback((id: string): void => { controller.openTask(id) }, [controller])
@@ -86,6 +159,58 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
 
       <PersistenceNotice controller={controller} status={snapshot.persistence} />
 
+      {wfState.pendingApprovals.length > 0 && (
+        <section className={css.workflowApprovalsBanner} data-dsh-workflow-approvals="" role="region" aria-label={t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}>
+          <div className={css.workflowApprovalsHead}>
+            <strong>{t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}</strong>
+          </div>
+          <ul className={css.workflowApprovalsList}>
+            {wfState.pendingApprovals.map(item => (
+              <li key={item.workflowId} className={css.workflowApprovalRow}>
+                <div className={css.workflowApprovalMeta}>
+                  <span className={css.workflowApprovalTitle}>{item.title}</span>
+                  <span className={css.workflowApprovalDetail}>
+                    {t('workflow.pendingApprovals.triggeredAt', { time: formatTime(item.at) })}
+                    {item.detail ? ` · ${item.detail}` : ''}
+                  </span>
+                </div>
+                <div className={css.workflowApprovalActions}>
+                  <button
+                    type="button"
+                    className={css.primaryButton}
+                    disabled={decidingId === item.workflowId}
+                    onClick={() => { void decideApproval(item.workflowId, 'approve') }}
+                  >
+                    {t('workflow.pendingApprovals.approve')}
+                  </button>
+                  <button
+                    type="button"
+                    className={css.ghostButton}
+                    disabled={decidingId === item.workflowId}
+                    onClick={() => { void decideApproval(item.workflowId, 'deny') }}
+                  >
+                    {t('workflow.pendingApprovals.deny')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {snapshot.tasks.length === 0 && wfState.pendingApprovals.length === 0 && (
+        <section className={css.emptyHero} data-dsh-board-empty-hero="" aria-label={t('board.emptyHero.title')}>
+          <EmptyStateWhaleArt className={css.emptyHeroArt} />
+          <div className={css.emptyHeroCopy}>
+            <h3>{t('board.emptyHero.title')}</h3>
+            <p>{t('board.emptyHero.desc')}</p>
+          </div>
+          <button type="button" className={css.primaryButton} onClick={() => { setShowNew(true) }}>
+            + {t('board.emptyHero.start')}
+          </button>
+        </section>
+      )}
+
       <div className={css.columns}>
         {COLUMNS.map(column => {
           const tasks = visible.filter(task => task.status === column.status)
@@ -108,7 +233,15 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       </div>
 
       {selected !== undefined && (
-        <TaskDetail controller={controller} task={selected} evidence={controller.getLatestEvidence(selected.id)} persistence={snapshot.persistence} />
+        <TaskDetail
+          controller={controller}
+          task={selected}
+          evidence={controller.getLatestEvidence(selected.id)}
+          persistence={snapshot.persistence}
+          workflowRuntime={selectedWorkflowRuntime}
+          workflowTriggers={selectedWorkflowTriggers}
+          onRefreshWorkflows={refreshWorkflows}
+        />
       )}
       {showNew && (
         <NewTaskModal

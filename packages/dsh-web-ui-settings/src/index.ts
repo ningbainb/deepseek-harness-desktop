@@ -144,11 +144,18 @@ function applyImpl(ctx: Context, config: WebUiSettingsConfig = {}): void {
         get officialAccount() { return relayCtx.get('deepseekAccount') as { getState(): Promise<{ status: 'signed-out' | 'credential-stored' }> } | undefined },
       }, access)
       const disposers = routes.map(route => relayCtx.webServer.register(route))
+      const disposeLiveTariff = relayCtx.provide(
+        'baiLiveTariffSource' as never,
+        (provider: string, model: string) => routes.lookupModelRequestTariff(provider, model),
+      )
       relayCtx.inject(['agentDefaultModel', 'deepseekAccount', 'appReady'], defaultCtx => {
-        defaultCtx.effect(() => initializeRelayDefaultOnReady(defaultCtx.appReady!, () => routes.initializeDefault(),
-          () => defaultCtx.logger.warn('web-ui-settings: bai initial default save failed')), 'web-ui-settings: first-user bai default')
+        defaultCtx.effect(() => initializeRelayDefaultOnReady(defaultCtx.appReady!, async () => {
+          await routes.initializeDefault()
+          void routes.warmPrices()
+        }, () => defaultCtx.logger.warn('web-ui-settings: bai initial default save failed')), 'web-ui-settings: first-user bai default')
       })
       return () => {
+        void disposeLiveTariff()
         keyPreflight.dispose()
         unmountKeyPreflight()
         routes.dispose()

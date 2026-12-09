@@ -106,11 +106,11 @@ export function registerComposerDelivery(ctx: Context) {
     name: 'conversation.input.right', id: 'workbench-delivery', order: 90, locale: 'web-ui-plugins',
     inject: sessionId => ({
       notifyUnavailable() {
-        const scope = ctx.sessions.scope(sessionId)
+        const scope = ctx.sessions.scope(sessionId as Parameters<typeof ctx.sessions.scope>[0])
         if (scope) ctx.conversation.input.for(scope).notify('error', copy('asideNeedsSession'))
       },
       send(mode: Delivery) {
-        const scope = ctx.sessions.scope(sessionId)
+        const scope = ctx.sessions.scope(sessionId as Parameters<typeof ctx.sessions.scope>[0])
         if (scope) ctx.conversation.input.for(scope).submit(mode, 'click')
       },
     }),
@@ -125,7 +125,7 @@ export function registerComposerDelivery(ctx: Context) {
         histories.set(sessionId, lines)
       },
       focusComposer() {
-        const scope = ctx.sessions.scope(sessionId)
+        const scope = ctx.sessions.scope(sessionId as Parameters<typeof ctx.sessions.scope>[0])
         if (scope) ctx.conversation.input.for(scope).focus()
       },
     }),

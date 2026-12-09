@@ -97,22 +97,24 @@ export function SkillAutomationSettings({ automation, tasks, disabled, canReview
   }) : undefined
 
   return <section className={css.skillAutomation} aria-labelledby={headingId}>
-    <h3 className={css.fieldLabel} id={headingId}>{t('taskReview.automationTitle')}</h3>
-    <label className={css.skillAutomationPermission}>
-      <input type="checkbox" checked={status?.enabled === true} aria-describedby={noticeId}
-        disabled={blocked || status === undefined || ((!status.available || !canReview) && !status.enabled)}
-        onChange={event => onChange(event.currentTarget.checked)} />
-      {t('taskReview.automationPermission')}
-    </label>
-    <p className={css.fieldHint} id={noticeId}>{t('taskReview.automationNotice')}</p>
-    {status?.available === false && <p className={css.fieldHint}>{t('taskReview.automationBackgroundUnavailable')}</p>}
-    {status && !canReview && <p className={css.fieldHint}>{t('taskReview.automationReviewInactive')}</p>}
-    <div className={css.reviewOpportunity}>
+    <div className={css.skillAutomationHead}>
+      <h3 className={css.fieldLabel} id={headingId}>{t('taskReview.automationTitle')}</h3>
       <button className={css.ghostButton} type="button" disabled={blocked} onClick={onRefresh}>
         {t('taskReview.automationRefresh')}
       </button>
-      {busy && <span className={css.fieldHint} role="status">{t('taskReview.automationLoading')}</span>}
     </div>
+    <label className={`${css.nativeSettingRow} ${css.nativeSettingRowFlush}`}>
+      <span className={css.nativeSettingCopy}>
+        <span className={css.nativeSettingTitle}>{t('taskReview.automationPermission')}</span>
+        <span className={css.fieldHint} id={noticeId}>{t('taskReview.automationNotice')}</span>
+      </span>
+      <input className={css.nativeSwitch} type="checkbox" aria-label={t('taskReview.automationPermission')} checked={status?.enabled === true} aria-describedby={noticeId}
+        disabled={blocked || status === undefined || ((!status.available || !canReview) && !status.enabled)}
+        onChange={event => onChange(event.currentTarget.checked)} />
+    </label>
+    {status?.available === false && <p className={css.fieldHint}>{t('taskReview.automationBackgroundUnavailable')}</p>}
+    {status && !canReview && <p className={css.fieldHint}>{t('taskReview.automationReviewInactive')}</p>}
+    {busy && <span className={css.fieldHint} role="status">{t('taskReview.automationLoading')}</span>}
     {drafts && (drafts.length === 0 ? <p className={css.fieldHint}>{t('taskReview.automationNoSuggestions')}</p>
       : <ul className={css.reviewTasks} aria-label={t('taskReview.automationPending')}>
         {drafts.map(({ task, summary }) => <li key={`${task.id}:${summary.sourceProof}`}>

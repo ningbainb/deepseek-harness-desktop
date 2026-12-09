@@ -1,10 +1,19 @@
 /**
- * New-task modal: title + description + the prompt that execution will send.
- * Creates through the controller (which persists immediately).
+ * New-task modal: title + description + the prompt that execution will send,
+ * plus an optional progressive-disclosure Pilot workflow rule section.
  */
 import { useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
-import { t } from '../locales.ts'
+import { isValidCron } from '../../core/schedule.ts'
+import type { WorkflowDefinition } from '../../core/tasks.ts'
+import { compilePilotWorkflow } from '../../core/workflow-compiler.ts'
+import { t, taskBoardLanguage } from '../locales.ts'
+import {
+  buildWorkflowFromDraft,
+  workflowDraftFromDefinition,
+  WorkflowRuleFields,
+  type WorkflowDraftState,
+} from './WorkflowFields.tsx'
 import css from '../board.module.css'
 
 /** New-task form overlay. */
@@ -13,13 +22,82 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
   const [description, setDescription] = useState('')
   const [prompt, setPrompt] = useState('')
   const [isolationMode, setIsolationMode] = useState<'shared-workspace' | 'git-worktree'>('shared-workspace')
+  const [workflowEnabled, setWorkflowEnabled] = useState(false)
+  const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition())
+  const [workflowNotice, setWorkflowNotice] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
 
+  const patchWorkflowDraft = (patch: Partial<WorkflowDraftState>): void => {
+    setWfDraft(prev => ({ ...prev, ...patch }))
+  }
+
+  const detectWorkflow = (): void => {
+    const source = prompt.trim() || title.trim() || description.trim()
+    if (!source) return
+    const compiled = compilePilotWorkflow(source, { locale: taskBoardLanguage() })
+    setWorkflowEnabled(true)
+    if (!title.trim()) setTitle(compiled.title)
+    if (!description.trim()) setDescription(compiled.description)
+    const nextDraft = workflowDraftFromDefinition(compiled.workflow)
+    setWfDraft(prev => ({
+      ...prev,
+      ...nextDraft,
+      folderPath: compiled.workflow.trigger.folderPath ?? prev.folderPath,
+      webUrl: compiled.workflow.trigger.url ?? prev.webUrl,
+    }))
+    setWorkflowNotice(compiled.warnings[0] ?? compiled.previewLines.join(' · '))
+  }
+
+  const buildWorkflow = (): WorkflowDefinition | undefined => {
+    if (!workflowEnabled && wfDraft.triggerKind === 'manual') return undefined
+    return buildWorkflowFromDraft(wfDraft, {
+      requireNonManual: !workflowEnabled,
+      intentSummary: prompt,
+    })
+  }
+
+  const applyQuickPreset = (kind: 'daily' | 'folder' | 'web'): void => {
+    setWorkflowEnabled(true)
+    if (kind === 'daily') {
+      if (!title.trim()) setTitle(taskBoardLanguage() === 'en' ? 'Daily morning brief' : '每日早报汇总')
+      if (!prompt.trim()) setPrompt(taskBoardLanguage() === 'en' ? 'Summarize yesterday’s progress, pending items, and top priorities for today.' : '汇总昨天的进展、待办事项以及今天最重要的三件事。')
+      patchWorkflowDraft({ triggerKind: 'cron', cron: '0 9 * * *', approvalMode: 'auto', maxRequests: '8' })
+      setWorkflowNotice(t('workflow.cron.daily9'))
+    } else if (kind === 'folder') {
+      if (!title.trim()) setTitle(taskBoardLanguage() === 'en' ? 'Check folder updates' : '目录新文件自动检查')
+      if (!prompt.trim()) setPrompt(taskBoardLanguage() === 'en' ? 'Inspect newly added or changed files in docs and list key changes.' : '检查 docs 目录中新增或修改的文件，整理要点和需要关注的问题。')
+      patchWorkflowDraft({ triggerKind: 'folder-change', folderPath: wfDraft.folderPath.trim() || 'docs', approvalMode: 'before-write', maxRequests: '10' })
+      setWorkflowNotice(t('workflow.trigger.folder-change'))
+    } else {
+      if (!title.trim()) setTitle(taskBoardLanguage() === 'en' ? 'Watch webpage updates' : '网页更新自动提醒')
+      if (!prompt.trim()) setPrompt(taskBoardLanguage() === 'en' ? 'Compare the updated webpage content and summarize what changed.' : '对比目标网页的新变化，提炼关键更新要点并提醒我。')
+      patchWorkflowDraft({ triggerKind: 'web-change', webUrl: wfDraft.webUrl.trim() || 'https://example.com/changelog', intervalMinutes: '60', approvalMode: 'auto', maxRequests: '8' })
+      setWorkflowNotice(t('workflow.trigger.web-change'))
+    }
+  }
+
   const submit = (): void => {
-    const task = controller.createTask({ title, description, prompt, isolationMode })
+    const workflow = buildWorkflow()
+    const task = controller.createTask({ title, description, prompt, isolationMode, workflow })
     if (task === undefined) {
       setError(t('new.required'))
       return
+    }
+    if (workflow?.trigger.kind === 'cron' && workflow.trigger.cron && isValidCron(workflow.trigger.cron)) {
+      controller.setSchedule(task.id, { cron: workflow.trigger.cron, enabled: true })
+    }
+    if (workflow && workflow.trigger.kind !== 'manual' && typeof fetch === 'function') {
+      void fetch('/api/dsh-desktop-compat/workflows/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          id: `task:${task.id}`,
+          title: task.title,
+          prompt: task.prompt || task.title,
+          workflow,
+          enabled: true,
+        }),
+      }).catch(() => {})
     }
     onClose()
   }
@@ -49,7 +127,7 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
           <span className={css.fieldLabel}>{t('new.description')}</span>
           <textarea
             className={css.input}
-            rows={3}
+            rows={2}
             value={description}
             placeholder={t('new.descriptionPlaceholder')}
             onChange={event => { setDescription(event.target.value) }}
@@ -73,8 +151,49 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
             <option value="shared-workspace">{t('new.isolation.shared')}</option>
             <option value="git-worktree" disabled={!worktreeAvailable}>{t('new.isolation.worktree')}</option>
           </select>
-          {!worktreeAvailable && <span className={css.fieldHint}>{worktreeReason ?? t('new.isolation.reason')}</span>}
+          {!worktreeAvailable && (
+            <span className={css.fieldHint}>
+              {taskBoardLanguage() === 'zh' && (!worktreeReason || /not wired|shared workspace/iu.test(worktreeReason))
+                ? t('new.isolation.reason')
+                : (worktreeReason ?? t('new.isolation.reason'))}
+            </span>
+          )}
         </label>
+
+        <details
+          className={css.workflowAccordion}
+          open={workflowEnabled}
+          onToggle={event => { setWorkflowEnabled(event.currentTarget.open) }}
+        >
+          <summary className={css.workflowSummary}>
+            <span>{t('workflow.section')}</span>
+            <button
+              type="button"
+              className={css.ghostButton}
+              onClick={event => { event.preventDefault(); detectWorkflow() }}
+            >
+              {t('workflow.compile')}
+            </button>
+          </summary>
+
+          <div className={css.workflowQuickSection}>
+            <span className={css.workflowSubHint}>{t('workflow.quickLabel')}</span>
+            <div className={css.workflowChipRow}>
+              <button type="button" className={css.workflowChip} onClick={() => { applyQuickPreset('daily') }}>
+                {t('workflow.quick.daily')}
+              </button>
+              <button type="button" className={css.workflowChip} onClick={() => { applyQuickPreset('folder') }}>
+                {t('workflow.quick.folder')}
+              </button>
+              <button type="button" className={css.workflowChip} onClick={() => { applyQuickPreset('web') }}>
+                {t('workflow.quick.web')}
+              </button>
+            </div>
+          </div>
+
+          <WorkflowRuleFields draft={wfDraft} onChange={patchWorkflowDraft} />
+          {workflowNotice && <p className={css.fieldHint}>{workflowNotice}</p>}
+        </details>
 
         {error !== undefined && <p className={css.formError}>{error}</p>}
 

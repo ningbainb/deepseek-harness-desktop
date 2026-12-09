@@ -29,8 +29,14 @@ export function isGrowthReportWindow(value: unknown): value is GrowthReportWindo
     && Number.isFinite(new Date(asOf).getTime()) && startAt === growthReportWindow(period, asOf).startAt
 }
 
+export interface GrowthReportDailyCount {
+  day: string
+  count: number
+}
+
 export interface MemoryGrowthReport {
   decisions?: { confirmed: number; dismissed: number }
+  dailyConfirmed?: GrowthReportDailyCount[]
   conversation?: { corrections: number; memoryRequests: number }
 }
 

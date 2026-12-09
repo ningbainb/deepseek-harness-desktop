@@ -6,7 +6,7 @@
 .optionButton {
   width: 100%;
   box-sizing: border-box;
-  color: #ffffff;
+  color: var(--dsw-alias-label-primary, #1f2329);
   font: inherit;
   text-align: left;
 }
@@ -19,7 +19,7 @@
   margin-top: 6px;
   margin-bottom: 2px;
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--dsw-alias-label-tertiary, #647084);
   font-weight: 600;
   text-transform: uppercase;
 }
@@ -28,7 +28,7 @@
   flex: 0 0 auto;
   font-size: 10px;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--dsw-alias-label-tertiary, #647084);
   text-transform: none;
 }
 

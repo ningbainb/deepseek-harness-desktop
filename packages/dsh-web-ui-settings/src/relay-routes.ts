@@ -16,12 +16,18 @@ import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { createBridgeRouteGuard, type BridgeAccess } from './bridge.ts'
 import { RelayConnectionController } from './relay-connect.ts'
+import { RelayDesktopV1Client } from './relay-desktop-client.ts'
 import {
   RELAY_API_PREFIX,
   RELAY_BASE_URL,
   RELAY_CONFIGURE_PATH,
   RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
   RELAY_CREDENTIAL_REF,
+  RELAY_DESKTOP_GROWTH_CANCEL_PATH,
+  RELAY_DESKTOP_GROWTH_RESERVE_PATH,
+  RELAY_DESKTOP_OVERVIEW_PATH,
+  RELAY_DESKTOP_PRICES_PATH,
+  RELAY_DESKTOP_USAGE_PATH,
   RELAY_MAX_MODELS,
   RELAY_PROVIDER_ID,
   RELAY_PENDING_MODEL_ID,
@@ -296,8 +302,56 @@ function statusFor(code: string): number {
   return 400
 }
 
+function formatTariffRate(value: number | undefined): string | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
+  const fixed = value.toFixed(6).replace(/\.?0+$/u, '')
+  return /^[0-9]+(?:\.[0-9]{1,6})?$/u.test(fixed) ? fixed : undefined
+}
+
+function toModelRequestTariff(
+  provider: string,
+  model: string,
+  entry: {
+    currency: string
+    inputPerMillion?: number
+    cacheReadPerMillion?: number
+    cacheWritePerMillion?: number
+    outputPerMillion?: number
+  } | undefined,
+): Readonly<{
+  provider: string
+  model: string
+  currency: string
+  uncachedInputPerMillion: string
+  cacheReadPerMillion: string
+  cacheWritePerMillion: string
+  outputPerMillion: string
+}> | undefined {
+  if (!entry || !/^[A-Z]{3}$/u.test(entry.currency)) return undefined
+  const uncachedInputPerMillion = formatTariffRate(entry.inputPerMillion)
+  const outputPerMillion = formatTariffRate(entry.outputPerMillion)
+  if (!uncachedInputPerMillion || !outputPerMillion) return undefined
+  const cacheReadPerMillion = formatTariffRate(entry.cacheReadPerMillion) ?? uncachedInputPerMillion
+  const cacheWritePerMillion = formatTariffRate(entry.cacheWritePerMillion) ?? uncachedInputPerMillion
+  return Object.freeze({
+    provider,
+    model,
+    currency: entry.currency,
+    uncachedInputPerMillion,
+    cacheReadPerMillion,
+    cacheWritePerMillion,
+    outputPerMillion,
+  })
+}
+
 /** Build the guarded routes used by the browser onboarding card. */
-export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): WebRoute[] & { initializeDefault(): Promise<void>; dispose(): void } {
+export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): WebRoute[] & {
+  initializeDefault(): Promise<void>
+  warmPrices(): Promise<void>
+  lookupLiveTariff(provider: string, model: string): ReturnType<RelayDesktopV1Client['lookupTariff']>
+  lookupModelRequestTariff(provider: string, model: string): ReturnType<typeof toModelRequestTariff>
+  dispose(): void
+} {
   const guard = createBridgeRouteGuard(access)
   const fetchImpl = deps.fetchImpl ?? fetch
   let configuring = false
@@ -370,6 +424,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     } finally { configuring = false }
   }
   const connection = new RelayConnectionController(configure)
+  const desktopV1 = new RelayDesktopV1Client(fetchImpl)
 
   const refresh = (): Promise<RelayConfigureResponse> => {
     if (pendingRefresh) return pendingRefresh
@@ -406,6 +461,18 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     return operation
   }
 
+  const warmPrices = async (): Promise<void> => {
+    if (disposed || !managedProfile(profileFromSettings(deps.settings))) return
+    try {
+      const credential = await deps.credentials.resolve(RELAY_CREDENTIAL)
+      if (!disposed && credential?.value) {
+        await desktopV1.fetchPrices(normalizedApiKey(credential.value))
+      }
+    } catch {
+      // Optional bai desktop v1 price feed; standard /models remains unaffected.
+    }
+  }
+
   const refreshIfDue = () => {
     if (!disposed && deps.settings.writable !== false && Date.now() - lastAttempt >= RELAY_REFRESH_INTERVAL_MS && managedProfile(profileFromSettings(deps.settings))) {
       void refresh().catch(() => {})
@@ -418,9 +485,70 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     if (!guard(request, response)) return
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
-    if (![RELAY_STATUS_PATH, RELAY_CONFIGURE_PATH, RELAY_REMOVE_PATH, RELAY_REFRESH_PATH, RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH].includes(pathname)) {
+    const desktopV1Paths = [
+      RELAY_DESKTOP_OVERVIEW_PATH,
+      RELAY_DESKTOP_PRICES_PATH,
+      RELAY_DESKTOP_USAGE_PATH,
+      RELAY_DESKTOP_GROWTH_RESERVE_PATH,
+      RELAY_DESKTOP_GROWTH_CANCEL_PATH,
+    ]
+    if (![
+      RELAY_STATUS_PATH, RELAY_CONFIGURE_PATH, RELAY_REMOVE_PATH, RELAY_REFRESH_PATH,
+      RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
+      ...desktopV1Paths,
+    ].includes(pathname)) {
       writeJson(response, 404, { ok: false, code: 'not-found' })
       return
+    }
+
+    if (desktopV1Paths.includes(pathname)) {
+      const credential = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
+      if (!credential?.value) {
+        writeJson(response, 200, { ok: true, state: 'unavailable' })
+        return
+      }
+      const key = normalizedApiKey(credential.value)
+      if (pathname === RELAY_DESKTOP_OVERVIEW_PATH) {
+        writeJson(response, 200, await desktopV1.fetchOverview(key))
+        return
+      }
+      if (pathname === RELAY_DESKTOP_PRICES_PATH) {
+        writeJson(response, 200, await desktopV1.fetchPrices(key))
+        return
+      }
+      const body = await readJson(request) ?? {}
+      if (pathname === RELAY_DESKTOP_USAGE_PATH) {
+        const cursor = typeof body.cursor === 'string' ? body.cursor : undefined
+        writeJson(response, 200, await desktopV1.fetchUsage(key, cursor))
+        return
+      }
+      if (pathname === RELAY_DESKTOP_GROWTH_RESERVE_PATH) {
+        const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+          ? body.idempotencyKey.trim()
+          : `res-${Date.now()}`
+        const provider = typeof body.provider === 'string' ? body.provider : RELAY_PROVIDER_ID
+        const model = typeof body.model === 'string' ? body.model : RELAY_PREFERRED_MODEL_ID
+        const maxRequests = typeof body.maxRequests === 'number' && Number.isSafeInteger(body.maxRequests) && body.maxRequests > 0
+          ? body.maxRequests
+          : 10
+        writeJson(response, 200, await desktopV1.reserveGrowthBudget(key, {
+          idempotencyKey,
+          provider,
+          model,
+          maxRequests,
+          ...(typeof body.maxCostMinor === 'string' ? { maxCostMinor: body.maxCostMinor } : {}),
+          ...(typeof body.currency === 'string' ? { currency: body.currency } : {}),
+        }))
+        return
+      }
+      if (pathname === RELAY_DESKTOP_GROWTH_CANCEL_PATH) {
+        const ref = typeof body.reservationRef === 'string' ? body.reservationRef : ''
+        const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+          ? body.idempotencyKey.trim()
+          : `cancel-${Date.now()}`
+        writeJson(response, 200, await desktopV1.cancelGrowthReservation(key, ref, idempotencyKey))
+        return
+      }
     }
 
     if (pathname === RELAY_STATUS_PATH) {
@@ -479,6 +607,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         throw new RelayRouteError('settings-save-failed')
       }
       sync = { phase: 'idle' }
+      desktopV1.clearCache()
       writeJson(response, 200, { ok: true })
     } catch (error) {
       const code = codeOf(error)
@@ -488,7 +617,16 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     }
   }
 
-  return Object.assign([{ kind: 'prefix' as const, path: RELAY_API_PREFIX, handler }], { initializeDefault, dispose: () => { disposed = true; clearInterval(timer); connection.dispose() } })
+  return Object.assign([{ kind: 'prefix' as const, path: RELAY_API_PREFIX, handler }], {
+    initializeDefault,
+    warmPrices,
+    lookupLiveTariff: (provider: string, model: string) => desktopV1.lookupTariff(provider, model),
+    lookupModelRequestTariff: (provider: string, model: string) => {
+      if (provider !== RELAY_PROVIDER_ID) return undefined
+      return toModelRequestTariff(provider, model, desktopV1.lookupTariff(provider, model))
+    },
+    dispose: () => { disposed = true; clearInterval(timer); connection.dispose() },
+  })
 }
 
 export { RELAY_MODELS_URL }

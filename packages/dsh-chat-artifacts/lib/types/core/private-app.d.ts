@@ -11,6 +11,9 @@ export declare const privateAppKinds: readonly ["ledger", "timer", "checklist", 
 export type PrivateAppKind = typeof privateAppKinds[number];
 export declare const flashcardGrades: readonly ["again", "hard", "good", "easy"];
 export type FlashcardGrade = typeof flashcardGrades[number];
+export declare function nextDueFlashcard<T extends {
+    due?: number;
+}>(entries: readonly T[], now: number): T | undefined;
 export interface FlashcardReview {
     cardId: string;
     grade: FlashcardGrade;

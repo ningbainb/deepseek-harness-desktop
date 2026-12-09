@@ -98,6 +98,8 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
   personalWorkspace?: (owner: string) => Promise<{ id: string; path: string } | undefined>
   preparePersonalPrompt?: (selection: { provider: string; model: string }, prompt: string) => string | undefined
   trackRoutineBudget?: TrackRoutineModelBudget
+  /** Optional budget tracker for non-personal project scheduled tasks (best-effort; never blocks when accounting is unavailable). */
+  trackScheduledTaskBudget?: TrackRoutineModelBudget
   now?: () => number
   createSessionId?: (executionKey: string) => string
   availableMemory?: () => number
@@ -535,6 +537,8 @@ export function createDesktopTaskBoardHostScheduleRunner(
         if (personalOwner !== undefined && options.trackRoutineBudget !== undefined) {
           try { releaseRoutineBudget = options.trackRoutineBudget(personalOwner, sessionId, input.executionKey) } catch { /* Accounting is unavailable. */ }
           if (releaseRoutineBudget === undefined) throw new Error(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE)
+        } else if (personalOwner === undefined && options.trackScheduledTaskBudget !== undefined) {
+          try { releaseRoutineBudget = options.trackScheduledTaskBudget('scheduled-task', sessionId, input.executionKey) } catch { /* Accounting is unavailable. */ }
         }
 
         const agentOptions = {
@@ -574,11 +578,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
             agentCtx.tools.restrict({ allow: [] })
             agentCtx.tools.guard(() => reason)
             agentCtx.on('tools/pre-execute', async () => ({ kind: 'deny', reason }), { prepend: true })
-            if (releaseRoutineBudget !== undefined) {
-              // A provider's always-retry policy must stop at an accounting denial.
-              agentCtx.on('agent/request-error', async ({ failure }, next) =>
-                isRoutineModelBudgetFailure(failure.code) ? undefined : next(), { prepend: true })
-            }
+          }
+          if (releaseRoutineBudget !== undefined) {
+            // A provider's always-retry policy must stop at an accounting denial.
+            agentCtx.on('agent/request-error', async ({ failure }, next) =>
+              isRoutineModelBudgetFailure(failure.code) ? undefined : next(), { prepend: true })
           }
           // Reject before publication so the SDK can unwind with the original inbox intact.
           return { commit: () => assertReadyToSubmit(agent) }

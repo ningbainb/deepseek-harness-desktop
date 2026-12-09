@@ -55,8 +55,24 @@ function assessPlugin(id, services) {
 //#region src/index.ts
 const name = "release-plugin-adapter";
 const inject = ["connection"];
+function isHostPluginActive(ctx, rowId, packageName) {
+	try {
+		const loader = ctx.get("loader", false);
+		if (typeof loader?.entries !== "function") return void 0;
+		for (const entry of loader.entries()) {
+			const id = entry?.options?.id;
+			const mod = entry?.options?.name;
+			if (id === rowId || mod === packageName) {
+				if (entry.fiber !== void 0 && entry.options?.disabled !== true) return true;
+			}
+		}
+		return false;
+	} catch {
+		return;
+	}
+}
 /** The existing Connection carrier applies owner authentication before dispatch. */
-function makeStatusRoute(snapshot) {
+function makeStatusRoute(snapshot, activeSnapshot) {
 	return {
 		path: STATUS_PATH,
 		methods: ["GET"],
@@ -66,7 +82,12 @@ function makeStatusRoute(snapshot) {
 				status: 405,
 				headers: { allow: "GET" }
 			});
-			return Response.json({
+			const active = activeSnapshot?.();
+			return Response.json(active ? {
+				schemaVersion: 1,
+				plugins: snapshot(),
+				active
+			} : {
 				schemaVersion: 1,
 				plugins: snapshot()
 			}, { headers: { "cache-control": "no-store" } });
@@ -85,7 +106,11 @@ function apply(ctx) {
 		}
 		return PLUGIN_IDS.map((id) => assessPlugin(id, current));
 	};
-	ctx.effect(() => ctx.connection.fetch.register(makeStatusRoute(snapshot)), "release plugins: prerequisite route");
+	const activeSnapshot = () => {
+		const dafeiyu = isHostPluginActive(ctx, "dafeiyu-pet", "dsh-dafeiyu-pet");
+		return dafeiyu === void 0 ? {} : { "dafeiyu-pet": dafeiyu };
+	};
+	ctx.effect(() => ctx.connection.fetch.register(makeStatusRoute(snapshot, activeSnapshot)), "release plugins: prerequisite route");
 }
 //#endregion
 export { apply, inject, makeStatusRoute, name };

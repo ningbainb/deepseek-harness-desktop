@@ -7,6 +7,10 @@ export declare function openMemoryReview(db: DatabaseSync): {
         confirmed: number;
         dismissed: number;
     } | undefined;
+    readDailyConfirmed(startAt: number, asOf: number): {
+        day: string;
+        count: number;
+    }[];
     setMode(mode: MemoryReviewMode, expectedRevision: number, now: number): MemoryReviewStats;
     record(now: number, decision: "confirmed" | "dismissed"): void;
 };

@@ -9,6 +9,16 @@ export const PRIVATE_APP_API = '/api/dsh-private-apps';
 export const PRIVATE_APP_STATE_KEY = 'private-app-state';
 export const privateAppKinds = ['ledger', 'timer', 'checklist', 'kanban', 'flashcards'];
 export const flashcardGrades = ['again', 'hard', 'good', 'easy'];
+export function nextDueFlashcard(entries, now) {
+    // A timer waking for a later deadline must not replace the question being answered.
+    let next;
+    for (const item of entries) {
+        const due = item.due ?? 0;
+        if (due <= now && (!next || due < (next.due ?? 0)))
+            next = item;
+    }
+    return next;
+}
 export function parseFlashcardReview(data) {
     const input = asObject(data);
     const grade = flashcardGrades.find(item => item === input?.grade);

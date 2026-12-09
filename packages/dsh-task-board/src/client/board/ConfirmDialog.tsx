@@ -21,7 +21,7 @@ export interface ConfirmDialogProps {
 /** Small confirm overlay. */
 export function ConfirmDialog({ title, message, confirmLabel, danger, busy, children, onCancel, onConfirm }: ConfirmDialogProps) {
   return (
-    <div className={css.modalBackdrop} onMouseDown={event => { if (!busy && event.target === event.currentTarget) onCancel() }}>
+    <div className={`${css.modalBackdrop} ${css.confirmBackdrop}`} onMouseDown={event => { if (!busy && event.target === event.currentTarget) onCancel() }}>
       <div className={css.modal} role="alertdialog" aria-label={title} aria-busy={busy}>
         <h2 className={css.modalTitle}>{title}</h2>
         <p className={css.confirmMessage}>{message}</p>

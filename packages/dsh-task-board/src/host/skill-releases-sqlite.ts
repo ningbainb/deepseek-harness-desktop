@@ -255,7 +255,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOp
   }
 
   function growthReport(principal: string, window: GrowthReportWindow) {
-    const { reused, changes: stable } = observations.growthReport(principal, window)
+    const { reused, changes: stable, dailyReuse } = observations.growthReport(principal, window)
     const recoveries: GrowthReportSkillChange[] = []
     let failed = 0
     let rolledBack = 0
@@ -273,7 +273,7 @@ export function openSkillReleasesSqlite(db: DatabaseSync, optimization?: SkillOp
     const changes = [...stable.slice(0, GROWTH_REPORT_CHANGE_LIMIT), ...recoveries]
       .sort((left, right) => right.occurredAt - left.occurredAt || left.name.localeCompare(right.name) || right.version - left.version)
       .slice(0, GROWTH_REPORT_CHANGE_LIMIT)
-    return { reused, verified: stable.length, failed, rolledBack, ...(changes.length === 0 ? {} : { changes }) }
+    return { dailyReuse, reused, verified: stable.length, failed, rolledBack, ...(changes.length === 0 ? {} : { changes }) }
   }
 
   // Called within the transaction that makes the new task evidence visible.

@@ -101,7 +101,7 @@ function authorBlind(text, routes) {
 	const names = new Set(routes.flatMap((route) => [route.provider, route.model]));
 	for (const name of [...names].filter((name) => name.length >= 3).sort((a, b) => b.length - a.length)) {
 		const literal = name.replace(/[.*+?^\${}()|[\]\\]/gu, "\\$&");
-		text = text.replace(new RegExp("(?<![\\w.-])" + literal + "(?![\\w.-])", "giu"), "[anonymous]");
+		text = text.replace(new RegExp("(?<![\\w.-])" + literal + "(?![\\w-]|\\.[\\w-])", "giu"), "[anonymous]");
 	}
 	return text;
 }
