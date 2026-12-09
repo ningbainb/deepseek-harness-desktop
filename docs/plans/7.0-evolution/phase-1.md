@@ -8,8 +8,8 @@
 - [x] 扩展 `packages/dsh-memory/src/store.ts` 及共享 Worker 的 `memory-sqlite-endpoint.ts`。删除时在权威快照中同次提交 ID 摘要，核对备份时只读入这一批 ID 的回执。
 - [x] `MemoryService.importMemory` 和桌面加密备份恢复都检查已删除 ID，并允许导入其他记录。显式使用已删除的同一 ID 写入返回版本冲突。保存和清空获取写锁后复核当前权限。
 - [x] Windows 记忆测试 70 项通过，包含 v1 SQLite、旧 JSON 迁入、并发导入和写入失败回滚。受影响包完成类型检查和构建。
-- [x] Windows 桌面定向 Node 测试 18 项通过。源码 Electron 通过一次备份、一次正常恢复，经过记忆删除入口后再次恢复，确认成功跳过旧记录。回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/delete-and-restore-source-e2e.log`。
-- [x] 源码 Electron 个性化套件通过，覆盖记忆保留、重启回读、确认清空和损坏文件保留，页面错误计数为零。回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/personalization-source-e2e.log`。
+- [x] Windows 桌面定向 Node 测试 18 项通过。源码 Electron 通过一次备份、一次正常恢复，经过记忆删除入口后再次恢复，确认成功跳过旧记录。回执为 `.desktop-build/artifacts/evolution-7.0-phase-0/delete-and-restore-source-e2e.log`。
+- [x] 源码 Electron 个性化套件通过，覆盖记忆保留、重启回读、确认清空和损坏文件保留，页面错误计数为零。回执为 `.desktop-build/artifacts/evolution-7.0-phase-0/personalization-source-e2e.log`。
 - [x] 功能基线、聚合、文档、SDK 导入边界与运行依赖检查通过。跨平台、完整 7.0 产品回归和真正升级验收各自保持待办。
 
 本单元的备份删除身份对应原记录 ID。已确认的自动建议还有下节的本地来源回执。同一事实的新来源、同步到其他安装与完整旧库覆盖需进一步验收。
@@ -17,7 +17,7 @@
 ## 捕获与来源记录
 
 - [x] 修复 `dsh-memory` 对延迟轮次建议的准入。关闭再开启、主体切换、前一轮结尾及继承事件均不会产生旧建议。通过官方 `observeSession` 核对目标会话、序号、时间及回合，并及时释放租约。取消授权后不读取观测事件，候选提取只分析目标回合的直接用户输入。
-- [x] 记忆包 75 项测试及构建通过，覆盖延迟建议仍有授权时的正向用例。复跑 Windows 源码 Electron 加密备份和删除保护通过。首次复跑在加密表单之前等待会话创建超时，改用现有可复用空草稿隔离夹具，保留新会话 RPC 与原生选中断言。回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/passive-memory-encrypted-verified.log`。
+- [x] 记忆包 75 项测试及构建通过，覆盖延迟建议仍有授权时的正向用例。复跑 Windows 源码 Electron 加密备份和删除保护通过。首次复跑在加密表单之前等待会话创建超时，改用现有可复用空草稿隔离夹具，保留新会话 RPC 与原生选中断言。回执为 `.desktop-build/artifacts/evolution-7.0-phase-0/passive-memory-encrypted-verified.log`。
 - [x] 实时轮次与历史读取均保留 Markdown 缩进，缩进代码里的偏好样例不会进入自动候选。实时采集在轮次开始时记录授权版本，关闭后再开启只采集后续轮次。恢复中断和 fork 补写的结束标记被排除。
 - [x] 持久候选提交 SQLite 前等待官方 SDK 的会话持久化检查点，并复核采集授权。会话未落盘或授权在等待期间撤回时不保留候选。临时候选保持原来的进程内流程。100 项记忆测试和构建通过。Windows 源码 Electron 经公开的 `session/prompt` 保留真实缩进，重启后只恢复真实偏好的待确认候选，并能确认和读取来源轮次。回执为 `memory-turn-source-red.log`、`memory-turn-source-build-tests.log` 和 `memory-turn-source-native.log`。
 - [x] 自动候选按独立用户消息解析引用和代码，排除 HTML 的代码块与块引用。轮次进行时只保留首条合格候选和剩余读取额度，提交仍经过现有授权与来源检查。105 项记忆测试和构建通过。首组 22 条固定输入重验全过，新增的 12 条固定输入也全过。回执见 [Phase 7 本机文本输入质量](phase-7.md#本机文本输入质量)。
@@ -151,6 +151,6 @@ Windows 源码 `47dba657` 用独立档案复验两种结果。JSONL 目标完成
 . .\scripts\use-build-env.ps1 -Mode test
 $env:PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = 'false'
 node apps/dsh-desktop/scripts/verify-evolution-home-migration-interruption.mjs
-$previousDesktop = 'D:/dshshequ/dsh-release-623/apps/dsh-desktop/dist/win-unpacked/DeepSeek Harness Desktop.exe'
+$previousDesktop = Read-Host '输入 6.2.3 的 DeepSeek Harness Desktop.exe 完整路径'
 pnpm --filter @ningbainb/dsh-desktop exec node scripts/verify-local-search.mjs --verify-conversation-memory-review "--previous-desktop=$previousDesktop"
 ```

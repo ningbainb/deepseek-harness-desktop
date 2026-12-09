@@ -35,11 +35,11 @@
 
 7.0.0 收尾的源码整轮结果、定向复测和桌面端契约结果见 [7.0.0 Windows 源码与契约验收](phase-7.md#700-windows-源码与契约验收)。
 
-隔离快照 `4bf691ad23928b87e8caa477b494764a042e3190` 的 62 项源码核心套件全部通过，共 4,775.6 秒。验收回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/window-source-core-4bf691ad.json`。随后提交的记忆队列、用量、技能和来源变更分别使用各阶段记录的定向源码验收。最后的发布验收以整合分支和原生工作流为准。
+隔离快照 `4bf691ad23928b87e8caa477b494764a042e3190` 的 62 项源码核心套件全部通过，共 4,775.6 秒。验收回执为 `.desktop-build/artifacts/evolution-7.0-phase-0/window-source-core-4bf691ad.json`。随后提交的记忆队列、用量、技能和来源变更分别使用各阶段记录的定向源码验收。最后的发布验收以整合分支和原生工作流为准。
 
-第二个隔离快照 `bb02a0e1a901ff89b4620abb754c979c008c4708` 的 63 项核心套件全部通过，共 3,291.4 秒，包含任务看板真实执行、成果验收和重启验证。运行回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/windows-source-core-bb02a0e1.json`。自动任务复盘与后续 nbfast 变更的验证记录在各阶段页面。
+第二个隔离快照 `bb02a0e1a901ff89b4620abb754c979c008c4708` 的 63 项核心套件全部通过，共 3,291.4 秒，包含任务看板真实执行、成果验收和重启验证。运行回执为 `.desktop-build/artifacts/evolution-7.0-phase-0/windows-source-core-bb02a0e1.json`。自动任务复盘与后续 nbfast 变更的验证记录在各阶段页面。
 
-第三个隔离快照 `559d4a55e2015a2c92f81573dac8325b8fae7c03` 的 64 项核心套件全部通过，共 3,271.5 秒。发布插件和 MCP Apps 桥接套件各使用一次复跑。回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/windows-source-core-559d4a55.json`。后续技能、专家咨询和设备状态变更以各阶段的定向回执为准。
+第三个隔离快照 `559d4a55e2015a2c92f81573dac8325b8fae7c03` 的 64 项核心套件全部通过，共 3,271.5 秒。发布插件和 MCP Apps 桥接套件各使用一次复跑。回执为 `.desktop-build/artifacts/evolution-7.0-phase-0/windows-source-core-559d4a55.json`。后续技能、专家咨询和设备状态变更以各阶段的定向回执为准。
 
 第四个隔离快照 `73809da64636bd53cb10ebc5510290bc39e59ea6` 完成全部 65 项源码核心套件，64 项通过，总耗时 3,360.0 秒。唯一失败项为 SSH 验证脚本在覆盖发行目录时查找无扩展名的 Electron。修复 `938f2ee8` 后，Windows 源码 Electron 定向通过指纹确认、密码认证、终端交互、SFTP 校验下载、旧凭据迁移和重启。全量及定向回执分别为 `windows-source-core-73809da6.json` 和 `windows-source-ssh-path-native.log`。
 

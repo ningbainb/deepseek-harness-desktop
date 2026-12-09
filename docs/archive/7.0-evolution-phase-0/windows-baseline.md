@@ -1,6 +1,6 @@
 # 6.2.3 开发前 Windows 基线
 
-2026-12-07，Windows 11 家庭版 26300、AMD Ryzen 7 6800H（8 核 16 线程）、约 15.19 GiB 物理内存、NVMe SSD、Node 24.19.0、pnpm 11.22、Electron 44.7.0。基线提交是 `acd8f41370604bd4496bf7c97382cf9fcb222c40`。使用工作树 `D:/dshshequ/dsh-evolution-700` 与 `scripts/use-build-env.ps1 -Mode test`，运行数据位于 D 盘隔离临时目录。包体启动测量使用 6.2.3 已生成并通过冒烟的测试候选。该候选包含原工作树的已知运行产物差异，因此主要作为同一包体重复运行的参照。
+2026-12-07，Windows 11 家庭版 26300、AMD Ryzen 7 6800H（8 核 16 线程）、约 15.19 GiB 物理内存、NVMe SSD、Node 24.19.0、pnpm 11.22、Electron 44.7.0。基线提交是 `acd8f41370604bd4496bf7c97382cf9fcb222c40`。使用工作树 `dsh-evolution-700` 与 `scripts/use-build-env.ps1 -Mode test`，运行数据位于 D 盘隔离临时目录。包体启动测量使用 6.2.3 已生成并通过冒烟的测试候选。该候选包含原工作树的已知运行产物差异，因此主要作为同一包体重复运行的参照。
 
 | 测量 | 样本条件 | 观测 |
 | --- | --- | --- |
@@ -20,7 +20,7 @@
 | 大历史渲染 | 同一 V0 合成历史，真实 Electron 先冷打开，再重启恢复 | 列表读取 19 和 14 毫秒，首次查看消息 2,020 和 529 毫秒（样本各一次，包含 500 毫秒观测窗口，重启后会话已还原）。冷打开最长主线程任务 1,407 毫秒，重开为 127 毫秒。正文尾部一致、页面错误为零 |
 | 大量技能 | 512 项合成技能，真实 Desktop 与拓展坞 | 原生清单 984.41 毫秒，打开技能页至目标行可见 672.10 毫秒，Host 技能目录查询 861.42 毫秒。单次全产品样本，全部生成项在原生清单中通过断言 |
 
-运行回执在 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0`。启动及空闲回执文件为 `desktop-packaged-startup.json`、`desktop-source-session-startup.json`、`desktop-source-idle.json`、`desktop-source-cpu-idle.json`。数据库和索引数据在 `sqlite-baseline.json` 与 `local-search-baseline.log`。首轮源码空闲测量因新工作树缺少 17 个忽略的插件入口未取得样本，复用相同基线提交中对应包的已构建产物且核对入口哈希后重测。其他桌面会话、操作系统缓存及短采样窗口会影响重复结果。只有同条件重复比较才用于性能门禁。
+运行回执在 `.desktop-build/artifacts/evolution-7.0-phase-0`。启动及空闲回执文件为 `desktop-packaged-startup.json`、`desktop-source-session-startup.json`、`desktop-source-idle.json`、`desktop-source-cpu-idle.json`。数据库和索引数据在 `sqlite-baseline.json` 与 `local-search-baseline.log`。首轮源码空闲测量因新工作树缺少 17 个忽略的插件入口未取得样本，复用相同基线提交中对应包的已构建产物且核对入口哈希后重测。其他桌面会话、操作系统缓存及短采样窗口会影响重复结果。只有同条件重复比较才用于性能门禁。
 
 历史输入取自仓库公开的 `test/fixtures/v0-history-fixture.mjs` 合成语料。宿主回执为 `synthetic-history-host-final.json`，Renderer 回执为 `synthetic-history-renderer.json`。宿主诊断对发布版 JSONL 后端使用模块导出命名空间，并将同源根地址的启动重定向规范化后检查。技能回执为 `skill-inventory-512-source.log`，流式回执为 `desktop-source-session-stream.json`。以上工作负载复用隔离 Home，未访问用户原始历史。
 

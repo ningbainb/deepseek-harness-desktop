@@ -474,4 +474,4 @@ flowchart LR
    - 针对 `electron src/main.mjs` 运行桌面回归与新能力 Playwright E2E（覆盖 MCP App 渲染交互、多引擎 ACP 探测/切换、混合检索召回、Fast-Ops AST/降噪、文档解析、Checkpoint 快照与回滚）。
 4. **最终测试版部署（仅在所有检查全绿后执行一次）**：
    - 仅执行一次 Windows unpacked 打包（`pack:dir`，`npm_config_user_agent=pnpm/11.22.0 npm/? node/? win32 x64`，缓存指向 `D:\dshshequ\.desktop-build`）；
-   - 执行 `node D:\dshshequ\.desktop-build\stage-desktop-test-build.mjs` 原地升级桌面测试版（严格保留 `C:\Users\mn\Desktop\DSH-测试版\test-data\` 用户数据与凭据，绝不写入任何密钥到仓库或产物）。
+   - 执行 `node D:\dshshequ\.desktop-build\stage-desktop-test-build.mjs` 原地升级桌面测试版（严格保留 `桌面测试版目录下的 test-data\` 用户数据与凭据，绝不写入任何密钥到仓库或产物）。
