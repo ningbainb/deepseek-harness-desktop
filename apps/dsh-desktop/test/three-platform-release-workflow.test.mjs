@@ -6,9 +6,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import YAML from 'yaml'
+import { stableDesktopTagForVersion } from '../src/desktop-release-version.mjs'
 
 const repoRoot = join(import.meta.dirname, '..', '..', '..')
 const workflowPath = join(repoRoot, '.github', 'workflows', 'desktop-three-platform-release.yml')
+
+test('the Desktop 7.0.0 tag triggers the native workflow and excludes npm publication', async () => {
+  const desktop = YAML.parse(await readFile(workflowPath, 'utf8'))
+  const npm = YAML.parse(await readFile(join(repoRoot, '.github', 'workflows', 'release.yml'), 'utf8'))
+  const tag = stableDesktopTagForVersion('7.0.0')
+  assert.ok(desktop.on.push.tags.includes(tag))
+  assert.deepEqual(npm.on.push.tags, ['v*', `!${tag}`])
+})
+
+test('Windows Setup diagnostics accepts the canonical tag of the failed release', async () => {
+  const workflow = await readFile(join(repoRoot, '.github', 'workflows', 'windows-setup-diagnostics.yml'), 'utf8')
+  assert.match(workflow, /stableDesktopTagForVersion\(process\.argv\[1\]\)/u)
+  assert.match(workflow, /\$run\.head_branch -ceq \$releaseTag/u)
+})
 
 test('macOS and Linux run all three document scenarios against the packaged executable', async () => {
   const { jobs } = YAML.parse(await readFile(workflowPath, 'utf8'))

@@ -48,8 +48,10 @@ jobs:
           if ($env:CANDIDATE_RUN -cnotmatch '^[0-9]+$') { throw 'Expected a numeric Actions run ID.' }
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN" | ConvertFrom-Json
           $version = (Get-Content -LiteralPath apps/dsh-desktop/package.json -Raw | ConvertFrom-Json).version
+          $releaseTag = node --input-type=module --eval "import { stableDesktopTagForVersion } from './shared/desktop/desktop-release-version.mjs'; console.log(stableDesktopTagForVersion(process.argv[1]) ?? '')" $version
+          if ([string]::IsNullOrWhiteSpace($releaseTag)) { throw 'Expected a stable Desktop version.' }
           $verifiedRef = ($run.event -ceq 'workflow_dispatch' -and $run.head_branch -ceq 'main') -or
-              ($run.event -ceq 'push' -and $run.head_branch -ceq "desktop-v$version")
+              ($run.event -ceq 'push' -and $run.head_branch -ceq $releaseTag)
           if ($run.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or
               $run.path -cne '.github/workflows/desktop-three-platform-release.yml' -or
               -not $verifiedRef -or $run.conclusion -cne 'failure') {

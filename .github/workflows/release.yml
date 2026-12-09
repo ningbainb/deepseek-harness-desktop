@@ -1,9 +1,9 @@
 name: Release
 
-# Tag-triggered publish pipeline: pushing a vX.Y.Z tag is the single release
-# switch. The workflow verifies every package version equals the tag version
-# (the tag is the version source of truth), runs the full gate, publishes all
-# packages to npm in dependency order, and creates the GitHub Release.
+# Tag-triggered npm publish pipeline for vX.Y.Z tags. Desktop 7.0.0 uses its
+# separate native release workflow. The npm workflow checks package versions
+# against the tag, runs the full gate, publishes packages in dependency order,
+# and creates the GitHub Release.
 #
 # Requires the repository secret NPM_TOKEN (npm automation token for the
 # @linxin666 scope) to publish.
@@ -12,6 +12,7 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v7.0.0'
 
 permissions:
   contents: write
