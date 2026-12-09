@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { classifyDesktopBetaReleaseMetadata } from './desktop-release-metadata.mjs'
+import { stableDesktopTagForVersion } from '../website/desktop-release-version.mjs'
 import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
 
 const moduleURL = new URL('./desktop-release-metadata.mjs', import.meta.url)
@@ -36,6 +37,13 @@ test('an exact matching stable Desktop tag push may publish', async () => {
   assert.deepEqual(await classify({ eventName: 'push', ref: 'refs/tags/desktop-v5.2.0', version: '5.2.0' }), {
     version: '5.2.0', publish: true,
   })
+})
+
+test('v7.0.0 is accepted only for the matching stable Desktop release', async () => {
+  const ref = 'refs/tags/v7.0.0'
+  assert.deepEqual(await classify({ eventName: 'push', ref, version: '7.0.0' }), { version: '7.0.0', publish: true })
+  await assert.rejects(classify({ eventName: 'push', ref, version: '6.2.3' }), /tag version/u)
+  await assert.rejects(classify({ eventName: 'push', ref: 'refs/tags/desktop-v7.0.0', version: '7.0.0' }), /canonical/u)
 })
 
 test('a stable Desktop tag push with a different package version refuses publication', async () => {
@@ -80,7 +88,7 @@ test('metadata CLI writes nonpublishing dispatch outputs and leaves no outputs o
   const env = { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: `refs/tags/desktop-v${version}`, GITHUB_OUTPUT: output }
   const dispatched = spawnSync(process.execPath, [fileURLToPath(moduleURL)], { env, encoding: 'utf8', windowsHide: true })
   assert.equal(dispatched.status, 0, dispatched.stderr)
-  assert.equal(await readFile(output, 'utf8'), `version=${version}\npublish=false\nassets=${JSON.stringify(desktopDistributionLayout(version))}\n`)
+  assert.equal(await readFile(output, 'utf8'), `version=${version}\npublish=false\ntag=${stableDesktopTagForVersion(version)}\nassets=${JSON.stringify(desktopDistributionLayout(version))}\n`)
   const refusedOutput = join(directory, 'refused-output')
   const refused = spawnSync(process.execPath, [fileURLToPath(moduleURL)], {
     env: { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/desktop-v0.0.0', GITHUB_OUTPUT: refusedOutput },

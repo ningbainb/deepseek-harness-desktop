@@ -633,6 +633,85 @@ const RELEASE_GUIDE_623 = Object.freeze({
   }),
 })
 
+const RELEASE_GUIDE_700 = Object.freeze({
+  zh: guideWithReleaseHighlights(RELEASE_GUIDE_623.zh, {
+    id: 'desktop-7-0-0',
+    title: 'DeepSeek Harness Desktop 7.0.0',
+    subtitle: '7.0 新能力：本机自主成长、效率与省流优化、Pilot 主动工作流及桌宠热启停修复。',
+    topic: '7.0 新能力与体验优化',
+    items: [
+      {
+        id: 'evolution-growth',
+        icon: 'sparkles',
+        title: '本机成长中心、记忆复用证据与技能提炼',
+        description: '对话内展示可核对的记忆与技能复用来源，空闲复盘纳入用户纠偏，并将记忆与技能趋势合并至近 30 天成长报告。',
+        actionLabel: '打开拓展坞',
+        actionKind: 'dock',
+      },
+      {
+        id: 'efficiency-and-value',
+        icon: 'layout',
+        title: '对话缓存省流、Loop Guard 与性价比自适应推理',
+        description: '按模型真实上下文窗口动态控制注入与预算，拦截重复读/失败重试/重复派发，支持按任务复杂度自适应调节推理档位并接入 bai 实时费率。',
+        actionLabel: '查看模型设置',
+        actionKind: 'models',
+      },
+      {
+        id: 'pilot-workflows-and-packs',
+        icon: 'terminal',
+        title: 'Pilot 主动工作流与四套社区工作包',
+        description: '支持目录变动、网页更新与任务状态触发自动执行并受预算与审批约束；拓展坞预置开发者、办公、研究与创作四套开箱即用工作包。',
+        actionLabel: '打开拓展坞',
+        actionKind: 'dock',
+      },
+      {
+        id: 'pet-and-native-ui',
+        icon: 'shield',
+        title: '原生极简界面打磨与桌宠生命周期修复',
+        description: '统一拓展坞与各设置卡片原生风格，彻底修复大肥鱼与 Q 版鲸鱼桌宠重启自动关闭、切换回弹及热加载失效问题。',
+      },
+    ],
+  }),
+  en: guideWithReleaseHighlights(RELEASE_GUIDE_623.en, {
+    id: 'desktop-7-0-0',
+    title: 'DeepSeek Harness Desktop 7.0.0',
+    subtitle: '7.0 brings local growth, efficiency and caching optimizations, Pilot proactive workflows, and pet lifecycle fixes.',
+    topic: '7.0 highlights and refinements',
+    items: [
+      {
+        id: 'evolution-growth',
+        icon: 'sparkles',
+        title: 'Local Growth Center, Reuse Evidence & Skill Distillation',
+        description: 'Shows verifiable memory and skill reuse evidence in chat, includes user corrections in idle review, and merges memory and skill reuse into 30-day growth trends.',
+        actionLabel: 'Open Extension Dock',
+        actionKind: 'dock',
+      },
+      {
+        id: 'efficiency-and-value',
+        icon: 'layout',
+        title: 'Prompt Cache Savings, Loop Guard & Adaptive Reasoning',
+        description: 'Tracks real per-model context windows and prompt-prefix stability, blocks redundant tool loops, adapts Value Mode reasoning effort by complexity, and bridges live bai pricing.',
+        actionLabel: 'Open Model Settings',
+        actionKind: 'models',
+      },
+      {
+        id: 'pilot-workflows-and-packs',
+        icon: 'terminal',
+        title: 'Pilot Proactive Workflows & 4 Community Work Packs',
+        description: 'Runs budget- and approval-gated workflows on folder, web, or task-state events, alongside 4 ready-to-import work packs in the Extension Dock.',
+        actionLabel: 'Open Extension Dock',
+        actionKind: 'dock',
+      },
+      {
+        id: 'pet-and-native-ui',
+        icon: 'shield',
+        title: 'Native UI Polish & Companion Pet Lifecycle Fix',
+        description: 'Unifies Extension Dock and settings surfaces with native minimalism, and fixes restart persistence and hot-toggle visibility for both Dafeiyu and Q-version pets.',
+      },
+    ],
+  }),
+})
+
 export const RELEASE_GUIDES = Object.freeze({
   ...HISTORICAL_RELEASE_GUIDES,
   '6.1.0': LATEST_CUMULATIVE_GUIDE,
@@ -640,6 +719,7 @@ export const RELEASE_GUIDES = Object.freeze({
   '6.2.1': RELEASE_GUIDE_621,
   '6.2.2': RELEASE_GUIDE_622,
   '6.2.3': RELEASE_GUIDE_623,
+  '7.0.0': RELEASE_GUIDE_700,
 })
 
 export function getReleaseGuide(version = RELEASE_GUIDE_VERSION) {

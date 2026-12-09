@@ -1,5 +1,7 @@
 # Phase 7 产品验收
 
+7.0.0 的中英双语功能说明、下载校验和使用说明见 [正式版发布说明](../../launch/release-notes.md)。本页保留各源码快照及其实际验收范围。
+
 Windows 源码核心回归的快照、重跑与诊断保存在 [Windows 核心回归](README.md#windows-核心回归)。下面的工作负载记录包含定向实验及待纳入的同口径验证。各项的完整性、归属与权限由实际验收记录支持。固定输入、变体源码摘要、采样次数与质量判断需随结果保存。
 
 Windows Desktop 包在源码 `47dba657` 运行完整测试，共 3,372 项，其中 3,365 项通过、3 项按条件跳过、4 项失败。`b9d690ce` 将成长概览和回顾的两条分隔线改为等量留白，并给发布分片测试传入真实模式参数。四项均按原断言复测通过。155 项相关 Desktop 测试及 473 项设置测试通过，Windows 源码复验拓展坞导航、成长入口及重启回读。回执为 `windows-dock-growth-layout-b9d690ce.json` 与 `windows-memory-growth-shortcut-b9d690ce.json`。
@@ -18,6 +20,20 @@ Windows Desktop 包在源码 `47dba657` 运行完整测试，共 3,372 项，其
 - **会话目录迁移与回滚。** 整轮观察到会话清单校验失败，Runtime 子进程在回滚限时内未退出。独立的官方 Runtime 子进程测试复现了结束清理后仍有句柄存活的情况。`eeddb898` 在结束清理并写出诊断后以状态码 1 退出失败的启动进程。47 项集成候选相关 Node 测试通过。Windows 源码原始迁移套件退出码为 0，三项全部通过，包含异常 JSONL 回滚、正常 JSONL 提交和 SQLite 身份不匹配回滚。三项都逐个比较原始会话事件。回执为 `windows-source-relocation-eeddb898-20261208-104917-930.json`。
 
 整合源码 `5241804d` 在同一整轮回归通过第 9 项 Beta 侧栏与流式输出。第 10 项 bai 首次登录套件在用户延后模型设置后等待 bai 模型入口超时。截图仅显示页头，官方渲染器记录调用根插槽时尚无根注册。环回夹具确认该次运行尚未发送任何目录或推理请求。首次根布局未注册的原因仍待定位。回执为 `windows-source-core-5241804d-20261208-105829-173.json`。
+
+## Windows 阻断修复与真实模型端到端复验（opencode-go / deepseek-v4.1-flash）
+
+在 `codex/evolution-bai-contract` 候选工作树中完成了以下 Windows 阻断修复、7.0 核心补齐与 UI 原生规范化，并通过定向回归和真实模型端到端验收：
+
+- **Windows 阻断与 SDK 类型修复。** `apps/dsh-desktop/src/electron-app.mjs` 增加根外壳挂载轮询与空白根自动重试，`verify-bai-onboarding.mjs` 全量通过；`apps/dsh-desktop/src/extensions/plugins.mjs` 为兼容锁写入加入 5 次指数退避重试，`verify-dock-settings.mjs` 兼容锁/并发竞态零 `FileLockError`；`dsh-web-ui-settings` 与 `dsh-value-mode` 补齐 SDK 环境声明，`tsc --noEmit` 退出码为 0；`verify-value-mode-delegation.mjs`（含 `max` 推理兼容、并行委派、预算与重启恢复）全量通过。
+- **核心单测与包回归。** `local-growth-summary.spec.tsx`（8/8）、`dock-settings-page.spec.tsx`（15/15）、`growth-memory-review.spec.ts`（32/32）、`skill-distillation.spec.ts`（14/14）、`relay-routes.spec.ts`（44/44）、`bundled-work-packs.test.mjs`（3/3）均通过。
+- **真实模型端到端验收（`opencode-go / deepseek-v4.1-flash`，隔离临时 `DSH_HOME`，不触碰用户 `test-data`）。**
+  - **普通模式工具与 Pilot 编译**：确认普通模式可发现并调用 `subagent`、`subagent_fork` 与 `pilot_compile_workflow`；真实模型调用 `pilot_compile_workflow(action="compile")` 准确解析中文目录触发（`folderPath: "docs"`）、请求上限与审批策略。
+  - **本机记忆与技能双重复用证据**：写入隔离本机记忆并安装 `dsh-release-review` 后发起真实对话，回复尾部同时渲染 `已复用 · 技能 /dsh-release-review · 1 条记忆` 胶囊，展开后清晰显示本次用到的技能及 `[全局]` 记忆摘要与日期，页面错误为零。
+  - **成长中心引导与 30 天报告**：验证一键「智能成长（推荐）」同步开启记忆、任务与技能三路成长授权及空闲记忆开关，并解锁「近 30 天」报告、失败归因分布与 SVG 趋势折线图。
+  - **社区工作包、工作流持久化与效率统计卡**：通过真实 `PresetService` 安装 `dsh-release-review`（含 `SKILL.md`、`playbook.json` 与 `mini-app.dshapp.json`），任务看板一键「每天早 9 点汇总」模板创建任务后自动同步至 `/api/dsh-desktop-compat/workflows` 并落盘 `pilot-workflows.json`；`/api/dsh-desktop-compat/efficiency-stats` 返回实时上下文压力监测、缓存省流（实测 65% 缓存命中）与防护计数，并在「用量与余额」页渲染去术语化的「对话缓存省流 / 重复操作防护 / 自动工作流」原生 3 列卡片。
+  - **浅色/深色主题与 520px 窄窗**：截图核对成长中心、任务看板一键新手模板与工作流构建器、对话复用胶囊、深色与浅色效率卡、以及 520px 窄窗环境预设按钮换行与工作包「已导入」状态及可展开 3 步剧本与小应用预览，零水平滚动溢出且无页面报错。
+- **仍待完成的正式发布门禁**：22 类基准五配置（A–E）完整跑分、bai Evolution v1 生产服务端实测、以及 macOS arm64 / Linux x64 原生 CI 升级与签名产物验证。
 
 ## 本机文本输入质量
 

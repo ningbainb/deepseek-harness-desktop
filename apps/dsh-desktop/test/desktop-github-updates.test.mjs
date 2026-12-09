@@ -135,6 +135,21 @@ test('Stable discovery ignores a canonical non-Desktop release and uses the publ
   assert.deepEqual(requests.filter(path => path.includes('/download/')), [metadataPath(stableTag, 'stable')])
 })
 
+test('Stable discovery loads the canonical v7.0.0 assets', async t => {
+  const tag = 'v7.0.0'
+  const { updater, requests } = await fixture(t, {
+    [latestPath]: JSON.stringify({ tag_name: tag }),
+    [metadataPath(tag, 'stable')]: metadata('7.0.0'),
+  })
+  updater.channel = 'latest'
+  updater.allowPrerelease = false
+  const { info, provider } = await updater.getUpdateInfoAndProvider()
+  assert.equal(info.tag, tag)
+  assert.equal(info.version, '7.0.0')
+  assert.equal(provider.resolveFiles(info)[0].url.pathname, metadataPath(tag, 'stable').replace(/[^/]+$/u, setupFor('7.0.0')))
+  assert.deepEqual(requests.filter(path => path.includes('/download/')), [metadataPath(tag, 'stable')])
+})
+
 test('Stable discovery rejects metadata whose version differs from the selected release tag', async t => {
   const { updater } = await fixture(t, { [metadataPath(stableTag, 'stable')]: metadata('6.8.0') })
   updater.channel = 'latest'

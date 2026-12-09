@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 6.2.3 retains the exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '6.2.3')
+test('Desktop 7.0.0 retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '7.0.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
@@ -65,7 +65,7 @@ test('Desktop 6.2.2 preserves prior guides and presents its recovery fixes in bo
 })
 
 test('Desktop 6.2.3 adds bilingual maintenance highlights and preserves the feature catalog', () => {
-  const current = getReleaseGuide(manifest.version)
+  const current = getReleaseGuide('6.2.3')
   const previous = getReleaseGuide('6.2.2')
   const topics = ['managed-profile-paths', 'startup-repair', 'memory-runtime-build']
   for (const locale of ['zh', 'en']) {
@@ -73,6 +73,20 @@ test('Desktop 6.2.3 adds bilingual maintenance highlights and preserves the feat
     assert.deepEqual(current[locale].items.filter(item => item.actionKind).map(item => item.actionKind), ['dock', 'models'])
     const [latest, ...history] = current[locale].groups
     assert.equal(latest.id, 'desktop-6-2-3')
+    assert.deepEqual(latest.entries.map(item => item.id), topics)
+    assert.deepEqual(history, previous[locale].groups)
+  }
+})
+
+test('Desktop 7.0.0 adds bilingual 7.0 highlights and preserves the feature catalog', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('6.2.3')
+  const topics = ['evolution-growth', 'efficiency-and-value', 'pilot-workflows-and-packs', 'pet-and-native-ui']
+  for (const locale of ['zh', 'en']) {
+    assert.deepEqual(current[locale].items.map(item => item.id), topics)
+    assert.deepEqual(current[locale].items.filter(item => item.actionKind).map(item => item.actionKind), ['dock', 'models', 'dock'])
+    const [latest, ...history] = current[locale].groups
+    assert.equal(latest.id, 'desktop-7-0-0')
     assert.deepEqual(latest.entries.map(item => item.id), topics)
     assert.deepEqual(history, previous[locale].groups)
   }
@@ -135,4 +149,12 @@ test('minimal defaults apply to new installations and preserve ambiguous legacy 
   assert.ok(!rows.some(row => row.id === 'live-stats' && row.disabled === true))
   const saved = mergeDesktopPatch('', undefined, { minimalDefaults: true }) + '\n- id: pet\n  disabled: false\n'
   assert.equal(parse(mergeDesktopPatch(saved, undefined, { minimalDefaults: true })).findLast(row => row.id === 'pet').disabled, false)
+  // Official plugin manager enables default-on bundle rows by deleting the disabled override from cordis.patch.yml.
+  // Subsequent startups must NEVER re-insert disabled: true for user-enabled pets.
+  const seeded = mergeDesktopPatch('', undefined, { minimalDefaults: true })
+  assert.equal(mergeDesktopPatch(seeded, undefined, { minimalDefaults: true }), seeded)
+  const enabledDafeiyu = seeded.replace(/- id: dafeiyu-pet\r?\n  disabled: true\r?\n?/u, '')
+  const afterRestart = parse(mergeDesktopPatch(enabledDafeiyu, undefined, { minimalDefaults: true }))
+  assert.equal(afterRestart.some(row => row.id === 'dafeiyu-pet' && row.disabled === true), false)
+  assert.equal(afterRestart.findLast(row => row.id === 'pet')?.disabled, true)
 })

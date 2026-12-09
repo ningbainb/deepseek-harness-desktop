@@ -12,7 +12,7 @@
       "status": "supported",
       "upstreamVersion": "0.2.3-alpha.2",
       "providerId": "dsh-cli-provider-v1",
-      "desktopRange": "=6.2.3",
+      "desktopRange": "=7.0.0",
       "capabilities": [
         {
           "id": "host-service.register",
@@ -76,7 +76,7 @@
         "peers": {},
         "lockfile": {
           "path": "pnpm-lock.yaml",
-          "sha256": "c7cf79e245e6d70831040a60a1b5f88e70663a9ba6e6715997400807dba0824f"
+          "sha256": "2631c8aa65f28979eacfbc64ea549fdac7e09ee1d48944310ed01a933d6d4811"
         },
         "slots": [
           "conversation.chat.assistant-actions",

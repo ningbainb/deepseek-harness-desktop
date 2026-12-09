@@ -1,4 +1,5 @@
 export const STABLE_DESKTOP_TAG_PREFIX = 'desktop-v'
+export const DESKTOP_700_TAG = 'v7.0.0'
 export const BETA_DESKTOP_TAG_PREFIX = 'desktop-beta-v'
 
 const numeric = '(0|[1-9]\\d*)'
@@ -11,7 +12,13 @@ export function isExactStableDesktopVersion(value) {
   return parsed !== undefined && parsed.prerelease === undefined
 }
 
+export function stableDesktopTagForVersion(version) {
+  if (!isExactStableDesktopVersion(version)) return undefined
+  return version === '7.0.0' ? DESKTOP_700_TAG : `${STABLE_DESKTOP_TAG_PREFIX}${version}`
+}
+
 export function stableDesktopVersionFromTag(tag) {
+  if (tag === DESKTOP_700_TAG) return '7.0.0'
   if (typeof tag !== 'string' || !tag.startsWith(STABLE_DESKTOP_TAG_PREFIX)) return undefined
   const version = tag.slice(STABLE_DESKTOP_TAG_PREFIX.length)
   return isExactStableDesktopVersion(version) ? version : undefined

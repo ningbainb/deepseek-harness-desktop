@@ -9,6 +9,7 @@ on:
   push:
     tags:
       - desktop-v*
+      - v7.0.0
 
 permissions:
   contents: read
@@ -23,6 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       publish: ${{ steps.meta.outputs.publish }}
+      tag: ${{ steps.meta.outputs.tag }}
       assets: ${{ steps.meta.outputs.assets }}
     steps:
       - uses: actions/checkout@v4
@@ -450,6 +452,7 @@ jobs:
     env:
       PREFLIGHT_RUN_ID: ${{ inputs.verified_run }}
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+      RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -462,7 +465,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PREFLIGHT_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="desktop-v$RELEASE_VERSION"
+          tag="$RELEASE_TAG"
           base="repos/$GITHUB_REPOSITORY"
           RELEASE_COMMIT="$(gh api "$base/commits/$tag" --jq .sha)"
           export RELEASE_COMMIT
@@ -501,7 +504,7 @@ jobs:
           RELEASE_COMMIT: ${{ steps.preflight.outputs.commit }}
         run: |
           set -euo pipefail
-          tag="desktop-v$RELEASE_VERSION"
+          tag="$RELEASE_TAG"
           base="repos/$GITHUB_REPOSITORY"
           test "$(gh api "$base/commits/$tag" --jq .sha)" = "$RELEASE_COMMIT"
           release_tags="$(gh api --paginate "$base/releases?per_page=100" --jq '.[].tag_name')"
@@ -511,7 +514,7 @@ jobs:
           fi
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v${{ needs.metadata.outputs.version }}
+          tag_name: ${{ needs.metadata.outputs.tag }}
           name: DeepSeek Harness Desktop ${{ needs.metadata.outputs.version }} 正式版
           body_path: verified-release-source/docs/launch/release-notes.md
           prerelease: false

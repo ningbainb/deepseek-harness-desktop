@@ -44,7 +44,7 @@ The Desktop version is `apps/dsh-desktop/package.json`; root `package.json` must
 
 | Channel | Tag | Package version | Updater metadata | User behavior |
 | --- | --- | --- | --- | --- |
-| Stable | `desktop-vX.Y.Z` | Final version | `latest.yml` | Default; no prerelease and no automatic downgrade |
+| Stable | `desktop-vX.Y.Z` (7.0.0 uses `v7.0.0`) | Final version | `latest.yml` | Default; no prerelease and no automatic downgrade |
 | Beta | `desktop-beta-vX.Y.Z-prerelease` | Prerelease version | `beta.yml` | Explicit opt-in; no automatic downgrade |
 
 ## Required verification

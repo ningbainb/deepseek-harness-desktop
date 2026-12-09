@@ -2,12 +2,15 @@ import assert from 'node:assert/strict'
 import { appendFile, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { classifyDesktopReleaseMetadata } from './desktop-release-metadata.mjs'
+import { stableDesktopTagForVersion } from '../website/desktop-release-version.mjs'
 import { combinedChecksumFile, nativePlatforms, preflightFile, prepareNativeReleaseAssets } from './finalize-three-platform-receipts.mjs'
 
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'))
 
 export function validatePromotionSource({ run, jobs, repository, commit, runId, version }) {
-  classifyDesktopReleaseMetadata({ version, eventName: 'push', ref: `refs/tags/desktop-v${version}` })
+  const tag = stableDesktopTagForVersion(version)
+  assert.ok(tag)
+  classifyDesktopReleaseMetadata({ version, eventName: 'push', ref: `refs/tags/${tag}` })
   assert.match(runId, /^[1-9]\d*$/u)
   assert.match(commit, /^[a-f0-9]{40}$/u)
   assert.equal(String(run.id), runId)

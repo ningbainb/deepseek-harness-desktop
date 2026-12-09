@@ -1,10 +1,28 @@
-# DeepSeek Harness Desktop 6.2.3
+# DeepSeek Harness Desktop 7.0.0
 
 ## 中文
 
 ### 本次亮点
 
-本版统一配置目录规则、强化启动自动修复验证，并同步记忆组件构建产物。继续使用官方 DSH 0.2.3-alpha.2 内核。
+7.0.0 围绕「本机自主成长、Pilot 主动工作流、效率与防护引擎、原生统一界面」四条主线升级桌面体验，继续基于官方 DSH 0.2.3-alpha.2 Runtime。
+
+- **本机成长中心与首次分层引导** 在「拓展坞 → 桌面设置 → 个人偏好」提供原生 Bento 风格成长概览与一键首次引导（智能成长 / 仅本机记录），支持按来源独立控制授权级别、查看今天 / 本周 / 近 30 天报告、失败归因分布与趋势折线图，并可固定入口到侧栏；原生设置与内嵌视图共享同一套浅色/深色主题与窄窗（499px/520px）布局。 [中文预览操作说明](../plans/7.0-evolution/preview-workflows.md#中文)
+- **本机记忆与对话内可核对复用证据** 启用对话成长证据后，桌面核对已完成会话中的中英文明确偏好、纠正与记忆请求；单独授权空闲复盘后在接电空闲时生成待确认建议，支持来源回查与有效期管理。当本机记忆注入当前对话时，回复尾部展示可展开的「已复用」证据胶囊，按来源作用域、摘要与时间可核对，未命中时保持零打扰。 [记忆复盘](../plans/7.0-evolution/phase-2.md#空闲对话记忆复盘)
+- **扩展技能提炼、配对评测与版本回滚** 技能蒸馏从日历、EPUB、ZIP 扩展至文件操作、Shell 测试、表格、文档与代码审阅等通用工具任务，并附带通用反思指导；配对评测继续保留冻结留出集、请求上限授权、本机判分、试运行与一键恢复旧版。 [草案与评测](../plans/7.0-evolution/phase-3.md#从任务验收建立技能草案)
+- **Pilot 主动工作流** 任务看板新建窗口内置折叠式「智能工作流规则」与一键「从提示词自动识别」，并注册 `pilot_compile_workflow` 工具，可将自然语言意图编译为带定时、目录变化、网页变化或任务状态触发条件、请求预算、审批闸门与恢复策略的持久工作流；文件夹与网页变化监控器已接入实时触发派发。
+- **效率与防护引擎（上下文预算、自适应推理、CacheMax、Loop Guard）** 引入 CJK 感知上下文预算与压力控制、按任务复杂度自适应推理档位（显式设置与支持 `max` 的模型原样保留，低档模型自动兼容）、多供应商提示缓存命中统计、识别重复未变文件读取 / 连续相同失败调用 / 重复委派的 Loop Guard，以及扩展后台例行任务预算与中断结算。用量与余额页新增「效率与防护统计」实时卡片，按币种同时展示 Agent 委派费用估算。 [效率进度](../plans/7.0-evolution/phase-4.md) · [并行委派](../plans/7.0-evolution/phase-5.md#性价比模式的并行委派)
+- **续读长输出和表格** nbfast 折叠长测试日志中的重复通过项、保留失败细节并支持按引用逐字节回读原文；表格预览截断时可直接沿游标续读。 [原始输出与表格续读](../plans/7.0-evolution/phase-4.md#nbfast-原始输出与表格续读)
+- **社区工作包升级与鲸鱼桌宠提醒** 「环境预设」内置发布前变更审阅、费用明细核对、来源证据笔记、可发布内容审稿四套工作包，均已打包 `SKILL.md` 技能、`playbook.json` 操作剧本与 `mini-app.dshapp.json` 私人小应用，支持冲突预览、示例复制与原子回滚且不覆盖用户已有任务模板；技能目录页新增快捷入口。鲸鱼桌宠在存在待审批任务或待确认成长建议时主动弹出可点击/可忽略的轻提醒气泡。 [导入与使用](../plans/7.0-evolution/preview-workflows.md#导入社区工作包)
+- **bai Evolution v1 客户端与授权恢复** 保留浏览器授权与手动 Key 接入及目录写入失败时的本地 Key 自动回滚；新增 bai Evolution v1 桌面接口客户端（能力探测、余额、费率、用量、服务状态与成长预算预留），在服务端未就绪时自动平滑降级为本机估算并清晰提示。 [bai 授权与服务范围](../plans/7.0-evolution/phase-6.md#bai-授权与服务范围)
+
+- **框选截屏快捷键** 默认使用 Alt+Shift+S。可在拓展坞录制自定义组合、选用预设、禁用或恢复默认值。注册冲突时保留上一个可用快捷键。
+
+#### 7.0 新能力与体验优化
+
+- **本机成长中心、记忆复用证据与技能提炼** 对话内展示可核对的记忆与技能复用来源，空闲复盘纳入用户纠偏，并将记忆与技能趋势合并至近 30 天成长报告。
+- **对话缓存省流、Loop Guard 与性价比自适应推理** 按模型真实上下文窗口动态控制注入与预算，拦截重复读/失败重试/重复派发，支持按任务复杂度自适应调节推理档位并接入 bai 实时费率。
+- **Pilot 主动工作流与四套社区工作包** 支持目录变动、网页更新与任务状态触发自动执行并受预算与审批约束；拓展坞预置开发者、办公、研究与创作四套开箱即用工作包。
+- **原生极简界面打磨与桌宠生命周期修复** 统一拓展坞与各设置卡片原生风格，彻底修复大肥鱼与 Q 版鲸鱼桌宠重启自动关闭、切换回弹及热加载失效问题。
 
 #### 6.2.3 修复与改进
 
@@ -92,7 +110,7 @@
 
 #### 连接、截屏、皮肤与桌面体验
 
-- **增强框选截屏（准星、像素标尺、全屏与隐藏主窗）** 点击输入栏截屏按钮或按 Ctrl+Alt+Shift+4 启动：提供高精度对齐准星、实时物理像素尺寸、一键截取全屏，以及「隐藏主窗重截」抓取底层窗口并直接插入对话。
+- **增强框选截屏（准星、像素标尺、全屏与隐藏主窗）** 点击输入栏截屏按钮或按 Alt+Shift+S 启动，并可在「拓展坞 → 桌面设置」自由录制自定义全局快捷键或切换快捷预设；支持对齐准星、实时像素尺寸、一键全屏与「隐藏主窗重截」直接插入对话。
 - **导入 OpenSSH 别名、通配默认值与跳板机** SSH 主机设置支持多 Host 别名、通配默认值与排除项，连接跳板机与目标主机时分别独立核对身份。
 - **支持 PAM 键盘交互认证与私钥自动解析** 密码主机可按需回退 PAM 键盘交互认证，导入支持带引号的 IdentityFile、Windows 用户目录及同目录默认私钥。
 - **SSH 主机密钥核对与系统级凭据保护** 匹配 known_hosts 哈希记录并在首次连接核对 SHA-256 指纹，密钥变更或撤销即阻断；使用操作系统加密保护 SSH 与 IM 凭据。
@@ -125,21 +143,43 @@
 
 ### 验证
 
-本版由同一提交的 Windows x64、macOS arm64 和 Linux x64 原生流水线进行验收。Windows 验收覆盖从 6.2.2 下载更新、安装、重启和保留用户数据。发布流程验证各平台产物的 SHA-256，并核对 Windows 更新元数据中的实际安装包字节数和 SHA-512。
+Windows 源码 `3176709b` 的 80 组核心回归中，76 组通过、4 组失败，随后四项定向复测均通过。集成候选 `5241804d` 记录的 Windows 阻断问题（bai 首次登录空白根布局、拓展坞兼容锁 `FileLockError`、普通模式 `subagent` 入口与 SDK 类型错误）已在本轮修复并通过定向验证（`verify-bai-onboarding.mjs`、`verify-value-mode-delegation.mjs`、`tsc --noEmit` 与核心单测全部通过，兼容锁零冲突）。 [原始回执与复测记录](../plans/7.0-evolution/phase-7.md#windows-核心源码回归的四项失败复测)
+
+本轮在隔离临时 `DSH_HOME` 下使用真实模型 `opencode-go / deepseek-v4.1-flash` 完成端到端实测，覆盖普通模式 `subagent` 与 `pilot_compile_workflow` 工具调用、本机记忆注入与可展开「已复用」证据胶囊、成长中心一键引导与 30 天报告、社区工作包 `dsh-release-review` 真实安装与 `/dsh-release-review` 审阅验收、用量页实时效率统计卡片，以及浅色/深色主题与 520px 窄窗视觉核对。22 类基准五配置完整对照、bai Evolution v1 生产服务端联调，以及 macOS/Linux 原生验收仍待后续门禁完成。 [真实模型复验与工作负载证据](../plans/7.0-evolution/phase-7.md#工作负载证据)
 
 ### 下载与校验
 
-Windows 可用应用内的「检查更新」升级，也可下载安装包覆盖安装。macOS arm64 提供 DMG 和 ZIP，Linux x64 提供 DEB。从同一个发行页获取安装包和 SHA256SUMS.txt 后核对摘要。 [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.3)
+请从对应的 GitHub Release 下载适合当前系统的安装包，并核对发布资产中的 SHA-256 清单。Windows x64、macOS arm64 和 Linux x64 的产物分别由原生工作流验证。 [三端发布流程](../ci-and-release-testing.md)
 
 ### 说明
 
-这是社区维护的开源桌面应用。Windows 安装包未签名，macOS 和 Linux 为 Preview，macOS 需要 13 或更高版本。额外会话日志上传、对话 DLP 和敏感路径确认沿用 6.2.0 的默认关闭策略。已有的显式隐私设置继续生效。
+记忆复盘和任务复盘分别授权。暂停可保留已有复盘记录，关闭会清除相应成长证据。授权使用已保存的记忆后，相关内容可随当前请求发送给所选模型并在回复尾部标明复用出处。获准的个人例行任务与配对技能评测共用本机所有者滚动 24 小时内的 48 次请求额度。 [授权与额度](../plans/7.0-evolution/phase-5.md#后台模型请求额度)
+
+在拓展坞移动数据目录时，桌面先核对复制内容，再按官方 SDK 检查原会话在目标中的身份与可读性，验证失败时恢复先前的目录选择。Windows 源码复测覆盖正常 JSONL 提交、会话缺失回退和 SQLite 身份不匹配回退。自动 SQLite 跨根迁移和物理分支拓扑仍待产品验收。 [数据目录迁移与恢复](../plans/7.0-evolution/phase-1.md#windows-数据目录迁移与原档案回读)
 
 ## English
 
 ### Highlights
 
-This maintenance release aligns profile paths, strengthens startup repair verification and updates the packaged Memory component. It retains the official DSH 0.2.3-alpha.2 runtime.
+DeepSeek Harness Desktop 7.0.0 advances local autonomous growth, Pilot proactive workflows, efficiency and loop protection, and a unified native UI across light, dark, and narrow layouts while continuing on the official DSH 0.2.3-alpha.2 Runtime.
+
+- **Local Growth Center & tiered onboarding** Open Desktop Settings → Personal Preferences for native Bento growth KPIs, one-click first-run onboarding (Smart Growth vs. Local-Only), per-source consent controls, Today / This Week / 30-Day UTC reports, failure attribution chips, SVG trend charts, and a pinnable sidebar shortcut across light/dark themes and narrow (499px/520px) windows. [English preview guide](../plans/7.0-evolution/preview-workflows.md#english)
+- **Local memory & verifiable in-chat reuse evidence** With conversation growth evidence enabled, Desktop captures explicit CN/EN user preferences and corrections from completed conversations, supports separately authorized idle reviews, expiry dates, and provenance lookup, and renders an expandable "Reused" evidence chip under assistant turns whenever local memories are injected (staying silent when nothing matched). [Memory review](../plans/7.0-evolution/phase-2.md#空闲对话记忆复盘)
+- **Expanded skill distillation, paired evaluation & rollback** Skill distillation now spans calendar, EPUB, ZIP, file operations, shell testing, spreadsheets, documents, and code review with general reflection guidance, while keeping frozen holdout sets, authorized paired evaluations, trial runs, and one-click version restore. [Drafts and evaluation](../plans/7.0-evolution/phase-3.md#从任务验收建立技能草案)
+- **Pilot proactive workflows** The Task Board creation modal includes a collapsible Smart Workflow Rules section with one-click natural-language auto-detection, paired with the `pilot_compile_workflow` tool to compile schedules, folder-change, web-change, and task-state triggers with request budgets, approval gates, and recovery rules. Live folder and webpage watch rules dispatch directly into the workflow trigger coordinator.
+- **Efficiency & Loop Guard suite** Adds CJK-aware unified context budgeting, task-adaptive reasoning effort (preserving explicit settings and `max` compatibility), multi-provider prompt cache hit telemetry, Loop Guard protection against repetitive unchanged file reads / consecutive identical failures / duplicate turn delegations, and expanded background routine budget tracking with interrupted-run settlement. Usage & Balance now shows a live Efficiency & Guard telemetry card alongside per-currency delegated cost estimates. [Efficiency progress](../plans/7.0-evolution/phase-4.md) · [Parallel delegation](../plans/7.0-evolution/phase-5.md#性价比模式的并行委派)
+- **Continue reading long output and tables** nbfast folds repetitive passing entries in long test logs, keeps failure details visible, and retrieves exact original output by reference; truncated table previews resume directly from returned cursors. [Original output and table cursors](../plans/7.0-evolution/phase-4.md#nbfast-原始输出与表格续读)
+- **Upgraded Community Work Packs & Whale Pet reminders** All four built-in Environment Preset work packs (Release Review, Expense Reconciliation, Evidence Notes, Publishable Content Review) now bundle `SKILL.md`, `playbook.json` operation playbooks, and `mini-app.dshapp.json` personal mini-apps with conflict preview, example copy, and atomic rollback without overwriting existing user task templates; the Skills panel adds a quick shortcut. The Whale Pet companion displays clickable, dismissible notifications for pending approvals and growth suggestions. [Import and use a work pack](../plans/7.0-evolution/preview-workflows.md#import-a-community-work-pack)
+- **bai Evolution v1 client & auth recovery** Retains browser OAuth, manual key setup, and local key rollback when catalog saves fail, while adding the bai Evolution v1 desktop client (`/v1/desktop/{capabilities,balance,prices,usage,service-status,growth/reservations}`) with graceful fallback to local estimates when server endpoints are unavailable. [bai authorization and service scope](../plans/7.0-evolution/phase-6.md#bai-授权与服务范围)
+
+- **Region screenshot shortcut** Use Alt+Shift+S by default. Record a custom shortcut, choose a preset, disable it, or restore the default in the Extension Dock. The previous working shortcut remains active if registration fails.
+
+#### 7.0 highlights and refinements
+
+- **Local Growth Center, Reuse Evidence & Skill Distillation** Shows verifiable memory and skill reuse evidence in chat, includes user corrections in idle review, and merges memory and skill reuse into 30-day growth trends.
+- **Prompt Cache Savings, Loop Guard & Adaptive Reasoning** Tracks real per-model context windows and prompt-prefix stability, blocks redundant tool loops, adapts Value Mode reasoning effort by complexity, and bridges live bai pricing.
+- **Pilot Proactive Workflows & 4 Community Work Packs** Runs budget- and approval-gated workflows on folder, web, or task-state events, alongside 4 ready-to-import work packs in the Extension Dock.
+- **Native UI Polish & Companion Pet Lifecycle Fix** Unifies Extension Dock and settings surfaces with native minimalism, and fixes restart persistence and hot-toggle visibility for both Dafeiyu and Q-version pets.
 
 #### 6.2.3 fixes and improvements
 
@@ -227,7 +267,7 @@ This maintenance release aligns profile paths, strengthens startup repair verifi
 
 #### Connections, Capture, Skins & Desktop
 
-- **Enhanced region screenshot (crosshair, live size, full-screen & hide-window)** Start from the composer or Ctrl+Alt+Shift+4 with alignment crosshairs, live pixel dimensions, one-click full-screen capture, and Hide DSH capture to grab windows behind the app.
+- **Enhanced region screenshot (crosshair, live size, full-screen & hide-window)** Start from the composer or Alt+Shift+S, or customize the global shortcut in Extension Dock → Desktop Settings; supports alignment crosshairs, live pixel dimensions, full-screen capture, and Hide DSH capture.
 - **Import OpenSSH aliases, defaults & jump hosts** SSH settings read multiple Host aliases, wildcard defaults and exclusions, verifying jump hosts and destinations individually.
 - **SSH keyboard-interactive auth & key discovery** Fall back to PAM keyboard-interactive authentication and parse quoted IdentityFile paths, Windows home paths and default keys cleanly.
 - **SSH host-key verification & OS credential storage** Verify hashed known_hosts entries and SHA-256 fingerprints on connect, blocking changed keys, with OS-protected storage for SSH and IM credentials.
@@ -260,12 +300,16 @@ This maintenance release aligns profile paths, strengthens startup repair verifi
 
 ### Verification
 
-The native release workflow verifies Windows x64, macOS arm64 and Linux x64 against the same source commit. The Windows upgrade suite checks the download from Desktop 6.2.2, installation, restart and user data preservation. Release verification checks SHA-256 for the distributed artifacts and compares Windows updater metadata against the actual installer size and SHA-512.
+The Windows source regression at `3176709b` completed all 80 suites (76 passes, 4 failures, followed by 4 passing focused rechecks). Windows blockers identified on `5241804d` — bai first-run blank root shell, Extension Dock compatibility lock `FileLockError`, normal-mode `subagent` tool availability, and SDK typecheck errors — have been fixed and verified (`verify-bai-onboarding.mjs`, `verify-value-mode-delegation.mjs`, `tsc --noEmit`, and targeted unit suites passing with zero lock errors). [Original results and focused rechecks](../plans/7.0-evolution/phase-7.md#windows-核心源码回归的四项失败复测)
+
+End-to-end live verification using `opencode-go / deepseek-v4.1-flash` in isolated temporary `DSH_HOME` directories confirmed normal-mode `subagent` and `pilot_compile_workflow` execution, local memory recall with the expandable in-chat reuse evidence chip, Growth Center first-run onboarding and 30-day reports, real `dsh-release-review` work pack installation and execution, the live Efficiency & Guard telemetry card, and light/dark + 520px narrow layouts. The full 22-benchmark A–E matrix, live production bai v1 server verification, and native macOS/Linux CI release gates remain pending. [Live verification and workload evidence](../plans/7.0-evolution/phase-7.md#工作负载证据)
 
 ### Download and verification
 
-On Windows, use Check for Updates or run the installer over the existing installation. macOS arm64 users can download a DMG or ZIP. Linux x64 users can download a DEB. Verify the installer against SHA256SUMS.txt from the same release. [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.3)
+Download the installer for your system from the GitHub Release and verify it against the accompanying SHA-256 checksums. Windows x64, macOS arm64, and Linux x64 artifacts are verified by their native workflows. [Three-platform release process](../ci-and-release-testing.md)
 
 ### Notice
 
-DeepSeek Harness Desktop is a community-maintained open-source application. The Windows installer is unsigned. macOS and Linux builds are previews, and macOS requires version 13 or later. Extra session-log uploads, conversation DLP and sensitive-path confirmation remain off by default, and explicit privacy preferences continue to apply.
+Memory review and task review have separate permissions. Pausing keeps existing review records available. Turning a review off clears its growth evidence. With permission to use saved memories, relevant content can accompany the current request to the selected model and is surfaced in the per-turn reuse chip. Authorized personal routines and paired skill evaluations share a rolling allowance of 48 requests per local owner over 24 hours. [Authorization and request allowance](../plans/7.0-evolution/phase-5.md#后台模型请求额度)
+
+When you move the data directory from the Extension Dock, Desktop verifies the copy and uses the official SDK to check that the original sessions remain identifiable and readable at the destination. Failed verification restores the previous directory selection. Windows source rechecks cover a valid JSONL move, rollback when a session is missing, and rollback on a SQLite identity mismatch. Automatic SQLite migration across roots and physical branch topology still await product acceptance. [Data directory migration and recovery](../plans/7.0-evolution/phase-1.md#windows-数据目录迁移与原档案回读)

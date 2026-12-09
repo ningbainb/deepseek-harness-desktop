@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { STABLE_DESKTOP_TAG_PREFIX, compareDesktopVersionCores, parseDesktopVersionCore, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
+import { DESKTOP_700_TAG, STABLE_DESKTOP_TAG_PREFIX, compareDesktopVersionCores, parseDesktopVersionCore, stableDesktopTagForVersion, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -38,8 +38,8 @@ export function evaluateDesktopVersionFloor({ version, tags }) {
 }
 
 async function listGitTags() {
-  const pattern = `${STABLE_DESKTOP_TAG_PREFIX}*`
-  const { stdout: local } = await execFileAsync('git', ['tag', '--list', pattern], { encoding: 'utf8' })
+  const patterns = [`${STABLE_DESKTOP_TAG_PREFIX}*`, DESKTOP_700_TAG]
+  const { stdout: local } = await execFileAsync('git', ['tag', '--list', ...patterns], { encoding: 'utf8' })
   const tags = local.split(/\r?\n/u).filter(Boolean)
   const { stdout: shallow } = await execFileAsync('git', ['rev-parse', '--is-shallow-repository'], { encoding: 'utf8' })
   if (shallow.trim() === 'false') return tags
@@ -49,7 +49,7 @@ async function listGitTags() {
   const refPrefix = 'refs/tags/'
   const { stdout } = await execFileAsync(
     'git',
-    ['ls-remote', '--tags', '--refs', 'origin', `${refPrefix}${pattern}`],
+    ['ls-remote', '--tags', '--refs', 'origin', ...patterns.map(pattern => `${refPrefix}${pattern}`)],
     { encoding: 'utf8' },
   ).catch(() => { throw new Error('Unable to verify Desktop release tags from origin') })
   for (const line of stdout.split(/\r?\n/u)) {
@@ -71,7 +71,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else if (ok) {
     console.log(`desktop version ${current} satisfies the ${floor} release floor`)
   } else {
-    console.error(`desktop version ${current} is older than the latest release tag desktop-v${floor}`)
+    console.error(`desktop version ${current} is older than the latest release tag ${stableDesktopTagForVersion(floor)}`)
     console.error('Raise apps/dsh-desktop/package.json to at least the released version.')
     process.exitCode = 1
   }
