@@ -380,7 +380,7 @@ export class BoardController {
     const { task, tasks } = applyCreateTask(this.tasks, input, this.now(), this.uuid())
     if (task === undefined) return undefined
     this.tasks = [...tasks]
-    this.persistAndNotify()
+    void this.enqueueWrite(this.tasks, { rebaseCreation: true })
     return task
   }
 
@@ -667,7 +667,7 @@ export class BoardController {
   /** Retry only the local differences, preserving unrelated Host/SSE updates. */
   async retryPersistence(): Promise<boolean> {
     if (this.persistence === 'saving') return false
-    return this.enqueueWrite(this.tasks, true)
+    return this.enqueueWrite(this.tasks, { reload: true })
   }
 
   /** Explicitly discard a draft, only after a fresh authoritative read succeeds. */
@@ -694,7 +694,9 @@ export class BoardController {
     return result
   }
 
-  private enqueueWrite(candidate: TaskRecord[], reload = false, onFailure?: () => void): Promise<boolean> {
+  private enqueueWrite(candidate: TaskRecord[], {
+    reload = false, onFailure, rebaseCreation = false,
+  }: { reload?: boolean; onFailure?: () => void; rebaseCreation?: boolean } = {}): Promise<boolean> {
     const version = ++this.writeVersion
     const base = this.draftBase ?? this.savedTasks
     this.draftBase ??= this.savedTasks
@@ -726,7 +728,20 @@ export class BoardController {
       }
       return ok
     }
-    const save = (): boolean | Promise<boolean> => {
+    const reloadAndSave = (): Promise<boolean> => Promise.resolve().then(() => this.loadSavedTasks()).then(tasks => {
+      this.savedTasks = tasks
+      this.externalReadFailed = false
+      return save(false)
+    }, error => settle(false, undefined, error))
+    const save = (canRebase: boolean): boolean | Promise<boolean> => {
+      const handleFailure = (error: unknown): boolean | Promise<boolean> => {
+        if (canRebase && !this.disposed && error instanceof TaskLedgerV3ConflictError && error.current !== undefined) {
+          // A creation can follow unrelated Host edits once the saved ancestor is refreshed.
+          // The three-way merge still refuses competing edits before writing anything.
+          return reloadAndSave()
+        }
+        return settle(false, undefined, error)
+      }
       try {
         if (this.externalReadFailed) throw new Error('task ledger reload failed')
         // A prior local write may have been acknowledged while this edit was
@@ -738,17 +753,15 @@ export class BoardController {
             this.rememberEvidence(saved)
             for (const item of evidence) this.sharedEvidenceDrafts.delete(item.evidenceId)
             return settle(true, tasks)
-          }, error => settle(false, undefined, error))
+          }, handleFailure)
         }
         const result = this.deps.store.saveChecked !== undefined
           ? this.deps.store.saveChecked(tasks)
           : this.deps.store.save(tasks)
-        return isPromise(result) ? result.then(() => settle(true, tasks), error => settle(false, undefined, error)) : settle(true, tasks)
-      } catch (error) { return settle(false, undefined, error) }
+        return isPromise(result) ? result.then(() => settle(true, tasks), handleFailure) : settle(true, tasks)
+      } catch (error) { return handleFailure(error) }
     }
-    const operation = (): boolean | Promise<boolean> => reload
-      ? Promise.resolve().then(() => this.loadSavedTasks()).then(tasks => { this.savedTasks = tasks; this.externalReadFailed = false; return save() }, error => settle(false, undefined, error))
-      : save()
+    const operation = (): boolean | Promise<boolean> => reload ? reloadAndSave() : save(rebaseCreation)
     // A Host read advances both its tasks and the transport revision. Compute
     // the merge only after that pair has reached the controller.
     const predecessor = this.writeQueue ?? this.externalRead
@@ -845,9 +858,11 @@ export class BoardController {
   private async persistExecutionStart(previousTasks: TaskRecord[]): Promise<boolean> {
     const previousIds = new Set(previousTasks.flatMap(task => task.executions.map(execution => execution.id)))
     const newExecutions = this.tasks.flatMap(task => task.executions.filter(execution => !previousIds.has(execution.id)).map(execution => ({ id: execution.id, status: previousTasks.find(previous => previous.id === task.id)?.status ?? 'todo' as TaskStatus })))
-    const attempt = this.enqueueWrite(this.tasks, false, () => {
-      for (const execution of newExecutions) this.rejectedAdmissions.set(execution.id, execution.status)
-      this.tasks = this.removeRejectedAdmissions(this.tasks)
+    const attempt = this.enqueueWrite(this.tasks, {
+      onFailure: () => {
+        for (const execution of newExecutions) this.rejectedAdmissions.set(execution.id, execution.status)
+        this.tasks = this.removeRejectedAdmissions(this.tasks)
+      },
     })
     const version = this.writeVersion
     try {

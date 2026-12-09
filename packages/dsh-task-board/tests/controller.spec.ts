@@ -9,6 +9,7 @@ import { ExecutionService, type ExecutionEvent } from '../src/core/execution.ts'
 import { EvidenceReviewService } from '../src/core/review.ts'
 import { createProject, type Evidence, type TaskRunReference } from '../src/core/runs.ts'
 import { InMemoryTaskStore, type TaskStore } from '../src/core/store.ts'
+import { createLedgerDocumentV3, TaskLedgerV3ConflictError } from '../src/core/store-v3.ts'
 import { createTask, startExecution, type TaskRecord } from '../src/core/tasks.ts'
 
 const NOW = 1_700_000_000_000
@@ -66,6 +67,34 @@ function makeController(stub = new StubExec()) {
   controller.start()
   return { controller, sessions, store, stub }
 }
+
+it('rebases a new task once when the Host saves an unrelated edit during creation', async () => {
+  const original = createTask({ title: 'Original', description: '', prompt: 'Run' }, NOW, 'existing')
+  const remote = { ...original, title: 'Edited in another window' }
+  const current = createLedgerDocumentV3({ tasks: [remote], revision: 2, updatedAt: NOW })
+  const save = vi.fn<TaskStore['save']>()
+    .mockRejectedValueOnce(new TaskLedgerV3ConflictError(current))
+    .mockResolvedValueOnce(undefined)
+  const load = vi.fn()
+    .mockResolvedValueOnce([original])
+    .mockResolvedValueOnce([remote])
+  const controller = new BoardController({
+    store: { load, save, clear: vi.fn() },
+    exec: new StubExec() as unknown as ExecutionService,
+    sessions: new FakeSessions(),
+    now: () => NOW,
+    uuid,
+  })
+  await controller.start()
+  const created = controller.createTask({ title: 'New draft', description: '', prompt: 'Review it' })
+  expect(created).toBeDefined()
+  expect(await controller.waitForPersistence()).toBe(true)
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(save).toHaveBeenCalledTimes(2)
+  expect(save.mock.calls[1]?.[0]).toEqual([remote, created])
+  expect(controller.getSnapshot().tasks).toEqual([remote, created])
+  controller.dispose()
+})
 
 function seedTask(store: InMemoryTaskStore, overrides: Partial<Parameters<typeof createTask>[0] & { id: string }> = {}) {
   const task = createTask(
