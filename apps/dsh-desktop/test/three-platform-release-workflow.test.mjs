@@ -239,6 +239,22 @@ test('verified promotion downloads the exact preflight assets and publishes the 
   assert.equal(publication.with.overwrite_files, false)
 })
 
+test('the 7.0.0 compatibility release reuses verified artifacts and publishes only after validating the draft', async () => {
+  const { jobs, on } = YAML.parse(await readFile(workflowPath, 'utf8'))
+  assert.equal(on.workflow_dispatch.inputs.compatibility_700.type, 'boolean')
+  assert.ok(on.push.tags.includes('!desktop-v7.0.0'))
+  const steps = jobs['promote-verified'].steps
+  const verification = steps.findIndex(step => step.run?.includes('validate-three-platform-promotion.mjs assets'))
+  const canonical = steps.find(step => step.uses === 'softprops/action-gh-release@v2')
+  const compatibility = steps.find(step => step.name === 'Publish the verified 7.0.0 compatibility release')
+  assert.ok(verification >= 0 && steps.indexOf(compatibility) > verification)
+  assert.equal(canonical.if, '${{ !inputs.compatibility_700 }}')
+  assert.equal(compatibility.if, 'inputs.compatibility_700')
+  assert.match(compatibility.run, /gh release create .*--draft/u)
+  assert.match(compatibility.run, /gh release edit .*--draft=false --latest/u)
+  assert.ok(compatibility.run.indexOf('verify_assets "$draft_id"') < compatibility.run.indexOf('gh release edit'))
+})
+
 const artifactNames = [
   'DeepSeek-Harness-Desktop-Setup-5.2.0-x64.exe',
   'DeepSeek-Harness-Desktop-5.2.0-arm64.dmg',

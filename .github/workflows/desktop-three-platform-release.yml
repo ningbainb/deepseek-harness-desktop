@@ -6,9 +6,14 @@ on:
       verified_run:
         description: Publish artifacts from this successful preflight run ID using the existing stable tag
         type: string
+      compatibility_700:
+        description: Publish verified 7.0.0 assets under the legacy Desktop update tag
+        type: boolean
+        default: false
   push:
     tags:
       - desktop-v*
+      - '!desktop-v7.0.0'
       - v7.0.0
 
 permissions:
@@ -499,6 +504,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Check that the release can be created without replacing an existing one
+        if: ${{ !inputs.compatibility_700 }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ steps.preflight.outputs.commit }}
@@ -513,6 +519,7 @@ jobs:
             exit 1
           fi
       - uses: softprops/action-gh-release@v2
+        if: ${{ !inputs.compatibility_700 }}
         with:
           tag_name: ${{ needs.metadata.outputs.tag }}
           name: DeepSeek Harness Desktop ${{ needs.metadata.outputs.version }} 正式版
@@ -521,6 +528,46 @@ jobs:
           overwrite_files: false
           fail_on_unmatched_files: true
           files: release-assets/*
+
+      - name: Publish the verified 7.0.0 compatibility release
+        if: inputs.compatibility_700
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ steps.preflight.outputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_VERSION" = '7.0.0'
+          test "$RELEASE_TAG" = 'v7.0.0'
+          alias_tag='desktop-v7.0.0'
+          base="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$base/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_COMMIT"
+          test "$(gh api "$base/git/matching-refs/tags/$alias_tag" --jq length)" = 0
+          gh api --paginate "$base/releases?per_page=100" --jq '.[].tag_name' > release-tags.txt
+          if grep -Fxq "$alias_tag" release-tags.txt; then
+            echo "Compatibility release already exists"
+            exit 1
+          fi
+          canonical_id="$(gh api "$base/releases/tags/$RELEASE_TAG" --jq 'select(.draft == false and .prerelease == false) | .id')"
+          [[ "$canonical_id" =~ ^[1-9][0-9]*$ ]]
+          for file in release-assets/*; do
+            hash="$(sha256sum "$file" | cut -d ' ' -f 1)"
+            printf '%s\t%s\tsha256:%s\n' "${file##*/}" "$(stat -c %s "$file")" "$hash"
+          done | sort > expected-assets.tsv
+          verify_assets() {
+            gh api --paginate "$base/releases/$1/assets?per_page=100" --jq '.[] | select(.state == "uploaded") | [.name, .size, .digest] | @tsv' | sort > actual-assets.tsv
+            diff -u expected-assets.tsv actual-assets.tsv
+          }
+          verify_assets "$canonical_id"
+          printf '%s\n\n' '此发布使用与 v7.0.0 完全相同的安装包，供旧版桌面客户端发现更新。' > compatibility-notes.md
+          cat verified-release-source/docs/launch/release-notes.md >> compatibility-notes.md
+          gh release create "$alias_tag" --repo "$GITHUB_REPOSITORY" --draft --target "$RELEASE_COMMIT" --title 'DeepSeek Harness Desktop 7.0.0 正式版' --notes-file compatibility-notes.md release-assets/*
+          draft_id="$(gh api --paginate "$base/releases?per_page=100" --jq '.[] | select(.tag_name == "desktop-v7.0.0" and .draft and (.prerelease | not)) | .id')"
+          [[ "$draft_id" =~ ^[1-9][0-9]*$ ]]
+          test "$(gh api "$base/releases/$draft_id" --jq .target_commitish)" = "$RELEASE_COMMIT"
+          verify_assets "$draft_id"
+          gh release edit "$alias_tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "$base/commits/$alias_tag" --jq .sha)" = "$RELEASE_COMMIT"
+          test "$(gh api "$base/releases/latest" --jq .tag_name)" = "$alias_tag"
 
   publish:
     needs: [metadata, windows, macos, linux, verify-artifacts]
