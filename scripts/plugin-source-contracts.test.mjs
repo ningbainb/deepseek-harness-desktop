@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import test from 'node:test'
@@ -41,17 +41,13 @@ test('the checked-in Desktop compat entry resolves its checked-in runtime chunks
   const root = resolve(packages, '..')
   const packagePath = 'packages/dsh-desktop-compat'
   const lib = `${packagePath}/lib/`
-  const tempRoot = realpathSync(tmpdir())
-  const output = mkdtempSync(join(tempRoot, 'dsh-checked-in-runtime-'))
-  assert.equal(dirname(output), tempRoot)
-  const modules = join(output, 'node_modules')
-  t.after(() => {
-    rmSync(modules, { force: true })
-    rmSync(output, { recursive: true, force: true })
-  })
-  // Keep this copy outside the workspace scans while preserving package resolution.
+  // Keep the fixture out of source scans and in the package's normal Node lookup path.
+  const modules = join(root, packagePath, 'node_modules')
+  mkdirSync(modules, { recursive: true })
+  const output = mkdtempSync(join(modules, '.dsh-checked-in-runtime-'))
+  assert.equal(dirname(output), modules)
+  t.after(() => rmSync(output, { recursive: true, force: true }))
   copyFileSync(join(root, packagePath, 'package.json'), join(output, 'package.json'))
-  symlinkSync(join(root, packagePath, 'node_modules'), modules, process.platform === 'win32' ? 'junction' : 'dir')
   // Read the index so a local rebuild cannot hide partially committed output.
   const files = execFileSync('git', ['ls-files', '-z', '--', lib], { cwd: root, encoding: 'utf8' }).split('\0')
   for (const file of files.filter(file => file.endsWith('.js'))) {
