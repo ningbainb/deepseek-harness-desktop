@@ -1326,7 +1326,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | packages/dsh-task-board/tests/board-persistence.spec.tsx | 2 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 4 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-use-cases.spec.ts | 1 | start |
-| runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 10 | start |
+| runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 11 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 6 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-network-faults.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-skill-invocation.mjs | 1 | start |

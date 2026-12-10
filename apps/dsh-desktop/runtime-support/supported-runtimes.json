@@ -114,7 +114,7 @@
         ],
         "patches": {
           "registry": "packages/dsh-desktop-compat/src/patch-registry.ts",
-          "sha256": "7fd3b66cce08746f723e3541e6b7e8ee14702afad32aa5376f4f5d49520dcb26",
+          "sha256": "29b12a06e3e4de60fa2c99af1308aeefea787518307a355617251c50e89e283b",
           "ids": [
             "cancellation-presentation",
             "cold-blank-session-checkpoint",
