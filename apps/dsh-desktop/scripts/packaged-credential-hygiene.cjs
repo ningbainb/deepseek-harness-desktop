@@ -30,8 +30,10 @@ async function physicalPath(root, name, type) {
 }
 
 async function* packagedScripts(directory) {
-  const root = await realpath(directory)
-  if (root !== resolve(directory)) throw new Error('Packaged credential check requires a physical staging directory')
+  const path = resolve(directory)
+  // System temporary paths can have an ancestor alias, such as /var on macOS.
+  if (!(await lstat(path)).isDirectory()) throw new Error('Packaged credential check requires a physical staging directory')
+  const root = await realpath(path)
   for (const [name, kind] of singleFiles) {
     const path = await physicalPath(root, name, 'isFile')
     if (path) yield { path, name, kind }

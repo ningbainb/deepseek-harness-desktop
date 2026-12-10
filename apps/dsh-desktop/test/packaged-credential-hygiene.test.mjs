@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile, link } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile, link, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -52,4 +52,19 @@ test('the artifact verifier rejects malformed sanitized translation code', async
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, "export async function googleTranslate() { throw new Error('Google translation is unavailable in this build'); }\nreturn {};\n")
   await assert.rejects(hygiene.verifyPackagedCredentials(root), /JavaScript syntax/)
+})
+
+test('allows a staging directory under a path alias while rejecting a linked staging directory', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-staging-alias-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const parent = join(root, 'parent')
+  const staging = join(parent, 'node_modules')
+  await mkdir(staging, { recursive: true })
+  const parentAlias = join(root, 'parent-alias')
+  const linkedStaging = join(root, 'linked-staging')
+  await symlink(parent, parentAlias, 'junction')
+  await symlink(staging, linkedStaging, 'junction')
+
+  await hygiene.verifyPackagedCredentials(join(parentAlias, 'node_modules'))
+  await assert.rejects(hygiene.verifyPackagedCredentials(linkedStaging), /physical staging directory/)
 })
