@@ -3,14 +3,18 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://1521003.xyz/</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-6.2.2-highlights.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 6.2.2 Windows 新功能亮点</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-7.0.0-pilot-workflow.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 7.0.0 Windows Pilot 主动工作流</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-6.2.2-feature-index.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 6.2.2 Windows 完整功能索引</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-7.0.0-growth-center.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 7.0.0 Windows 本机成长中心</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://1521003.xyz/assets/desktop-7.0.0-memory-management.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 7.0.0 Windows 本机记忆管理</image:title>
     </image:image>
     <image:image>
       <image:loc>https://1521003.xyz/assets/desktop-6.2.0-model-settings.webp</image:loc>

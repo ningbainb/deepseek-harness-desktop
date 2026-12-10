@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "version": "7.0.0",
+  "platform": "windows-x64",
+  "releaseCommit": "f8624d8ea543445a0060d40c13453ee33f144d20",
+  "verificationRun": "https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/48560743076",
+  "profile": "Isolated Windows test profiles with synthetic demonstration data",
+  "captures": [
+    {
+      "file": "desktop-7.0.0-pilot-workflow.webp",
+      "surface": "Pilot 主动工作流",
+      "channel": "source-electron",
+      "sourceCommit": "308417926396d94bd1b08c12783a77691e33d359",
+      "evidence": "Local Windows Electron source capture with a manually populated scheduling example.",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "d6cb9866c8f777a648c55190bf0bd1f0ccb20e40fcfe0635c19708d5e75ccb8b",
+      "originalSha256": "b2682ca606636f6517a787f68ddc3dcde8e95db7d675d73ac9fc4865ba8eb744"
+    },
+    {
+      "file": "desktop-7.0.0-growth-center.webp",
+      "surface": "本机成长中心",
+      "channel": "source-electron",
+      "sourceCommit": "f8624d8ea543445a0060d40c13453ee33f144d20",
+      "evidence": "Windows source acceptance via verify-task-run-feedback.mjs.",
+      "width": 1058,
+      "height": 1236,
+      "sha256": "c9cbd25cf336665dbc339ddf903e6e9b8ef2eee4a70f218184886dea9a9f6398",
+      "originalSha256": "bced0468f48b1f1ea5a053e973699c38bbdbf58724d57fdd7d892ac04785c5ce"
+    },
+    {
+      "file": "desktop-7.0.0-memory-management.webp",
+      "surface": "本机记忆管理",
+      "channel": "packaged-windows-qa",
+      "sourceCommit": "f8624d8ea543445a0060d40c13453ee33f144d20",
+      "evidence": "Windows native release acceptance, Desktop QA shard 5, Extension Dock.",
+      "width": 740,
+      "height": 648,
+      "sha256": "3dc0f4975e7a886d1b4843f7f9d79b6e595e95a27ae8f85b80ef419345f7c5c5",
+      "originalSha256": "826469ffb96320e09b0086995bb7256f51e93e5d1cb5f94ce24350494c276a0f"
+    }
+  ]
+}

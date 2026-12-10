@@ -4,9 +4,30 @@
 
 中文 | [English](README.en.md)
 
-DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、插件和任务自动化。
+DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、本机记忆、插件和任务自动化。
 
-[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 6.2.2 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-Setup-6.2.2-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 7.0.0 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-Setup-7.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+
+## 7.0.0 正式版
+
+- **本机成长中心**在「拓展坞 → 桌面设置 → 个人偏好」查看成长报告与待确认建议，按来源管理复盘授权。
+- **记忆复用**可在拓展坞管理本机记忆并控制对话引用。启用后，回复中的「已复用」可展开查看来源和摘要。
+- **Pilot 主动工作流**从任务看板设置定时、目录变化、网页变化等触发条件，并为任务配置确认规则、请求上限和失败重试。
+
+支持应用内更新的 Windows 版本可在「帮助 → 检查更新」升级。macOS 和 Linux 预览版可手动下载安装。
+
+[发行说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0#中文) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/48560743076) · [全部实机截图](https://1521003.xyz/#latest-features)
+
+![Windows 实机截图，Pilot 定时工作流](website/assets/desktop-7.0.0-pilot-workflow.webp)
+
+<details>
+<summary>本机成长中心和记忆管理实拍</summary>
+
+![Windows 成长中心实拍](website/assets/desktop-7.0.0-growth-center.webp)
+
+![Windows 本机记忆管理实拍](website/assets/desktop-7.0.0-memory-management.webp)
+
+</details>
 
 ## 6.2.2 正式版
 

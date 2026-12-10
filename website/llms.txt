@@ -1,19 +1,21 @@
 # DeepSeek Harness Desktop
 
-> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 6.2.2 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
+> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 7.0.0 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
 
-## Desktop 6.2.2
+## Desktop 7.0.0
 
-- Release tag: desktop-v6.2.2
-- Published: 2026-12-05
-- Source commit: 76857ecee3dcefe046ef8728be31f317731cf930
+- Release tag: desktop-v7.0.0
+- Compatibility release published: 2026-12-11 (Asia/Shanghai)
+- Source commit: f8624d8ea543445a0060d40c13453ee33f144d20
 - Platforms: Windows 10/11 x64, macOS 13+ on Apple Silicon (Preview), Linux x64 (Preview)
 - License: BSD-3-Clause
 
 ### Highlights
 
-- Conversation DLP and sensitive path prompts are opt-in by default. Explicit user preferences remain in effect.
-- This release recovers interrupted marketplace skin changes, clears stale profile locks, and uses consistent profile name validation.
+- Local Growth Center shows reports and pending suggestions, with separate approvals for each evidence source.
+- Review local memories and control whether relevant memories accompany requests to the selected model. When Desktop reuses a memory, expand the evidence chip in the reply to check its source and summary.
+- Pilot workflows can run on a schedule or respond to folder, web page, and task changes. Set confirmation rules, request limits, and retries per task.
+- Windows clients with in-app updates can use Help → Check for updates. macOS and Linux Preview users can install updates manually.
 
 - Switch between local AI assistants (Gemini / Antigravity CLI, Codex, OpenCode) per conversation or side by side in the right panel, with `/acp` support.
 - Faster, token-saving code inspection and edits (`nbfast`) with live token savings shown in the bottom usage bar.
@@ -29,11 +31,11 @@
 - Repository: https://github.com/ningbainb/deepseek-harness-desktop
 - Chinese README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.md
 - English README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.en.md
-- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2
-- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-Setup-6.2.2-x64.exe
-- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-arm64.dmg
-- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-amd64.deb
-- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/SHA256SUMS.txt
-- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/release-manifest.json
-- Windows screenshot provenance: https://1521003.xyz/assets/desktop-6.2.2-preview-provenance.json
+- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0
+- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-Setup-7.0.0-x64.exe
+- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.dmg
+- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-amd64.deb
+- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/SHA256SUMS.txt
+- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/release-manifest.json
+- Windows screenshot provenance: https://1521003.xyz/assets/desktop-7.0.0-preview-provenance.json
 - Privacy: https://1521003.xyz/privacy.html
