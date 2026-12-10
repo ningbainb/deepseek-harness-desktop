@@ -1658,6 +1658,7 @@ async function verifySkillDistillation() {
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'work-office' })
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  await page.locator(`[data-row-key="session:${sessionId}"][aria-selected="true"]`).waitFor({ state: 'visible', timeout: 30_000 })
   let board = await showBoard(page)
   await setReviewMode(page, await openReviewSettings(board, 'off'), 'active', 1, 0, 0)
   await board.getByRole('button', { name: /新建任务/u }).click()
