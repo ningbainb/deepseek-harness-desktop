@@ -184,7 +184,7 @@ test('tracked installer links reject third-party downloads and unverified mirror
 test('live release downloads keep verified assets on the mirror and other releases on GitHub', () => {
   const github = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/'
   const mirror = 'https://download.1521003.xyz/releases/'
-  for (const [tag, ver] of [['desktop-v5.5.0', '5.5.0'], ['desktop-v5.6.0', '5.6.0']]) {
+  for (const [tag, ver] of [['desktop-v5.6.0', '5.6.0'], ['desktop-v7.0.0', '7.0.0']]) {
     for (const asset of [`DeepSeek-Harness-Desktop-Setup-${ver}-x64.exe`, `DeepSeek-Harness-Desktop-${ver}-arm64.dmg`, `DeepSeek-Harness-Desktop-${ver}-amd64.deb`, 'SHA256SUMS.txt']) {
       assert.equal(resolveMirroredDownload(`${github}download/${tag}/${asset}`), `${mirror}${tag}/${asset}`)
     }
@@ -192,6 +192,8 @@ test('live release downloads keep verified assets on the mirror and other releas
   const next = `${github}download/desktop-v5.6.1/SHA256SUMS.txt`
   const releasePage = `${github}tag/desktop-v5.6.0`
   assert.equal(resolveMirroredDownload(next), next)
+  const retired = `${github}download/desktop-v5.5.0/SHA256SUMS.txt`
+  assert.equal(resolveMirroredDownload(retired), retired)
   assert.equal(resolveMirroredDownload(releasePage), releasePage)
 })
 

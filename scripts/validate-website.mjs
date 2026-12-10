@@ -2,7 +2,7 @@ import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { desktopDistributionLayout, stableWindowsInstallerVersions } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
-import { compareDesktopVersionCores, isExactStableDesktopVersion, parseDesktopVersionCore, stableDesktopTagForVersion } from '../website/desktop-release-version.mjs'
+import { compareDesktopVersionCores, isExactStableDesktopVersion, parseDesktopVersionCore, stableDesktopTagForVersion, STABLE_DESKTOP_TAG_PREFIX } from '../website/desktop-release-version.mjs'
 import { DESKTOP_GITHUB_ASSET_BASE, DESKTOP_GITHUB_REPOSITORY } from '../website/release-downloads.mjs'
 import { resolveMirroredDownload } from '../website/release-stats.mjs'
 
@@ -148,13 +148,17 @@ export async function collectWebsiteErrors(html, expectedVersion) {
     if (!/\balt=["'][^"']*["']/i.test(image[0])) errors.push(`image is missing alt text: ${image[0]}`)
   }
 
-  const officialInstaller = `${DESKTOP_GITHUB_ASSET_BASE}${stableDesktopTagForVersion(expectedVersion)}/${expectedArtifact}`
-  const mirrorInstaller = resolveMirroredDownload(officialInstaller)
+  const installerTags = [stableDesktopTagForVersion(expectedVersion), STABLE_DESKTOP_TAG_PREFIX + expectedVersion]
+  const mirrorInstallers = installerTags.flatMap(tag => {
+    const official = `${DESKTOP_GITHUB_ASSET_BASE}${tag}/${expectedArtifact}`
+    const mirror = resolveMirroredDownload(official)
+    return mirror === official ? [] : [mirror]
+  })
   for (const match of html.matchAll(/<a\b[^>]*\bdata-download-source=["'][^"']+["'][^>]*>/gi)) {
     const [href] = collectAttributeValues(match[0], 'href')
     const directGitHub = [DESKTOP_GITHUB_ASSET_BASE, `${DESKTOP_GITHUB_REPOSITORY}/releases/latest/download/`]
       .some(prefix => href?.toLowerCase().startsWith(prefix))
-    const verifiedMirror = mirrorInstaller !== officialInstaller && href === mirrorInstaller
+    const verifiedMirror = mirrorInstallers.includes(href)
     if (!directGitHub && !verifiedMirror) {
       errors.push(`tracked installer link must be a direct GitHub or verified first-party mirror download: ${match[0]}`)
     }

@@ -23,7 +23,7 @@
 - Safe per-turn workspace checkpoints for AI file edits without altering your Git history, side-by-side diff inspection, and undoable restores.
 - Offline Mermaid diagram rendering with SVG/PNG export and interactive in-chat tool cards.
 - Feishu, DingTalk, WeCom, and webhook notifications for task completion and approvals, plus on-demand Windows desktop control.
-- Preconfigured default first-party release mirror (`https://download.1521003.xyz/releases/`) with automatic regional selection and GitHub fallback.
+- The website provides first-party accelerated installers for 7.0.0. Windows in-app updates can select the regional mirror and fall back to GitHub.
 
 ## Links
 

@@ -1,4 +1,4 @@
-import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=5.6.0'
+import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=7.0.0-mirror'
 import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
 import { DESKTOP_UPDATE_PROVIDER } from './release-downloads.mjs'
 
@@ -89,6 +89,7 @@ async function hydrateLatestRelease() {
     const macosZipAsset = release.assets?.find(asset => asset.name?.endsWith('-arm64.zip'))
     document.documentElement.dataset.releaseVersion = version.replace(/^v/u, '')
     setLinks('.download-link', windowsDownload)
+    setText('[data-platform-download-label]', windowsDownload === installer.browser_download_url ? '官方下载' : '加速下载')
     for (const [platform, download] of Object.entries(platformDownloads)) {
       setLinks(`[data-platform="${platform}"]`, resolveMirroredDownload(download))
       if (platform === 'linux-x64') {

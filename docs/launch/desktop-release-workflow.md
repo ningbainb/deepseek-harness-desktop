@@ -1,5 +1,11 @@
 # DeepSeek Harness Desktop three-platform release workflow
 
+## 7.0.0 download mirror
+
+The mirror serves the 13 assets from the verified `desktop-v7.0.0` compatibility release. The website retains a direct link to GitHub Releases. Retiring the 5.5.0 R2 copy reclaimed 1,573,800,156 bytes. Existing 5.5.0 mirror URLs redirect to the corresponding GitHub assets. [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0) · [Mirror checksums](https://download.1521003.xyz/releases/desktop-v7.0.0/SHA256SUMS.txt)
+
+All 13 public mirror assets matched GitHub byte sizes and SHA-256 digests. The four installers returned matching HTTP 206 ranges. Direct probes in Beijing, Guangzhou, Nanjing, Shanghai and Chengdu received HTTP 206 for the Windows installer. The updater router extracted from the published Windows installer read matching bytes from the mirror and, with a simulated mirror HTTP 429, retried on GitHub with the same installer SHA-512. [Mainland probes](https://api.globalping.io/v1/measurements/2weLasnrktKEH90it00021f3n)
+
 ## 6.2.2 release record
 
 Commit 76857ecee3dcefe046ef8728be31f317731cf930 passed Windows x64, macOS arm64 and Linux x64 on native runners. Promotion reused the tested artifacts. All 13 public assets matched GitHub SHA-256 digests, and the Windows installer matched the updater SHA-512. The Windows suite verified in-app download, installation and Profile preservation from Desktop 6.2.1. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47470637072) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2)
