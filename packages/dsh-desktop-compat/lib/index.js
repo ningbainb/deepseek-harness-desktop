@@ -16045,7 +16045,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts"],
 		reason: "Flush the authoritative log before serializing title checkpoints so a cold sidebar can retain an acknowledged rename.",
 		removeWhen: "Upstream title changes reliably refresh durable listing checkpoints without a creation/write-behind race.",
-		lastVerified: "2026-10-03"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "cold-blank-session-checkpoint",
@@ -16055,7 +16055,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts"],
 		reason: "Refresh stale blank checkpoints from validated durable logs before the sidebar hides restored history.",
 		removeWhen: "The upstream session list refreshes stale blank checkpoints before applying workspace visibility filters.",
-		lastVerified: "2026-10-01"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "queued-turn-continuation",
@@ -16069,7 +16069,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/recovery.spec.ts"],
 		reason: "Resume a queued user turn after the active turn reaches a terminal status.",
 		removeWhen: "The upstream agent loop natively and deterministically resumes queued turns.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "cancellation-presentation",
@@ -16083,7 +16083,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/recovery.spec.ts"],
 		reason: "Translate the known object-shaped cancellation result into a stable user-facing message.",
 		removeWhen: "The upstream tool runtime returns a stable cancellation presentation contract.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "tool-call-arguments-envelope",
@@ -16097,7 +16097,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts"],
 		reason: "Recover only schema-proven tool argument defects, including a single-key arguments envelope and redundant escalation under an already full-access Desktop Runtime.",
 		removeWhen: "The upstream adapter or agent loop normalizes these malformed tool arguments with the same schema and permission guards.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "desktop-skin-profile-isolation",
@@ -16111,7 +16111,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/skin-state.spec.ts"],
 		reason: "Keep Desktop skin selection inside the isolated desktop profile patch.",
 		removeWhen: "The upstream skin service exposes a profile-scoped public persistence contract.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "tools-capability-request-side",
@@ -16125,7 +16125,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["apps/dsh-desktop/test/tools-capability.test.mjs"],
 		reason: "Add a route-level auto/native/none request-side tools capability while preserving ordinary chat and stable tool-history failure semantics.",
 		removeWhen: "The upstream adapter exposes a request-side tools capability contract with the same route-level behavior.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "session-startup-corruption",
@@ -16139,7 +16139,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/session-recovery.spec.ts"],
 		reason: "Recover a valid plaintext JSONL artifact mislabeled with the zstd suffix while preserving its original bytes, and isolate only artifacts that remain corrupt.",
 		removeWhen: "The upstream JSONL persistence backend isolates an invalid session artifact during metadata enumeration.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	},
 	{
 		id: "transcript-tool-call-balance",
@@ -16153,7 +16153,7 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		tests: ["packages/dsh-desktop-compat/tests/transcript-balance.spec.ts"],
 		reason: "Strip trailing incomplete assistant messages with unresponded tool calls from outbound stream requests without mutating disk session logs.",
 		removeWhen: "The upstream agent loop strips or repairs interrupted assistant tool calls before assembling outbound LLM messages.",
-		lastVerified: "2026-09-10"
+		lastVerified: "2026-12-10"
 	}
 ], { enforceFreshness: false });
 //#endregion

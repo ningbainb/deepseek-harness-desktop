@@ -7,7 +7,7 @@ import {
 } from '../src/patch-registry.ts'
 
 const policy = {
-  today: '2026-10-03',
+  today: '2026-12-10',
   testExists: () => true,
 }
 
@@ -33,8 +33,7 @@ describe('Desktop compat patch registry', () => {
       expect(entry.owner).toBe('desktop-platform')
       expect(entry.tests).toEqual([entry.test])
       expect(entry.test).toMatch(/^(?:packages\/dsh-desktop-compat\/tests\/.+\.spec\.ts|apps\/dsh-desktop\/test\/.+\.test\.mjs)$/u)
-      expect(entry.lastVerified).toBe(entry.id === 'live-session-title-checkpoint' ? '2026-10-03'
-        : entry.id === 'cold-blank-session-checkpoint' ? '2026-10-01' : '2026-09-10')
+      expect(entry.lastVerified).toBe('2026-12-10')
     }
   })
 
@@ -46,7 +45,7 @@ describe('Desktop compat patch registry', () => {
       owner: 'desktop-platform',
       test: 'packages/dsh-desktop-compat/tests/recovery.spec.ts',
       removeWhen: 'The legacy registry shape is no longer accepted by supported Desktop releases.',
-      lastVerified: '2026-08-20',
+      lastVerified: '2026-11-20',
     } satisfies DesktopCompatPatch
 
     const [normalized] = validateCompatPatchRegistry([legacy], policy)
