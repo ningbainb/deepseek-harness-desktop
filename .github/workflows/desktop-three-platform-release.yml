@@ -541,7 +541,7 @@ jobs:
           alias_tag='desktop-v7.0.0'
           base="repos/$GITHUB_REPOSITORY"
           test "$(gh api "$base/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_COMMIT"
-          test "$(gh api "$base/git/matching-refs/tags/$alias_tag" --jq length)" = 0
+          test "$(gh api "$base/commits/$alias_tag" --jq .sha)" = "$RELEASE_COMMIT"
           gh api --paginate "$base/releases?per_page=100" --jq '.[].tag_name' > release-tags.txt
           if grep -Fxq "$alias_tag" release-tags.txt; then
             echo "Compatibility release already exists"
@@ -560,11 +560,11 @@ jobs:
           verify_assets "$canonical_id"
           printf '%s\n\n' '此发布使用与 v7.0.0 完全相同的安装包，供旧版桌面客户端发现更新。' > compatibility-notes.md
           cat verified-release-source/docs/launch/release-notes.md >> compatibility-notes.md
-          gh release create "$alias_tag" --repo "$GITHUB_REPOSITORY" --draft --target "$RELEASE_COMMIT" --title 'DeepSeek Harness Desktop 7.0.0 正式版' --notes-file compatibility-notes.md release-assets/*
+          gh release create "$alias_tag" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title 'DeepSeek Harness Desktop 7.0.0 正式版' --notes-file compatibility-notes.md release-assets/*
           draft_id="$(gh api --paginate "$base/releases?per_page=100" --jq '.[] | select(.tag_name == "desktop-v7.0.0" and .draft and (.prerelease | not)) | .id')"
           [[ "$draft_id" =~ ^[1-9][0-9]*$ ]]
-          test "$(gh api "$base/releases/$draft_id" --jq .target_commitish)" = "$RELEASE_COMMIT"
           verify_assets "$draft_id"
+          test "$(gh api "$base/commits/$alias_tag" --jq .sha)" = "$RELEASE_COMMIT"
           gh release edit "$alias_tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           test "$(gh api "$base/commits/$alias_tag" --jq .sha)" = "$RELEASE_COMMIT"
           test "$(gh api "$base/releases/latest" --jq .tag_name)" = "$alias_tag"

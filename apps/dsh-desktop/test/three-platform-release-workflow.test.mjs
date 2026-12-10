@@ -250,7 +250,7 @@ test('the 7.0.0 compatibility release reuses verified artifacts and publishes on
   assert.ok(verification >= 0 && steps.indexOf(compatibility) > verification)
   assert.equal(canonical.if, '${{ !inputs.compatibility_700 }}')
   assert.equal(compatibility.if, 'inputs.compatibility_700')
-  assert.match(compatibility.run, /gh release create .*--draft/u)
+  assert.match(compatibility.run, /gh release create .*--draft --verify-tag/u)
   assert.match(compatibility.run, /gh release edit .*--draft=false --latest/u)
   assert.ok(compatibility.run.indexOf('verify_assets "$draft_id"') < compatibility.run.indexOf('gh release edit'))
 })
