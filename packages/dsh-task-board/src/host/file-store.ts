@@ -1,7 +1,7 @@
 /** Profile-isolated, atomic Host-file persistence for Task Board schema v2. */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile, rename } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import {
   createLedgerDocumentV2,
@@ -9,6 +9,7 @@ import {
   type TaskLedgerDocumentV2,
 } from '../core/store.ts'
 import type { TaskRecord } from '../core/tasks.ts'
+import { publishJsonLedger } from './json-ledger-file.ts'
 
 /** Stable filename beneath one DSH profile. */
 export const TASK_BOARD_STATE_RELATIVE_PATH = join('state', 'task-board', 'tasks-v2.json')
@@ -42,39 +43,23 @@ export class HostTaskFileStore {
 
   /** Load once; a corrupt document is preserved beside the original path. */
   async load(): Promise<TaskLedgerDocumentV2> {
-    await this.queue
-    if (this.document !== undefined) return structuredClone(this.document)
-    let raw: string
-    try {
-      raw = await readFile(this.options.path, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
-      this.document = createLedgerDocumentV2([], 0, this.now())
-      return structuredClone(this.document)
-    }
-    const parsed = parseLedgerDocumentV2(raw)
-    if (parsed !== undefined) {
-      this.document = parsed
-      return structuredClone(parsed)
-    }
-    const corruptPath = `${this.options.path}.corrupt-${this.now()}-${this.randomId()}`
-    await rename(this.options.path, corruptPath)
-    this.document = createLedgerDocumentV2([], 0, this.now())
-    return structuredClone(this.document)
+    return this.enqueue(async () => structuredClone(await this.currentDocument()))
   }
 
   /** Serialize mutations so two HTTP requests cannot publish partial state. */
   async save(tasks: readonly TaskRecord[]): Promise<TaskLedgerDocumentV2> {
-    let result: TaskLedgerDocumentV2 | undefined
-    await this.enqueue(async () => {
-      const current = this.document ?? await this.loadWithoutQueue()
+    return this.enqueue(async () => {
+      const current = await this.currentDocument()
       const next = createLedgerDocumentV2(tasks, current.revision + 1, this.now())
-      await this.publish(next)
+      await publishJsonLedger(this.options.path, 'tasks-v2', this.randomId, next, raw => {
+        const verified = parseLedgerDocumentV2(raw)
+        return verified !== undefined && JSON.stringify(verified) === JSON.stringify(next)
+      }, 'task-board temporary ledger verification failed')
       this.document = next
-      result = structuredClone(next)
+      const result = structuredClone(next)
       for (const listener of [...this.listeners]) listener(structuredClone(next))
+      return result
     })
-    return result as TaskLedgerDocumentV2
   }
 
   /** Clearing affects the Host v2 document only; browser v1 data is untouched. */
@@ -87,13 +72,13 @@ export class HostTaskFileStore {
     return () => { this.listeners.delete(listener) }
   }
 
-  private async enqueue(operation: () => Promise<void>): Promise<void> {
-    const next = this.queue.then(operation, operation)
-    this.queue = next.catch(() => {})
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(operation)
+    this.queue = next.then(() => {}, () => {})
     return next
   }
 
-  private async loadWithoutQueue(): Promise<TaskLedgerDocumentV2> {
+  private async currentDocument(): Promise<TaskLedgerDocumentV2> {
     if (this.document !== undefined) return this.document
     let raw: string | undefined
     try {
@@ -111,22 +96,5 @@ export class HostTaskFileStore {
     }
     this.document = createLedgerDocumentV2([], 0, this.now())
     return this.document
-  }
-
-  private async publish(document: TaskLedgerDocumentV2): Promise<void> {
-    const directory = dirname(this.options.path)
-    await mkdir(directory, { recursive: true })
-    const temporary = join(directory, `.tasks-v2-${process.pid}-${this.randomId()}.tmp`)
-    try {
-      const payload = `${JSON.stringify(document, null, 2)}\n`
-      await writeFile(temporary, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-      const verified = parseLedgerDocumentV2(await readFile(temporary, 'utf8'))
-      if (verified === undefined || JSON.stringify(verified) !== JSON.stringify(document)) {
-        throw new Error('task-board temporary ledger verification failed')
-      }
-      await rename(temporary, this.options.path)
-    } finally {
-      await rm(temporary, { force: true }).catch(() => {})
-    }
   }
 }

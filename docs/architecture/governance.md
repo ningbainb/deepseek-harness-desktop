@@ -269,6 +269,7 @@
 189. `desktop-profile-identity.mjs` 持有当前完整、内置回退、修复 Profile 的名称、数据目录和临时候选命名。启动协调器按运行模式取得 Profile，建档、Runtime 装载和恢复入口共用目录规则。迁移快照、旧 Home 识别和安装前预检保留各自已发布路径契约。
 
 190. `startup-repair-coordinator.mjs` 持有启动重试和同 Home 内置回退，`automatic-repair-runner.mjs` 持有修复预算、候选验证和事务交接，`runtime-support-policy.mjs` 判定安装是否需要修复并返回固定指标类别。Electron 主进程将结果投影到既有启动界面。直接启动门禁运行这些实际入口的测试。
+191. 任务看板由 Host 账本分别保有 v2 兼容语义和 v3 修订契约。两个 JSON 后端经 json-ledger-file.ts 独占暂存、回读并替换。发布成功即释放临时路径，失败时清理该次创建的暂存文件。SQLite 事务继续归专用 Worker。
 
 191. 本地搜索与 Windows 控制各自从共享 Profile 身份模块生成包内副本，保持独立安装。可选本地向量引擎从默认桌面 Profile 解析。Windows 桥接优先使用默认桌面 Profile，继续支持旧 Home 的其他 Profile 发现和安装时的显式目录选择。
 

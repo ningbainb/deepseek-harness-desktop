@@ -606,6 +606,7 @@
         "estimates-recorded-controller-and-bound-delegate-cost-for-the-current-accepted-execution",
         "shared-task-settlement-publishes-its-evidence-in-one-host-revision",
         "idle-background-task-recap-consumes-authorized-incremental-reviews-once-per-day",
+        "legacy-task-ledger-initializes-once-and-preserves-foreign-temporary-files",
         "local-task-recap-defers-when-desktop-is-active-on-battery-or-device-state-is-unavailable",
         "defers-local-task-recap-for-measured-cpu-pressure-and-after-scheduler-disposal"
       ],

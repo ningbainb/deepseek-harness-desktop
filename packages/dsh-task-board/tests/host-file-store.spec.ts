@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { parseLedgerDocumentV2 } from '../src/core/store.ts'
@@ -47,6 +47,36 @@ describe('HostTaskFileStore', () => {
     const reloaded = await restarted.load()
     expect(reloaded.revision).toBe(2)
     expect(reloaded.tasks).toEqual([first, second])
+  })
+
+  it('serializes concurrent initialization around one corrupt backup', async () => {
+    const { path } = await fixture()
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, '{old-corrupt-ledger', 'utf8')
+    let id = 0
+    const store = new HostTaskFileStore({ path, now: () => 42, randomId: () => `id-${++id}` })
+    const [readerOne, readerTwo, saved] = await Promise.all([
+      store.load(),
+      store.load(),
+      store.save([]),
+    ])
+    expect([readerOne.revision, readerTwo.revision, saved.revision]).toEqual([0, 0, 1])
+    const names = await readdir(dirname(path))
+    expect(names.filter(name => name.includes('.corrupt-'))).toEqual(['tasks-v2.json.corrupt-42-id-1'])
+    expect(await readFile(join(dirname(path), 'tasks-v2.json.corrupt-42-id-1'), 'utf8')).toBe('{old-corrupt-ledger')
+    expect(parseLedgerDocumentV2(await readFile(path, 'utf8'))?.revision).toBe(1)
+  })
+
+  it('leaves a colliding temporary file intact and allows a retry', async () => {
+    const { path } = await fixture()
+    await mkdir(dirname(path), { recursive: true })
+    const temporary = join(dirname(path), `.tasks-v2-${process.pid}-collision.tmp`)
+    await writeFile(temporary, 'previous owner bytes', 'utf8')
+    const ids = ['collision', 'retry']
+    const store = new HostTaskFileStore({ path, randomId: () => ids.shift()! })
+    await expect(store.save([])).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await readFile(temporary, 'utf8')).toBe('previous owner bytes')
+    expect((await store.save([])).revision).toBe(1)
   })
 
   it('preserves a corrupt document beside the path and starts empty', async () => {

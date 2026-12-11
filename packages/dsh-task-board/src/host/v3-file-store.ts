@@ -1,7 +1,7 @@
 /** Profile-local v3 Host ledger with legacy JSON migration and SQLite persistence. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import {
@@ -31,6 +31,7 @@ import type { ScheduledGrowthReceipt, ScheduledGrowthScope, TaskBoardGrowthData 
 import type { RoutineModelAdmission, RoutineModelBudgetCommand, RoutineModelUnsettledRow } from './skill-evaluation-sqlite.ts'
 import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
+import { publishJsonLedger } from './json-ledger-file.ts'
 import {
   isRunningModelReceiptExecution, modelReceiptScope,
   type AcceptedTaskRunModelCost, type AcceptedTaskRunModelCostProof, type TaskRunModelAnchor,
@@ -629,19 +630,10 @@ export class HostTaskStoreV3 {
         throw error
       }
     }
-    const directory = dirname(this.options.path)
-    await mkdir(directory, { recursive: true })
-    const temporary = join(directory, `.tasks-v3-${process.pid}-${this.randomId()}.tmp`)
-    try {
-      await writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-      const verified = parseLedgerDocumentV3(await readFile(temporary, 'utf8'))
-      if (verified === undefined || ledgerDocumentV3Hash(verified) !== ledgerDocumentV3Hash(document)) {
-        throw new Error('task-board v3 temporary ledger verification failed')
-      }
-      await rename(temporary, this.options.path)
-    } finally {
-      await rm(temporary, { force: true }).catch(() => {})
-    }
+    await publishJsonLedger(this.options.path, 'tasks-v3', this.randomId, document, raw => {
+      const verified = parseLedgerDocumentV3(raw)
+      return verified !== undefined && ledgerDocumentV3Hash(verified) === ledgerDocumentV3Hash(document)
+    }, 'task-board v3 temporary ledger verification failed')
   }
 
   private notify(document: TaskLedgerDocumentV3): void {
