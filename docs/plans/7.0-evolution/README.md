@@ -1,6 +1,6 @@
 # DeepSeek Harness Desktop 7.0 EVOLUTION
 
-7.0.0 的中英双语功能说明、下载校验和使用说明见 [正式版发布说明](../../launch/release-notes.md)。本页保留各源码快照及其实际验收范围。
+7.0.0 的中英双语功能说明、下载校验和使用说明见 [正式版发布说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0#中文)。本页保留各源码快照及其实际验收范围。
 
 7.0 的工作在 `codex/desktop-7.0-evolution` 进行。阶段结果链接到独立运行证据，完整产品经历真实验收后才构成 7.0 交付。
 

@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 7.0.0 retains the exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '7.0.0')
+test('Desktop 7.1.0 development retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '7.1.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
@@ -79,7 +79,7 @@ test('Desktop 6.2.3 adds bilingual maintenance highlights and preserves the feat
 })
 
 test('Desktop 7.0.0 adds bilingual 7.0 highlights and preserves the feature catalog', () => {
-  const current = getReleaseGuide(manifest.version)
+  const current = getReleaseGuide('7.0.0')
   const previous = getReleaseGuide('6.2.3')
   const topics = ['evolution-growth', 'efficiency-and-value', 'pilot-workflows-and-packs', 'pet-and-native-ui']
   for (const locale of ['zh', 'en']) {
@@ -89,6 +89,16 @@ test('Desktop 7.0.0 adds bilingual 7.0 highlights and preserves the feature cata
     assert.equal(latest.id, 'desktop-7-0-0')
     assert.deepEqual(latest.entries.map(item => item.id), topics)
     assert.deepEqual(history, previous[locale].groups)
+  }
+})
+
+test('the 7.1.0 development guide preserves the 7.0 feature cards and catalog', () => {
+  const current = getReleaseGuide('7.1.0')
+  const previous = getReleaseGuide('7.0.0')
+  for (const locale of ['zh', 'en']) {
+    assert.match(current[locale].title, /7\.1\.0/u)
+    assert.deepEqual(current[locale].items, previous[locale].items)
+    assert.deepEqual(current[locale].groups, previous[locale].groups)
   }
 })
 

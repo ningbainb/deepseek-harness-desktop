@@ -1,6 +1,6 @@
 # Phase 7 产品验收
 
-7.0.0 的中英双语功能说明、下载校验和使用说明见 [正式版发布说明](../../launch/release-notes.md)。本页保留各源码快照及其实际验收范围。
+7.0.0 的中英双语功能说明、下载校验和使用说明见 [正式版发布说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0#中文)。本页保留各源码快照及其实际验收范围。
 
 Windows 源码核心回归的快照、重跑与诊断保存在 [Windows 核心回归](README.md#windows-核心回归)。下面的工作负载记录包含定向实验及待纳入的同口径验证。各项的完整性、归属与权限由实际验收记录支持。固定输入、变体源码摘要、采样次数与质量判断需随结果保存。
 

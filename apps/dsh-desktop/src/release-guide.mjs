@@ -720,6 +720,10 @@ export const RELEASE_GUIDES = Object.freeze({
   '6.2.2': RELEASE_GUIDE_622,
   '6.2.3': RELEASE_GUIDE_623,
   '7.0.0': RELEASE_GUIDE_700,
+  '7.1.0': Object.freeze({
+    zh: Object.freeze({ ...RELEASE_GUIDE_700.zh, title: 'DeepSeek Harness Desktop 7.1.0' }),
+    en: Object.freeze({ ...RELEASE_GUIDE_700.en, title: 'DeepSeek Harness Desktop 7.1.0' }),
+  }),
 })
 
 export function getReleaseGuide(version = RELEASE_GUIDE_VERSION) {
