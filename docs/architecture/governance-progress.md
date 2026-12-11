@@ -1,5 +1,11 @@
 # 架构治理进度与任务池
 
+## 8.0 工作上下文和反馈的边界
+
+工作首页沿用 7.1 账本及修订检查。交接草稿在本机从同工作区近期 50 项有笔记的任务选取至多 128 条候选，保留当前任务的优先级。参考 [RRF 论文](https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf)和 [Milvus 的排序接口](https://github.com/milvus-io/pymilvus/blob/master/pymilvus/client/abstract.py)，按词项重合度与时间的排名融合、去重，再按长度预算选取。草稿展示来源，可在发送前修改。长记忆片段选择参考 [Tantivy 的摘要实现](https://github.com/quickwit-oss/tantivy/blob/main/src/snippet/mod.rs)，只提取原文。
+
+托管建议复用 30 天内至多 128 条已授权的本地复盘。先按工作区和指令摘要分组，再按本地日历去重、统计周期覆盖率和跨午夜的时间簇。参考 [n8n 调度器](https://github.com/n8n-io/n8n/blob/master/packages/nodes-base/nodes/Schedule/ScheduleTrigger.node.ts)对周期和触发时刻的区分。复盘仅用于提出建议，执行授权由用户单独给出。模型恢复参考 [LangGraph 的重试处理](https://github.com/langchain-ai/langgraph/blob/main/libs/langgraph/langgraph/pregel/_retry.py)，区分可恢复错误并限制尝试次数。成果复核另设共享模型额度，每个角色最多调用一次。
+
 
 ## 7.1.0 全仓复扫与任务池
 

@@ -3,6 +3,7 @@ import { parseRunFeedbackChange, TASK_RUN_FEEDBACK_PATH, type RunFeedbackChange,
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { TaskRunCost } from './TaskRunCost.tsx'
+import { DeliveryReview } from './DeliveryReview.tsx'
 
 export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishedAt }: RunFeedbackKey & RunFeedbackExecution) {
   const [receipt, setReceipt] = useState<RunFeedbackChange>()
@@ -39,6 +40,7 @@ export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishe
       const next = parseRunFeedbackChange(response.ok ? value : value.current)
       if (next === undefined || next.sourceVersion !== receipt.sourceVersion) throw new Error('Invalid run feedback')
       setReceipt(next)
+      window.dispatchEvent(new Event('dsh:task-board:review-changed'))
       if (response.status === 409) setError('detail.feedback.conflict')
     } catch {
       setError('detail.feedback.saveFailed')
@@ -70,6 +72,7 @@ export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishe
         )}
       </div>
       {error && <p className={css.executionError} role="alert">{t(error)}</p>}
+      <DeliveryReview key={receipt.sourceVersion} taskId={taskId} executionId={executionId} sourceVersion={receipt.sourceVersion} />
       {receipt.decision === 'accepted' && <TaskRunCost key={receipt.sourceVersion + ':' + receipt.revision}
         taskId={taskId} executionId={executionId} sourceVersion={receipt.sourceVersion} revision={receipt.revision} />}
     </section>

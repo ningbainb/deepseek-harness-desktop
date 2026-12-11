@@ -55,7 +55,7 @@ export function adaptDesktopCommunityIndexPatches(patches, { layers, userPatches
 // Desktop source is pinned to the candidate and works before any network read.
 export function installDesktopWorkshopIndexFetch(target = globalThis) {
   const original = target.fetch
-  let bytes
+  let pendingIndex
   const fetchIndex = async (input, options) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url
     if (url !== DESKTOP_COMMUNITY_INDEX_URL || (options?.method ?? input?.method ?? 'GET') !== 'GET') {
@@ -63,7 +63,12 @@ export function installDesktopWorkshopIndexFetch(target = globalThis) {
     }
     const signal = options?.signal ?? input?.signal
     signal?.throwIfAborted()
-    bytes ??= await readFile(bundledIndex)
+    // Profile reloads can overlap. Cancellation belongs to a caller, never to the shared disk read.
+    pendingIndex ??= readFile(bundledIndex).catch(error => {
+      pendingIndex = undefined
+      throw error
+    })
+    const bytes = await pendingIndex
     signal?.throwIfAborted()
     return new Response(bytes, { headers: { 'content-type': 'application/json' } })
   }
@@ -98,15 +103,22 @@ export function bindDesktopBundleInventory(manager, getRevision, now = Date.now)
   const invalidate = () => { recent = undefined }
   const listBundles = function (...args) {
     const revision = getRevision()
-    if (workshopRead.getStore() && revision !== undefined && recent?.revision === revision && now() - recent.at <= 5_000) {
-      return recent.result
+    if (workshopRead.getStore() && revision !== undefined && recent?.revision === revision) {
+      // A slow disk scan must not expire while its callers are still waiting for the same revision.
+      if (recent.at === undefined) return recent.result
+      const elapsed = now() - recent.at
+      if (elapsed >= 0 && elapsed <= 5_000) return recent.result
     }
     invalidate()
     const result = Promise.resolve(readBundles.apply(this, args)).then(presentWorkbenchBundles)
     if (revision !== undefined && getRevision() === revision) {
-      const record = { revision, at: now(), result }
+      const record = { revision, at: undefined, result }
       recent = record
-      void Promise.resolve(result).catch(() => { if (recent === record) invalidate() })
+      void result.then(() => {
+        if (recent !== record) return
+        if (getRevision() === revision) record.at = now()
+        else invalidate()
+      }, () => { if (recent === record) invalidate() })
     }
     return result
   }
@@ -116,7 +128,7 @@ export function bindDesktopBundleInventory(manager, getRevision, now = Date.now)
     attachMarket(market) {
       const searchMarket = market.search
       const search = function (url, ...args) {
-        if (url === DESKTOP_COMMUNITY_INDEX_URL) return workshopRead.run(true, () => searchMarket.call(this, url, ...args))
+        if (url === DESKTOP_COMMUNITY_INDEX_URL) return workshopRead.run(args[0]?.refresh !== true, () => searchMarket.call(this, url, ...args))
         return searchMarket.call(this, url, ...args)
       }
       return overrideServiceMethod(market, 'search', search)

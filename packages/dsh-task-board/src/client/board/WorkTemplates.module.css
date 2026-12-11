@@ -1,0 +1,38 @@
+.templates { min-width: 0; }
+.templates summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+}
+.templates [hidden] { display: none; }
+.body, .body label, .preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.body { padding: 7px 0 2px; }
+.row, .body .time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  overflow-wrap: anywhere;
+}
+.body label textarea { font: inherit; }
+.preview {
+  padding: 9px 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border-radius: 9px;
+}
+.preview button { margin-inline-start: auto; }
+.preview pre {
+  margin: 0;
+  max-height: 8em;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  user-select: text;
+}
+.row button { max-width: 100%; white-space: normal; }

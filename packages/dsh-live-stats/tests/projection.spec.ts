@@ -281,7 +281,8 @@ describe('liveTokenUsage projection', () => {
   })
 
   it('replaces same-step retry estimates and drops aborted estimates', async () => {
-    const { ctx, session } = await harness()
+    const { ctx, session, ledgerFilePath } = await harness()
+    const { LedgerStore } = await import('../src/ledger-store.ts')
     session.append('step/start', { turn: 1, step: 1 })
     session.append('assistant/chunk', {
       turn: 1,
@@ -324,6 +325,11 @@ describe('liveTokenUsage projection', () => {
       outputTokens: 5,
       cacheReadTokens: 80,
       estimated: false,
+    })
+    expect(new LedgerStore({ filePath: ledgerFilePath }).getSummary()).toMatchObject({
+      totalTokens: 105, totalTurns: 1, cacheSavedTokens: 80,
+      usageCoverage: { providerTokens: 105, estimatedTokens: 0 },
+      models: [{ model: 'mock', tokens: 105, turns: 1 }],
     })
   })
 
@@ -801,6 +807,87 @@ describe('liveTokenUsage projection', () => {
 })
 
 describe('ledger bridge', () => {
+  it('keeps billed failed attempts alongside the final response without counting extra turns', async () => {
+    const { ctx, session, ledgerFilePath } = await harness()
+    const { LedgerStore } = await import('../src/ledger-store.ts')
+    let inputRate = '1'
+    ctx.provide('configuredModelRequestTariff', (provider: string, model: string) => ({
+      provider, model, currency: provider === 'a' ? 'USD' : 'CNY',
+      uncachedInputPerMillion: inputRate, cacheReadPerMillion: '0.1', cacheWritePerMillion: '3', outputPerMillion: '4',
+    }))
+    try {
+      const position = { turn: 1, step: 1 }
+      session.append('step/start', position)
+      session.append('request/header', { header: { config: { provider: 'a', model: 'vision' } }, reason: 'initial' })
+      inputRate = '2'
+      session.append('assistant/attempt', {
+        ...position, stream: [{ type: 'chunk', time: 1, chunk: {
+          type: 'usage', usage: { inputTokens: 2, outputTokens: 1, cacheReadTokens: 1, totalTokens: 4 },
+        } }],
+      })
+      session.append('request/header', { header: { config: { provider: 'b', model: 'vision' } }, reason: 'change' })
+      session.append('assistant/message', {
+        ...position, stream: [],
+        message: createMessage({
+          role: 'assistant', content: [{ type: 'text', text: 'ok' }],
+          source: { kind: 'model', provider: 'b', model: 'vision' },
+        }),
+        usage: { inputTokens: 3, outputTokens: 1, cacheWriteTokens: 1, totalTokens: 5 },
+      }, { surfaceOp: 'append' })
+      session.append('step/end', position)
+      session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+      expect(projected(ctx, session)).toMatchObject({
+        uncachedInputTokens: 5, outputTokens: 2, cacheReadTokens: 1, cacheWriteTokens: 1, estimated: false,
+      })
+      expect(new LedgerStore({ filePath: ledgerFilePath }).getSummary()).toMatchObject({
+        totalTokens: 9, totalTurns: 1, usageCoverage: { providerTokens: 9, estimatedTokens: 0 },
+        tariffTotals: [
+          { currency: 'USD', pricedTokens: 4, amount: '0.0000061', cacheDelta: '0.0000009' },
+          { currency: 'CNY', pricedTokens: 5, amount: '0.000013', cacheDelta: '-0.000001' },
+        ],
+      })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('prices only matched provider usage at admission, separating currencies and cache write premiums', async () => {
+    const { ctx, session, ledgerFilePath } = await harness()
+    const { LedgerStore } = await import('../src/ledger-store.ts')
+    let currency = 'USD'
+    const tariff = () => ({
+      provider: 'custom', model: 'vision', currency,
+      uncachedInputPerMillion: '1', cacheReadPerMillion: '0.000001', cacheWritePerMillion: '2', outputPerMillion: '3',
+    })
+    ctx.provide('configuredModelRequestTariff', tariff)
+    try {
+      for (let step = 1; step <= 4; step++) {
+        session.append('step/start', { turn: 1, step })
+        if (step === 1) session.append('request/header', {
+          header: { config: { provider: 'custom', model: 'vision' } }, reason: 'initial',
+        })
+        currency = 'CNY'
+        session.append('assistant/message', {
+          turn: 1, step,
+          message: createMessage({
+            role: 'assistant', content: [{ type: 'text', text: 'hello' }],
+            source: { kind: 'model', provider: step === 4 ? 'unrelated' : 'custom', model: 'vision' },
+          }),
+          stream: [],
+          usage: {
+            inputTokens: 1, outputTokens: 1, cacheReadTokens: step === 1 ? 2 : 0, cacheWriteTokens: 1,
+            ...(step === 3 ? { totalTokens: 42 } : {}),
+          },
+        }, { surfaceOp: 'append' })
+        session.append('step/end', { turn: 1, step })
+      }
+      const summary = new LedgerStore({ filePath: ledgerFilePath }).getSummary()
+      expect(summary.totalTokens).toBe(14)
+      expect(summary.tariffTotals).toEqual([
+        { currency: 'USD', amount: '0.000006000002', cacheDelta: '0.000000999998', pricedTokens: 5 },
+        { currency: 'CNY', amount: '0.000006', cacheDelta: '-0.000001', pricedTokens: 3 },
+      ])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('persists SDK usage and estimates separately and keeps reasoning within output', async () => {
     const { ctx, session, ledgerFilePath } = await harness()
     const { LedgerStore } = await import('../src/ledger-store.ts')

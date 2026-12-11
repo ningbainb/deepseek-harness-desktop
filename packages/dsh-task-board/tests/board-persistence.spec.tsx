@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react'
+import { createHash, webcrypto } from 'node:crypto'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { BoardController } from '../src/core/controller.ts'
@@ -39,6 +40,90 @@ async function mount(initialTask?: TaskRecord) {
   await act(async () => { root!.render(<TaskBoard controller={controller!} />) })
   return { store, saved: () => saved, container }
 }
+
+it('only arms the reviewed workspace after explicit confirmation and a fresh consent check', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  document.documentElement.lang = 'en'
+  const prompt = 'Check overdue invoices'
+  const { container, saved } = await mount({
+    ...createTask({ title: 'Accounts', description: '', prompt }, 1, 'task-a'),
+    status: 'done',
+    executions: [{ id: 'last', sessionId: 'session', workspaceId: 'finance', startedAt: 1, endedAt: 2,
+      result: 'succeeded', error: undefined, promptDigest: createHash('sha256').update(prompt).digest('hex') }],
+    journal: [{ at: 3, kind: 'decision', workspaceId: 'previous', text: 'Previous scope' },
+      { at: 4, kind: 'reference', workspaceId: 'finance', text: 'Current scope' }],
+  })
+  vi.spyOn(controller!, 'hasReviewService').mockReturnValue(true)
+  let mode = 'active'
+  const opportunities = vi.fn(() => Response.json({ mode, revision: 1, accepted: 4, needsWork: 0,
+    rhythms: [{ taskId: 'task-a', days: 4, hour: 9, minute: 10, weekday: 1, cadence: 'weekdays' }] }))
+  vi.stubGlobal('fetch', async (path: string) => path.includes('opportunities=1') ? opportunities() : new Response(null, { status: 404 }))
+  const home = () => container.querySelector<HTMLElement>('[data-dsh-work-home]')!
+  const click = async (selector: string) => act(async () => { home().querySelector<HTMLButtonElement>(selector)!.click() })
+  await act(async () => { controller!.openBoard(); window.dispatchEvent(new Event('dsh:task-board:home')) })
+  expect(home().querySelector('[data-dsh-work-journal] details')?.textContent).toContain('Previous scope')
+  await click('[data-dsh-work-journal] > div > button')
+  const draft = container.querySelector<HTMLFormElement>('form[role="dialog"]')!
+  const body = [...draft.querySelectorAll('textarea')].map(el => el.value).join(' ')
+  expect(body).toContain('Current scope')
+  expect(body).not.toContain('Previous scope')
+  await act(async () => { draft.querySelector<HTMLButtonElement>('button:has(+ button[type="submit"])')!.click() })
+  await click('[data-dsh-work-rhythm] button')
+  expect(saved()[0].schedule).toBeUndefined()
+  mode = 'paused'
+  await click('[data-dsh-work-rhythm] div:last-child button')
+  expect(home().querySelector('[role="alert"]')).not.toBeNull()
+  expect(saved()[0].schedule).toBeUndefined()
+  mode = 'active'
+  await act(async () => { window.dispatchEvent(new Event('dsh:task-board:review-changed')) })
+  await click('[data-dsh-work-rhythm] button[aria-expanded="false"]')
+  await act(async () => {
+    home().querySelector<HTMLButtonElement>('[data-dsh-work-rhythm] div:last-child button')!.click()
+    await vi.waitFor(() => expect(saved()[0].schedule?.enabled).toBe(true))
+  })
+  expect(saved()[0]).toMatchObject({ pinnedWorkspace: 'finance', schedule: { cron: '10 9 * * 1-5', enabled: true } })
+  expect(home().querySelector('[data-dsh-work-rhythm]')).toBeNull()
+})
+
+it('reviews only the newly loaded approval after reopening and refreshes on a stale decision', async () => {
+  const { container } = await mount()
+  const workflowId = 'task:review'
+  const response = (approvalId: string) => Response.json({ ok: true, pendingApprovals: [
+    { workflowId, approvalId, title: 'Review', at: 1, detail: approvalId },
+  ] })
+  let resume!: (value: Response) => void
+  const reopened = new Promise<Response>(resolve => { resume = resolve })
+  const get = vi.fn()
+    .mockResolvedValueOnce(response('previous'))
+    .mockReturnValueOnce(reopened)
+    .mockResolvedValueOnce(response('replacement'))
+    .mockResolvedValueOnce(Response.json({ ok: true, pendingApprovals: [] }))
+  const decisions: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/dsh-desktop-compat/workflows') return get()
+    if (url === '/api/dsh-desktop-compat/workflows/approve' && options?.method === 'POST') {
+      decisions.push(JSON.parse(String(options.body)))
+      return new Response(null, { status: decisions.length === 1 ? 409 : 200 })
+    }
+    return new Response(null, { status: 404 })
+  })
+  const banner = () => container.querySelector('[data-dsh-workflow-approvals]')
+  const buttons = () => banner()!.querySelectorAll('button')
+  await act(async () => { controller!.closeTask(); controller!.openBoard() })
+  expect(banner()?.textContent).toContain('previous')
+  await act(async () => { controller!.closeBoard() })
+  await act(async () => { controller!.openBoard() })
+  expect(banner()).toBeNull()
+  await act(async () => { resume(response('reviewed')) })
+  expect(banner()?.textContent).toContain('reviewed')
+  await act(async () => { buttons()[0].click() })
+  expect(decisions).toEqual([{ workflowId, approvalId: 'reviewed', decision: 'approve' }])
+  expect(container.querySelector('[role="alert"]')).not.toBeNull()
+  expect(banner()?.textContent).toContain('replacement')
+  await act(async () => { buttons()[1].click() })
+  expect(decisions[1]).toEqual({ workflowId, approvalId: 'replacement', decision: 'deny' })
+  expect(banner()).toBeNull()
+})
 
 async function mountFailedSchedule(error: string, ownership: Pick<TaskRecord, 'personalRoutineOwner' | 'projectId'>) {
   const runId = 'scheduled-run'

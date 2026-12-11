@@ -559,6 +559,22 @@
       "owner": "task-board and Desktop Compat"
     },
     {
+      "pluginId": "dsh-task-board-delivery",
+      "sourcePath": "packages/dsh-task-board/src/host/delivery-route.ts",
+      "endpoint": "/api/dsh-task-board/v3/delivery",
+      "method": "GET and POST",
+      "requestSchema": "task, execution and source version for preview. Paid review also requires explicit approval, preview proof, provider, model, review criteria and repair choice",
+      "responseSchema": "bounded original answer and available providers or review findings with optional revised text and verification",
+      "kind": "JSON",
+      "authPrincipal": "SDK owner Peer and current Desktop principal on the private pipe with a matching session owner",
+      "workspaceScope": "one successful turn bound to the committed task run and its workspace",
+      "callerSurfaces": ["task-board"],
+      "cancellationAndLimits": "disconnect, plugin disposal or 120 second timeout. One paid review per principal at a time, at most four model calls against the shared budget",
+      "v4Target": "owner-scoped Fetch route over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-task-run-feedback.mjs",
+      "owner": "task-board and Desktop Compat"
+    },
+    {
       "pluginId": "dsh-task-board-run-cost",
       "sourcePath": "packages/dsh-task-board/src/host/run-cost-route.ts",
       "endpoint": "/api/dsh-task-board/v3/run-cost",
@@ -828,7 +844,7 @@
       "sourcePath": "packages/dsh-chat-artifacts/src/host/private-app-routes.ts",
       "endpoint": "/api/dsh-private-apps/*",
       "method": "GET/POST",
-      "requestSchema": "Validated desktop-owned app identifiers, bounded JSON operations and versioned DSHAPP files",
+      "requestSchema": "Validated desktop-owned app identifiers, bounded JSON operations including additive fields with expected revision, and versioned DSHAPP files",
       "responseSchema": "App descriptions, pinned entries, private storage values and local export data",
       "kind": "JSON",
       "authPrincipal": "Authenticated local Desktop owner and active principal",

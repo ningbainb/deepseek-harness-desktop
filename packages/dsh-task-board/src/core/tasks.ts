@@ -155,6 +155,12 @@ export interface WorkflowDefinition {
 
 /** One task on the board. */
 export interface TaskRecord extends ScheduledTask {
+  /** Optional explicit destination. Never silently substitute the currently selected workspace. */
+  pinnedWorkspace?: string
+  /** Confirmed substitution on automatic runs only. Manual runs keep the original prompt. */
+  scheduleUsesRunDate?: true
+  /** User-authored notes only. No transcripts or tool data. */
+  journal?: JournalEntry[]
   /** Stable task id (uuid). */
   id: string
   /** Short display title. */
@@ -178,7 +184,15 @@ export interface TaskRecord extends ScheduledTask {
 }
 
 /** Input for creating a task. */
+export interface JournalEntry {
+  at: number
+  kind: 'decision' | 'reference' | 'next'
+  text: string
+  workspaceId?: string
+}
+
 export interface NewTaskInput {
+  pinnedWorkspace?: string
   title: string
   description: string
   prompt: string
@@ -228,6 +242,7 @@ export function createTask(input: NewTaskInput, now: number, id: string): TaskRe
     createdAt: now,
     updatedAt: now,
     executions: [],
+    ...(input.pinnedWorkspace ? { pinnedWorkspace: input.pinnedWorkspace } : {}),
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.isolationMode === undefined ? {} : { isolationMode: input.isolationMode }),
     ...(input.workflow === undefined ? {} : { workflow: structuredClone(input.workflow) }),

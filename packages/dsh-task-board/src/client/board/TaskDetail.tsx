@@ -38,6 +38,7 @@ export interface WorkflowRuntimeInfo {
 }
 
 export interface WorkflowPendingApproval {
+  approvalId: string
   workflowId: string
   title: string
   eventKind: string
@@ -339,6 +340,7 @@ export function TaskDetail({
           <section className={css.detailSection}>
             <h4>{t('detail.prompt')}</h4>
             <pre className={css.promptBlock}>{current.prompt !== '' ? current.prompt : current.title}</pre>
+            {current.scheduleUsesRunDate && <span className={css.fieldHint}>{t('work.dateHint')}</span>}
           </section>
 
           {current.workflow !== undefined ? (

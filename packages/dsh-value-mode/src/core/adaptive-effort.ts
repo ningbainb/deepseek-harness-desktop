@@ -30,6 +30,13 @@ function pickNearest<Effort extends string>(efforts: readonly { id: Effort }[], 
     const exact = efforts.find(item => item.id.toLowerCase() === candidate)
     if (exact) return exact.id
   }
+  // The SDK orders opaque effort IDs from least to most intensive. Avoid
+  // silently choosing the first level for every task on custom providers.
+  if (efforts.every(item => !EFFORT_RANK.some(name => name === item.id.toLowerCase()))) {
+    const target = preferred[0]
+    const quantile = target === 'high' || target === 'max' ? 1 : target === 'medium' ? 0.5 : 0
+    return efforts[Math.round(quantile * (efforts.length - 1))].id
+  }
   const sorted = [...efforts].sort((a, b) => rankEffort(a.id) - rankEffort(b.id))
   const targetRank = rankEffort(preferred[0] ?? 'medium')
   let best = sorted[0]
@@ -58,11 +65,11 @@ export function classifyTaskComplexity(
   if (typeof options?.step === 'number' && options.step >= 6) return 'complex'
   const text = typeof prompt === 'string' ? prompt.trim() : ''
   if (!text) return 'standard'
+  if (text.length >= 600) return 'complex'
   const codeBlockCount = (text.match(/```/gu)?.length ?? 0) / 2
   const lineCount = text.split(/\r?\n/u).length
   if (
-    text.length >= 600
-    || codeBlockCount >= 2
+    codeBlockCount >= 2
     || lineCount >= 18
     || COMPLEX_KEYWORDS_RE.test(text)
   ) {

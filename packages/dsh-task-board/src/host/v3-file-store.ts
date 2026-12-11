@@ -150,6 +150,15 @@ export class HostTaskStoreV3 {
     await this.database?.close()
   }
 
+  /** A read-only review needs one immutable anchor, never a copy of the whole ledger. */
+  async deliverySource(key: RunFeedbackKey): Promise<ReturnType<typeof resolveRunFeedbackSource>> {
+    let source: ReturnType<typeof resolveRunFeedbackSource>
+    await this.enqueue(async () => {
+      source = resolveRunFeedbackSource((await this.currentDocument()).tasks, key)
+    })
+    return source
+  }
+
   async load(): Promise<TaskLedgerDocumentV3> {
     // Initialization is a write-sensitive transition too: two concurrent
     // route/scheduler reads must not each perform an independent migration.

@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 7.1.0 development retains the exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '7.1.0')
+test('Desktop 8.0.0 retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '8.0.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
@@ -99,6 +99,16 @@ test('the 7.1.0 development guide preserves the 7.0 feature cards and catalog', 
     assert.match(current[locale].title, /7\.1\.0/u)
     assert.deepEqual(current[locale].items, previous[locale].items)
     assert.deepEqual(current[locale].groups, previous[locale].groups)
+  }
+})
+
+test('8.0 builds on the full 7.1 catalog with localized work system highlights', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('7.1.0')
+  for (const locale of ['zh', 'en']) {
+    assert.match(current[locale].title, /8\.0\.0/u)
+    assert.deepEqual(current[locale].items.map(item => item.id), ['work-home', 'trusted-delivery', 'local-apps', 'model-efficiency'])
+    assert.deepEqual(current[locale].groups.slice(1), previous[locale].groups)
   }
 })
 

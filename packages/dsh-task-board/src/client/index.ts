@@ -32,6 +32,7 @@ import type { TaskStore } from '../core/store.ts'
 import { claimTaskboardApply, releaseTaskboardApply } from './apply-guard.ts'
 import { isDesktopMigrationProbe } from './migration-probe.ts'
 import { mountBoard } from './board-mount.tsx'
+import { WorkEntry } from './board/WorkHome.tsx'
 import { selectPreferredTaskStore } from './host-store.ts'
 import { RemoteTaskStoreV3 } from './v3-host-store.ts'
 import { RemoteWorktreeReviewClient } from './worktree-client.ts'
@@ -56,6 +57,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 
   interface SlotMap {
+    'conversation.hero.options': { kind: 'list'; scope: 'session' }
     /**
      * The child slot the Web UI plugin group declares; this card registers
      * into the group instead of the top-level `settings.plugin.item` list.
@@ -205,6 +207,7 @@ export function apply(ctx: ClientContext): void {
         },
       })
       const controller = new BoardController({
+        workspaceTitle: id => workspaces.list.getSnapshot().items.find(item => item.workspaceId === id)?.title,
         store,
         exec,
         evidenceStore,
@@ -297,10 +300,22 @@ export function apply(ctx: ClientContext): void {
       try {
         disposers.push(mountSidebarEntry(controller))
         disposers.push(mountBoard(controller))
+        disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+          name: 'conversation.hero.options', id: 'ningbainb-work-home', order: 90, locale: NS,
+          inject: () => ({ open: () => {
+            controller.openBoard()
+            window.dispatchEvent(new Event('dsh:task-board:home'))
+          } }),
+        }, WorkEntry)))
         const onOpenBoard = (event: Event): void => {
           event.preventDefault()
           controller.openBoard()
-          const detail = (event as CustomEvent<{ taskId?: unknown; openReview?: unknown }>).detail
+          const detail = (event as CustomEvent<{ taskId?: unknown; openReview?: unknown; openApprovals?: unknown; home?: unknown }>).detail
+          if (detail?.openApprovals === true) {
+            controller.closeTask()
+            window.dispatchEvent(new Event('dsh:task-board:approvals'))
+          }
+          if (detail?.home === true) window.dispatchEvent(new Event('dsh:task-board:home'))
           if (typeof detail?.taskId === 'string') {
             controller.openTask(detail.taskId)
           } else if (detail?.openReview === true) {

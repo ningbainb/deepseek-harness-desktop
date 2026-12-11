@@ -142,6 +142,37 @@ test('Workshop can reuse the recent installed inventory without caching other re
 
 const suiteCatalog = JSON.parse(await readFile(appRequire.resolve('@ningbainb/ningbainbdsh/catalog.json'), 'utf8'))
 
+test('slow Workshop reads share one in-flight scan, while refresh and changed profiles read again', async () => {
+  const { DESKTOP_COMMUNITY_INDEX_URL: url, bindDesktopBundleInventory } = await import(moduleUrl)
+  let now = 0
+  let revision = 'a'
+  let scans = 0
+  const wait = Promise.withResolvers()
+  const manager = { listBundles: async () => { scans++; await wait.promise; return [] } }
+  const market = { async search() { return manager.listBundles() } }
+  const bound = bindDesktopBundleInventory(manager, () => revision, () => now)
+  const detach = bound.attachMarket(market)
+  try {
+    const pending = manager.listBundles()
+    now += 40_000
+    const discovery = market.search(url, {})
+    assert.equal(scans, 1)
+    wait.resolve()
+    await Promise.all([pending, discovery])
+    await market.search(url, {})
+    assert.equal(scans, 1)
+    await market.search(url, { refresh: true })
+    assert.equal(scans, 2)
+    revision = 'b'
+    await market.search(url, {})
+    assert.equal(scans, 3)
+  } finally {
+    wait.resolve()
+    detach()
+    bound.dispose()
+  }
+})
+
 test('unknown SDK inventory formats remain readable without rewriting them', async () => {
   const { presentWorkbenchBundles } = await import('../src/workbench-bundle-presentation.mjs')
   const newer = { entries: [], cursor: 'more' }

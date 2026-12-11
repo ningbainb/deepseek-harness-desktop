@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { parseRequestTariff, type ModelRequestTariff, type RequestCostUsage } from './request-tariff.ts'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { resolveEstimatorConfig } from './estimator.ts'
 import type { EstimatorConfig } from './estimator.ts'
@@ -140,17 +141,83 @@ export async function apply(
   // reader until its replacement is ready. Each settlement is read immediately,
   // rather than collapsing several steps into a later state's single `last`.
   ctx.effect(() => {
-    const settledWatermarks = new Map<string, string>()
+    // Snapshot prices on admission. A changed catalog or exchange rate must never reprice old work.
+    type Session = Parameters<ProjectionHandle<LiveTokenUsageState>['stateOf']>[0]
+    const estimates = new WeakMap<Session, { turn: number; key: string }>()
+    const tariffs = new WeakMap<Session, ModelRequestTariff>()
+    const reports = new WeakMap<Session, {
+      provider?: string; model?: string; tariff?: ModelRequestTariff; usage?: RequestCostUsage; seq: number
+    }>()
+    function snapshotTariff(session: Session, route = session.requestHeader()?.config) {
+      tariffs.delete(session)
+      if (!route) return
+      try {
+        const source = ctx.get('configuredModelRequestTariff', false) as
+          ((provider: string, model: string) => unknown) | undefined
+        const tariff = parseRequestTariff(source?.(route.provider, route.model))
+        if (tariff?.provider === route.provider && tariff.model === route.model) tariffs.set(session, tariff)
+      } catch { /* Optional pricing failures must not interrupt the conversation. */ }
+    }
     return ctx.on('session/event', (session, event) => {
-      if (disposed || current().enabled === false || event.type !== 'step/end') return
+      if (disposed || !fieldValue(config.enabled, true)) return
+      if (event.type === 'turn/end') {
+        const previous = estimates.get(session)
+        if (previous?.turn === event.data.turn) ledgerStore.finishEstimate(previous.key, event.data.reason.kind !== 'completed')
+        estimates.delete(session)
+        reports.delete(session)
+        tariffs.delete(session)
+        return
+      }
+      if (event.type === 'step/start') {
+        const key = `${session.id}:${event.data.turn}:${event.data.step}`
+        const previous = estimates.get(session)
+        if (previous && previous.key !== key) ledgerStore.finishEstimate(previous.key, false)
+        ledgerStore.finishEstimate(key, true)
+        estimates.delete(session)
+        reports.delete(session)
+        snapshotTariff(session)
+        return
+      }
+      if (event.type === 'request/header') {
+        snapshotTariff(session, event.data.header.config)
+        return
+      }
+      if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+        // Several SDK attempts can share one logical step. Only earlier calls
+        // with provider counts contribute separately, without extra turns.
+        const prior = reports.get(session)
+        if (prior?.usage) ledgerStore.recordUsage({
+          inputTokens: prior.usage.inputTokens, outputTokens: prior.usage.outputTokens,
+          cacheReadTokens: prior.usage.cacheReadTokens, cacheWriteTokens: prior.usage.cacheWriteTokens,
+          reasoningTokens: prior.usage.reasoningTokens,
+          provider: prior.provider, model: prior.model, tokenSource: 'provider',
+          countTurn: false, tariff: prior.tariff, reportedUsage: prior.usage,
+          dedupeKey: `${session.id}:${event.data.turn}:${event.data.step}:attempt:${prior.seq}`,
+        })
+        const route = event.type === 'assistant/message' ? event.data.message.source : session.requestHeader()?.config
+        let usage = event.type === 'assistant/message' ? event.data.usage : undefined
+        // Token counters are individual chunks even in a compacted stream.
+        for (let i = event.data.stream.length - 1; !usage && i >= 0; i--) {
+          const record = event.data.stream[i]
+          if (record.type === 'chunk' && record.chunk.type === 'usage') usage = record.chunk.usage
+        }
+        reports.set(session, {
+          provider: route?.provider, model: route?.model, tariff: tariffs.get(session), usage, seq: event.seq,
+        })
+        if (event.type === 'assistant/attempt') snapshotTariff(session)
+        return
+      }
+      if (event.type !== 'step/end') return
+      const pending = reports.get(session)
+      reports.delete(session)
+      tariffs.delete(session)
       const last = projection?.stateOf(session).last
-      if (!last) return
-      const watermark = `${last.turn}:${last.step}`
-      if (settledWatermarks.get(session.id) === watermark) return
-      settledWatermarks.set(session.id, watermark)
-      const model = session.requestContext()?.model ?? session.requestHeader()?.config.model
-      ledgerStore.recordUsage({
-        ...(model === undefined ? {} : { model }),
+      if (!last || last.turn !== event.data.turn || last.step !== event.data.step) return
+      const key = `${session.id}:${last.turn}:${last.step}`
+      const route = pending ?? session.requestContext() ?? session.requestHeader()?.config
+      const recorded = ledgerStore.recordUsage({
+        provider: route?.provider, model: route?.model,
+        tariff: pending?.tariff, reportedUsage: pending?.usage,
         inputTokens: last.buckets.uncachedInputTokens,
         outputTokens: last.buckets.outputTokens,
         cacheReadTokens: last.buckets.cacheReadTokens,
@@ -158,8 +225,9 @@ export async function apply(
         tokenSource: last.estimated ? 'estimated' : 'provider',
         ...(last.reasoningTokens === undefined ? {} : { reasoningTokens: last.reasoningTokens }),
         ...(last.peakTokensPerSecond === undefined ? {} : { peakTps: last.peakTokensPerSecond }),
-        dedupeKey: `${session.id}:${watermark}`,
+        dedupeKey: key,
       })
+      if (recorded && last.estimated) estimates.set(session, { turn: last.turn, key })
     })
   }, 'live-stats: ledger bridge')
 

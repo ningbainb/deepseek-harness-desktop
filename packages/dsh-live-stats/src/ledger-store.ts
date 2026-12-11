@@ -5,10 +5,12 @@
  * @module @ningbainb/dsh-live-stats/ledger-store
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { estimateTokenCost, resolvePricingConfig } from './pricing.ts'
+import { estimateRequestCost, formatRequestCost, type ModelRequestTariff, type RequestCostUsage } from './request-tariff.ts'
 
 export interface ModelUsageStats {
   tokens: number
@@ -27,6 +29,64 @@ export interface UsageCoverage extends MeteredTokens {
   unclassifiedTokens: number
 }
 
+export interface TariffTotals {
+  currency: string
+  pricedTokens: number
+  amount: string
+  cacheDelta: string
+}
+
+/** Keep the priced and all-uncached scenarios separate, even for routes charging a write premium. */
+function priceUsage(options: RecordUsageOptions, tokens: number) {
+  const { tariff, reportedUsage: usage } = options
+  if (options.tokenSource !== 'provider' || !tariff || !usage ||
+    tariff.provider !== options.provider || tariff.model !== options.model ||
+    usage.inputTokens !== options.inputTokens || usage.outputTokens !== options.outputTokens ||
+    (usage.cacheReadTokens ?? 0) !== (options.cacheReadTokens ?? 0) ||
+    (usage.cacheWriteTokens ?? 0) !== (options.cacheWriteTokens ?? 0)) return
+  const amount = estimateRequestCost(usage, tariff)
+  if (amount === undefined) return
+  const baseline = estimateRequestCost({
+    inputTokens: tokens - usage.outputTokens, outputTokens: usage.outputTokens, totalTokens: tokens,
+  }, tariff)
+  if (baseline === undefined) return
+  return { currency: tariff.currency, amount, baseline, tokens }
+}
+
+interface CurrencyUnits {
+  tokens: number
+  amount: string
+  baseline: string
+}
+
+/** Only a live, unpriced estimate can be replaced. Never infer it from historical totals. */
+interface PendingEstimate {
+  key: string
+  date: string
+  model: string
+  input: number
+  output: number
+  cost: number
+}
+
+function addUnits(totals: Record<string, CurrencyUnits>, currency: string, units: CurrencyUnits) {
+  if (!/^[A-Z]{3}$/u.test(currency) || !Number.isSafeInteger(units?.tokens) || units.tokens <= 0 ||
+    !/^\d{1,128}$/u.test(units.amount) || !/^\d{1,128}$/u.test(units.baseline)) return
+  const prior = totals[currency]
+  totals[currency] = {
+    tokens: (prior?.tokens ?? 0) + units.tokens,
+    amount: String(BigInt(prior?.amount ?? 0) + BigInt(units.amount)),
+    baseline: String(BigInt(prior?.baseline ?? 0) + BigInt(units.baseline)),
+  }
+}
+
+function tariffSummary(units: Record<string, CurrencyUnits>): TariffTotals[] {
+  return Object.entries(units).map(([currency, row]) => ({
+    currency, pricedTokens: row.tokens, amount: formatRequestCost(BigInt(row.amount)),
+    cacheDelta: formatRequestCost(BigInt(row.baseline) - BigInt(row.amount)),
+  }))
+}
+
 export interface DailyUsageRecord {
   date: string // YYYY-MM-DD
   totalTokens: number
@@ -40,6 +100,8 @@ export interface DailyUsageRecord {
   cacheSavedCost: number
   byModel: Record<string, ModelUsageStats>
   meteredTokens?: MeteredTokens
+  /** Historical estimates never acquire today's price. Unit strings are in 10^-12 currency units. */
+  tariffUnits?: Record<string, CurrencyUnits>
 }
 
 export interface HeatmapDay {
@@ -72,9 +134,14 @@ export interface UsageStatsSummary {
   recentDays: DailyUsageRecord[]
   heatmap: HeatmapDay[]
   usageCoverage?: UsageCoverage
+  tariffTotals?: TariffTotals[]
+  todayTariffTotals?: TariffTotals[]
 }
 
 export interface RecordUsageOptions {
+  provider?: string
+  tariff?: ModelRequestTariff
+  reportedUsage?: RequestCostUsage
   model?: string
   inputTokens: number
   outputTokens: number
@@ -118,6 +185,7 @@ function resolveStateDirectory(): string {
 
 export class LedgerStore {
   private records: Map<string, DailyUsageRecord> = new Map()
+  private estimates = new Map<string, PendingEstimate>()
   private dedupeKeys: string[] = []
   private dedupeSet: Set<string> = new Set()
   private filePath: string
@@ -137,11 +205,15 @@ export class LedgerStore {
         peakTps?: number
         peakTpsVersion?: number
         steps?: string[]
+        estimates?: PendingEstimate[]
       }
       if (Array.isArray(data.records)) {
         for (const rec of data.records) {
-          if (rec?.date) this.records.set(rec.date, {
-            ...rec, cacheSavedCost: rec.cacheSavedCost ?? 0,
+          if (!rec?.date) continue
+          const tariffUnits: Record<string, CurrencyUnits> = {}
+          for (const [currency, row] of Object.entries(rec.tariffUnits ?? {})) addUnits(tariffUnits, currency, row)
+          this.records.set(rec.date, {
+            ...rec, cacheSavedCost: rec.cacheSavedCost ?? 0, tariffUnits,
             byModel: Object.assign(Object.create(null), rec.byModel),
           })
         }
@@ -156,10 +228,18 @@ export class LedgerStore {
         this.dedupeKeys = data.steps.filter((key): key is string => typeof key === 'string')
         this.dedupeSet = new Set(this.dedupeKeys)
       }
+      if (Array.isArray(data.estimates)) {
+        for (const row of data.estimates.slice(-MAX_DEDUPE_KEYS)) {
+          if (row && this.dedupeSet.has(row.key) && typeof row.model === 'string' && this.records.has(row.date)
+            && Number.isSafeInteger(row.input) && row.input >= 0 && Number.isSafeInteger(row.output) && row.output >= 0
+            && Number.isFinite(row.cost) && row.cost >= 0) this.estimates.set(row.key, row)
+        }
+      }
     } catch {}
   }
 
   private save(): void {
+    const temporary = this.filePath + '.' + randomUUID() + '.tmp'
     try {
       const data = {
         updatedAt: Date.now(),
@@ -167,9 +247,14 @@ export class LedgerStore {
         peakTps: this.peakTps,
         records: Array.from(this.records.values()).sort((a, b) => a.date.localeCompare(b.date)),
         steps: this.dedupeKeys,
+        ...(this.estimates.size ? { estimates: Array.from(this.estimates.values()) } : {}),
       }
-      writeFileSync(this.filePath, JSON.stringify(data, null, 2), 'utf-8')
-    } catch {}
+      writeFileSync(temporary, JSON.stringify(data), { flag: 'wx', mode: 0o600 })
+      renameSync(temporary, this.filePath)
+    } catch {
+      // Leave the previous complete ledger intact on write/rename failure.
+      try { unlinkSync(temporary) } catch {}
+    }
   }
 
   public recordPeakTps(peakTps: number): void {
@@ -185,11 +270,45 @@ export class LedgerStore {
     this.recordPeakTps(tps)
   }
 
+  /** A retry or failed turn supersedes its last estimate, including across a date boundary. */
+  public finishEstimate(key: string, discard: boolean): void {
+    const previous = this.estimates.get(key)
+    if (!previous) return
+    this.estimates.delete(key)
+    if (!discard) {
+      this.save()
+      return
+    }
+    const { date, model, input, output, cost } = previous
+    const day = this.records.get(date)
+    const meter = day?.meteredTokens
+    const item = day?.byModel[model]
+    const tokens = input + output
+    if (!day || !meter || !item || !Number.isSafeInteger(tokens) || tokens <= 0 ||
+      meter.estimatedTokens < tokens || day.totalTokens - tokens < meter.providerTokens ||
+      day.inputTokens < input || day.outputTokens < output || day.turns < 1 ||
+      item.tokens < tokens || item.turns < 1) return
+    day.totalTokens -= tokens
+    day.inputTokens -= input
+    day.outputTokens -= output
+    day.estimatedCost = Math.max(0, day.estimatedCost - cost)
+    day.turns--
+    meter.estimatedTokens -= tokens
+    item.tokens -= tokens
+    item.cost = Math.max(0, item.cost - cost)
+    item.turns--
+    if (!item.tokens) delete day.byModel[model]
+    this.dedupeSet.delete(key)
+    this.dedupeKeys = this.dedupeKeys.filter(candidate => candidate !== key)
+    this.save()
+  }
+
   /** @returns true when the sample was recorded, false when skipped (zero total or duplicate). */
   public recordUsage(options: RecordUsageOptions): boolean {
     if (options.dedupeKey !== undefined && this.dedupeSet.has(options.dedupeKey)) return false
 
-    const now = options.timestamp ? new Date(options.timestamp) : new Date()
+    const now = new Date(options.timestamp ?? Date.now())
+    if (!Number.isFinite(now.getTime())) return false
     const dateStr = now.toISOString().slice(0, 10)
     const model = options.model || 'unknown'
     const input = Math.max(0, options.inputTokens || 0)
@@ -198,7 +317,7 @@ export class LedgerStore {
     const cacheWrite = Math.max(0, options.cacheWriteTokens || 0)
     const total = input + output + cacheRead + cacheWrite
 
-    if (total === 0) return false
+    if (total === 0 || ![input, output, cacheRead, cacheWrite, total].every(Number.isSafeInteger)) return false
 
     const peakTps = options.peakTps ?? options.tps
     if (peakTps !== undefined && Number.isFinite(peakTps) && peakTps >= 0 && peakTps > this.peakTps) {
@@ -211,8 +330,7 @@ export class LedgerStore {
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
     }, DEFAULT_LEDGER_PRICING, now)
-    // Cache reads would otherwise be billed as uncached input; the spread
-    // between the two rates at this period is the real saving.
+    // Keep the legacy CNY reference fields for earlier clients and charts.
     const rates = DEFAULT_LEDGER_PRICING[period]
     const cacheSaved = cacheRead * Math.max(0, rates.inputPerMillion - rates.cacheReadPerMillion) / 1_000_000
 
@@ -252,6 +370,10 @@ export class LedgerStore {
     }
     rec.estimatedCost += cost
     rec.cacheSavedCost += cacheSaved
+    const quote = priceUsage(options, total)
+    if (quote) addUnits(rec.tariffUnits ??= {}, quote.currency, {
+      tokens: total, amount: String(quote.amount), baseline: String(quote.baseline),
+    })
     const steps = options.countTurn === false ? 0 : 1
     rec.turns += steps
 
@@ -263,11 +385,17 @@ export class LedgerStore {
     rec.byModel[model].turns += steps
 
     if (options.dedupeKey !== undefined) {
+      if (options.tokenSource === 'estimated' && !cacheRead && !cacheWrite && steps === 1) {
+        this.estimates.set(options.dedupeKey, { key: options.dedupeKey, date: dateStr, model, input, output, cost })
+      }
       this.dedupeSet.add(options.dedupeKey)
       this.dedupeKeys.push(options.dedupeKey)
       if (this.dedupeKeys.length > MAX_DEDUPE_KEYS) {
         const dropped = this.dedupeKeys.splice(0, this.dedupeKeys.length - MAX_DEDUPE_KEYS)
-        for (const key of dropped) this.dedupeSet.delete(key)
+        for (const key of dropped) {
+          this.dedupeSet.delete(key)
+          this.estimates.delete(key)
+        }
       }
     }
 
@@ -282,11 +410,13 @@ export class LedgerStore {
     let totalTurns = 0
     let cacheSavedTokens = 0
     let cacheSavedCost = 0
+    const units: Record<string, CurrencyUnits> = {}
     const usageCoverage: UsageCoverage = { providerTokens: 0, estimatedTokens: 0, unclassifiedTokens: 0 }
 
     const modelTotals: Record<string, { tokens: number; cost: number; turns: number }> = Object.create(null)
 
     for (const rec of this.records.values()) {
+      for (const [currency, row] of Object.entries(rec.tariffUnits ?? {})) addUnits(units, currency, row)
       totalTokens += rec.totalTokens
       totalCost += rec.estimatedCost
       totalTurns += rec.turns
@@ -379,6 +509,8 @@ export class LedgerStore {
       recentDays,
       heatmap,
       usageCoverage,
+      tariffTotals: tariffSummary(units),
+      todayTariffTotals: tariffSummary(todayRec.tariffUnits ?? {}),
     }
   }
 }

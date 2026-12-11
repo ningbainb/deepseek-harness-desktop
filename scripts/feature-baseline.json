@@ -198,6 +198,8 @@
       "description": "跨会话审批与工作区变更",
       "features": [
         "scoped-agent-activity-cursor-and-single-use-reviewed-mobile-decisions",
+        "work-inbox-filters-deliveries-and-pending-actions-with-task-workflow-skill-and-pack-navigation",
+        "current-run-feedback-follow-up-requires-active-local-review-and-exact-source",
         "local-owner-approval-decisions",
         "bounded-workspace-diff",
         "workspace-diff-git-uses-the-desktop-child-environment",
@@ -328,6 +330,7 @@
       "path": "packages/dsh-memory",
       "description": "用户隔离本机长期记忆持久化与显式确认审批",
       "features": [
+        "query-matched-original-excerpts-in-local-recall-preserve-scope-and-rank",
         "recent-turn-query-preserves-direct-user-text-and-scope",
         "live-memory-query-folds-only-turn-boundaries-and-direct-user-input",
         "turn-reuse-evidence-augments-the-turn-tail-without-conversation-actions",
@@ -378,6 +381,9 @@
       "patchId": "chat-artifacts",
       "features": [
         "native-assistant-actions-redacted-local-share-and-read-only-replay",
+        "private-table-custom-fields-user-confirmed-rows-undo-revisions-and-legacy-work-pack-import",
+        "in-place-column-labels-and-additive-table-fields-keep-existing-rows-and-local-drafts",
+        "private-table-tsv-preview-with-typed-atomic-batch-insert-and-conflict-safe-undo",
         "native-partial-mcp-app-adapters-preserve-sandbox-approval",
         "proactive-diagrams-for-project-and-concept-explanations",
         "diagram-followups-use-durable-recent-session-artifact-identifiers",
@@ -532,6 +538,14 @@
     {
       "id": "ui-task-board",
       "features": [
+        "work-home-project-handoffs-workspace-scoped-bounded-context-and-inactive-workflow-template-preview",
+        "workflow-template-local-file-import-plain-language-editor-validated-download-and-clipboard",
+        "verified-opt-in-reviews-suggest-calendar-rhythms-and-user-confirmed-pinned-schedules",
+        "dated-work-suggestions-require-day-matched-reviewed-runs-and-only-substitute-on-authorized-automatic-runs",
+        "delivery-review-checks-committed-turn-before-budgeted-text-repair-and-independent-verification",
+        "local-json-field-validation-and-bounded-diff-for-editable-delivery-copies",
+        "closed-task-board-suspends-pilot-refresh",
+        "one-use-trigger-approval-bound-to-pending-event-and-current-workflow-revision",
         "read-only-run-summaries-through-cordis",
         "visible-persistence-failure-and-retry",
         "unsaved-task-execution-guard",
@@ -728,6 +742,9 @@
       "features": [
         "first-party-desktop-default-on-with-persistent-user-override",
         "bounded-balance-query-and-retry",
+        "request-time-cache-tariff-deltas-separated-by-currency-and-unpriced-coverage",
+        "reported-attempts-survive-retries-and-provisional-usage-is-retracted-on-an-aborted-turn",
+        "model-capability-observations-bounded-recovery-and-tool-context-reuse",
         "native-primary-stats-with-desktop-disclosure",
         "native-statistics-use-available-office-dock-width",
         "empty-session-has-no-stats-supplement",
@@ -774,6 +791,7 @@
       "description": "本地多模态图像描述与图生文工具",
       "features": [
         "official-sdk-draft-attachment-api",
+        "in-flight-vision-probes-expire-on-model-change",
         "native-vision-and-disabled-passthrough",
         "text-model-without-vision-fallback-keeps-image-draft-and-prompts-for-setup",
         "preserve-non-image-files-and-submit-outcomes",
@@ -1571,6 +1589,7 @@
       "e2eScript": "scripts/verify-dock-settings.mjs",
       "features": [
         "routed-inherited-reasoning-effort-revalidated-against-exact-destination",
+        "manual-catalog-recovery-with-same-provider-alternatives-and-checked-undo-without-paid-probes",
         "controller-and-worker-model-selection-precedes-sdk-step-preparation",
         "guides-independent-delegations-to-fresh-worker-sessions-with-bounded-task-context",
         "shares-a-live-controller-turn-request-limit-across-concurrent-local-subagents-and-retries",
@@ -1712,6 +1731,8 @@
         "web-profile-import-coordinates-home-patch-recovery-and-preserves-utf8-bom",
         "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
         "four-bundled-work-packs-import-offline-through-preset-verification-without-changing-settings-templates-or-permissions",
+        "work-inbox-opens-existing-work-pack-page-through-allowlisted-desktop-navigation",
+        "workshop-reuses-inflight-inventory-only-within-profile-revision-and-rescans-on-explicit-refresh",
         "work-pack-conflict-review-opens-the-visible-preset-plan-and-preserves-local-skill-bytes",
         "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
         "desktop-runtime-mutations-settle-independently-of-dock-progress-and-preset-notifications",

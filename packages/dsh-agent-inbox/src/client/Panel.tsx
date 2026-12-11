@@ -14,6 +14,11 @@ import { InboxEmptyArt } from './empty-state-art.tsx'
 import type { ApprovalItem, ChangesPage, DiffPreview, WorkspaceChanges } from '../core/types.ts'
 
 const zh = {
+  workInbox: 'AI 工作收件箱', all: '全部', attention: '待处理', deliveries: '交付', viewTask: '任务详情',
+  workPacks: '社区工作包', scheduleReview: '待确认的工作流', workHome: '工作首页',
+  reviewLatest: '查看最近标为需改进的任务',
+  newSuggestions: '可托管的重复工作', newSkills: '可提炼的技能', currentEmpty: '此分类暂无事项',
+  featureUnavailable: '暂时无法打开，请检查插件状态。', reviewWorkflow: '查看并决定',
   ledgerUnavailable: '暂时无法读取任务看板的执行记录', approvalList: '审批列表', reviewInSession: '在会话中查看', activity: '任务动态', activityEmpty: '暂无最近任务', activityOffline: '连接中断，正在重新连接', activityLimit: '显示最近 200 条，待处理请求优先',
   'state.running': '执行中', 'state.approval': '等待审批', 'state.question': '等待回答', 'state.completed': '已完成',
   'state.failed': '失败', 'state.interrupted': '已中断', 'state.blocked': '等待继续',
@@ -28,6 +33,11 @@ const zh = {
   argsSuffix: '项参数', filesUnit: '个变更文件',
 }
 const en: typeof zh = {
+  workInbox: 'AI work inbox', all: 'All', attention: 'Needs attention', deliveries: 'Delivered', viewTask: 'Task details',
+  workPacks: 'Work packs', scheduleReview: 'Workflow approvals', workHome: 'Work home',
+  reviewLatest: 'Review the latest task marked as needing work',
+  newSuggestions: 'Suggested schedules', newSkills: 'Skill opportunities', currentEmpty: 'Nothing in this filter',
+  featureUnavailable: 'Could not open this feature. Check plugin availability.', reviewWorkflow: 'Review',
   ledgerUnavailable: 'Task board execution records are unavailable', approvalList: 'Approval list', reviewInSession: 'View in session', activity: 'Task activity', activityEmpty: 'No recent tasks', activityOffline: 'Connection lost. Reconnecting…', activityLimit: 'Showing up to 200 items, with pending requests first.',
   'state.running': 'Running', 'state.approval': 'Needs approval', 'state.question': 'Needs an answer', 'state.completed': 'Completed',
   'state.failed': 'Failed', 'state.interrupted': 'Interrupted', 'state.blocked': 'Waiting to continue',
@@ -211,6 +221,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   const activePoll = useRef(false)
   const approvalRevision = useRef(0)
   const [changesRevision, setChangesRevision] = useState(0)
+  const [activityRevision, setActivityRevision] = useState(0)
 
   const applyPending = (rows: ApprovalItem[]) => {
     setItems(rows)
@@ -375,7 +386,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   }}>
     <div className={css.modal}>
       <header className={css.header}>
-        <h2>{t('title')}</h2>
+        <h2>{t(tab === 'activity' ? 'workInbox' : 'title')}</h2>
         <button type="button" className={css.iconBtn} aria-label={t('close')} title={t('close')} onClick={() => dialog.current?.close()}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
@@ -395,7 +406,9 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
       </header>
       <div className={css.content}>
         {failed && <p role="alert" className={css.error}>{t('error')}</p>}
-        {open && tab === 'activity' && <ActivityPane t={t} sessionTitle={sessionTitle} open={id => { dialog.current?.close(); openSession(id) }} approvals={() => { setTab('approvals'); void refresh() }} />}
+        {open && tab === 'activity' && <ActivityPane key={activityRevision} t={t} sessionTitle={sessionTitle}
+          close={() => dialog.current?.close()} packs={() => desktop.openDesktopSurface('extensions', { tab: 'work-packs' })}
+          open={id => { dialog.current?.close(); openSession(id) }} approvals={() => { setTab('approvals'); void refresh() }} />}
         {tab === 'activity' ? null : tab === 'approvals' ? <>
           {items.length === 0 ? <div className={css.emptyState}>
             <div className={css.emptyArt} data-dsh-inbox-empty="approvals" aria-hidden="true"><InboxEmptyArt variant="approvals" /></div>
@@ -455,6 +468,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
         <ReminderSwitch t={t} />
         <button type="button" className={css.refreshBtn} disabled={busy} onClick={() => {
           if (tab === 'changes') void loadChanges()
+          else if (tab === 'activity') { setFailed(false); setActivityRevision(value => value + 1) }
           else { setFailed(false); void refresh() }
         }}>{t('refresh')}</button>
       </footer>

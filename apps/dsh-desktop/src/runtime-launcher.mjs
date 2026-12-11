@@ -131,7 +131,8 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getPr
     const route = ctx.webServer.match(url.pathname)
     const ownerStats = url.pathname === '/api/live-stats/stats' && route?.path === url.pathname
       && url.searchParams.get('delegatedCost') === '1'
-    const ownerRunCost = url.pathname === '/api/dsh-task-board/v3/run-cost' && route?.path === url.pathname
+    const ownerRun = route?.path === url.pathname && (url.pathname === '/api/dsh-task-board/v3/run-cost'
+      || url.pathname === '/api/dsh-task-board/v3/delivery')
     const ownerGrowth = route?.path === url.pathname && (
       url.pathname === '/api/dsh-memory/growth-observations' || url.pathname === '/api/dsh-memory/growth-memory-review'
       || url.pathname === '/api/dsh-task-board/v3/growth-report')
@@ -139,7 +140,7 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getPr
       || url.pathname.startsWith('/api/dsh-memory/pending/'))
     // Only the authenticated Desktop pipe enters the local owner scope.
     // The LAN gateway forwards only its paired mobile endpoints.
-    if (!redirected && (ownerStats || ownerRunCost || ownerGrowth || memoryPending || url.pathname.startsWith('/api/dsh-agent-inbox/')
+    if (!redirected && (ownerStats || ownerRun || ownerGrowth || memoryPending || url.pathname.startsWith('/api/dsh-agent-inbox/')
       || url.pathname.startsWith('/api/dsh-privacy-shield/') || url.pathname === '/api/dsh-ssh/hosts/import-legacy')) {
       const userScope = ctx.get('userScope', false)
       const access = userScope?.desktopScope()

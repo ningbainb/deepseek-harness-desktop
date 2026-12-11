@@ -2,7 +2,7 @@ import type { SessionId, UserScopeService } from '@ningbainb/dsh-user-scope'
 import type { SkillReleaseReference, SkillTrialUseEvidence } from '../core/skill-releases.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
 
-type SkillTrialOwner = (sessionId: string, use?: 'cold-catalog') => string | undefined
+type SkillTrialOwner = (sessionId: string, use?: 'cold-catalog' | { workspaceId: string }) => string | undefined
 
 export function privateSkillTrialOwner(
   authority: Pick<UserScopeService, 'currentScope' | 'desktopScope' | 'canAccess' | 'snapshot'>,
@@ -16,7 +16,9 @@ export function privateSkillTrialOwner(
     const resource = { kind: 'session', sessionId } as const
     if (scope?.source !== 'desktop' || (use !== 'cold-catalog' && !sessionIsLive(sessionId)) || !authority.canAccess(scope, resource).allowed) return undefined
     const snapshot = authority.snapshot()
-    if (!snapshot.sessions.some(session => session.sessionId === sessionId && session.createdByPrincipalId === scope.principalId)) return undefined
+    const ownership = snapshot.sessions.find(session => session.sessionId === sessionId)
+    if (ownership?.createdByPrincipalId !== scope.principalId) return undefined
+    if (typeof use === 'object' && ownership.workspaceId !== undefined && ownership.workspaceId !== use.workspaceId) return undefined
     const pairedAccess = snapshot.devices.some(({ deviceId, principalId, revokedAt }) => revokedAt === undefined
       && authority.canAccess({ source: 'remote', deviceId, principalId }, resource).allowed)
     return pairedAccess ? undefined : scope.principalId

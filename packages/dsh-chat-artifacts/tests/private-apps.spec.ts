@@ -3,8 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openSqliteEndpoint } from '../src/host/private-app-endpoint.ts'
-import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, nextDueFlashcard, parsePrivateAppBundle, parsePrivateAppSyncRecords } from '../src/core/private-app.ts'
+import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, nextDueFlashcard, parsePrivateAppBundle, parsePrivateAppSyncRecords, privateAppCardData } from '../src/core/private-app.ts'
+import { tableCells, tableFields, tableTotal } from '../src/core/private-table.ts'
+import { previewTablePaste } from '../src/core/table-paste.ts'
 import { PrivateAppStore } from '../src/host/private-app-store.ts'
+import { registerPrivateAppRoutes } from '../src/host/private-app-routes.ts'
+import type { WebRoute } from '../src/host/private-app-sdk.ts'
+import { readAppState, updateEntry } from '../src/core/private-app-state.ts'
 
 it('keeps the current question visible when an earlier card becomes due again', () => {
   const entries = [{ due: 60_000 }, { due: 1000 }, { due: 1000 }]
@@ -31,6 +36,98 @@ async function fixture() {
   })
   return { open, store }
 }
+
+function ownerRoute(store: PrivateAppStore, owner: () => string) {
+  let route!: WebRoute
+  const ctx = {
+    webServer: { register(value: WebRoute) { route = value; return () => {} } },
+    userScope: {
+      desktopScope: () => ({ principalId: owner(), source: 'desktop' }),
+      currentScope: () => undefined,
+      availabilityState: () => 'ready',
+    },
+  }
+  registerPrivateAppRoutes(ctx as unknown as Parameters<typeof registerPrivateAppRoutes>[0], store)
+  return route
+}
+
+describe('private app migration and owner access', () => {
+  it('retains legacy checkbox state and additional metadata through an edit', () => {
+    const initial = {
+      workspaceLabel: 'Travel', entries: [
+        { id: 'one', text: 'Passport', done: true, note: 'Original copy' },
+        { id: 'two', text: 'Tickets', stage: 0, done: true },
+      ],
+    }
+    const state = readAppState('checklist', initial)!
+    expect(state.entries.map(item => item.stage)).toEqual([1, 0])
+    const edited = updateEntry(state, 'one', 0, 'checklist')
+    expect(edited).toEqual({ ...initial, entries: [{ ...initial.entries[0], stage: 0, done: false }, initial.entries[1]] })
+    expect(initial.entries[0].done).toBe(true)
+  })
+
+  it('does not turn malformed, duplicate or oversized rows into an editable partial state', async () => {
+    const entry = { id: 'first', text: 'Keep this' }
+    for (const entries of [
+      [entry, entry], [entry, null], [entry, { id: 'second', text: 'x'.repeat(251) }],
+      Array.from({ length: 129 }, (_, id) => ({ ...entry, id: String(id) })),
+    ]) expect(readAppState('checklist', { entries })).toBeUndefined()
+    const { store } = await fixture()
+    const original = parsePrivateAppBundle({
+      format: 'dshapp', version: 1, definition: { kind: 'checklist', title: 'Old list' },
+      entries: [{ key: 'private-app-state', value: { entries: [entry, entry] } }],
+    })
+    const { card } = await store.importApp('owner', original)
+    expect(await store.exportApp('owner', card.appId, true)).toEqual(original)
+    expect((await store.exportApp('owner', card.appId, false)).entries).toEqual([])
+  })
+
+  it('recovers an imported app after unpinning without exposing data or other principals', async () => {
+    const { store, open } = await fixture()
+    const { card } = await store.importApp('owner', {
+      format: 'dshapp', version: 1, definition: { kind: 'checklist', title: 'Imported' },
+      entries: [{ key: 'notes', value: 'private' }],
+    })
+    await store.pin('owner', card.appId, false)
+    await store.close()
+    const restarted = open()
+    try {
+      expect(await restarted.pinned('owner')).toEqual([])
+      expect(await restarted.unpinned('guest')).toEqual([])
+      expect(await restarted.unpinned('owner')).toEqual([card])
+      await restarted.pin('owner', card.appId, true)
+      expect(await restarted.unpinned('owner')).toEqual([])
+      expect(await restarted.pinned('owner')).toEqual([card])
+      expect(await restarted.storage('owner', card.appId, 'get', { key: 'notes' })).toMatchObject({ value: 'private' })
+    } finally { await restarted.close() }
+  })
+
+  it('refuses an owner change during an import and denies remote access to unpinned apps', async () => {
+    const { store } = await fixture()
+    let owner = 'first'
+    const route = ownerRoute(store, () => owner)
+    const headers = { 'x-dsh-private-apps': '1', 'content-type': 'application/json' }
+    const socket = { remoteAddress: '127.0.0.1' }
+    const request = {
+      socket, headers, method: 'POST', url: '/api/dsh-private-apps/import',
+      async *[Symbol.asyncIterator]() {
+        owner = 'second'
+        yield Buffer.from(JSON.stringify({ format: 'dshapp', version: 1, definition: { kind: 'checklist', title: 'Private' }, entries: [] }))
+      },
+    }
+    type Request = Parameters<WebRoute['handler']>
+    const response = { writeHead: vi.fn(), end: vi.fn() }
+    const peer = { principal: { kind: 'owner' } } as Request[2]
+    await route.handler(request as unknown as Request[0], response as unknown as Request[1], peer)
+    expect(response.writeHead).toHaveBeenCalledWith(403, expect.any(Object))
+    expect(await store.pinned('first')).toHaveLength(0)
+    expect(await store.pinned('second')).toHaveLength(0)
+    response.writeHead.mockClear()
+    const remote = { socket: { remoteAddress: '192.0.2.1' }, headers, method: 'GET', url: '/api/dsh-private-apps/unpinned' }
+    await route.handler(remote as unknown as Request[0], response as unknown as Request[1], peer)
+    expect(response.writeHead).toHaveBeenCalledWith(403, expect.any(Object))
+  })
+})
 
 describe('private app SQLite storage', () => {
   it('restores the visible order of sidebar pins from a backup', async () => {
@@ -178,6 +275,159 @@ describe('private app SQLite storage', () => {
     await expect(store.mcpStorage('owner', app, 'get', { key: 'overflow' })).resolves.toMatchObject({ found: false })
     await expect(store.mcpStorage('someone-else', app, 'get', { key: 'k00' })).resolves.toMatchObject({ found: false })
     await expect(store.mcpStorage('owner', different, 'get', { key: 'k00' })).resolves.toMatchObject({ found: false })
+  })
+})
+
+describe('custom private tables', () => {
+  const fields = tableFields([
+    { id: 'name', type: 'text', label: 'Item' }, { id: 'cost', type: 'number', label: 'Cost' },
+    { id: 'due', type: 'date', label: 'Delivery' }, { id: 'paid', type: 'check', label: 'Paid' },
+  ])
+  const definition = { kind: 'table', title: 'Orders', fields } as const
+  const key = 'row:1800000000000:' + 'a'.repeat(32)
+  const value = { name: 'A', cost: '0.10', due: '2028-02-29', paid: false }
+  const draft = { key, value }
+
+  it('previews spreadsheet paste in header or positional order and reports each invalid line', () => {
+    const matched = previewTablePaste('\uFEFFPaid\tCost\tItem\r\n是\t3.40\t"Pen ""A"""\r\nno\t1\tPaper\r\n', fields, 2)
+    expect(matched).toMatchObject({
+      total: 2, header: true, errors: [],
+      rows: [{ name: 'Pen "A"', cost: '3.40', paid: true }, { name: 'Paper', cost: '1', paid: false }],
+    })
+    expect(previewTablePaste('Item\t1.20\nPaper\t0.30', fields, 2, false).rows).toEqual([
+      { name: 'Item', cost: '1.20' }, { name: 'Paper', cost: '0.30' },
+    ])
+    expect(previewTablePaste('Item\tItem\nA\tB', fields, 2).issue).toBe('header')
+    expect(previewTablePaste('Item\tMissing\nA\tB', fields, 2).issue).toBe('header')
+    expect(previewTablePaste('Item\nA\nB', fields, 1).issue).toBe('capacity')
+    const invalid = 'Cost\tDelivery\tPaid\n2.50\t2028-02-29\t1\n2.501\t\t0\n\n2\t2029-02-29\t否\n1\t\tmaybe\n1\t2'
+    expect(previewTablePaste(invalid, fields, 8)).toMatchObject({ total: 6, errors: [3, 4, 5, 6, 7], rows: [] })
+  })
+
+  it('appends and undoes a paste atomically without overwriting rows or discarding a concurrent edit', async () => {
+    const { store } = await fixture()
+    const { card } = await store.create('owner', definition)
+    const other = { key: key.slice(0, -1) + 'b', value: { name: 'B', cost: '1.20' } }
+    const entries = [draft, other]
+    const append = { operation: 'append', entries } as const
+    const batch = store.tableBatch.bind(store, 'owner', card.appId)
+    await expect(store.tableBatch('guest', card.appId, 1, append)).rejects.toMatchObject({ code: -32004 })
+    await expect(batch(2, append)).rejects.toMatchObject({ code: -32009 })
+    await expect(batch(1, { operation: 'append', entries: [draft, { ...other, value: { cost: 'invalid' } }] }))
+      .rejects.toMatchObject({ code: -32602 })
+    expect(await store.tableRows('owner', card.appId)).toEqual([])
+    const revisions = await batch(1, append)
+    const undo = { operation: 'undo', entries: entries.map(({ key }, index) => ({ key, revision: revisions[index] })) } as const
+    await expect(batch(1, append)).rejects.toMatchObject({ code: -32009 })
+    expect(await store.tableRows('owner', card.appId)).toMatchObject(entries)
+    await batch(1, undo)
+    expect(await store.tableRows('owner', card.appId)).toEqual([])
+    await batch(1, append)
+    await store.storage('owner', card.appId, 'set', { key: other.key, expected: revisions[1], appRevision: 1, value: { name: 'Updated' } })
+    await expect(batch(1, undo)).rejects.toMatchObject({ code: -32009 })
+    expect(await store.tableRows('owner', card.appId)).toMatchObject([draft, { key: other.key, value: { name: 'Updated' } }])
+    const tooMany = Array.from({ length: 511 }, (_, i) => ({ key: key.slice(0, -4) + i.toString(16).padStart(4, '0'), value }))
+    await expect(batch(1, { operation: 'append', entries: tooMany })).rejects.toMatchObject({ code: -32005 })
+    expect(await store.tableRows('owner', card.appId)).toHaveLength(2)
+  })
+
+  it('enforces a declarative, bounded schema and never imports executable behavior', () => {
+    for (const id of ['__proto__', 'prototype', 'constructor', 'name', 'name.x']) {
+      expect(() => tableFields([...fields, { id, type: 'text', label: 'New' }])).toThrow()
+    }
+    expect(() => tableFields([{ ...fields[0], action: 'run' }])).toThrow()
+    expect(() => tableFields(Array.from({ length: 13 }, (_, i) => ({ id: 'f' + i, label: String(i), type: 'text' })))).toThrow()
+    for (const cell of [{ cost: 1.234 }, { due: '2027-02-29' }, { name: ['malformed'] }, { paid: 'true' }, { extra: 1 }]) {
+      expect(() => tableCells(fields, cell)).toThrow()
+      expect(() => parsePrivateAppBundle({ format: 'dshapp', version: 1, definition, entries: [{ key, value: cell }] })).toThrow()
+    }
+    expect(tableCells(fields, { cost: 0.25, name: '  A ' })).toEqual({ name: 'A', cost: '0.25' })
+    expect(tableTotal(['0.1', '0.2', '-0.01'].map(cost => ({ key, revision: 'test', value: { cost } })), 'cost')).toBe('0.29')
+  })
+
+  it('keeps proposed rows out of storage until confirmed and shares only the design by default', async () => {
+    const { store, open } = await fixture()
+    const requested = { ...definition, draft }
+    const { card } = await store.create('owner', requested)
+    expect(card.draft).toBeUndefined()
+    expect(privateAppCardData({ ...card, draft })?.draft).toEqual(draft)
+    expect(await store.tableRows('owner', card.appId)).toEqual([])
+    await store.storage('owner', card.appId, 'set', { ...draft, expected: null, appRevision: 1 })
+    await expect(store.storage('owner', card.appId, 'set', { ...draft, expected: null, appRevision: 1 })).rejects.toMatchObject({ code: -32009 })
+    await expect(store.tableRows('guest', card.appId)).rejects.toMatchObject({ code: -32004 })
+    const template = await store.exportApp('owner', card.appId, false)
+    expect(template).toEqual({ format: 'dshapp', version: 1, definition, entries: [] })
+    const { card: blank } = await store.importApp('owner', template)
+    const { card: backup } = await store.importApp('owner', await store.exportApp('owner', card.appId, true))
+    await store.close()
+    const restarted = open()
+    try {
+      expect(await restarted.tableRows('owner', blank.appId)).toEqual([])
+      expect(await restarted.tableRows('owner', backup.appId)).toMatchObject([draft])
+      const restored = parsePrivateAppSyncRecords(await restarted.exportSync('owner'))
+      expect(await restarted.restoreSync('another', restored)).toEqual({ added: 3, skipped: 0 })
+      expect(await restarted.tableRows('another', card.appId)).toMatchObject([draft])
+    } finally { await restarted.close() }
+  })
+
+  it('allows local column renames and additions without enabling destructive or stale schema writes', async () => {
+    const { store } = await fixture()
+    const { card } = await store.create('owner', { ...definition, description: 'Keep this note' })
+    const saved = await store.storage('owner', card.appId, 'set', { ...draft, expected: null, appRevision: 1 })
+    const route = ownerRoute(store, () => 'owner')
+    async function post(fields: unknown, revision = 1, peer = 'owner') {
+      type Request = Parameters<WebRoute['handler']>
+      const req = {
+        socket: { remoteAddress: '127.0.0.1' },
+        headers: { 'x-dsh-private-apps': '1', 'content-type': 'application/json' },
+        method: 'POST', url: '/api/dsh-private-apps/' + card.appId + '/fields',
+        async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ fields, revision })) },
+      }
+      const response = { writeHead: vi.fn(), end: vi.fn() }
+      await route.handler(req as unknown as Request[0], response as unknown as Request[1], { principal: { kind: peer } } as Request[2])
+      return { status: response.writeHead.mock.calls[0][0], ...JSON.parse(response.end.mock.calls[0][0]) }
+    }
+    const next = [{ ...fields[0], label: 'Product' }, ...fields.slice(1), { id: 'notes', type: 'text', label: 'Notes' }]
+    expect((await post(next, 1, 'remote')).status).toBe(403)
+    for (const invalid of [fields.slice(1), [{ ...fields[0], id: 'different' }, ...fields.slice(1)],
+      [{ ...fields[0], type: 'number' }, ...fields.slice(1)], [...fields, { id: 'duplicate', label: ' cost ', type: 'text' }]]) {
+      expect((await post(invalid)).status).toBe(400)
+    }
+    expect(await post(next)).toMatchObject({ status: 200, result: { card: { ...card, revision: 2, fields: next } } })
+    expect((await post(fields)).status).toBe(409)
+    expect(await store.tableRows('owner', card.appId)).toEqual([{ ...draft, revision: saved.revision }])
+    expect((await store.exportApp('owner', card.appId, false)).definition.fields).toEqual(next)
+  })
+
+  it('preserves row IDs and values when evolving columns, and rejects stale or invalid mutations', async () => {
+    const { store } = await fixture()
+    const { card } = await store.create('owner', definition)
+    const save = (data: object) => store.storage('owner', card.appId, 'set', { ...draft, ...data })
+    const remove = (expected: unknown) => store.storage('owner', card.appId, 'delete', { key, appRevision: 2, expected })
+    const first = await save({ expected: null, appRevision: 1 })
+    const revise = (next: typeof fields) => store.revise('owner', card.appId, { ...definition, fields: next }, 1)
+    await expect(revise(fields.slice(1))).rejects.toMatchObject({ code: -32009 })
+    await expect(revise([{ ...fields[0], type: 'date' }, ...fields.slice(1)])).rejects.toMatchObject({ code: -32009 })
+    await revise([...fields.slice(1), { ...fields[0], label: 'Product' }, { id: 'note', type: 'text', label: 'Note' }])
+    expect(await store.tableRows('owner', card.appId)).toEqual([{ ...draft, revision: first.revision }])
+    await expect(save({ expected: first.revision, appRevision: 1 })).rejects.toMatchObject({ code: -32009 })
+    await expect(save({ appRevision: 2 })).rejects.toMatchObject({ code: -32009 })
+    await expect(save({ appRevision: 2, expected: first.revision, value: { note: 1 } })).rejects.toMatchObject({ code: -32602 })
+    const second = await save({ expected: first.revision, appRevision: 2, value: { ...value, note: 'updated' } })
+    await expect(remove(first.revision)).rejects.toMatchObject({ code: -32009 })
+    await expect(remove(second.revision)).resolves.toEqual({ deleted: true })
+    await save({ appRevision: 2, expected: null })
+    expect(await store.tableRows('owner', card.appId)).toMatchObject([draft])
+  })
+
+  it('converts legacy work-pack items without mixing currency values or accepting partial imports', () => {
+    const app = { packId: 'expense-reconciliation', kind: 'ledger', title: 'Check', items: [
+      { id: 'a', amount: 12, currency: 'CNY', label: 'A' }, { id: 'b', amount: 5.06, currency: 'USD', label: 'B' },
+    ] }
+    const parse = (items: unknown) => parsePrivateAppBundle({ format: 'dshapp', version: 1, app: { ...app, items } })
+    expect(parse(app.items).entries[0].value).toMatchObject({ entries: [{ currency: 'CNY', cents: 1200 }, { currency: 'USD', cents: 506 }] })
+    expect(() => parse([...app.items, app.items[0]])).toThrow()
+    expect(() => parse([...app.items, { id: 'bad' }])).toThrow()
   })
 })
 

@@ -1,0 +1,35 @@
+.revision {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  border-inline-start: 2px solid var(--dsw-alias-state-business-primary);
+  padding-inline-start: 10px;
+  overflow-wrap: anywhere;
+}
+.checks { overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.checks[data-passed="false"] { color: var(--dsw-alias-state-error-primary); }
+.revision textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: 12px/1.6 ui-monospace, Consolas, monospace;
+  resize: vertical;
+}
+.changes {
+  max-height: 12em;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font: 12px/1.6 ui-monospace, Consolas, monospace;
+  border-radius: 6px;
+  user-select: text;
+}
+.line {
+  display: grid;
+  grid-template-columns: 6ch minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 8px;
+  background: color-mix(in srgb, var(--change-color) 10%, transparent);
+}
+.line[data-kind="added"] { --change-color: var(--dsw-alias-state-success-primary); }
+.line[data-kind="removed"] { --change-color: var(--dsw-alias-state-error-primary); }
+.line > span:first-child { color: var(--change-color); text-align: end; user-select: none; }
+.line > span:last-child { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -5,51 +5,23 @@ import {
   type FlashcardGrade, type PrivateAppCardData,
 } from '../core/private-app.ts'
 import type { ChatArtifactsKey } from './locales.ts'
+import { PrivateTable, type RowChange } from './PrivateTable.tsx'
+import type { TableBatch, TableField, TableRow, TableVersion } from '../core/private-table.ts'
+import { readAppState, updateEntry, type AppState, type Entry } from '../core/private-app-state.ts'
 import { downloadDiagram } from './diagram-export.ts'
 import css from './artifact.module.css'
 
 type Translate = (key: ChatArtifactsKey) => string
 const UPDATE = 'dsh-private-app-pin-changed'
+// The same table can be open in a conversation and in the sidebar. Only broadcast
+// committed changes to these components, never to the page or the transcript.
+const rowChanges = new EventTarget()
+function publishRows(appId: string, rows: TableRow[], keys: string[]) {
+  rowChanges.dispatchEvent(new CustomEvent(appId, { detail: { rows, keys } }))
+}
 const OWNER_HEADER = { 'x-dsh-private-apps': '1', 'content-type': 'application/json' }
 const storageKey = PRIVATE_APP_STATE_KEY
 const canUseApps = () => typeof window !== 'undefined' && window.self === window.top && window.location.protocol === 'dsh-runtime:'
-
-interface Entry {
-  id: string
-  text: string
-  detail?: string
-  cents?: number
-  stage?: number
-  due?: number
-  repetitions?: number
-  fsrs?: JsonRecord
-}
-
-interface AppState { entries: Entry[]; deadline?: number }
-function appState(raw: unknown): AppState {
-  const value = asObject(raw)
-  const entries: Entry[] = []
-  if (Array.isArray(value?.entries)) {
-    for (const input of value.entries.slice(0, 128)) {
-      const item = asObject(input)
-      if (typeof item?.id !== 'string' || typeof item.text !== 'string' || !item.text.trim()) continue
-      const fsrs = asObject(item.fsrs)
-      entries.push({
-        id: item.id.slice(0, 64), text: item.text.slice(0, 250),
-        ...(typeof item.detail === 'string' ? { detail: item.detail.slice(0, 350) } : {}),
-        ...(typeof item.cents === 'number' && Number.isSafeInteger(item.cents) ? { cents: item.cents } : {}),
-        ...(item.stage === 0 || item.stage === 1 || item.stage === 2 ? { stage: item.stage } : {}),
-        ...(typeof item.due === 'number' && Number.isSafeInteger(item.due) ? { due: item.due } : {}),
-        ...(typeof item.repetitions === 'number' && Number.isSafeInteger(item.repetitions) ? { repetitions: item.repetitions } : {}),
-        ...(fsrs ? { fsrs } : {}),
-      })
-    }
-  }
-  return {
-    entries,
-    ...(typeof value?.deadline === 'number' && Number.isSafeInteger(value.deadline) ? { deadline: value.deadline } : {}),
-  }
-}
 
 async function action(path: string, body?: JsonRecord, signal?: AbortSignal): Promise<unknown> {
   const request = { headers: OWNER_HEADER, signal, cache: 'no-store' as const, credentials: 'same-origin' as const }
@@ -65,11 +37,13 @@ async function action(path: string, body?: JsonRecord, signal?: AbortSignal): Pr
 
 export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t: Translate }) {
   const [app, setApp] = useState(initial)
+  const [records, setRecords] = useState<TableRow[]>([])
   const [state, setState] = useState<AppState>({ entries: [] })
   const [revision, setRevision] = useState<string | null>(null)
   const [pinned, setPinned] = useState(false)
   const [pending, setPending] = useState(false)
   const [ready, setReady] = useState(false)
+  const [readOnly, setReadOnly] = useState(false)
   const [notice, setNotice] = useState<ChatArtifactsKey>()
   const [withData, setWithData] = useState(false)
   const [showAnswer, setShowAnswer] = useState<string>()
@@ -78,9 +52,24 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
   const base = '/' + initial.appId
   const local = canUseApps()
   const loadState = useCallback(async (signal?: AbortSignal) => {
+    const info = asObject(await action(base, undefined, signal))
+    const latest = privateAppCardData(info?.card)
+    if (!latest) throw new McpAppError(-32000, 'Invalid app')
+    if (signal?.aborted) return
+    setApp(previous => previous.appId === latest.appId && previous.revision > latest.revision ? previous : latest)
+    setPinned(info?.pinned === true)
+    if (latest.kind === 'table') {
+      rowChanges.dispatchEvent(new CustomEvent('definition:' + latest.appId, { detail: latest }))
+      const rows = await action(base + '/rows', undefined, signal)
+      if (!Array.isArray(rows)) throw new McpAppError(-32000, 'Missing table records')
+      if (!signal?.aborted) setRecords(rows.reverse())
+      return
+    }
     const raw = asObject(await action(base + '/storage', { operation: 'get', data: { key: storageKey } }, signal))
     if (signal?.aborted) return
-    setState(appState(raw?.value))
+    const parsed = raw?.found === false ? { entries: [] } : readAppState(latest.kind, raw?.value)
+    setReadOnly(!parsed)
+    setState(parsed ?? { entries: [] })
     setRevision(typeof raw?.revision === 'string' ? raw.revision : null)
     setNow(Date.now())
   }, [base])
@@ -90,11 +79,6 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
     const abort = new AbortController()
     const load = async () => {
       try {
-        const raw = asObject(await action(base, undefined, abort.signal))
-        const latest = privateAppCardData(raw?.card)
-        if (!latest || abort.signal.aborted) return
-        setApp(latest)
-        setPinned(raw?.pinned === true)
         await loadState(abort.signal)
         if (!abort.signal.aborted) setReady(true)
       } catch {
@@ -105,6 +89,26 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
     void load()
     return () => abort.abort()
   }, [initial.revision, local, base, loadState])
+
+  useEffect(() => {
+    if (!local || app.kind !== 'table') return
+    const receive = (event: Event) => {
+      const { keys, rows } = (event as CustomEvent<{ keys: string[]; rows: TableRow[] }>).detail
+      const changed = new Set(keys)
+      setRecords(previous => [...rows, ...previous.filter(entry => !changed.has(entry.key))]
+        .sort((a, b) => a.key === b.key ? 0 : a.key > b.key ? -1 : 1))
+    }
+    rowChanges.addEventListener(app.appId, receive)
+    const revise = (event: Event) => {
+      const next = (event as CustomEvent<PrivateAppCardData>).detail
+      setApp(previous => previous.revision < next.revision ? next : previous)
+    }
+    rowChanges.addEventListener('definition:' + app.appId, revise)
+    return () => {
+      rowChanges.removeEventListener(app.appId, receive)
+      rowChanges.removeEventListener('definition:' + app.appId, revise)
+    }
+  }, [app.appId, app.kind, local])
 
   useEffect(() => {
     if (!state.deadline || state.deadline <= Date.now()) return
@@ -137,11 +141,51 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
       if (error instanceof McpAppError && error.code === -32009) {
         setNotice('private.conflict')
         await loadState().catch(() => setNotice('private.failed'))
-      } else setNotice('private.failed')
+      } else if (error instanceof McpAppError && error.code === -32005) setNotice('private.full')
+      else setNotice('private.failed')
     } finally { setPending(false) }
   }
 
-  function save(next: AppState) {
+  function changeRow({ key, expected, value }: RowChange, done: (revision: string | null) => void) {
+    void run(async () => {
+      const raw = asObject(await action(base + '/storage', {
+        operation: value ? 'set' : 'delete', data: { key, expected, value, appRevision: app.revision },
+      }))
+      if (value ? typeof raw?.revision !== 'string' : raw?.deleted !== true) throw new McpAppError(-32000, 'Row update failed')
+      const row = value ? { key, value, revision: raw!.revision as string } : undefined
+      publishRows(app.appId, row ? [row] : [], [key])
+      done(row?.revision ?? null)
+    })
+  }
+
+  function changeBatch(batch: TableBatch, done: (versions: TableVersion[]) => void) {
+    void run(async () => {
+      const revisions = await action(base + '/batch', { ...batch, revision: app.revision })
+      if (!Array.isArray(revisions) || revisions.length !== (batch.operation === 'append' ? batch.entries.length : 0)
+        || !revisions.every(value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value))) {
+        throw new McpAppError(-32000, 'Missing table revisions')
+      }
+      const rows = batch.operation === 'append'
+        ? batch.entries.map((entry, index) => ({ ...entry, revision: revisions[index] as string })) : []
+      publishRows(app.appId, rows, batch.entries.map(entry => entry.key))
+      done(rows.map(({ key, revision }) => ({ key, revision })))
+    })
+  }
+
+  function changeFields(fields: TableField[], revision: number, done: () => void) {
+    void run(async () => {
+      const result = asObject(await action(base + '/fields', { revision, fields }))
+      const card = privateAppCardData(result?.card)
+      if (!card?.fields || card.appId !== app.appId || card.revision <= revision) throw new McpAppError(-32000, 'Table edit failed')
+      rowChanges.dispatchEvent(new CustomEvent('definition:' + card.appId, { detail: card }))
+      window.dispatchEvent(new Event(UPDATE))
+      setNotice('private.fieldsSaved')
+      done()
+    })
+  }
+
+  function save(next: AppState, resetForm = false) {
+    if (readOnly) return
     return run(async () => {
       const raw = asObject(await action(base + '/storage', {
         operation: 'set', data: { key: storageKey, value: next, expected: revision },
@@ -149,7 +193,7 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
       if (typeof raw?.revision !== 'string') throw new McpAppError(-32000, 'Missing app data revision')
       setState(next)
       setRevision(raw.revision)
-      form.current?.reset()
+      if (resetForm) form.current?.reset()
     })
   }
 
@@ -160,17 +204,20 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
       const minutes = Number(fields.get('value'))
       if (Number.isFinite(minutes) && minutes > 0 && minutes <= 1440) {
         setNow(Date.now())
-        void save({ entries: [], deadline: Date.now() + Math.ceil(minutes * 60_000) })
+        void save({ ...state, entries: [], deadline: Date.now() + Math.ceil(minutes * 60_000) }, true)
       }
       return
     }
     const text = String(fields.get('label') ?? '').trim()
-    if (!text || state.entries.length >= 128) return
+    if (!text) return
+    if (state.entries.length >= 128) { setNotice('private.full'); return }
     const entry: Entry = { id: crypto.randomUUID(), text }
     if (app.kind === 'ledger') {
       const amount = Number(fields.get('value'))
       if (!Number.isFinite(amount) || Math.abs(amount) > 10_000_000) return
       entry.cents = Math.round(amount * 100)
+      const currency = fields.get('currency')
+      if (typeof currency === 'string' && /^[A-Z]{3}$/u.test(currency)) entry.currency = currency
     }
     if (app.kind === 'checklist' || app.kind === 'kanban') entry.stage = 0
     if (app.kind === 'flashcards') {
@@ -180,11 +227,7 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
       entry.due = 0
       entry.repetitions = 0
     }
-    void save({ entries: [...state.entries, entry] })
-  }
-
-  function update(item: Entry, changes: Partial<Entry>) {
-    void save({ entries: state.entries.map(entry => entry.id === item.id ? { ...entry, ...changes } : entry) })
+    void save({ ...state, entries: [...state.entries, entry] }, true)
   }
 
   function review(item: Entry, grade: FlashcardGrade) {
@@ -192,7 +235,9 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
     void run(async () => {
       const raw = asObject(await action(base + '/review', { cardId: item.id, grade, expected: revision }))
       if (typeof raw?.revision !== 'string') throw new McpAppError(-32000, 'Missing app data revision')
-      setState(appState(raw.value))
+      const updated = readAppState(app.kind, raw.value)
+      if (!updated) throw new McpAppError(-32000, 'Invalid app data')
+      setState(updated)
       setRevision(raw.revision)
       setShowAnswer(undefined)
       setNow(Date.now())
@@ -201,6 +246,7 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
 
   function exportApp() {
     return run(async () => {
+      setWithData(false)
       const bundle = await action(base + '/export', { withData })
       const name = app.title.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '_').replace(/[ .]+$/u, '') || 'private-app'
       downloadDiagram(name + '.dshapp', new Blob([JSON.stringify(bundle)], { type: 'application/json' }))
@@ -209,15 +255,20 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
 
   const remaining = Math.max(0, Math.ceil(((state.deadline ?? 0) - now) / 1000))
   const timer = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
-  const total = state.entries.reduce((sum, entry) => sum + (entry.cents ?? 0), 0)
+  const totals = new Map<string, number>()
+  if (app.kind === 'ledger') {
+    for (const { currency = '', cents = 0 } of state.entries) totals.set(currency, (totals.get(currency) ?? 0) + cents)
+    if (!totals.size) totals.set('', 0)
+  }
   const due = app.kind === 'flashcards' ? nextDueFlashcard(state.entries, now) : undefined
   const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries
-  const disabled = !ready || pending
+  const busy = !ready || pending
+  const disabled = busy || readOnly
 
   return <section className={css.privateApp} data-private-app-id={app.appId} aria-label={app.title}>
     <header className={css.privateAppHeader}>
       <strong>{app.title}</strong>
-      {local && <button type="button" className={css.actionButton} disabled={disabled} onClick={() => void run(async () => {
+      {local && <button type="button" className={css.actionButton} disabled={busy} onClick={() => void run(async () => {
         const desired = !pinned
         await action(base + '/pin', { pinned: desired })
         setPinned(desired)
@@ -227,16 +278,18 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
     {app.description && <p>{app.description}</p>}
     {!local ? <p>{t('private.desktop')}</p> : <>
       {app.kind === 'timer' && <output className={css.privateTimer} aria-label={t('private.remaining')}>{timer}</output>}
-      {app.kind === 'ledger' && <output>{t('private.balance')} {(total / 100).toFixed(2)}</output>}
-      {app.kind === 'flashcards' && ready && rows.length === 0 && <p>{t('private.noDue')}</p>}
+      {[...totals].map(([currency, total]) => <output key={currency}>{t('private.balance')} {(total / 100).toFixed(2)} {currency}</output>)}
+      {readOnly && <p role="alert">{t('private.readOnly')}</p>}
+      {app.kind === 'flashcards' && ready && !readOnly && rows.length === 0 && <p>{t('private.noDue')}</p>}
       {rows.length > 0 && <ul className={css.privateItems}>{rows.map(item => <li key={item.id}>
         {app.kind === 'checklist' ? <label>
-          <input type="checkbox" checked={item.stage === 1} disabled={disabled} onChange={() => update(item, { stage: item.stage === 1 ? 0 : 1 })} />
+          <input type="checkbox" checked={item.stage === 1} disabled={disabled}
+            onChange={() => void save(updateEntry(state, item.id, item.stage === 1 ? 0 : 1, app.kind))} />
           {item.text}
         </label> : <span>{item.text}</span>}
-        {app.kind === 'ledger' && <span>{((item.cents ?? 0) / 100).toFixed(2)}</span>}
+        {app.kind === 'ledger' && <span>{((item.cents ?? 0) / 100).toFixed(2)} {item.currency}</span>}
         {app.kind === 'kanban' && <select aria-label={t('private.status')} disabled={disabled} value={item.stage ?? 0}
-          onChange={event => update(item, { stage: Number(event.currentTarget.value) })}>
+          onChange={event => void save(updateEntry(state, item.id, Number(event.currentTarget.value), app.kind))}>
           <option value="0">{t('private.todo')}</option>
           <option value="1">{t('private.doing')}</option>
           <option value="2">{t('private.done')}</option>
@@ -248,22 +301,25 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
             onClick={() => review(item, grade)}>{t(grade === 'good' ? 'private.remembered' : `private.${grade}`)}</button>)}
         </>)}
         <button type="button" className={css.actionButton} disabled={disabled}
-          onClick={() => void save({ entries: state.entries.filter(entry => entry.id !== item.id) })}>{t('private.remove')}</button>
+          onClick={() => void save({ ...state, entries: state.entries.filter(entry => entry.id !== item.id) })}>{t('private.remove')}</button>
       </li>)}</ul>}
-      <form className={css.privateControls} ref={form} onSubmit={add}>
+      {app.fields ? <PrivateTable key={app.appId} app={app} fields={app.fields} rows={records} disabled={disabled}
+        draft={initial.draft} onChange={changeRow} onFields={changeFields} onBatch={changeBatch} t={t} /> : <form className={css.privateControls} ref={form} onSubmit={add}>
         {app.kind !== 'timer' && <input required disabled={disabled} name="label" maxLength={250}
           aria-label={t(app.kind === 'flashcards' ? 'private.question' : 'private.entry')}
           placeholder={t(app.kind === 'flashcards' ? 'private.question' : 'private.entry')} />}
         {app.kind === 'ledger' && <input required disabled={disabled} name="value" type="number" step="0.01" aria-label={t('private.amount')} placeholder={t('private.amount')} />}
+        {app.kind === 'ledger' && <input disabled={disabled} name="currency" size={6} maxLength={3} pattern="[a-zA-Z]{3}"
+          aria-label={t('private.currency')} placeholder={t('private.currency')} onInput={event => { event.currentTarget.value = event.currentTarget.value.toUpperCase() }} />}
         {app.kind === 'timer' && <input required disabled={disabled} name="value" type="number" min="0.1" max="1440" step="0.1" aria-label={t('private.minutes')} placeholder={t('private.minutes')} />}
         {app.kind === 'flashcards' && <input required disabled={disabled} name="value" maxLength={350} aria-label={t('private.answer')} placeholder={t('private.answer')} />}
         <button type="submit" className={css.actionButton} disabled={disabled}>{t(app.kind === 'timer' ? 'private.start' : 'private.add')}</button>
         {app.kind === 'timer' && state.deadline !== undefined && <button type="button" disabled={disabled}
-          className={css.actionButton} onClick={() => void save({ entries: [] })}>{t('private.reset')}</button>}
-      </form>
+          className={css.actionButton} onClick={() => void save({ ...state, deadline: undefined })}>{t('private.reset')}</button>}
+      </form>}
       <footer className={css.privateControls}>
-        <label><input type="checkbox" checked={withData} onChange={event => setWithData(event.currentTarget.checked)} />{t('private.includeData')}</label>
-        <button type="button" className={css.actionButton} disabled={disabled} onClick={() => void exportApp()}>{t('private.export')}</button>
+        <label><input type="checkbox" disabled={busy} checked={withData} onChange={event => setWithData(event.currentTarget.checked)} />{t('private.includeData')}</label>
+        <button type="button" className={css.actionButton} disabled={busy} onClick={() => void exportApp()}>{t('private.export')}</button>
       </footer>
       {notice && <p role="status">{t(notice)}</p>}
     </>}
@@ -284,36 +340,54 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
   const fileInput = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [apps, setApps] = useState<PrivateAppCardData[]>([])
+  const [unpinned, setUnpinned] = useState(false)
   const [selected, setSelected] = useState<PrivateAppCardData>()
   const [error, setError] = useState(false)
   const [importing, setImporting] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const value = await action('/pinned')
-      if (Array.isArray(value)) setApps(value.flatMap(item => privateAppCardData(item) ?? []))
-    } catch { setError(true) }
-  }, [])
-
   useEffect(() => {
     if (!open) return
-    void load()
-    const refresh = () => { void load() }
+    let active: AbortController | undefined
+    const refresh = () => {
+      active?.abort()
+      active = new AbortController()
+      const { signal } = active
+      void action(unpinned ? '/unpinned' : '/pinned', undefined, signal).then(value => {
+        if (!signal.aborted && Array.isArray(value)) setApps(value.flatMap(item => privateAppCardData(item) ?? []))
+      }).catch(() => { if (!signal.aborted) setError(true) })
+    }
+    setApps([])
+    refresh()
     window.addEventListener(UPDATE, refresh)
-    return () => window.removeEventListener(UPDATE, refresh)
-  }, [open, load])
+    return () => {
+      active?.abort()
+      window.removeEventListener(UPDATE, refresh)
+    }
+  }, [open, unpinned])
 
-  async function importFile(file?: File) {
-    if (!file || importing) return
+  async function importApp(file?: File) {
+    if (importing) return
     setImporting(true)
     setError(false)
     try {
-      if (file.size > APP_STORAGE_QUOTA + 256 * 1024) throw new Error('Oversized app')
-      const bundle = asObject(JSON.parse(await file.text()))
+      if (file && file.size > APP_STORAGE_QUOTA + 256 * 1024) throw new Error('Oversized app')
+      const bundle = file ? asObject(JSON.parse(await file.text())) : {
+        format: 'dshapp', version: 1, entries: [],
+        definition: {
+          title: t('private.tracker'), kind: 'table',
+          fields: [
+            { id: 'item', label: t('private.item'), type: 'text' },
+            { id: 'cost', label: t('private.amount'), type: 'number' },
+            { id: 'date', label: t('private.date'), type: 'date' },
+            { id: 'paid', label: t('private.paid'), type: 'check' },
+          ],
+        },
+      }
       if (!bundle) throw new Error('Invalid app')
       const result = asObject(await action('/import', bundle))
       const card = privateAppCardData(result?.card)
       if (!card) throw new Error('Invalid imported app')
+      setUnpinned(false)
       setSelected(card)
       window.dispatchEvent(new Event(UPDATE))
     } catch { setError(true) }
@@ -324,6 +398,7 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
   return <>
     <button type="button" className={css.privateSidebarTrigger} data-private-app-sidebar="" data-wide={wide ? 'wide' : 'rail'} title={t('private.sidebar')} aria-label={t('private.sidebar')} onClick={() => {
       setSelected(undefined)
+      setUnpinned(false)
       setError(false)
       dialog.current?.showModal()
       setOpen(true)
@@ -336,8 +411,15 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
         <strong>{t('private.sidebar')}</strong>
         <button type="button" className={css.actionButton} onClick={() => dialog.current?.close()}>{t('card.close')}</button>
       </header>
-      <input type="file" accept=".dshapp" ref={fileInput} hidden onChange={event => void importFile(event.currentTarget.files?.[0])} />
+      <input type="file" accept=".dshapp,.dshapp.json" ref={fileInput} hidden onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        if (file) void importApp(file)
+      }} />
+      {!selected && <p className={css.privateHint}>{t('private.example')}</p>}
       <div className={css.privateControls}>
+        {!selected && <button type="button" disabled={importing} className={css.actionButton} onClick={() => void importApp()}>{t('private.startTracker')}</button>}
+        {!selected && <button type="button" disabled={importing} className={css.actionButton}
+          onClick={() => { setUnpinned(value => !value); setError(false) }}>{t(unpinned ? 'private.pinned' : 'private.unpinned')}</button>}
         <button type="button" disabled={importing} className={css.actionButton} onClick={() => fileInput.current?.click()}>{t('private.import')}</button>
         {selected && <button type="button" className={css.actionButton} onClick={() => setSelected(undefined)}>{t('private.back')}</button>}
       </div>

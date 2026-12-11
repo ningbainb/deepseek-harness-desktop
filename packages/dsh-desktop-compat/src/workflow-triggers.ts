@@ -7,6 +7,7 @@
  *    task-state transitions while enforcing budget caps, approval modes, and
  *    bounded retry/recovery rules.
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -454,8 +455,8 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
   const folderWatchers = new Map<string, { path: string; watcher: FSWatcher; debounce?: ReturnType<typeof setTimeout> }>()
   const webPollers = new Map<string, { url: string; intervalMs: number; timer: ReturnType<typeof setInterval>; abort: AbortController; lastHash?: string }>()
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  const inFlightWorkflows = new Set<string>()
-  const pendingApprovals = new Map<string, WorkflowTriggerReceipt>()
+  const inFlightWorkflows = new Map<string, { revoked: boolean }>()
+  const pendingApprovals = new Map<string, WorkflowTriggerReceipt & { approvalId: string }>()
   const activeRunBudgets = new Map<string, { requests: number; maxRequests: number }>()
 
   const getWorkspaces = (): ReadonlyArray<{ path: string }> => {
@@ -488,6 +489,14 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     if (!timer) return
     retryTimers.delete(id)
     clearTimeout(timer)
+  }
+
+  // A replacement rule cannot inherit the previous rule's consent or retry.
+  const revokeWorkflow = (id: string): void => {
+    pendingApprovals.delete(id)
+    clearRetryTimer(id)
+    const running = inFlightWorkflows.get(id)
+    if (running) running.revoked = true
   }
 
   const disposeBudgetGuard = ctx.on('llm/stream', async function* (request, next) {
@@ -526,7 +535,8 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     if (!spec || !spec.enabled) return
 
     if (spec.approval.mode === 'before-run' && !options.approved) {
-      pendingApprovals.set(workflowId, receipt)
+      clearRetryTimer(workflowId)
+      pendingApprovals.set(workflowId, { ...receipt, approvalId: randomUUID() })
       ;(ctx as unknown as { emit?: (event: string, payload: unknown) => void })
         .emit?.('pilot/workflow-approval-required', { workflowId, title: spec.title, receipt })
       return
@@ -553,7 +563,8 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     const cwd = resolvedFolder?.workspacePath ?? workspaces[0]?.path
     if (!cwd) return
 
-    inFlightWorkflows.add(workflowId)
+    const run = { revoked: false }
+    inFlightWorkflows.set(workflowId, run)
     const sessionId = SessionId(`pilot-wf-${spec.id.replace(/[^a-zA-Z0-9._-]/gu, '_').slice(0, 32)}-${Date.now().toString(36)}`)
     const maxRequests = Math.max(1, spec.budget.maxRequests ?? 12)
     activeRunBudgets.set(String(sessionId), { requests: 0, maxRequests })
@@ -589,6 +600,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
             failure.code === 'PILOT_WORKFLOW_REQUEST_CAP' ? undefined : next(), { prepend: true })
         },
       })
+      if (disposed || run.revoked) return
       const { agent } = handle
       agent.followup(freezeMessage({
         id: MessageId(`pilot-wf-msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`),
@@ -608,7 +620,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
       inFlightWorkflows.delete(workflowId)
     }
 
-    if (disposed) return
+    if (disposed || run.revoked) return
     const recovery = coordinator.recordOutcome(spec.id, outcome, errorMessage, { sessionId: String(sessionId) })
     if (recovery.action === 'pause') {
       syncWatchers()
@@ -750,6 +762,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
   coordinator = {
     register(spec) {
       baseCoordinator.register(spec)
+      revokeWorkflow(spec.id)
       persist()
       syncWatchers()
     },
@@ -757,8 +770,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
       const removed = baseCoordinator.remove(id)
       stopFolderWatcher(id)
       stopWebPoller(id)
-      clearRetryTimer(id)
-      pendingApprovals.delete(id)
+      revokeWorkflow(id)
       if (removed) persist()
       return removed
     },
@@ -767,7 +779,10 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     recordOutcome(id, outcome, error, meta) {
       const result = baseCoordinator.recordOutcome(id, outcome, error, meta)
       persist()
-      if (result.action === 'pause') syncWatchers()
+      if (result.action === 'pause') {
+        revokeWorkflow(id)
+        syncWatchers()
+      }
       return result
     },
     matchEvent: event => baseCoordinator.matchEvent(event),
@@ -826,8 +841,17 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
           const body = await readJsonBody(request) as Record<string, unknown>
           const workflowId = typeof body.workflowId === 'string' && body.workflowId.trim() ? body.workflowId.trim() : undefined
           if (!workflowId) { sendJson(response, 400, { ok: false, error: 'missing-workflow-id' }); return }
+          if (body.decision !== 'approve' && body.decision !== 'deny') {
+            sendJson(response, 400, { ok: false, error: 'invalid-decision' })
+            return
+          }
           const pending = pendingApprovals.get(workflowId)
           if (!pending) { sendJson(response, 404, { ok: false, error: 'no-pending-approval' }); return }
+          // Compare and consume synchronously so another trigger cannot be approved by a stale tab.
+          if (body.approvalId !== pending.approvalId) {
+            sendJson(response, 409, { ok: false, error: 'stale-approval' })
+            return
+          }
           pendingApprovals.delete(workflowId)
           if (body.decision === 'deny') {
             sendJson(response, 200, { ok: true, decision: 'denied', workflowId })

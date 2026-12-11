@@ -414,7 +414,7 @@ export function normalizeDesktopDockOpenOptions(value) {
   if (
     keys.some(key => key !== 'setting' && key !== 'tab' && key !== 'plugin')
     || (value.setting !== undefined && !['control-center', 'win-control', 'fast-ops', 'im-hub', 'value-mode', 'models', 'usage', 'plugin-options', 'prompt-customizer', 'agent-inbox'].includes(value.setting))
-    || (value.tab !== undefined && !['plugins', 'market', 'skills'].includes(value.tab))
+    || (value.tab !== undefined && !['plugins', 'market', 'skills', 'work-packs'].includes(value.tab))
     || (value.setting !== undefined && value.tab !== undefined)
   ) {
     throw new TypeError('invalid Extension Dock navigation target')

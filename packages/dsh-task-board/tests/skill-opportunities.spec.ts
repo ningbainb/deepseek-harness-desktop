@@ -86,9 +86,47 @@ async function setup(root: string) {
   }
   try {
     await changeMode('active')
-    return { store, run, vote, stats, changeMode, editPrompt, candidate, saveCandidate }
+    return { store, run, vote, stats, changeMode, editPrompt, candidate, saveCandidate, setTime: (at: number) => { now = at } }
   } catch (error) { await store.close(); throw error }
 }
+
+it('offers a follow-up only for the most recent answer and counts actual feedback changes', async () => {
+  await withTask(async ({ run, vote, stats, changeMode, store }) => {
+    const id = await run('original', promptDigest, 'needs-work')
+    expect((await stats()).followUpTasks).toEqual(['task'])
+    expect(await store.taskReviewStats(owner)).not.toHaveProperty('stats.followUpTasks')
+    await changeMode('paused')
+    expect((await stats()).followUpTasks).toBeUndefined()
+    await changeMode('active')
+    await vote(id, 'accepted')
+    expect((await stats()).followUpTasks).toBeUndefined()
+    expect((await stats()).reassessed).toBe(1)
+    await vote(id, 'needs-work')
+    expect((await stats()).reassessed).toBeUndefined()
+    await run('original', promptDigest)
+    expect((await stats()).followUpTasks).toBeUndefined()
+  })
+})
+
+it('only suggests schedules for active verified reviews and withdraws them after revocation or correction', async () => {
+  await withTask(async ({ setTime, run, vote, stats, changeMode, store }) => {
+    for (const day of [2, 3, 4]) {
+      setTime(new Date(2026, 10, day, 9, day).getTime())
+      await run('original', promptDigest)
+    }
+    const expected = [{ taskId: 'task', hour: 9, minute: 3, cadence: 'weekdays', weekday: 1, days: 3 }]
+    expect((await stats()).rhythms).toEqual(expected)
+    expect(await store.taskReviewStats(() => 'other', undefined, true)).toMatchObject({ stats: { accepted: 0 } })
+    await changeMode('paused')
+    expect((await stats()).rhythms).toBeUndefined()
+    await changeMode('active')
+    expect((await stats()).rhythms).toEqual(expected)
+    await vote('execution-2', 'needs-work')
+    expect((await stats()).rhythms).toBeUndefined()
+    await changeMode('off')
+    expect((await stats()).rhythms).toBeUndefined()
+  })
+})
 
 it('suggests a private draft from distinct accepted executions of the current prompt in one workspace', async () => {
   await withTask(async ({ run, vote, stats, changeMode, editPrompt, store }) => {

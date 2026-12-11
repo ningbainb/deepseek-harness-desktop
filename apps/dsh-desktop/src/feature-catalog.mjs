@@ -68,8 +68,8 @@ const cumulativeTopics = [
     entries: [
       {
         id: 'activity',
-        zh: ['跨会话任务动态与审批收件箱', '打开「任务动态 / 审批收件箱」集中查看运行中、待审批、待回答与已完成的跨会话任务，以及工作区 Git Diff 总览，一点即回原会话。'],
-        en: ['Cross-session Task Activity & Approval Inbox', 'Track running, awaiting-approval, blocked and completed tasks plus workspace Git diffs in one modal, and jump straight back to any session.'],
+        zh: ['AI 工作收件箱与跨会话审批', '在任务动态筛选待处理事项与交付，查看审批、自动化建议和工作区 Git 变更，直达任务详情或原会话。'],
+        en: ['AI work inbox and cross-session approvals', 'Filter pending work and deliveries, review approvals, suggested schedules and Git changes, then open a task or its original session.'],
       },
       {
         id: 'approval',
@@ -88,8 +88,8 @@ const cumulativeTopics = [
       },
       {
         id: 'task-board',
-        zh: ['任务看板与自动化定时任务', '内置任务看板与自动化计划面板，支持多任务并行跟踪、定时触发与工作区协同管理。'],
-        en: ['Task Board & scheduled automations', 'Track parallel tasks on the built-in Task Board and manage recurring scheduled automations directly from the workbench.'],
+        zh: ['任务看板与工作首页', '并行跟踪任务、继续原会话、记录决策和资料，基于已验收的工作规律设置定时任务，核对交付或创建工作流模板。'],
+        en: ['Task Board and Work home', 'Track parallel tasks, resume sessions, save decisions and references, schedule recurring accepted work, review deliveries or share a workflow template.'],
       },
       {
         id: 'hosts',
@@ -145,8 +145,8 @@ const cumulativeTopics = [
       },
       {
         id: 'private-apps',
-        zh: ['私人小应用与 .dshapp 导入导出', '在对话中创建本地清单、账本、看板、计时器与 FSRS 间隔复习闪卡，固定到侧栏底部随时打开，并支持 .dshapp 备份导入导出。'],
-        en: ['Private mini-apps with .dshapp import/export', 'Build local checklists, ledgers, kanban boards, timers and FSRS flashcards in chat, pin them to the sidebar quick bar, and import/export .dshapp bundles.'],
+        zh: ['私人小应用与 .dshapp 导入导出', '在对话中创建自定义表格、本地清单、账本、看板、计时器与 FSRS 间隔复习闪卡，固定到侧栏，导入社区工作包模板或通过 .dshapp 备份。'],
+        en: ['Private mini-apps with .dshapp import/export', 'Create custom tables, checklists, ledgers, kanban boards, timers and FSRS flashcards in chat, pin them to the sidebar, import work pack templates and back up .dshapp bundles.'],
       },
       {
         id: 'mcp-apps',

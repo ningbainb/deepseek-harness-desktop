@@ -29,26 +29,53 @@ function lexicalText(value: string): string {
   return value.normalize('NFKC').slice(0, MAX_MEMORY_QUERY_LENGTH)
 }
 
-function tokens(normalized: string, singleHan?: string): Set<string> {
-  const result = new Set<string>()
-  if (singleHan !== undefined && normalized.includes(singleHan)) result.add(singleHan)
-  const matches = normalized.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? []
-  for (const token of matches) {
+/** Share term boundaries between retrieval and excerpts. Offsets refer to the
+ * original text, including supplementary Han characters and full-width words. */
+export function visitMemoryTerms(text: string, singleHan: string | undefined, emit: (term: string, start: number, end: number) => void, normalizedInput = false) {
+  const matches = text.matchAll(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu)
+  for (const match of matches) {
+    const token = match[0]
     if (/^\p{Script=Han}+$/u.test(token)) {
       const characters = [...token]
-      for (let index = 0; index < characters.length - 1; index++) {
-        result.add(characters.slice(index, index + 2).join(''))
-        if (index + 2 < characters.length) result.add(characters.slice(index, index + 3).join(''))
+      let start = match.index
+      for (let index = 0; index < characters.length; index++) {
+        const first = characters[index]
+        const second = characters[index + 1]
+        const third = characters[index + 2]
+        if (singleHan === first) emit(first, start, start + first.length)
+        if (second) {
+          const pair = first + second
+          emit(pair, start, start + pair.length)
+          if (third) emit(pair + third, start, start + pair.length + third.length)
+        }
+        start += first.length
       }
     } else if (token.length > 1) {
-      result.add(token.toLowerCase())
-      for (const word of token.replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+      const start = match.index
+      const end = start + token.length
+      const normalized = normalizedInput ? token : token.normalize('NFKC')
+      const full = normalized.toLowerCase()
+      emit(full, start, end)
+      if (normalized === full && !normalized.includes('_')) continue
+      for (const word of normalized.replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
         .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase().split(/[_ ]/u)) {
-        if (word.length > 1) result.add(word)
+        if (word.length > 1 && word !== full) emit(word, start, end)
       }
     }
   }
+}
+
+function tokens(normalized: string, singleHan?: string): Set<string> {
+  const result = new Set<string>()
+  visitMemoryTerms(normalized, singleHan, term => result.add(term), true)
   return result
+}
+
+export function memoryQueryTerms(query: string) {
+  const text = lexicalText(query)
+  const term = text.trim()
+  const singleHan = /^\p{Script=Han}$/u.test(term) ? term : undefined
+  return { singleHan, terms: tokens(text, singleHan) }
 }
 
 export function memoryScopeMatches(
@@ -69,51 +96,79 @@ function scopeRank(item: MemoryItem, query: MemoryQuery): 1 | 2 | 3 | undefined 
   return 1
 }
 
+type Match = {
+  item: MemoryItem
+  rank: RankedMemory['scopeRank']
+  length: number
+  contentOverlap: number
+  tagOverlap: number
+  score: number
+}
+
 /** Rank only the current principal's live memories with deterministic tie breaks. */
 export function rankMemories(items: readonly MemoryItem[], query: MemoryQuery): RankedMemory[] {
   const queryText = query.query ?? ''
-  const normalizedQuery = lexicalText(queryText)
-  const term = normalizedQuery.trim()
-  // A single-character search can match within an ideographic word. Keep
-  // bigrams and trigrams for longer queries to preserve their ranking.
-  const singleHan = /^\p{Script=Han}$/u.test(term) ? term : undefined
-  const queryTokens = tokens(normalizedQuery, singleHan)
-  const corpus: { item: MemoryItem; rank: 1 | 2 | 3; content: Set<string>; tags: Set<string> }[] = []
+  const { singleHan, terms } = memoryQueryTerms(queryText)
+  const listAll = !queryText.trim()
+  if (!listAll && !terms.size) return []
+  // Retain only actual term hits for this query. Document frequency and
+  // length normalization still include all eligible records, never other owners.
+  // Buckets with weights 1, 2 and 3: content, tag, or both. Store a
+  // reference per hit rather than copying every record's token sets.
+  const postings = new Map<string, [Match[], Match[], Match[]]>()
+  for (const term of terms) postings.set(term, [[], [], []])
+  let count = 0
+  let totalLength = 0
+  const corpus: Match[] = []
   for (const item of items) {
     const rank = scopeRank(item, query)
     if (rank === undefined) continue
-    corpus.push({ item, rank, content: tokens(lexicalText(item.content), singleHan), tags: tokens(lexicalText(item.tags.join(' ')), singleHan) })
-  }
-  const frequency = new Map<string, number>()
-  for (const { content, tags } of corpus) for (const term of queryTokens) {
-    if (content.has(term) || tags.has(term)) frequency.set(term, (frequency.get(term) ?? 0) + 1)
-  }
-  const averageLength = corpus.reduce((sum, row) => sum + row.content.size, 0) / corpus.length || 1
-  const ranked: RankedMemory[] = []
-  for (const { item, rank, content, tags } of corpus) {
-    let contentOverlap = 0
-    let tagOverlap = 0
-    let score = 0
-    for (const term of queryTokens) {
-      const contentMatch = Number(content.has(term))
-      const tagMatch = Number(tags.has(term))
-      contentOverlap += contentMatch
-      tagOverlap += tagMatch
-      const termWeight = contentMatch + 2 * tagMatch
-      if (termWeight === 0) continue
-      const df = frequency.get(term) ?? 0
-      score += Math.log(1 + (corpus.length - df + 0.5) / (df + 0.5))
-        * (termWeight * 2.2) / (termWeight + 1.2 * (0.25 + 0.75 * content.size / averageLength))
+    const row: Match = { item, rank, length: 0, contentOverlap: 0, tagOverlap: 0, score: 0 }
+    if (!listAll) {
+      count++
+      const content = tokens(lexicalText(item.content), singleHan)
+      const tags = tokens(lexicalText(item.tags.join(' ')), singleHan)
+      row.length = content.size
+      totalLength += row.length
+      // Visit the smaller side of each intersection without allocating new sets.
+      for (const word of content.size < terms.size ? content : terms) {
+        const buckets = postings.get(word)
+        if (!buckets || !content.has(word)) continue
+        row.contentOverlap++
+        buckets[tags.has(word) ? 2 : 0].push(row)
+      }
+      for (const word of tags.size < terms.size ? tags : terms) {
+        const buckets = postings.get(word)
+        if (!buckets || !tags.has(word)) continue
+        row.tagOverlap++
+        if (!content.has(word)) buckets[1].push(row)
+      }
+      if (!row.contentOverlap && !row.tagOverlap) continue
     }
+    corpus.push(row)
+  }
+  const averageLength = totalLength / count || 1
+  for (const buckets of postings.values()) {
+    const frequency = buckets[0].length + buckets[1].length + buckets[2].length
+    if (!frequency) continue
+    const idf = Math.log(1 + (count - frequency + 0.5) / (frequency + 0.5))
+    for (const [index, hits] of buckets.entries()) {
+      const weight = index + 1
+      for (const row of hits) {
+        row.score += idf * (weight * 2.2) / (weight + 1.2 * (0.25 + 0.75 * row.length / averageLength))
+      }
+    }
+  }
+  const ranked: RankedMemory[] = []
+  for (const { item, rank, contentOverlap, tagOverlap, score } of corpus) {
     const itemOverlap = contentOverlap + tagOverlap * 2
-    if (queryText.trim() !== '' && itemOverlap === 0) continue
     const reasons: MemoryMatchReason[] = contentOverlap ? ['keyword'] : []
     if (tagOverlap) reasons.push('tags')
     if (item.pinned) reasons.push('pinned')
     const age = Math.max(0, query.now - item.updatedAt)
-    score *= 1 + 0.15 * Math.exp(-age / (30 * 86400000))
     ranked.push({ item: { ...item, tags: [...item.tags] }, scopeRank: rank, overlap: itemOverlap,
-      reason: contentOverlap && tagOverlap ? 'content-and-tag' : tagOverlap ? 'tag' : 'content', score, reasons })
+      reason: contentOverlap && tagOverlap ? 'content-and-tag' : tagOverlap ? 'tag' : 'content',
+      score: score * (1 + 0.15 * Math.exp(-age / (30 * 86400000))), reasons })
   }
   ranked.sort((a, b) => {
     if (a.overlap !== b.overlap) return b.overlap - a.overlap

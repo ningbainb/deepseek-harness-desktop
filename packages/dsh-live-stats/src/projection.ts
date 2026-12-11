@@ -85,6 +85,7 @@ const ROLLING_OUTPUT_ALGORITHM_VERSION = 2
 interface ActiveStep {
   turn: number
   step: number
+  attemptEnded?: boolean
   buckets: TokenUsageProjection
   exact: boolean
   reasoningTokens?: number
@@ -181,6 +182,7 @@ const outputRateSampleSchema = z.object({
 const activeStepSchema = z.object({
   turn: z.number().int().nonnegative(),
   step: z.number().int().nonnegative(),
+  attemptEnded: z.boolean().optional(),
   buckets: tokenBucketsSchema,
   exact: z.boolean(),
   reasoningTokens: z.number().int().nonnegative().optional(),
@@ -403,6 +405,13 @@ function addRollingOutputSample(step: ActiveStep, time: number, tokens: number):
   step.peakTokensPerSecond = Math.max(step.peakTokensPerSecond ?? 0, rollingTokens)
 }
 
+function beginRequest(turn: number, step: number, input: number): ActiveStep {
+  return {
+    turn, step, buckets: { ...zeroBuckets(), uncachedInputTokens: input },
+    exact: false, blocks: {}, pricedTokens: 0, pricedBlocks: 0, outputSamples: [], streamOutputTokens: 0,
+  }
+}
+
 function exactStep(step: ActiveStep, usage: TokenUsage): ActiveStep {
   const buckets = bucketsFrom(usage)
   const counts = Object.values(buckets)
@@ -555,33 +564,36 @@ export function createLiveTokenUsageProjectionDefinition(
         next = { ...next, surfaceClaim: null }
       }
       const legacyChunk = legacyAssistantChunk(event)
+      if (next.active?.attemptEnded && (event.type === 'assistant/attempt' || event.type === 'assistant/message'
+        || legacyChunk !== undefined)) {
+        // A failed call can have real provider usage. Retain it once and start
+        // the retry with fresh counters, including when the route changes.
+        const prior = next.active
+        next = {
+          ...next,
+          settled: prior.exact ? addReplacing(next.settled, undefined, prior.buckets) : next.settled,
+          active: {
+            ...beginRequest(prior.turn, prior.step, next.headerTokens + next.surfaceTokens),
+            ...(prior.peakTokensPerSecond === undefined ? {} : { peakTokensPerSecond: prior.peakTokensPerSecond }),
+          },
+        }
+      }
       if (event.type === 'step/start') {
         next = {
           ...next,
-          active: {
-            ...event.data,
-            buckets: {
-              ...zeroBuckets(),
-              uncachedInputTokens: state.headerTokens + state.surfaceTokens,
-            },
-            exact: false,
-            blocks: {},
-            pricedTokens: 0,
-            pricedBlocks: 0,
-            outputSamples: [],
-            streamOutputTokens: 0,
-          },
+          active: beginRequest(event.data.turn, event.data.step, state.headerTokens + state.surfaceTokens),
         }
       } else if (event.type === 'request/header') {
+        const headerTokens = estimateHeaderTokens(event.data.header, spec)
         next = {
           ...next,
-          headerTokens: estimateHeaderTokens(event.data.header, spec),
-          ...(next.active === null ? {} : {
+          headerTokens,
+          ...(next.active === null || next.active.attemptEnded ? {} : {
             active: {
               ...next.active,
               buckets: {
                 ...next.active.buckets,
-                uncachedInputTokens: estimateHeaderTokens(event.data.header, spec) + state.surfaceTokens,
+                uncachedInputTokens: headerTokens + state.surfaceTokens,
               },
             },
           }),
@@ -598,9 +610,9 @@ export function createLiveTokenUsageProjectionDefinition(
         const folded = applyAssistantStream(next.active, event.data.stream, spec)
         next = {
           ...next,
-          active: event.type !== 'assistant/message' || event.data.usage === undefined
-            ? folded.active
-            : exactStep(folded.active, event.data.usage),
+          active: event.type === 'assistant/attempt'
+            ? { ...folded.active, attemptEnded: true }
+            : event.data.usage === undefined ? folded.active : exactStep(folded.active, event.data.usage),
         }
       } else if (event.type === 'step/end' && next.active !== null) {
         const active = next.active

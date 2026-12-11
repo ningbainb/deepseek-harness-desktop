@@ -6,6 +6,8 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
+**ningbainb 8.0.0 development build** · Open Work home from a new chat or the task board to record decisions, resume a session or check deliveries and pending actions in the AI work inbox. With local review enabled, recurring accepted work can suggest a schedule. Runs start only after confirmation. [Read the release notes](docs/launch/release-notes.md)
+
 [Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 7.0.0 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-Setup-7.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
 ## 7.0.0 Stable Release

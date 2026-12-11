@@ -1578,10 +1578,11 @@ async function captureJsonReply(page, path, action, method = 'POST') {
       const result = original(input, init)
       const url = new URL(input?.url ?? String(input), location.href)
       if (url.pathname === path && (init?.method ?? input?.method ?? 'GET') === method
-        && (method !== 'GET' || url.searchParams.has('sourceProof'))) {
+        && (method !== 'GET' || url.searchParams.has(path === '/api/dsh-task-board/v3/delivery' ? 'sourceVersion' : 'sourceProof'))) {
         window.fetch = original
         void result.then(async response => {
           capture.reply = { status: response.status, body: await response.clone().json(),
+            ...(url.searchParams.has('sourceVersion') ? { sourceVersion: url.searchParams.get('sourceVersion') } : {}),
             request: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
         }).catch(error => { capture.reply = { error: String(error) } })
       }
@@ -1777,6 +1778,40 @@ async function verifySkillDistillation() {
     ...(pending ? { automaticDraft: { explicitConsent: true, deferredWhileActive: true, oneDraft: true, previewAfterOptOut: true } } : {}) }))
 }
 
+async function verifyWorkHome(page, board, taskId) {
+  stage = 'work home, project handoff and AI inbox'
+  await board.getByRole('button', { name: '返回对话', exact: true }).click()
+  await page.locator('[data-dsh-work-entry]').click()
+  const home = board.locator('[data-dsh-work-home]')
+  await home.waitFor()
+  const note = 'Verify the second-quarter totals before publishing'
+  await home.locator('[data-dsh-work-journal] input').fill(note)
+  await home.getByRole('button', { name: '记录', exact: true }).click()
+  await waitForAsyncPageFunction(page, async ({ id, text }) => {
+    const data = await (await fetch('/api/dsh-task-board/v3')).json()
+    return data.tasks.find(item => item.id === id)?.journal?.at(-1)?.text === text
+  }, { id: taskId, text: note })
+  await home.getByRole('button', { name: '起草下一步' }).click()
+  const draft = board.getByRole('dialog', { name: '新建任务' })
+  assert.ok((await draft.getByRole('textbox', { name: '执行 Prompt', exact: true }).inputValue()).includes(note))
+  await draft.getByRole('button', { name: '取消', exact: true }).click()
+  await home.locator('summary').click()
+  await home.getByRole('button', { name: '填入当前任务' }).click()
+  const template = await home.locator('textarea').inputValue()
+  assert.deepEqual(JSON.parse(template), { format: 'ningbainb/workflow@1', title, prompt })
+  await home.getByRole('button', { name: '预览为新任务' }).click()
+  assert.equal(await draft.getByRole('textbox', { name: '执行 Prompt', exact: true }).inputValue(), prompt)
+  await draft.getByRole('button', { name: '取消', exact: true }).click()
+  if (process.env.DSH_WORK_HOME_CAPTURE) await page.screenshot({ path: join(process.env.DSH_WORK_HOME_CAPTURE, 'home.png') })
+  await home.getByRole('button', { name: 'AI 工作收件箱' }).click()
+  const inbox = page.getByRole('dialog', { name: '审批收件箱' })
+  await inbox.getByRole('button', { name: /^交付 ·/u }).click()
+  if (process.env.DSH_WORK_HOME_CAPTURE) await page.screenshot({ path: join(process.env.DSH_WORK_HOME_CAPTURE, 'inbox.png') })
+  await inbox.locator('li').filter({ hasText: title }).getByRole('button', { name: '任务详情' }).click()
+  await board.getByRole('region', { name: '成果验收' }).waitFor()
+  assert.equal((await ledger(page)).tasks.length, 1)
+}
+
 async function verifyTaskReview() {
   stage = 'create and execute'
   let page = await launch()
@@ -1873,6 +1908,29 @@ async function verifyTaskReview() {
   const accepted = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', 1)
   assert.equal(accepted.sessionId, run.sessionId)
   assert.equal(accepted.finishedAt, run.finishedAt)
+  assert.deepEqual(await ledger(page), settled)
+  stage = 'check the exact delivered text locally without sending a second prompt'
+  const requestsBeforePreview = providerRequests
+  const delivery = review.locator('[data-dsh-delivery-review]')
+  const previewReply = await captureJsonReply(page, '/api/dsh-task-board/v3/delivery',
+    () => delivery.locator('summary').click(), 'GET')
+  assert.equal(previewReply.status, 200, 'Expected a private delivery preview for the accepted execution')
+  assert.equal(previewReply.sourceVersion, accepted.sourceVersion)
+  const { evidence, providers } = previewReply.body
+  assert.equal(evidence.prompt, prompt)
+  assert.equal(evidence.answer, 'Synthetic result ready for review.')
+  assert.ok(providers.includes(provider))
+  const terms = delivery.getByRole('textbox', { name: /必含文字/u })
+  await terms.fill('ready for review\nmissing field')
+  await delivery.getByText('缺少指定文字 · missing field', { exact: true }).waitFor()
+  await terms.fill('ready for review')
+  await delivery.getByText('所选本机检查已通过。', { exact: true }).waitFor()
+  await delivery.getByRole('checkbox', { name: '要求输出纯 JSON' }).check()
+  await delivery.getByText('原答复无法直接解析为 JSON。', { exact: true }).waitFor()
+  assert.ok(await delivery.getByRole('button', { name: '授权并复核' }).isDisabled())
+  await delivery.locator('summary').click()
+  assert.equal(providerRequests, requestsBeforePreview)
+  assert.deepEqual(await page.evaluate(async path => (await fetch(path, { cache: 'no-store' })).json(), feedbackUrl), accepted)
   assert.deepEqual(await ledger(page), settled)
   if (withGrowthReport) return verifyGrowthReportWorkflow(page, board, completed, feedbackUrl, settled)
   if (withTaskModelCost) {
@@ -2018,6 +2076,7 @@ async function verifyTaskReview() {
     if (!withAutomaticSkill) await waitForTrialUsage(page, { recording: false, calls: 5, accepted: 1, needsWork: 0 })
     }
   }
+  if (!withRepeatedReviews && !withRecap && !withTaskModelCost) await verifyWorkHome(page, board, settledTask.id)
   assert.deepEqual(rendererErrors, [])
   assert.equal(modelTurns, 1 + (repeatedReviews ?? 0))
   await closeIsolatedElectron(app)

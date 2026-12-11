@@ -13,6 +13,8 @@ export interface LoopGuardStats {
   blockedReads: number
   blockedRetries: number
   blockedDelegations: number
+  compactedResults: number
+  removedBytes: number
 }
 
 export interface LoopGuardService {
@@ -27,6 +29,17 @@ const WRITE_OR_MUTATION_TOOLS = new Set([
   'bash', 'pwsh', 'shell', 'run_command', 'wsl', 'desktop_wsl',
 ])
 const DELEGATION_TOOLS = new Set(['subagent', 'subagent_fork', 'consult_expert'])
+const JSON_READ_TOOLS = new Set(['fast_read_files', 'fast_search', 'fast_follow', 'fast_result', 'fast_stat', 'fast_ast_search', 'fast_table'])
+
+/** Only compact an exact nbfast JSON projection. Never rebuild text from a redacted or partial result. */
+function compactProjection(value: unknown, text: string): string | undefined {
+  if (text.length < 256 || text.length > 131_072 || !text.startsWith('{\n  "')) return
+  try {
+    if (JSON.stringify(value, null, 2) !== text) return
+    const compact = JSON.stringify(value)
+    if (compact.length + 64 <= text.length) return compact
+  } catch { /* Unknown extensions can use their original renderer. */ }
+}
 
 interface ReadTarget {
   pathKey: string
@@ -49,7 +62,7 @@ interface SessionLoopState {
 function canonicalize(value: unknown, depth = 0): unknown {
   if (depth > 8 || value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) return value.map(item => canonicalize(item, depth + 1))
-  const sorted: Record<string, unknown> = {}
+  const sorted: Record<string, unknown> = Object.create(null)
   for (const key of Object.keys(value as Record<string, unknown>).sort()) {
     sorted[key] = canonicalize((value as Record<string, unknown>)[key], depth + 1)
   }
@@ -62,16 +75,14 @@ function stableHash(value: unknown): string {
 }
 
 function normalizePathKey(rawPath: string): string {
-  return rawPath.trim().replace(/\\/gu, '/').toLowerCase()
+  return process.platform === 'win32' ? rawPath.replace(/\\/gu, '/') : rawPath
 }
 
 function targetFromRecord(record: Record<string, unknown>): ReadTarget | undefined {
   const rawPath = record.path ?? record.Path ?? record.file_path ?? record.filePath ?? record.file
   if (typeof rawPath !== 'string' || rawPath.trim() === '') return undefined
   const pathKey = normalizePathKey(rawPath)
-  const start = record.offset ?? record.start_line ?? record.StartLine ?? record.startLine ?? ''
-  const end = record.limit ?? record.end_line ?? record.EndLine ?? record.endLine ?? ''
-  return { pathKey, rangeKey: `${pathKey}|${String(start)}|${String(end)}` }
+  return { pathKey, rangeKey: `${pathKey}|${stableHash(record)}` }
 }
 
 function readTargetsFromArgs(args: unknown): ReadTarget[] {
@@ -128,8 +139,8 @@ function delegationPromptKey(args: unknown): string | undefined {
   const record = args as Record<string, unknown>
   const prompt = record.prompt ?? record.Prompt ?? record.question ?? record.task
   if (typeof prompt !== 'string' || prompt.trim() === '') return undefined
-  const normalized = prompt.trim().replace(/\s+/gu, ' ').toLowerCase()
-  return stableHash(normalized)
+  // A repeated question for a different file, preset or reviewer is independent work.
+  return stableHash(record)
 }
 
 function normalizeErrorSignature(raw: string): string {
@@ -172,7 +183,9 @@ function extractResultError(result: unknown): string | undefined {
 
 export function installLoopGuard(ctx: Context): () => void {
   const sessions = new Map<string, SessionLoopState>()
-  const counters: LoopGuardStats = { blockedReads: 0, blockedRetries: 0, blockedDelegations: 0 }
+  const counters: LoopGuardStats = {
+    blockedReads: 0, blockedRetries: 0, blockedDelegations: 0, compactedResults: 0, removedBytes: 0,
+  }
 
   const stateFor = (sessionId: string): SessionLoopState => {
     let state = sessions.get(sessionId)
@@ -198,7 +211,10 @@ export function installLoopGuard(ctx: Context): () => void {
   })
 
   const disposeTurnEvent = ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end') clearSession(String(session.id))
+    if (event.type === 'turn/end' || String(event.type) === 'compaction/summary' ||
+      (typeof event.surfaceOp === 'object' && event.surfaceOp?.op === 'replace')) {
+      clearSession(String(session.id))
+    }
   })
 
   const disposePre = ctx.on('tools/pre-execute', async (exec, next) => {
@@ -223,6 +239,7 @@ export function installLoopGuard(ctx: Context): () => void {
 
     // 1. Repeated identical unchanged file reads (block on 3rd identical read).
     const readTargets = READ_TOOLS.has(toolName) ? readTargetsFromArgs(exec.arguments) : []
+    for (const target of readTargets) target.rangeKey += `|${toolName}`
     if (readTargets.length > 0) {
       const allRepeated = readTargets.every(target => (state.readCounts.get(target.rangeKey) ?? 0) >= 2)
       if (allRepeated) {
@@ -273,14 +290,17 @@ export function installLoopGuard(ctx: Context): () => void {
         ...(pendingDelegationKey ? { delegationKey: pendingDelegationKey } : {}),
       })
     }
-    const decision = await next()
-    // If a downstream pre-execute hook denied this call, post-execute will not run;
-    // release the in-flight delegation marker so a corrected or approved retry can proceed.
-    if (decision && typeof decision === 'object' && 'kind' in decision && (decision as { kind?: unknown }).kind === 'deny') {
-      if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey)
-      if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId)
+    let admitted = false
+    try {
+      const decision = await next()
+      admitted = decision?.kind === 'allow' || decision?.kind === 'ask'
+      return decision
+    } finally {
+      if (!admitted) {
+        if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey)
+        if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId)
+      }
     }
-    return decision
   })
 
   const disposePost = ctx.on('tools/post-execute', async (exec, result, next) => {
@@ -295,6 +315,7 @@ export function installLoopGuard(ctx: Context): () => void {
       state.inFlightDelegationKeys.delete(meta.delegationKey)
     }
 
+    if (decision && decision.kind !== 'accept') return decision
     const errorSig = extractResultError(result)
     if (errorSig) {
       const prev = state.failureCounts.get(meta.argsKey)
@@ -307,15 +328,37 @@ export function installLoopGuard(ctx: Context): () => void {
       if (meta.delegationKey) {
         state.delegationKeys.add(meta.delegationKey)
       }
-      if (meta.readKeys) {
+      const batch = result.value as { items?: { error?: string }[]; spilled?: boolean; error?: string } | undefined
+      if (meta.readKeys && !(batch?.error || batch?.spilled || (Array.isArray(batch?.items) && batch.items.some(item => item?.error)))) {
         for (const rangeKey of meta.readKeys) {
           state.readCounts.set(rangeKey, (state.readCounts.get(rangeKey) ?? 0) + 1)
+        }
+      }
+      if (decision?.kind === 'accept' && !exec.parent && !result.isError && JSON_READ_TOOLS.has(exec.name) &&
+        decision.content === undefined && decision.value === undefined && result.content.length === 1) {
+        const original = result.content[0]
+        if (original?.type === 'text') {
+          const text = compactProjection(result.value, original.text)
+          if (text) {
+            counters.compactedResults++
+            // The only removed characters are ASCII indentation, spaces, and newlines.
+            counters.removedBytes += original.text.length - text.length
+            return { ...decision, content: [{ ...original, text }] }
+          }
         }
       }
     }
     return decision
   })
 
+  // A pending approval can be denied or cancelled after pre-execution, bypassing post-execute.
+  const disposeResult = ctx.on('tools/result', exec => {
+    const state = exec.agent && sessions.get(String(exec.agent.session.id))
+    const meta = state?.lastCallKeyByCallId.get(exec.callId)
+    if (meta?.delegationKey) state?.inFlightDelegationKeys.delete(meta.delegationKey)
+    state?.lastCallKeyByCallId.delete(exec.callId)
+    return undefined
+  })
   const service: LoopGuardService = {
     stats: () => ({ ...counters }),
     resetSession: clearSession,
@@ -325,6 +368,7 @@ export function installLoopGuard(ctx: Context): () => void {
   return () => {
     disposePre()
     disposePost()
+    disposeResult()
     disposeSessionEnd()
     disposeTurnEvent()
     void disposeService()

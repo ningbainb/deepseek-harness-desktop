@@ -6,6 +6,8 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、本机记忆、插件和任务自动化。
 
+**ningbainb 8.0.0 开发版** · 在新对话或任务看板打开「工作首页」，记录项目决策、接着上次会话工作，或在 AI 工作收件箱查看交付与待办。开启本机复盘后，已验收的重复工作会产生托管建议，确认后才会启用定时执行。[查看本版说明](docs/launch/release-notes.md)
+
 [加速下载](https://1521003.xyz/#download) · [下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 7.0.0 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-Setup-7.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
 
 ## 7.0.0 正式版

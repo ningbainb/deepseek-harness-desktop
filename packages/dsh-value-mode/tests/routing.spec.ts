@@ -117,6 +117,31 @@ describe('ValueMode Request Routing', () => {
     expect(stats.expertCalls).toBe(1)
   })
 
+  it.each([false, true])('responds to successive real tool failures without overriding pinned levels (%s)', async pinned => {
+    const expert = { provider: 'openai', model: 'custom', ...(pinned ? { reasoningEffort: 'a' } : {}) }
+    const readModel = () => ({ provider: 'openai', id: 'custom', reasoning: {
+      efforts: ['a', 'b', 'c'].map(id => ({ id, name: id })),
+    } })
+    ctx.provide('contextBudget', { readModel, resolveModel: vi.fn(async () => readModel()) })
+    const standalone = vi.spyOn(ctx.llm, 'resolveModelInfo')
+    apply(ctx, { enabled: true, executor: { provider: 'deepseek', model: 'chat' }, expert, consecutiveFailuresThreshold: 2 })
+    let selection = { provider: 'source', model: 'source' }
+    const agent = { id: 'live', session: { id: 'live', header: { agentPreset: 'value-mode' } },
+      model: { current: () => selection, select: (next: typeof selection) => { selection = next } } }
+    const emitResult = (code?: string) => ctx.emit('tools/result', { agent } as never,
+      (code ? { isError: true, error: { info: { code } } } : { isError: false }) as never)
+    ctx.emit('agent/inbox/claimed', { agent, message: { content: 'hi' } } as never)
+    expect(selection).toMatchObject({ ...expert, reasoningEffort: 'a' })
+    emitResult('TOOL_ERROR')
+    emitResult('PERMISSION_DENIED')
+    expect(selection).toMatchObject({ ...expert, reasoningEffort: 'a' })
+    emitResult('TOOL_ERROR')
+    expect(selection).toMatchObject({ ...expert, reasoningEffort: pinned ? 'a' : 'c' })
+    emitResult()
+    expect(selection).toMatchObject({ ...expert, reasoningEffort: 'a' })
+    expect(standalone).not.toHaveBeenCalled()
+  })
+
   it('routes delegated subagent sessions to the executor worker model', async () => {
     apply(ctx, {
       enabled: true,

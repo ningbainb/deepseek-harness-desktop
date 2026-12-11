@@ -25,6 +25,8 @@ import { makeTaskBoardRoutes } from './host/routes.ts'
 import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
 import { makeTaskBoardRunCostRoute } from './host/run-cost-route.ts'
+import { makeDeliveryRoute } from './host/delivery-route.ts'
+import type { DeliveryHistory } from './host/delivery-evidence.ts'
 import { makeTaskBoardGrowthReportRoute } from './host/growth-report-route.ts'
 import { DELEGATED_TASK_COST_SERVICE, type DelegatedTaskCostSource } from './core/delegated-cost.ts'
 import { TASK_RUN_MODEL_METER_SERVICE, type TaskRunModelSource } from './core/task-run-model-meter.ts'
@@ -214,7 +216,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const privateRunOwner = privateSkillTrialOwner(userScope, () => true)
     const privateWorkspaceRunOwner = (run: ScheduledGrowthScope) => {
       const scope = localScope()
-      if (scope !== undefined && privateRunOwner(run.sessionId) === scope.principalId
+      if (scope !== undefined && privateRunOwner(run.sessionId, { workspaceId: run.workspaceId }) === scope.principalId
         && userScope.canAccess(scope, { kind: 'workspace', workspaceId: run.workspaceId as WorkspaceId }).allowed) return scope.principalId
       return undefined
     }
@@ -312,6 +314,15 @@ export function apply(ctx: Context, config?: LiveConfig): void {
         disposeRoute()
         disposeSource()
       }
+    })
+    feedbackCtx.inject(['sessionQuery'] as never, queryCtx => {
+      const history = queryCtx.get('sessionQuery' as never, false) as DeliveryHistory | undefined
+      if (!history?.readEvent) return
+      const lifetime = new AbortController()
+      const dispose = queryCtx.webServer.register(makeDeliveryRoute(v3Store, {
+        owner: reportOwner, canReadRun, history, model: resolveModel, budget: routineBudget, lifetime: lifetime.signal,
+      }))
+      return () => { lifetime.abort(); dispose() }
     })
     const disposers = [feedback, runCost, growthReport, statistics, skillDraft, skillCandidates, skillDistillation, skillAutomation, skillEvaluations, skillOptimization]
       .map(route => feedbackCtx.webServer.register(route))

@@ -10,7 +10,11 @@ export interface ValueModeModelCatalog {
   failures?: readonly ModelCatalogFailure[]
 }
 
-export type ModelCatalogLoader = (action?: 'retry') => Promise<ValueModeModelCatalog>
+export type ModelCatalogLoader = {
+  (action?: 'retry'): Promise<ValueModeModelCatalog>
+  /** Explicit user refresh, including a successful but outdated catalog. */
+  refresh?: () => Promise<ValueModeModelCatalog>
+}
 
 export const MODEL_CATALOG_TIMEOUT_MS = 10_000
 export const CODEX_MODEL_CATALOG_CHANGED = 'dsh-codex-model-catalog-changed'
@@ -31,6 +35,7 @@ export function createModelCatalogLoader(ctx: Context, translate: (key: ValueMod
   const removers = [
     ctx.on('connection/reset', invalidate),
     ctx.remote.$on('llm/adapters-updated', invalidate),
+    ctx.remote.$on('llm/models-updated', invalidate),
     ctx.remote.$on('settings/document-updated', invalidate),
     ctx.remote.$on('credentials/reference-updated', invalidate),
     ctx.remote.$on('credentials/record-updated', key => {
@@ -43,10 +48,11 @@ export function createModelCatalogLoader(ctx: Context, translate: (key: ValueMod
   ]
   ctx.effect(() => () => { disposed = true; invalidate(); removers.forEach(remove => remove()) }, 'value-mode: model catalog lifetime')
 
-  return function fetchModels(request: 'retry' | number = MAX_CATALOG_REVISION_RETRIES): Promise<ValueModeModelCatalog> {
+  function fetchModels(request: 'retry' | number = MAX_CATALOG_REVISION_RETRIES): Promise<ValueModeModelCatalog> {
     if (disposed) return Promise.reject(new Error(translate('catalogUnavailable')))
     // A revision refresh may still be pending after the picker has shown its deadline.
     if (request === 'retry' && pending) invalidate()
+    if (request === 'retry' && cached?.value.failures?.length) cached = undefined
     if (cached && cached.expires > Date.now()) return Promise.resolve(cached.value)
     if (pending) return pending
     const retriesLeft = typeof request === 'number' ? request : MAX_CATALOG_REVISION_RETRIES
@@ -66,7 +72,7 @@ export function createModelCatalogLoader(ctx: Context, translate: (key: ValueMod
     ]).then(value => {
       if (disposed || started !== revision) throw new ModelCatalogChangedError(translate('catalogChanged'))
       // Short-lived UI reuse only. The Host remains the source of models and permissions.
-      cached = { value, expires: Date.now() + 30_000 }
+      cached = { value, expires: Date.now() + (value.failures.length ? 3_000 : 30_000) }
       return value
     }).catch(error => {
       // Packaged startup can publish a newer settings document or Runtime
@@ -81,4 +87,9 @@ export function createModelCatalogLoader(ctx: Context, translate: (key: ValueMod
     pending = operation
     return operation
   }
+  fetchModels.refresh = () => {
+    cached = undefined
+    return fetchModels('retry')
+  }
+  return fetchModels
 }

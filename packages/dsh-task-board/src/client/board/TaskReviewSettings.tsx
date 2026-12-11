@@ -131,6 +131,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
       const next = parseTaskReviewStats(response.ok ? value : value?.current)
       if (next === undefined) throw new Error('Invalid task review settings')
       setStats(next)
+      window.dispatchEvent(new Event('dsh:task-board:review-changed'))
       if (supportsAutomation && next.supportsSkillAutomation === true && next.revision !== stats.revision) {
         void automation.request()
       }

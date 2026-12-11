@@ -69,6 +69,36 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
   const isOfficialBalanceAvailable = state.totalBalance !== '--' && !state.error
   const totalDetails: MetricSub[] = [{ text: `共 ${stats?.totalTurns ?? 0} 轮对话` }]
   const coverage = stats?.usageCoverage
+  const tariffTotals = stats?.tariffTotals
+  const todayDetails: MetricSub[] = []
+  if (stats?.todayTariffTotals) {
+    let unpriced = stats.todayTokens
+    for (const { currency, amount, pricedTokens } of stats.todayTariffTotals) {
+      unpriced -= pricedTokens
+      todayDetails.push({ text: `${t('stats.priced')} ${currency} ${amount}` })
+    }
+    if (unpriced > 0) todayDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(unpriced)} tokens` })
+  }
+  todayDetails.push({
+    text: `${t('stats.referencePrice')} ¥${formatCost(stats?.todayCost ?? 0)} · ${stats?.todayTurns ?? 0} ${t('stats.turnUnit')}`,
+  })
+  const cacheDetails: MetricSub[] = []
+  if (stats && tariffTotals) {
+    let unpriced = stats.totalTokens
+    for (const { currency, amount, cacheDelta, pricedTokens } of tariffTotals) {
+      unpriced -= pricedTokens
+      const premium = cacheDelta.startsWith('-')
+      cacheDetails.push({
+        text: `${t(premium ? 'stats.netPremium' : 'stats.netSavings')} ${currency} ${premium ? cacheDelta.slice(1) : cacheDelta}`,
+        accent: !premium && cacheDelta !== '0',
+      })
+      totalDetails.push({ text: `${t('stats.priced')} ${currency} ${amount}` })
+    }
+    if (unpriced > 0) totalDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(unpriced)} tokens` })
+  }
+  if (!tariffTotals?.length) cacheDetails.push({
+    text: `${t('stats.referenceSavings')} ¥${formatCost(stats?.cacheSavedCost ?? 0)}`,
+  })
   if (coverage && stats.totalTokens > 0) {
     const sources = [
       { label: t('stats.providerTokens'), tokens: coverage.providerTokens },
@@ -138,7 +168,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
               label="今日 Tokens"
               value={formatTokens(stats?.todayTokens ?? 0)}
               valueTitle={`${(stats?.todayTokens ?? 0).toLocaleString()} tokens`}
-              subs={[{ text: `约 ¥${formatCost(stats?.todayCost ?? 0)} · ${stats?.todayTurns ?? 0} 轮对话` }]}
+              subs={todayDetails}
             />
             <MetricCard
               label="累计 Tokens"
@@ -147,16 +177,16 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
               subs={totalDetails}
             />
             <MetricCard
-              label="缓存节省"
+              label={t(tariffTotals ? 'stats.cacheRead' : 'stats.cacheSavings')}
               value={formatTokens(stats?.cacheSavedTokens ?? 0)}
               valueTitle={`${(stats?.cacheSavedTokens ?? 0).toLocaleString()} tokens`}
-              subs={[{ text: `约省 ¥${formatCost(stats?.cacheSavedCost ?? 0)}`, accent: true }]}
+              subs={cacheDetails}
             />
             {isOfficialBalanceAvailable ? null : (
               <MetricCard
                 label="预估总花费"
                 value={`¥${formatCost(stats?.totalCost ?? 0)}`}
-                subs={[{ text: '按标准定价估算' }]}
+                subs={[{ text: t('stats.reference') }]}
               />
             )}
             <MetricCard
@@ -189,7 +219,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
 
         {/* GitHub-style Activity Heatmap */}
         {stats?.heatmap && stats.heatmap.length > 0 && (
-          <TokenHeatmap data={stats.heatmap} />
+          <TokenHeatmap data={stats.heatmap} referenceLabel={t('stats.referencePrice')} />
         )}
 
         {/* 30-Day Trends & Model Breakdown Grid */}
@@ -198,7 +228,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
             <UsageTrendChart records={stats.recentDays} />
           )}
           {stats?.models && stats.models.length > 0 && (
-            <ModelBreakdownChart models={stats.models} />
+            <ModelBreakdownChart models={stats.models} referenceLabel={t('stats.referencePrice')} />
           )}
         </div>
       </div>

@@ -1,0 +1,64 @@
+.entry, .home {
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+}
+.entry {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.entry:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.home {
+  flex: 0 1 auto;
+  min-height: 60px;
+  max-height: min(46vh, 430px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-block: 1px solid var(--dsw-alias-border-l2);
+  padding: 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.home strong { font-weight: 600; overflow-wrap: anywhere; }
+.home span, .home p { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.home [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.row form, .row .note, .focus, .row input { flex: 1 1 170px; }
+.row .note { font-size: 13px; color: var(--dsw-alias-label-primary); }
+.home input, .home select, .home textarea {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  padding: 5px 8px;
+  background: var(--dsw-alias-bg-base);
+  color: inherit;
+  font: inherit;
+}
+.home textarea { width: 100%; resize: vertical; font: 12px/1.55 ui-monospace, Consolas, monospace; }
+.home .row button { flex-shrink: 0; border-color: transparent; }
+.home .row > span { min-width: 0; }
+.home .row > span:not(.note) { max-width: min(100%, 42ch); }
+.home > .row:first-child > strong { color: var(--dsw-alias-label-secondary); letter-spacing: .02em; }
+.home select:not(.focus) { max-width: min(260px,100%); }
+.home :focus-visible, .entry:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+.suggestion { border-inline-start: 2px solid var(--dsw-alias-state-business-primary); padding-inline-start: 10px; }
+.suggestion pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 9em; overflow: auto; }
+.templates summary { width: fit-content; cursor: pointer; color: var(--dsw-alias-label-secondary); }
+.templates p { margin-block: 6px; }
+.journal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }

@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import { isValidCron } from '../../core/schedule.ts'
-import type { WorkflowDefinition } from '../../core/tasks.ts'
+import type { NewTaskInput, WorkflowDefinition } from '../../core/tasks.ts'
 import { compilePilotWorkflow } from '../../core/workflow-compiler.ts'
 import { t, taskBoardLanguage } from '../locales.ts'
 import {
@@ -17,10 +17,10 @@ import {
 import css from '../board.module.css'
 
 /** New-task form overlay. */
-export function NewTaskModal({ controller, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; onClose: () => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [prompt, setPrompt] = useState('')
+export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; draft?: NewTaskInput; onClose: () => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
+  const [title, setTitle] = useState(draft?.title ?? '')
+  const [description, setDescription] = useState(draft?.description ?? '')
+  const [prompt, setPrompt] = useState(draft?.prompt ?? '')
   const [isolationMode, setIsolationMode] = useState<'shared-workspace' | 'git-worktree'>('shared-workspace')
   const [workflowEnabled, setWorkflowEnabled] = useState(false)
   const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition())
@@ -78,7 +78,8 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
 
   const submit = (): void => {
     const workflow = buildWorkflow()
-    const task = controller.createTask({ title, description, prompt, isolationMode, workflow })
+    const task = controller.createTask({ title, description, prompt, isolationMode, workflow,
+      ...(draft?.pinnedWorkspace ? { pinnedWorkspace: draft.pinnedWorkspace } : {}) })
     if (task === undefined) {
       setError(t('new.required'))
       return
@@ -111,6 +112,8 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
         onSubmit={event => { event.preventDefault(); submit() }}
       >
         <h2 className={css.modalTitle}>{t('board.new')}</h2>
+        {draft && <span className={css.fieldHint}>{t('work.draftHint')} {draft.pinnedWorkspace &&
+          t('work.origin', { workspace: controller.workspaceTitle(draft.pinnedWorkspace) })}</span>}
 
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('new.title')}</span>
@@ -160,7 +163,7 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
           )}
         </label>
 
-        <details
+        {!draft && <details
           className={css.workflowAccordion}
           open={workflowEnabled}
           onToggle={event => { setWorkflowEnabled(event.currentTarget.open) }}
@@ -193,7 +196,7 @@ export function NewTaskModal({ controller, onClose, worktreeAvailable = false, w
 
           <WorkflowRuleFields draft={wfDraft} onChange={patchWorkflowDraft} />
           {workflowNotice && <p className={css.fieldHint}>{workflowNotice}</p>}
-        </details>
+        </details>}
 
         {error !== undefined && <p className={css.formError}>{error}</p>}
 

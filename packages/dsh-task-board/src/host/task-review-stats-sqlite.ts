@@ -2,6 +2,9 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { GrowthReportTrendPoint, GrowthReportWindow, TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { RunFeedbackDecision, RunFeedbackReceipt } from '../core/run-feedback.ts'
 import type { TaskRecord } from '../core/tasks.ts'
+import { createHash } from 'node:crypto'
+import { taskExecutionPrompt } from '../core/tasks.ts'
+import { inferRhythm, matchesDay, promptDay, type WorkRhythm } from '../core/work-rhythm.ts'
 import {
   EMPTY_TASK_REVIEW_STATS, MAX_REPEATED_TASK_REVIEWS, isTaskReviewMode, type RepeatedTaskReview,
   type TaskReviewModeChange, type TaskReviewStats, type TaskReviewStatsResult,
@@ -13,6 +16,43 @@ import { selectDistillationEvidence, type openSkillOpportunitiesSqlite, type Ski
 
 const MAX_RETAINED_REVIEWS = 128
 const DAY_MS = 86_400_000
+
+/** Group equivalent work across separate task cards without persisting prompts or a new index. */
+export function discoverWorkRhythms(
+  entries: Iterable<{ tasks: readonly TaskRecord[]; reviews: VerifiedTaskReview[] }>, now: number,
+): WorkRhythm[] {
+  const groups = new Map<string, { task: TaskRecord; starts: number[]; blocked: boolean; dated: boolean }>()
+  for (const { tasks, reviews } of entries) {
+    const task = tasks[0]
+    if (tasks.length !== 1 || !task || task.personalRoutineOwner !== undefined || task.projectId !== undefined
+      || task.isolationMode === 'git-worktree') continue
+    const last = task.executions.at(-1)
+    if (!last?.workspaceId || last.workspaceId === 'legacy' || last.workspaceId === 'shared' || !last.promptDigest) continue
+    const text = taskExecutionPrompt(task)
+    const digest = createHash('sha256').update(text).digest('hex')
+    if (digest !== last.promptDigest && !task.scheduleUsesRunDate) continue
+    const slot = promptDay(text)
+    const dated = !!(slot && (task.scheduleUsesRunDate || matchesDay(slot, last.startedAt)))
+    const key = slot && dated ? JSON.stringify([last.workspaceId, slot.iso, slot.before, slot.after]) : JSON.stringify([last.workspaceId, digest])
+    const group = groups.get(key) ?? { task, starts: [], blocked: false, dated }
+    groups.set(key, group)
+    if (task.schedule || task.workflow || task.status !== 'done' || last.result !== 'succeeded'
+      || !reviews.some(r => r.source.executionId === last.id && r.decision === 'accepted')) group.blocked = true
+    if (last.startedAt > group.task.executions.at(-1)!.startedAt) group.task = task
+    for (const { source, decision } of reviews) {
+      if (source.workspaceId !== last.workspaceId || source.promptDigest !== digest) continue
+      if (decision !== 'accepted') group.blocked = true
+      else if (!dated || (slot && matchesDay(slot, source.startedAt))) group.starts.push(source.startedAt)
+    }
+  }
+  return [...groups.values()].flatMap(({ task, blocked, starts, dated }) => {
+    const rhythm = !blocked && inferRhythm(task.id, starts, now)
+    if (!rhythm) return []
+    if (dated) rhythm.useRunDate = true
+    return rhythm
+  })
+    .sort((a, b) => b.days - a.days || a.taskId.localeCompare(b.taskId)).slice(0, 3)
+}
 export const TASK_REVIEW_RETENTION_MS = 30 * DAY_MS
 
 const RECEIPT_JOIN = `
@@ -71,6 +111,8 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
   const readStats = db.prepare(`
     SELECT m.mode, m.revision, count(*) FILTER (WHERE f.decision = 'accepted') AS accepted,
       count(*) FILTER (WHERE f.decision = 'needs-work') AS needs_work,
+      count(*) FILTER (WHERE f.decision = 'accepted' AND ${FIRST_DECISION} = 'needs-work'
+        AND ${FIRST_REVIEWED_AT} BETWEEN $since AND $now) AS reassessed,
       count(*) FILTER (WHERE f.decision IS NOT NULL AND ${FIRST_DECISION} = 'accepted'
         AND ${FIRST_REVIEWED_AT} BETWEEN $since AND $now) AS first_accepted,
       count(*) FILTER (WHERE f.decision IS NOT NULL AND ${FIRST_DECISION} = 'needs-work'
@@ -157,8 +199,10 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     if (stats.mode === 'off') return stats
     const firstReviews = { accepted: Number(row.first_accepted), needsWork: Number(row.first_needs_work) }
     if (firstReviews.accepted + firstReviews.needsWork > 0) stats.firstReviews = firstReviews
+    if (Number(row.reassessed) > 0) stats.reassessed = Number(row.reassessed)
     const verifiedByTask = new Map<string, { tasks: readonly TaskRecord[]; reviews: VerifiedTaskReview[] }>()
-    if (stats.accepted > 0) {
+    if (stats.accepted > 0 || (stats.mode === 'active' && findOpportunity && stats.needsWork)) {
+      const followUps: string[] = []
       const durations = listReviewSources.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
         const { decision } = row
         if (decision !== 'accepted' && (decision !== 'needs-work' || stats.mode !== 'active' || findOpportunity === undefined)) return []
@@ -171,6 +215,10 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
         const verified = verifiedReview(entry.tasks, row)
         if (verified === undefined) return []
         if (findOpportunity !== undefined) entry.reviews.push(verified)
+        // A negative verdict belongs to its exact answer. Never flag a newer run of the same task.
+        const current = entry.tasks[0]
+        if (decision === 'needs-work' && current?.status === 'done' && current.personalRoutineOwner === undefined
+          && current.executions.at(-1)?.id === verified.source.executionId && followUps.length < 10) followUps.push(taskId)
         if (decision !== 'accepted') return []
         const { source } = verified
         const elapsed = source.finishedAt - source.startedAt
@@ -178,6 +226,11 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
       })
       const acceptedDuration = summarizeDuration(durations)
       if (acceptedDuration !== undefined) stats.acceptedDuration = acceptedDuration
+      if (followUps.length) stats.followUpTasks = followUps
+    }
+    if (stats.mode === 'active' && findOpportunity && stats.accepted >= 3) {
+      const rhythms = discoverWorkRhythms(verifiedByTask.values(), now)
+      if (rhythms.length) stats.rhythms = rhythms
     }
     if (stats.accepted >= 2) {
       const repeatedTasks = listRepeatedTasks.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_REPEATED_TASK_REVIEWS)

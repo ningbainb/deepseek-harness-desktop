@@ -113,7 +113,7 @@ export type ExecutionEvent =
   | { kind: 'settled'; taskId: string; executionId: string; outcome: TaskExecutionOutcome; error?: string }
 
 /** Hash the same string the execution driver receives, without retaining its text. */
-async function digestExecutionPrompt(text: string): Promise<string | undefined> {
+export async function digestExecutionPrompt(text: string): Promise<string | undefined> {
   try {
     const subtle = globalThis.crypto?.subtle
     if (subtle === undefined) return undefined
@@ -223,7 +223,7 @@ export class ExecutionService {
     let release: (() => void) | undefined
     let watching = false
     try {
-      const { sessionId, workspaceId } = await this.connectSession()
+      const { sessionId, workspaceId } = await this.connectSession(task.pinnedWorkspace)
       const owned = this.env.sessions.acquire?.(sessionId)
       release = owned?.release
       if (owned !== undefined) await owned.ready
@@ -339,9 +339,12 @@ export class ExecutionService {
     return outcome && { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
   }
 
-  private async connectSession(): Promise<{ sessionId: string; workspaceId: string }> {
+  private async connectSession(pinned?: string): Promise<{ sessionId: string; workspaceId: string }> {
     const workspace = this.env.workspaces.list.getSnapshot()
-    const workspaceId = workspace.recentWorkspaceId ?? workspace.items[0]?.workspaceId
+    if (pinned !== undefined && !workspace.items.some(item => item.workspaceId === pinned)) {
+      throw new Error('Pinned workspace unavailable. Reopen the original workspace to continue.')
+    }
+    const workspaceId = pinned ?? workspace.recentWorkspaceId ?? workspace.items[0]?.workspaceId
     if (workspaceId === undefined) {
       throw new Error('no workspace available to run the task in')
     }

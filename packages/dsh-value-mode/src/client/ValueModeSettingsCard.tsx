@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { ModelRouteSelection, ValueModeConfig, ValueModeSettingsScope } from '../core/config.ts'
 import { isCompleteModelRoute, isConfigured, isSubagentRequestLimit, resolveResolvedConfig } from '../core/config.ts'
 import { ModelPicker } from './ModelPicker.tsx'
+import { ModelCheck } from './ModelCheck.tsx'
 import type { ModelCatalogLoader } from './model-catalog.ts'
 import { useSettingsValue, useValueModeConfig } from './useValueModeConfig.ts'
 import styles from './value-mode.module.css'
@@ -154,6 +155,8 @@ export const ValueModeSettingsCard: React.FC<ValueModeSettingsCardProps> = ({
             更换
           </button>
         </div>
+        {fetchModels && <ModelCheck config={liveConfig} settingsScope={settingsScope} defaultExpert={defaultExpert}
+          fetchModels={fetchModels} onChange={onChange} />}
       </div>
 
       <div className={styles.section}>

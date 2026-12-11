@@ -33,6 +33,23 @@ function setup(tasks: TaskRecord[] = [initial()]) {
 }
 
 describe('task persistence recovery', () => {
+  it.each(['connect', 'acknowledge'] as const)('revokes the pending schedule while waiting to %s', async phase => {
+    const ctx = setup()
+    await ctx.controller.runTask('task-a', () => ctx.controller.getSnapshot().tasks[0].schedule?.enabled === true)
+    const [, execution, accept] = ctx.exec.run.mock.calls[0] as unknown as [TaskRecord, ExecutionRecord,
+      (event: ExecutionEvent) => Promise<ExecutionAdmission>]
+    const pending = deferred<void>()
+    if (phase === 'connect') ctx.controller.setSchedule('task-a', { enabled: false })
+    else vi.mocked(ctx.store.save).mockImplementationOnce(() => pending.promise)
+    const admitted = accept({ kind: 'started', taskId: 'task-a', executionId: execution.id, sessionId: 's', workspaceId: 'w' })
+    if (phase === 'acknowledge') ctx.controller.setSchedule('task-a', { enabled: false })
+    pending.resolve()
+    expect(await admitted).toBe('superseded')
+    await ctx.controller.waitForPersistence()
+    expect(ctx.saved()[0].schedule?.enabled).toBe(false)
+    ctx.controller.dispose()
+  })
+
   it('retains a failed creation and retries the same task without duplication', async () => {
     const ctx = setup([])
     vi.mocked(ctx.store.save).mockRejectedValueOnce(new Error('HTTP 500'))

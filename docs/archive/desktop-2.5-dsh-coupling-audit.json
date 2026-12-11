@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "desktopVersion": "7.0.0",
+  "desktopVersion": "8.0.0",
   "upstreamVersion": "0.2.3-alpha.2",
   "lockfileSha256": "2631c8aa65f28979eacfbc64ea549fdac7e09ee1d48944310ed01a933d6d4811",
   "policy": {
@@ -2115,6 +2115,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
       "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/model-capabilities.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": true,
       "count": 1,
       "classification": "compatibility-patch",
       "controlled": true
@@ -9641,6 +9650,12 @@
     },
     {
       "category": "profile-home",
+      "path": "packages/dsh-desktop-compat/tests/workflow-approval.spec.ts",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "packages/dsh-doc-ingest/src/host/document.ts",
       "operation": "DSH_HOME",
       "count": 1
@@ -10355,6 +10370,12 @@
     },
     {
       "category": "runtime-lifecycle",
+      "path": "packages/dsh-task-board/tests/work-home.spec.ts",
+      "operation": "start",
+      "count": 2
+    },
+    {
+      "category": "runtime-lifecycle",
       "path": "packages/dsh-web-ui-settings/tests/relay-connect.spec.ts",
       "operation": "start",
       "count": 6
@@ -10507,7 +10528,7 @@
       "category": "session",
       "path": "packages/dsh-desktop-compat/src/loop-guard.ts",
       "operation": "get",
-      "count": 2
+      "count": 3
     },
     {
       "category": "session",
@@ -11029,6 +11050,12 @@
       "category": "slot",
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "operation": "web-ui.plugin.item",
+      "count": 1
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-task-board/src/client/index.ts",
+      "operation": "conversation.hero.options",
       "count": 1
     },
     {

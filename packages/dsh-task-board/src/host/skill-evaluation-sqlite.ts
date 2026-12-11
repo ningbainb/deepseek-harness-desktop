@@ -151,9 +151,11 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
   const settleRoutine = db.prepare(`UPDATE task_routine_model_requests_v1
     SET settled_at = coalesce(settled_at, ?), outcome = coalesce(outcome, ?), usage = coalesce(usage, ?)
     WHERE principal_id = ? AND id = ? AND (settled_at IS NULL OR usage IS NULL)`)
+  // A text-only delivery check has no session turn. Never attribute the
+  // original task's last message usage to it during routine crash recovery.
   const listUnsettledRoutines = db.prepare(`SELECT id, session_id AS sessionId, admitted_at AS startedAt
     FROM task_routine_model_requests_v1
-    WHERE principal_id = ? AND settled_at IS NULL
+    WHERE principal_id = ? AND settled_at IS NULL AND execution_key NOT GLOB 'delivery:*'
     ORDER BY admitted_at ASC LIMIT 64`)
   // Old hosts recorded the number of attempted requests in the receipt. Use
   // their lease end as the latest possible admission time for those requests.

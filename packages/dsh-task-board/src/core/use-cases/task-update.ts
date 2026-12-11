@@ -22,5 +22,13 @@ export function applyUpdateTask(
   patch: TaskUpdatePatch,
   now: number,
 ): readonly TaskRecord[] {
-  return tasks.map(task => task.id === id ? { ...task, ...patch, updatedAt: now } : task)
+  return tasks.map(task => {
+    if (task.id !== id) return task
+    const next = { ...task, ...patch, updatedAt: now }
+    if (task.prompt !== next.prompt || task.title !== next.title) delete next.scheduleUsesRunDate
+    if (task.pinnedWorkspace && task.schedule?.enabled && (task.prompt !== next.prompt || task.title !== next.title)) {
+      next.schedule = { ...task.schedule, enabled: false, nextRunAt: undefined }
+    }
+    return next
+  })
 }

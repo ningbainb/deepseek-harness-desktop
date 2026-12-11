@@ -3,6 +3,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelPicker } from '../src/client/ModelPicker.tsx'
+import { ValueModeHeroOnboarding } from '../src/client/ValueModeHeroOnboarding.tsx'
+import { ValueModeSettingsCard } from '../src/client/ValueModeSettingsCard.tsx'
+import type { ValueModeConfig } from '../src/core/config.ts'
 import { createModelCatalogLoader, ModelCatalogChangedError } from '../src/client/model-catalog.ts'
 import { zh } from '../src/client/locales.ts'
 
@@ -20,6 +23,73 @@ function mount(container: HTMLElement, onClose = vi.fn()) {
   act(() => root.render(<ModelPicker title="Models" onClose={onClose} onSelect={() => {}} />))
   return root
 }
+
+it('checks both roles on demand and restores the exact selection without changing the other role', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  roots.push(root)
+  const model = { id: 'current', name: 'Current', reasoning: { efforts: [{ id: 'medium', name: 'Medium' }] } }
+  const fetchModels = vi.fn().mockResolvedValue({ groups: [{ id: 'p', models: [model] }],
+    failures: [{ id: 'other', message: 'HTTP 503 insufficient_quota account=private' }] })
+  const expert = { provider: 'p', model: 'current', reasoningEffort: 'retired' }
+  let config: ValueModeConfig = { expert, executor: { provider: 'other', model: 'remote' } }
+  const render = () => root.render(<ValueModeSettingsCard config={config} onChange={onChange} fetchModels={fetchModels} />)
+  const onChange = vi.fn(async (patch: ValueModeConfig) => { config = { ...config, ...patch }; render() })
+  await act(async () => render())
+  const check = () => document.querySelector<HTMLElement>('[data-dsh-model-check]')!
+  expect(fetchModels).not.toHaveBeenCalled()
+  await act(async () => check().querySelector('button')!.click())
+  expect(check().textContent).toContain(zh.checkBalance)
+  expect(check().textContent).not.toContain('private')
+  expect(check().querySelector('[data-dsh-model-check-role="executor"] button')).toBeNull()
+  expect(onChange).not.toHaveBeenCalled()
+  await act(async () => check().querySelector<HTMLButtonElement>('[data-dsh-model-check-role="expert"] button')!.click())
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ expert: { provider: 'p', model: 'current' } })
+  await act(async () => [...check().querySelectorAll('button')].find(button => button.textContent === zh.undoModel)!.click())
+  expect(onChange).toHaveBeenLastCalledWith({ expert })
+  expect(check().textContent).toContain(zh.modelRestored)
+})
+
+it('keeps a replacement in the onboarding draft when its inherited expert has disappeared', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  roots.push(root)
+  const onChange = vi.fn()
+  const fetchModels = vi.fn().mockResolvedValue({ groups: [{ id: 'p', models: [{ id: 'new', name: 'New' }] }] })
+  const scope = <T,>(value: T) => {
+    const snapshot = { status: 'ready' as const, value, user: {}, base: {}, revision: 1, writable: true }
+    return { getSnapshot: () => snapshot, subscribe: () => () => {} }
+  }
+  const config = { executor: { provider: 'p', model: 'new' } }
+  await act(async () => root.render(<ValueModeHeroOnboarding config={config} onChange={onChange}
+    settingsScope={scope(config)} defaultModelScope={scope({ provider: 'p', model: 'gone' })}
+    fetchModels={fetchModels} onClose={() => {}} />))
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === '更换')!.click())
+  expect(document.querySelector('[data-dsh-route-advice]')?.textContent).toContain('p / gone')
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-dsh-route-advice] button')!.click())
+  expect(onChange).not.toHaveBeenCalled()
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === '完成配置并开启')!.click())
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expert: { provider: 'p', model: 'new' } }))
+})
+
+it('recovers one transient provider directory failure and keeps adapter defaults adaptive', async () => {
+  vi.useFakeTimers()
+  const onSelect = vi.fn()
+  const model = { id: 'm', name: 'M', reasoning: { defaultEffort: 'high', efforts: [
+    { id: 'low', name: 'Low' }, { id: 'high', name: 'High' },
+  ] } }
+  const groups = [{ id: 'configured', name: 'Configured', models: [model] }]
+  const fetchModels = vi.fn().mockResolvedValueOnce({ groups, failures: [{ id: 'p', message: 'HTTP 503' }] })
+    .mockResolvedValue({ groups, failures: [{ id: 'other', message: 'HTTP 503' }] })
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  roots.push(root)
+  await act(async () => root.render(<ModelPicker title="Models" onClose={() => {}} onSelect={onSelect} fetchModels={fetchModels} />))
+  expect(document.querySelector('[data-model-id="m"]')?.textContent).toContain('自动推理')
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(fetchModels).toHaveBeenCalledTimes(2)
+  expect(fetchModels).toHaveBeenLastCalledWith('retry')
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-model-id="m"]')!.click() })
+  expect(onSelect).toHaveBeenCalledWith({ provider: 'configured', model: 'm' })
+})
 
 it('starts a fresh catalog read on manual retry when a revision outlives the picker deadline', async () => {
   vi.useFakeTimers()

@@ -6,6 +6,7 @@ import type {} from '@ningbainb/dsh-user-scope'
 import { McpAppError, type JsonRecord } from '../core/mcp-apps.ts'
 import type { AppStorageOperation, FlashcardReview, PrivateAppBundle, PrivateAppCardData, PrivateAppDefinition, PrivateAppSyncRecord } from '../core/private-app.ts'
 import { SqliteWorkerClient, SqliteWorkerError } from './sqlite-worker.ts'
+import type { TableBatch, TableRow } from '../core/private-table.ts'
 
 const newId = () => 'app_' + randomUUID().replaceAll('-', '')
 const noApp = 'app_' + '0'.repeat(32)
@@ -77,6 +78,18 @@ export class PrivateAppStore {
 
   pinned(principal: string) {
     return this.call<PrivateAppCardData[]>('list-pinned', principal, noApp)
+  }
+
+  unpinned(principal: string) {
+    return this.call<PrivateAppCardData[]>('list-unpinned', principal, noApp)
+  }
+
+  tableRows(principal: string, app: string) {
+    return this.call<TableRow[]>('table-rows', principal, app)
+  }
+
+  tableBatch(principal: string, app: string, revision: number, batch: TableBatch) {
+    return this.call<string[]>('table-batch', principal, app, revision, batch)
   }
 
   exportApp(principal: string, app: string, withData: boolean) {

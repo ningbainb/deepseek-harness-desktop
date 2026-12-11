@@ -17,11 +17,20 @@ export interface EfficiencyStatsPayload {
     criticalCount: number
     maxUtilization: number
     latestLevel: 'normal' | 'elevated' | 'critical'
+    capabilities?: {
+      known: number
+      vision: number
+      failed: number
+      restoredLookups: number
+      delayedRequests: number
+    }
   }
   loopGuard: {
     blockedReads: number
     blockedRetries: number
     blockedDelegations: number
+    compactedResults?: number
+    removedBytes?: number
   }
   workflows: {
     armed: number
@@ -58,6 +67,21 @@ export function EfficiencyTelemetryCard({ refreshKey = 0 }: { refreshKey?: numbe
   const hitLabel = hasReqs ? `${Math.round(data.cache.hitRatio * 100)}%` : (zh ? '待积累' : 'Idle')
   const guardTotal = data.loopGuard.blockedReads + data.loopGuard.blockedRetries + data.loopGuard.blockedDelegations
   const pressure = data.contextBudget?.latestLevel
+  const capabilities = data.contextBudget?.capabilities
+  const summary: string[] = []
+  if (capabilities) {
+    const { known, vision, failed, restoredLookups, delayedRequests } = capabilities
+    if (known) summary.push(zh ? `已识别 ${known} 个模型，${vision} 个支持图片` : `${known} models detected, ${vision} with image input`)
+    if (failed) summary.push(zh ? `${failed} 个模型待重新检测` : `${failed} awaiting recheck`)
+    if (restoredLookups) summary.push(zh ? `已恢复 ${restoredLookups} 次能力查询` : `${restoredLookups} lookups recovered`)
+    if (delayedRequests) summary.push(zh ? `按服务商限流提示错峰 ${delayedRequests} 次` : `${delayedRequests} requests paced by provider limits`)
+  }
+  if (data.loopGuard.compactedResults && data.loopGuard.removedBytes) {
+    const bytes = data.loopGuard.removedBytes.toLocaleString()
+    summary.push(zh
+      ? `${data.loopGuard.compactedResults} 次工具返回精简了 ${bytes} 字节`
+      : `${bytes} bytes removed from ${data.loopGuard.compactedResults} tool results`)
+  }
 
   return (
     <section
@@ -131,6 +155,9 @@ export function EfficiencyTelemetryCard({ refreshKey = 0 }: { refreshKey?: numbe
           </span>
         </div>
       </div>
+      {summary.length > 0 && <p className={css.efficiencyHint} data-dsh-model-health="true">
+        {zh ? '本次运行' : 'This run'} · {summary.join(' · ')}
+      </p>}
       {(pressure === 'elevated' || pressure === 'critical') && (
         <p className={css.efficiencyHint} role="status">
           {zh

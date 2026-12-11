@@ -111,6 +111,49 @@ describe('balance overview surface', () => {
     expect(view.queryByTestId('delegated-cost-summary')).toBeNull()
   })
 
+  it('reports a charge for expensive cache writes and identifies unpriced history', () => {
+    const view = render(<BalanceOverviewView controller={stubController({
+      stats: { ...stubStats, totalTokens: 12, tariffTotals: [
+        { currency: 'USD', amount: '0.23', cacheDelta: '0.003456789012', pricedTokens: 5 },
+        { currency: 'CNY', amount: '1.6', cacheDelta: '-0.04', pricedTokens: 4 },
+      ] },
+    })} />)
+    expect(view.getByText('净省 USD 0.003456789012')).toBeTruthy()
+    expect(view.getByText('净增加 CNY 0.04')).toBeTruthy()
+    expect(view.getByText('按模型费率估算 USD 0.23')).toBeTruthy()
+    expect(view.getByText('未匹配费率或用量 3 tokens')).toBeTruthy()
+    expect(view.container.textContent).not.toContain('约省 ¥0.5')
+  })
+
+  it('distinguishes today’s request prices from the standard reference amount and unknown history', () => {
+    const view = render(<BalanceOverviewView controller={stubController({
+      stats: { ...stubStats, todayTokens: 8, totalTokens: 12,
+        todayTariffTotals: [{ currency: 'USD', amount: '0.005', pricedTokens: 6, cacheDelta: '0' }],
+        tariffTotals: [{ currency: 'USD', amount: '0.007', pricedTokens: 10, cacheDelta: '0' }],
+      },
+    })} />)
+    expect(view.getByText('按模型费率估算 USD 0.005')).toBeTruthy()
+    expect(view.getByText('按模型费率估算 USD 0.007')).toBeTruthy()
+    expect(view.getAllByText('未匹配费率或用量 2 tokens')).toHaveLength(2)
+    expect(view.getByText('参考价约 ¥0.0123 · 3 轮对话')).toBeTruthy()
+    expect(view.getByText('缓存命中')).toBeTruthy()
+  })
+
+  it('displays actual model recovery, pacing and byte counters from the local runtime', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ok: true,
+      cache: { totalRequests: 1, hitRatio: 0.5, totalCacheReadTokens: 200 },
+      contextBudget: { capabilities: { known: 3, vision: 1, failed: 0, restoredLookups: 2, delayedRequests: 5 } },
+      loopGuard: { blockedReads: 0, blockedRetries: 0, blockedDelegations: 0, compactedResults: 3, removedBytes: 744 },
+      workflows: { total: 0, armed: 0 },
+    })))
+    const view = render(<BalanceOverviewView controller={stubController()} />)
+    const hint = await view.findByText(/已识别 3 个模型，1 个支持图片/u)
+    expect(hint.textContent).toContain('已恢复 2 次能力查询')
+    expect(hint.textContent).toContain('按服务商限流提示错峰 5 次')
+    expect(hint.textContent).toContain('3 次工具返回精简了 744 字节')
+  })
+
   it('shows exact currency amounts and unknown requests in the owned-session delegation summary', () => {
     const view = render(<BalanceOverviewView controller={stubController({
       stats: stubStats,

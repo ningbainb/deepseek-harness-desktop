@@ -301,6 +301,7 @@ html[data-dsh-balance-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh
 }
 
 .metricSub {
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;

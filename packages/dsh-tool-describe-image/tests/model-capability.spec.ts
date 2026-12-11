@@ -24,6 +24,22 @@ function fixture() {
 }
 
 describe('Host image capabilities', () => {
+  it('uses the shared host capability result and ignores a stale result after switching routes', async () => {
+    const { probe, services, state, resolveModelInfo } = fixture()
+    let resolve!: (info: unknown) => void
+    const resolveModel = vi.fn(() => new Promise(done => { resolve = done }))
+    Object.assign(services, { contextBudget: { resolveModel } })
+    const stale = probe('one')
+    state.pending = { provider: 'target', model: 'other' }
+    resolve({ inputModalities: ['image'] })
+    expect(await stale).toEqual({ known: false, acceptsImages: false })
+    const active = probe('one')
+    resolve({ inputModalities: ['text', 'image'] })
+    expect(await active).toEqual({ known: true, acceptsImages: true })
+    expect(resolveModel).toHaveBeenLastCalledWith('target', 'other')
+    expect(resolveModelInfo).not.toHaveBeenCalled()
+  })
+
   it('uses the pending model switch ahead of the old request and changes immediately', async () => {
     const { probe, state, resolveModelInfo } = fixture()
     state.pending = { provider: 'vision-provider', model: 'vision' }

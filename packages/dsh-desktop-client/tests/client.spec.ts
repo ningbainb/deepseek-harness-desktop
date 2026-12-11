@@ -84,6 +84,8 @@ describe('Desktop Client SDK v1', () => {
     expect(bridge.openExtensionDock).toHaveBeenNthCalledWith(5, { tab: 'plugins' })
     expect(bridge.openExtensionDock).toHaveBeenNthCalledWith(6, { tab: 'market' })
     expect(bridge.openExtensionDock).toHaveBeenNthCalledWith(7, { tab: 'skills' })
+    expect(await client.openDesktopSurface('extensions', { tab: 'work-packs' })).toBe(true)
+    expect(bridge.openExtensionDock).toHaveBeenNthCalledWith(8, { tab: 'work-packs' })
     await expect(client.openDesktopSurface('extensions', { setting: 'plugins' as never })).rejects.toMatchObject({ code: 'desktop-invalid-argument' })
     await expect(client.openDesktopSurface('extensions', { tab: 'settings' as never })).rejects.toMatchObject({ code: 'desktop-invalid-argument' })
     expect(bridge.dismissDockNudge).toHaveBeenCalledWith('escape')

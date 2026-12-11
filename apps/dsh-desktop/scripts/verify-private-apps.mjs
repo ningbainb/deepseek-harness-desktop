@@ -13,6 +13,8 @@ import { navigateNativeBrowserSession } from './native-browser-session-fixture.m
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { BUNDLED_WORK_PACKS, createBundledWorkPack } from '../src/presets/bundled-work-packs.mjs'
+import { readPresetBuffer } from '../src/presets/preset-archive.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'dsh-private-apps-e2e-'))
 const appDir = join(import.meta.dirname, '..')
@@ -20,7 +22,14 @@ const home = join(root, 'home'), userData = join(root, 'user-data'), workspace =
 const title = '私人记事验收'
 const prompt = '建立这个本地测试用的私人待办小应用'
 const tool = 'dsh_private_app'
+const tableTitle = '订货记录验收'
+const tablePrompt = '做一个订货表，包含品名和金额，拟一条钢笔 15.25 的记录'
+const revisePrompt = '把品名改成货品，加一列交货日期'
+const fields = [{ id: 'name', label: '品名', type: 'text' }, { id: 'cost', label: '金额', type: 'number' }]
+const localOnly = '这条修改只在本机'
+let tableId
 let checkedOffer = false
+const offeredCalls = new Set()
 let providerFailure
 const server = createServer(async (req, res) => {
   try {
@@ -29,15 +38,31 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) parts.push(chunk)
     const request = JSON.parse(Buffer.concat(parts).toString())
     const messages = request.messages ?? []
-    const active = messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))
-    const prior = messages.some(message => message.role === 'tool' && message.tool_call_id === 'private-app-fixture-call')
+    assert.ok(!JSON.stringify(request).includes(localOnly), 'Saved records must stay out of model requests')
+    const instructions = messages.filter(message => ['system', 'developer'].includes(message.role)).map(message => JSON.stringify(message.content)).join('\n')
+    const titleRequest = !request.tools?.length && instructions.includes('Create a concise title for an AI coding-assistant session')
+    const suggestion = !request.tools?.length && instructions.includes('Suggest the single most useful next message')
+    const includes = text => messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(text))
+    const revise = includes(revisePrompt)
+    const table = includes(tablePrompt)
+    const active = includes(prompt) || table || revise
+    const callId = revise ? 'private-table-revise' : table ? 'private-table-create' : 'private-app-fixture-call'
+    const prior = messages.some(message => message.role === 'tool' && message.tool_call_id === callId)
     let delta = { role: 'assistant', content: '本地待办已建立。' }
     let reason = 'stop'
-    if (active && !prior) {
+    if (titleRequest || suggestion) {
+      delta = { role: 'assistant', content: titleRequest ? '私人应用验收' : '查看我的应用' }
+    } else if (active && !prior) {
       assert.ok(request.tools?.some(entry => entry.function?.name === tool), 'Private app must be visible to the local agent')
+      offeredCalls.add(callId)
       checkedOffer = true
-      delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'private-app-fixture-call', type: 'function',
-        function: { name: tool, arguments: JSON.stringify({ kind: 'checklist', title }) } }] }
+      const args = revise ? {
+        kind: 'table', appId: tableId, revision: 1, title: tableTitle,
+        fields: [{ ...fields[0], label: '货品' }, fields[1], { id: 'date', label: '交货日期', type: 'date' }],
+      } : table ? { kind: 'table', title: tableTitle, fields, draft: { name: '钢笔', cost: 15.25 } }
+        : { kind: 'checklist', title }
+      delta = { role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function',
+        function: { name: tool, arguments: JSON.stringify(args) } }] }
       reason = 'tool_calls'
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -170,7 +195,57 @@ try {
   assert.equal(finished.fsrs.state, 2)
   assert.ok(finished.fsrs.stability > 0 && finished.fsrs.difficulty >= 1)
   assert.ok(finished.due > Date.now() + 86_400_000)
-  console.log(JSON.stringify({ privateAppCard: true, pinnedSidebar: true, exportedData: true, importedAsNew: true, fsrsSchedulePersisted: true }))
+  const desktop = JSON.parse(await readFile(join(appDir, 'package.json'), 'utf8'))
+  for (const pack of BUNDLED_WORK_PACKS) {
+    const { buffer } = createBundledWorkPack(pack.id, {
+      desktopVersion: desktop.version, runtimeVersion: desktop.dependencies['@deepseek-ai/dsh-agent'], createdAt: new Date().toISOString(),
+    })
+    const files = readPresetBuffer(buffer).skills.get(pack.skill)
+    await dialog.locator('input[type=file]').setInputFiles({
+      name: 'mini-app.dshapp.json', mimeType: 'application/json', buffer: files.get('mini-app.dshapp.json'),
+    })
+    const loaded = dialog.locator('[data-private-app-id]').filter({ hasText: pack.miniApp.title })
+    await loaded.getByText(pack.miniApp.previewItems[0], { exact: true }).waitFor()
+    if (pack.miniApp.kind === 'ledger') {
+      await loaded.getByText('合计 12.00 CNY', { exact: true }).waitFor()
+      await loaded.getByText('合计 5.00 USD', { exact: true }).waitFor()
+    }
+  }
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  async function send(text) {
+    await composer.getByRole('textbox').fill(text)
+    await composer.locator('button[aria-busy]').click()
+  }
+  await send(tablePrompt)
+  const table = conversation.locator('[data-private-table]').first()
+  await table.getByRole('button', { name: '确认保存' }).waitFor({ timeout: 60_000 }).catch(error => { throw providerFailure ?? error })
+  tableId = await conversation.locator('[data-private-app-id]').filter({ hasText: tableTitle }).getAttribute('data-private-app-id')
+  assert.match(tableId, /^app_[a-f0-9]{32}$/u)
+  assert.equal(await table.getByRole('table').count(), 0)
+  await table.getByRole('textbox', { name: '品名' }).fill(localOnly)
+  await table.getByRole('button', { name: '确认保存' }).click()
+  await table.getByText('金额 合计 15.25', { exact: true }).waitFor()
+  await table.getByRole('button', { name: '编辑', exact: true }).click()
+  await table.getByRole('spinbutton', { name: '金额' }).fill('9.10')
+  await table.getByRole('button', { name: '保存修改' }).click()
+  await table.getByText('金额 合计 9.10', { exact: true }).waitFor()
+  await table.getByRole('button', { name: '撤销上一步' }).click()
+  await table.getByText('金额 合计 15.25', { exact: true }).waitFor()
+  await send(revisePrompt)
+  const updated = conversation.locator('[data-private-app-id="' + tableId + '"]').filter({ hasText: '交货日期' }).last()
+  await updated.getByText(localOnly, { exact: true }).waitFor({ timeout: 60_000 }).catch(error => { throw providerFailure ?? error })
+  await updated.getByRole('textbox', { name: '货品' }).waitFor()
+  await updated.getByRole('searchbox').fill('无匹配内容')
+  await updated.getByText('0 条记录', { exact: true }).waitFor()
+  await updated.getByRole('searchbox').clear()
+  await updated.getByRole('button', { name: '移除', exact: true }).click()
+  await updated.getByRole('table').waitFor({ state: 'hidden' })
+  await updated.getByRole('button', { name: '撤销上一步' }).click()
+  await updated.getByText(localOnly, { exact: true }).waitFor()
+  assert.equal(providerFailure, undefined)
+  assert.deepEqual([...offeredCalls], ['private-app-fixture-call', 'private-table-create', 'private-table-revise'])
+  console.log(JSON.stringify({ privateAppCard: true, pinnedSidebar: true, exportedData: true, importedAsNew: true, fsrsSchedulePersisted: true,
+    workPackTemplates: BUNDLED_WORK_PACKS.length, draftConfirmed: true, tableEdited: true, revisionPreservedRows: true, undo: true }))
 } finally {
   await closeIsolatedElectron(app)
   server.closeAllConnections()

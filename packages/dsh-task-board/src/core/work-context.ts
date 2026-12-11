@@ -1,0 +1,73 @@
+import type { JournalEntry, TaskRecord } from './tasks.ts'
+import { isValidCron } from './schedule.ts'
+
+export function taskWorkspace(task: TaskRecord): string | undefined {
+  const id = task.pinnedWorkspace ?? task.executions.at(-1)?.workspaceId
+  return !id || id === 'legacy' || id === 'shared' ? undefined : id
+}
+
+function terms(input: string) {
+  const tokens = new Set<string>()
+  for (const match of input.slice(0, 1200).normalize('NFKC').toLowerCase().matchAll(/\p{Script=Han}+|[\p{L}\p{N}_-]+/gu)) {
+    const word = match[0]
+    if (/^\p{Script=Han}/u.test(word)) {
+      for (let i = 0; i < word.length - 1; i++) tokens.add(word.slice(i, i + 2))
+    } else if (word.length > 1) tokens.add(word)
+  }
+  return tokens
+}
+
+/** Fuse recency and lexical rank on a bounded local set, preserving context provenance. */
+export function selectContext(task: TaskRecord, tasks: readonly TaskRecord[], budget = 1600) {
+  const workspace = taskWorkspace(task)
+  const query = terms(task.title + ' ' + task.description + ' ' + task.prompt)
+  const candidates = tasks.filter(row => row.personalRoutineOwner === undefined && row.journal?.length
+    && (row.id === task.id || (workspace && taskWorkspace(row) === workspace)))
+    .sort((a, b) => Number(b.id === task.id) - Number(a.id === task.id) || b.updatedAt - a.updatedAt).slice(0, 50)
+    .flatMap(row => (row.journal ?? []).filter(note => note.workspaceId === workspace && (workspace || row.id === task.id))
+      .map(note => ({ note, row })))
+    .sort((a, b) => Number(b.row.id === task.id) - Number(a.row.id === task.id) || b.note.at - a.note.at).slice(0, 128)
+    .map(({ note, row }, index) => {
+      const words = terms(row.title + ' ' + note.text)
+      let hits = 0
+      for (const word of words) if (query.has(word)) hits++
+      return { note, row, similarity: hits / Math.sqrt(Math.max(1, words.size * query.size)), score: 1 / (10 + index) }
+    }).filter(item => item.row.id === task.id || item.similarity > 0)
+  candidates.sort((a, b) => b.similarity - a.similarity)
+  candidates.forEach((item, index) => {
+    if (item.similarity) item.score += 1 / (10 + index)
+    if (item.row.id === task.id) item.score += .15
+  })
+  const result: Array<{ note: JournalEntry; title: string }> = []
+  const seen = new Set<string>()
+  for (const { note, row } of candidates.sort((a, b) => b.score - a.score)) {
+    const key = note.text.trim().normalize('NFKC').toLowerCase()
+    const cost = note.text.length + row.title.length + 24
+    if (seen.has(key) || cost > budget) continue
+    seen.add(key)
+    result.push({ note, title: row.title })
+    budget -= cost
+    if (result.length === 6) break
+  }
+  return result
+}
+
+/** Share intent and optional time pattern only. No path bindings, grants, history or live trigger. */
+export function portableDraft(task: TaskRecord): string {
+  const cron = task.schedule?.cron
+  return JSON.stringify({ format: 'ningbainb/workflow@1', title: task.title, prompt: task.prompt,
+    ...(cron && isValidCron(cron) ? { cron } : {}) }, null, 2)
+}
+
+export function readPortableDraft(text: string): { title: string; prompt: string; cron?: string } | undefined {
+  if (text.length > 32_768) return
+  try {
+    const row = JSON.parse(text)
+    if (!row || row.format !== 'ningbainb/workflow@1' || Object.keys(row).some(k => !['format','title','prompt','cron'].includes(k))
+      || typeof row.title !== 'string' || !row.title.trim() || row.title.length > 240
+      || typeof row.prompt !== 'string' || row.prompt.length > 16_000
+      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e\u2066-\u2069]/u.test(row.title + row.prompt)
+      || (row.cron !== undefined && (typeof row.cron !== 'string' || row.cron.length > 80 || !isValidCron(row.cron)))) return
+    return { title: row.title.trim(), prompt: row.prompt.trim(), ...(row.cron ? { cron: row.cron } : {}) }
+  } catch { return }
+}

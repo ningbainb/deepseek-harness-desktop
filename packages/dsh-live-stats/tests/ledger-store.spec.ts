@@ -5,6 +5,41 @@ import { tmpdir } from 'node:os'
 import { readFileSync, unlinkSync, existsSync, writeFileSync } from 'node:fs'
 
 describe('LedgerStore', () => {
+  it('retracts only an open estimate on its original day and retains priced provider usage across reloads', () => {
+    const filePath = join(tmpdir(), 'test-retry-ledger-' + process.pid + '-' + Date.now() + '.json')
+    const ledger = () => new LedgerStore({ filePath })
+    const tariff = {
+      provider: 'a', model: 'model', currency: 'USD',
+      uncachedInputPerMillion: '1', cacheReadPerMillion: '0.1', cacheWritePerMillion: '3', outputPerMillion: '4',
+    }
+    const usage = { inputTokens: 2, outputTokens: 1, totalTokens: 3 }
+    try {
+      const store = ledger()
+      const yesterday = Date.now() - 86400000
+      expect(store.recordUsage({ model: 'model', dedupeKey: 'old', timestamp: yesterday, ...usage, tokenSource: 'estimated' })).toBe(true)
+      expect(store.recordUsage({ ...usage, reportedUsage: usage, dedupeKey: 'actual', model: 'model',
+        provider: 'a', tokenSource: 'provider', tariff })).toBe(true)
+      const reopened = ledger()
+      reopened.finishEstimate('actual', true)
+      reopened.finishEstimate('old', true)
+      reopened.finishEstimate('old', true)
+      const summary = ledger().getSummary()
+      expect(summary.totalTurns).toBe(1)
+      expect(summary.totalTokens).toBe(3)
+      expect(summary.recentDays.at(-2)?.totalTokens).toBe(0)
+      expect(summary.todayTariffTotals).toEqual([{ currency: 'USD', pricedTokens: 3, amount: '0.000006', cacheDelta: '0' }])
+      expect(summary.tariffTotals).toEqual(summary.todayTariffTotals)
+      expect(reopened.recordUsage({ ...usage, dedupeKey: 'actual' })).toBe(false)
+      expect(reopened.recordUsage({ ...usage, dedupeKey: 'old', tokenSource: 'estimated' })).toBe(true)
+      reopened.finishEstimate('old', false)
+      const finalized = ledger()
+      finalized.finishEstimate('old', true)
+      expect(finalized.getSummary().totalTokens).toBe(6)
+    } finally {
+      if (existsSync(filePath)) unlinkSync(filePath)
+    }
+  })
+
   it('records auxiliary tokens once without counting conversational steps', () => {
     const tempFile = join(tmpdir(), 'test-council-ledger-' + process.pid + '-' + Date.now() + '.json')
     try {

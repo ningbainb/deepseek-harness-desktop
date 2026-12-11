@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
 import { BAI_PROVIDER_ID, isPendingBaiModel, type ModelRouteSelection } from '../core/config.ts'
 import { currentValueModeDictionary } from './locales.ts'
-import { CODEX_MODEL_CATALOG_CHANGED, ModelCatalogChangedError, type ModelCatalogLoader } from './model-catalog.ts'
+import { CODEX_MODEL_CATALOG_CHANGED, ModelCatalogChangedError, type ModelCatalogLoader, type ValueModeModelCatalog } from './model-catalog.ts'
+import { catalogAdvice, failureAdvice, refreshCatalog } from './catalog-recovery.ts'
+import { formatValueModeModelLabel } from './model-label.ts'
 import styles from './value-mode.module.css'
 import layout from './value-mode-polish.module.css'
 import picker from './value-mode-picker.module.css'
@@ -16,6 +18,7 @@ export interface ModelPickerProps {
   onSelect: (selection: ModelRouteSelection) => void
   onClose: () => void
   fetchModels?: ModelCatalogLoader
+  onCatalog?: (catalog: ValueModeModelCatalog) => void
 }
 
 export { BAI_PROVIDER_ID }
@@ -34,13 +37,15 @@ function errorText(reason: unknown): string {
   return currentValueModeDictionary().catalogLoadFailed
 }
 
-export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSelect, onClose, fetchModels }) => {
+export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSelect, onClose, fetchModels, onCatalog }) => {
   const [groups, setGroups] = useState<readonly ModelProviderGroup[]>([])
   const [failures, setFailures] = useState<readonly ModelCatalogFailure[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const manualRetry = useRef(false)
+  const recovered = useRef(false)
+  const labels = currentValueModeDictionary()
   const dialogRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -87,8 +92,10 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     manualRetry.current = false
     setLoading(true)
     setError(null)
-    setGroups([])
-    setFailures([])
+    if (!retry) {
+      setGroups([])
+      setFailures([])
+    }
 
     if (!fetchModels) {
       setError(currentValueModeDictionary().catalogUnavailable)
@@ -106,7 +113,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     void Promise.resolve().then(async () => {
       for (let refresh = 0; active; refresh += 1) {
         try {
-          return await (retry && refresh === 0 ? fetchModels('retry') : fetchModels())
+          return await (retry && refresh === 0 ? refreshCatalog(fetchModels) : fetchModels())
         } catch (reason) {
           if (!(reason instanceof ModelCatalogChangedError) || refresh >= 2 || !active) throw reason
         }
@@ -120,6 +127,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
         : group).filter(group => group.models.length > 0)
       setGroups(sortValueModeProviderGroups(groups))
       setFailures(result.failures ?? [])
+      onCatalog?.(result)
       setLoading(false)
     }).catch((reason) => {
       clearTimeout(timer)
@@ -128,10 +136,28 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
       setLoading(false)
     })
     return () => { active = false; clearTimeout(timer) }
-  }, [fetchModels, reloadToken])
+  }, [fetchModels, reloadToken, onCatalog])
+
+  // At most one automatic refresh per open picker. Keep reachable providers selectable.
+  const retryCatalog = () => {
+    manualRetry.current = true
+    recovered.current = true
+    setReloadToken(value => value + 1)
+  }
+  const recoverable = !loading && !recovered.current && (error
+    ? failureAdvice(error) === 'checkNetwork'
+    : failures.length > 0 && failures.every(item => failureAdvice(item.message) === 'checkNetwork'))
+  useEffect(() => {
+    if (!recoverable) return
+    const timeout = setTimeout(retryCatalog, 1_200)
+    return () => clearTimeout(timeout)
+  }, [recoverable])
 
   const choiceCount = groups.reduce((count, group) => count + group.models.length, 0)
   const hasFailures = failures.length > 0
+  const advice = !loading && !error && current && !failures.some(item => item.id === current.provider)
+    ? catalogAdvice(current, { groups, failures }) : undefined
+  const errorKey = failureAdvice(error)
 
   const pickerContent = (
     <div className={`${styles.modalBackdrop} ${layout.modalBackdrop}`} role="presentation" data-value-mode-model-picker="true" onClick={onClose}>
@@ -157,25 +183,37 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
 
         {error && (
           <div className={picker.errorPanel} role="alert">
-            <div className={picker.errorMessage}>{error}</div>
-            <button type="button" className={styles.button} onClick={() => {
-              manualRetry.current = true
-              setReloadToken(value => value + 1)
-            }}>重试</button>
+            <div className={picker.errorMessage}>{recoverable ? labels.catalogRecovering : errorKey === 'unknownCatalog' ? error : labels[errorKey]}</div>
+            <button type="button" className={styles.button} onClick={retryCatalog}>{labels.retryCatalog}</button>
           </div>
         )}
 
-        {!loading && hasFailures && (
+        {!loading && !error && hasFailures && (
           <div className={picker.failurePanel} role="status">
             <div className={picker.failureTitle}>
-              {choiceCount > 0 ? '部分供应商暂时无法读取模型，已成功加载的模型仍可选择。' : '已配置供应商暂时无法读取模型。'}
+              {recoverable ? labels.catalogRecovering : choiceCount > 0 ? labels.partialCatalog : labels.missingCatalog}
+              <button type="button" className={styles.button} onClick={retryCatalog}>{labels.retryCatalog}</button>
             </div>
             {failures.map((failure) => (
-              <div className={picker.failureItem} key={`${failure.id}:${failure.message}`}>
+              <div className={picker.failureItem} key={failure.id}>
                 <span className={picker.failureProvider}>{failure.name || failure.id}</span>
-                <span>{failure.message.trim() || '模型列表读取失败。'}</span>
+                <span>{labels[failureAdvice(failure.message)]}</span>
               </div>
             ))}
+          </div>
+        )}
+
+        {advice && advice.message !== 'listedModel' && advice.message !== 'notSelected' && (
+          <div className={picker.check} role="status" data-dsh-route-advice="">
+            <strong>{formatValueModeModelLabel(current)}</strong> · {labels[advice.message]}
+            <div className={picker.checkLine}>
+              {advice.candidate && <button type="button" className={styles.button} onClick={() => {
+                if (advice.candidate) { onSelect(advice.candidate); onClose() }
+              }}>
+                {advice.message === 'missingEffort' ? labels.useAutomatic : `${labels.useCandidate} ${formatValueModeModelLabel(advice.candidate)}`}
+              </button>}
+              {!hasFailures && <button type="button" className={styles.button} onClick={retryCatalog}>{labels.refreshModels}</button>}
+            </div>
           </div>
         )}
 
@@ -192,7 +230,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
               </div>
               {group.models.map((model) => {
                 const selected = current?.provider === group.id && current?.model === model.id
-                const reasoningDefault = model.reasoning?.defaultEffort
+                const pinned = selected && model.reasoning?.efforts.find(effort => effort.id === current?.reasoningEffort)
                 return (
                   <button
                     type="button"
@@ -208,7 +246,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
                       onSelect({
                         provider: group.id,
                         model: model.id,
-                        ...(reasoningDefault ? { reasoningEffort: reasoningDefault } : {}),
+                        ...(pinned ? { reasoningEffort: pinned.id } : {}),
                       })
                       onClose()
                     }}
@@ -218,6 +256,11 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
                       {selected && <span className={picker.selectedBadge}>当前</span>}
                     </span>
                     <span className={picker.modelId}>{group.id} / {model.id}</span>
+                    {model.reasoning?.efforts.length ? (
+                      <span className={picker.reasoning} title={model.reasoning.efforts.map(item => item.name).join(' / ')}>
+                        {pinned ? pinned.name : labels.autoReasoning} · {model.reasoning.efforts.length}
+                      </span>
+                    ) : null}
                     {model.description && <span className={picker.modelDescription}>{model.description}</span>}
                   </button>
                 )

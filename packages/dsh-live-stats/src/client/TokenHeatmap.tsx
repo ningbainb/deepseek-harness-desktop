@@ -5,12 +5,13 @@ import styles from './balance.module.css'
 
 export interface TokenHeatmapProps {
   data: HeatmapDay[]
+  referenceLabel?: string
 }
 
 const MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
 const DAYS = ['', '周一', '', '周三', '', '周五', '']
 
-export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({ data }) => {
+export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({ data, referenceLabel = '参考价约' }) => {
   const [hoveredDay, setHoveredDay] = useState<{ day: HeatmapDay; x: number; y: number } | null>(null)
 
   // Organize 364 days into 52 weeks x 7 days
@@ -184,7 +185,7 @@ export const TokenHeatmap: React.FC<TokenHeatmapProps> = ({ data }) => {
             </div>
             {hoveredDay.day.cost > 0 && (
               <div className={styles.tooltipCost}>
-                约 ¥{formatCost(hoveredDay.day.cost)}
+                {referenceLabel} ¥{formatCost(hoveredDay.day.cost)}
               </div>
             )}
           </div>

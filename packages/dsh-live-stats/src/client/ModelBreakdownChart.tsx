@@ -5,6 +5,7 @@ import styles from './balance.module.css'
 
 export interface ModelBreakdownChartProps {
   models: ModelBreakdownEntry[]
+  referenceLabel?: string
 }
 
 /* Model palette rides the DSH semantic tokens so the breakdown follows the
@@ -18,7 +19,7 @@ const MODEL_COLORS = [
   'var(--dsw-alias-label-dimmed, #a855f7)',
 ]
 
-export const ModelBreakdownChart: React.FC<ModelBreakdownChartProps> = ({ models }) => {
+export const ModelBreakdownChart: React.FC<ModelBreakdownChartProps> = ({ models, referenceLabel = '参考价约' }) => {
   return (
     <div className={styles.breakdownCard}>
       <div className={styles.sectionHeader}>
@@ -62,7 +63,7 @@ export const ModelBreakdownChart: React.FC<ModelBreakdownChartProps> = ({ models
                 {formatTokens(m.tokens)} tokens
               </span>
               <span className={styles.modelPercent}>{m.percentage}%</span>
-              {m.cost > 0 && <span className={styles.modelCost}>¥{formatCost(m.cost)}</span>}
+              {m.cost > 0 && <span className={styles.modelCost} title={referenceLabel}>≈¥{formatCost(m.cost)}</span>}
             </div>
           </div>
         ))}

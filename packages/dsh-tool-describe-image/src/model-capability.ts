@@ -42,19 +42,26 @@ export function createImageCapabilityProbe(ctx: HostContext): (sessionId: string
         stateOf(session: Agent['session'], key: 'modelSelection'): { pending?: unknown } | undefined
       } | undefined
       const defaults = service('agentDefaultModel') as { currentSelection(): unknown } | undefined
-      const route = routeOf(projections?.stateOf(agent.session, 'modelSelection')?.pending)
+      const currentRoute = () => routeOf(projections?.stateOf(agent.session, 'modelSelection')?.pending)
         ?? routeOf(agent.session.requestHeader()?.config)
         ?? routeOf(defaults?.currentSelection())
+      const route = currentRoute()
       const llm = service('llm') as {
         resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>
       } | undefined
       if (route === undefined || llm === undefined) return UNKNOWN
+      const budget = ctx.get('contextBudget', false) as {
+        resolveModel?: (provider: string, model: string) => Promise<LlmResolvedModelInfo | undefined>
+      } | undefined
       const metadata = await Promise.race([
-        llm.resolveModelInfo(route.provider, route.model, controller.signal),
+        budget?.resolveModel?.(route.provider, route.model) ??
+          llm.resolveModelInfo(route.provider, route.model, controller.signal),
         new Promise<undefined>(resolve => {
           timer = setTimeout(() => { controller.abort(); resolve(undefined) }, 1200)
         }),
       ])
+      const latest = currentRoute()
+      if (latest?.provider !== route.provider || latest.model !== route.model) return UNKNOWN
       const modalities = metadata?.inputModalities
       return modalities === undefined ? UNKNOWN : { acceptsImages: modalities.includes('image'), known: true }
     } catch {

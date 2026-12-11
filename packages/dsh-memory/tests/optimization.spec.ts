@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryService, MemoryStore, createMemoryItem, rankMemories, extractCurrentUserQuery } from '../src/index.ts'
 import type { MemorySearchBridge } from '../src/core/service.ts'
+import { MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH, summarizeRecall } from '../src/core/recall.ts'
 import type { PrincipalId, SessionId, WorkspaceId } from '@ningbainb/dsh-user-scope'
 
 const owner = 'optimization-owner' as PrincipalId
@@ -27,6 +28,53 @@ async function fixture(search?: MemorySearchBridge) {
 }
 
 describe('memory reliability and visible controls', () => {
+  it('recalls the matching decision from a long project record in both tiers and the activity preview', async () => {
+    const { service, context, session } = await fixture()
+    const decision = '发布时不要改动缓存目录，保留手动恢复入口。'
+    const content = '发布记录。'.repeat(90) + decision + '附录。'.repeat(140)
+    const saved = await service.save(context, { scope: 'workspace', workspaceId, content, pinned: true })
+    const query = '发布 缓存目录 恢复入口'
+    const summary = (await service.searchRecall(session, query)).value![0]
+    const prompt = JSON.parse(service.prepareRecall(session, query, true))
+    expect(summary).toMatchObject({ id: saved.id, tier: 'L1', truncated: true })
+    expect(summary.summary).toContain(decision)
+    expect(summary.summary.length).toBeLessThanOrEqual(MAX_MEMORY_L1_SUMMARY_LENGTH)
+    expect(prompt).toMatchObject({ id: saved.id, tier: 'L0', truncated: true })
+    expect(prompt.summary).toContain(decision)
+    expect(prompt.summary.length).toBeLessThanOrEqual(MAX_MEMORY_L0_SUMMARY_LENGTH)
+    expect(service.latestRecallEvidence(session)[0]?.preview).toBe(prompt.summary)
+    await expect(service.readRecall(session, query, saved.id, saved.updatedAt)).resolves.toMatchObject({ value: { content } })
+  })
+
+  it.each([false, true])('keeps excerpts verbatim and Unicode-safe across indexed and lexical retrieval (indexed=%s)', indexed => {
+    const make = (id: string, content: string) => createMemoryItem({
+      id, principalId: owner, scope: 'global', source: 'explicit', createdAt: 10, updatedAt: 10, content,
+    })
+    const text = '𠮷'.repeat(250) + ' Do not run ＴｅｓｔBuild without review. ' + '𠮷'.repeat(240)
+    const items = [make('entry', text), { ...make('denied', text), principalId: 'someone-else' as PrincipalId }]
+    const matches = summarizeRecall(items, {
+      principalId: owner, query: 'build', now: 11, excluded: [],
+      indexed: { revision: 'test', matches: items.map(({ id, updatedAt }) => ({ id, updatedAt, reasons: ['keyword'], score: 1 })) },
+    }, indexed)
+    expect(matches).toHaveLength(1)
+    for (const { summary } of [matches[0].l0, matches[0].l1]) {
+      expect(summary).toContain('Do not run ＴｅｓｔBuild without review.')
+      expect(summary.startsWith('…') && summary.endsWith('…')).toBe(true)
+      expect(summary.isWellFormed()).toBe(true)
+      expect(text).toContain(summary.slice(1, -1))
+    }
+  })
+
+  it('computes document frequency per eligible record while weighting content and tag matches independently', () => {
+    const template = { principalId: owner, scope: 'global', source: 'explicit', createdAt: 1, updatedAt: 1 } as const
+    const both = createMemoryItem({ ...template, id: 'both', content: 'Build release', tags: ['build'] })
+    const other = createMemoryItem({ ...template, id: 'other', content: 'other preference' })
+    const results = rankMemories([both, other, { ...both, id: 'expired', expiresAt: 1 }], { principalId: owner, query: 'build', now: 1 })
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({ overlap: 3, reason: 'content-and-tag' })
+    expect(results[0].score).toBeCloseTo(Math.log(2) * 3 * 2.2 / (3 + 1.2) * 1.15, 12)
+  })
+
   it.each([
     ['typescript编码规范', 'TypeScript'],
     ['typescript编码规范', '编码规范'],

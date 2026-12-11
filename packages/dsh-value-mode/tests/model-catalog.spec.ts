@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createModelCatalogLoader, MODEL_CATALOG_TIMEOUT_MS, ModelCatalogChangedError } from '../src/client/model-catalog.ts'
 import { zh } from '../src/client/locales.ts'
+import { catalogAdvice, failureAdvice } from '../src/client/catalog-recovery.ts'
 
 const result = (id = 'configured') => ({ ok: true, value: { groups: [{ id, models: [{ id: 'model', name: 'Model' }] }], failures: [] } })
 const disposers: (() => void)[] = []
@@ -17,6 +18,21 @@ function fixture(request = vi.fn().mockResolvedValue(result())) {
   }
   return { load: createModelCatalogLoader(ctx as never, key => zh[key]), request, listeners }
 }
+
+it('refreshes a successful stale catalog immediately and only suggests a compatible same-provider route', async () => {
+  const f = fixture()
+  await f.load()
+  f.request.mockResolvedValue(result('replacement'))
+  const refreshed = await f.load.refresh()
+  expect(f.request).toHaveBeenCalledTimes(2)
+  expect(catalogAdvice({ provider: 'configured', model: 'gone' }, refreshed)).toEqual({ message: 'missingProvider' })
+  const same = { provider: 'replacement', model: 'gone' }
+  expect(catalogAdvice(same, refreshed).candidate).toEqual({ provider: 'replacement', model: 'model' })
+  expect(catalogAdvice({ ...same, reasoningEffort: 'high' }, refreshed).candidate).toBeUndefined()
+  expect(failureAdvice('HTTP 503 - insufficient_quota')).toBe('checkBalance')
+  expect(failureAdvice('HTTP 403 invalid API key')).toBe('checkCredentials')
+  expect(failureAdvice('HTTP 429')).toBe('rateLimited')
+})
 
 it('deduplicates concurrent and repeated opens; refreshes after the short reuse window', async () => {
   vi.useFakeTimers()
@@ -91,6 +107,18 @@ it('preserves provider-local failures and retries whole-request failures', async
   await expect(f.load()).rejects.toThrow('denied')
   expect((await f.load()).failures).toEqual([failure])
   expect(f.request).toHaveBeenCalledTimes(2)
+})
+
+it('evicts a partial response on retry and the exact catalog on an SDK model update', async () => {
+  const f = fixture()
+  f.request.mockResolvedValueOnce({ ok: true, value: {
+    groups: result().value.groups, failures: [{ id: 'other', message: 'HTTP 503' }],
+  } }).mockResolvedValue(result('back'))
+  expect((await f.load()).failures).toHaveLength(1)
+  expect((await f.load('retry')).groups[0].id).toBe('back')
+  f.listeners.get('llm/models-updated')!()
+  await f.load()
+  expect(f.request).toHaveBeenCalledTimes(3)
 })
 
 it('identifies invalidated reads separately from provider and transport failures', async () => {

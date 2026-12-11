@@ -5,11 +5,13 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { createModelCapabilities } from './model-capabilities.ts'
 
 export type ModelTokenizerFamily = 'deepseek' | 'claude' | 'gpt' | 'gemini' | 'generic'
 export type ContextPressureLevel = 'normal' | 'elevated' | 'critical'
 
 export interface ContextBudgetStats {
+  capabilities?: ReturnType<ReturnType<typeof createModelCapabilities>['stats']>
   monitoredRequests: number
   elevatedCount: number
   criticalCount: number
@@ -38,6 +40,8 @@ export interface ContextPressureReport {
 }
 
 export interface ContextBudgetService {
+  resolveModel?: ReturnType<typeof createModelCapabilities>['resolve']
+  readModel?: ReturnType<typeof createModelCapabilities>['read']
   classifyFamily(modelId?: string): ModelTokenizerFamily
   estimateTextTokens(text: string, modelId?: string): number
   allocate(contextWindow: number, modelId?: string, maxOutputTokens?: number): ContextBudgetAllocation
@@ -71,8 +75,10 @@ export function estimateTextTokensForModel(text: string, modelId?: string): numb
   if (!text) return 0
   const family = classifyModelFamily(modelId)
   const rates = FAMILY_RATES[family]
-  const cjkCount = text.match(CJK_RE)?.length ?? 0
-  const codeCount = text.match(CODE_PUNCT_RE)?.length ?? 0
+  // Count without allocating two match arrays proportional to large tool outputs.
+  let cjkCount = 0, codeCount = 0
+  while (CJK_RE.test(text)) cjkCount++
+  while (CODE_PUNCT_RE.test(text)) codeCount++
   const remaining = Math.max(0, text.length - cjkCount - codeCount)
   const total = (cjkCount / rates.cjkCharsPerToken)
     + (codeCount / rates.codeCharsPerToken)
@@ -157,7 +163,6 @@ function defaultContextWindowForFamily(family: ModelTokenizerFamily): number {
 }
 
 const MAX_TRACKED_CONTEXT_SESSIONS = 64
-const MAX_CACHED_MODEL_WINDOWS = 128
 
 export function installContextBudgetService(ctx: Context): () => void {
   const counters: ContextBudgetStats = {
@@ -168,49 +173,21 @@ export function installContextBudgetService(ctx: Context): () => void {
     latestLevel: 'normal',
   }
   const sessionPressures = new Map<string, ContextPressureReport>()
-  const modelWindows = new Map<string, number>()
-  const pendingLookups = new Set<string>()
-
-  const warmModelWindow = (provider: string | undefined, model: string | undefined): void => {
-    if (!provider || !model) return
-    const key = `${provider}:${model}`
-    if (modelWindows.has(key) || pendingLookups.has(key)) return
-    const llm = ctx.get('llm', false) as { resolveModelInfo?: (p: string, m: string, signal?: AbortSignal) => Promise<{ context?: { contextWindow?: number } }> } | undefined
-    if (typeof llm?.resolveModelInfo !== 'function') return
-    pendingLookups.add(key)
-    void Promise.resolve()
-      .then(() => llm.resolveModelInfo!(provider, model, AbortSignal.timeout(2_500)))
-      .then(info => {
-        const win = info?.context?.contextWindow
-        if (typeof win === 'number' && Number.isFinite(win) && win >= 8_192) {
-          modelWindows.set(key, Math.floor(win))
-          while (modelWindows.size > MAX_CACHED_MODEL_WINDOWS) {
-            const oldest = modelWindows.keys().next().value
-            if (oldest === undefined) break
-            modelWindows.delete(oldest)
-          }
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        pendingLookups.delete(key)
-      })
-  }
-
-  const disposeAdapters = ctx.on('llm/adapters-updated', () => {
-    modelWindows.clear()
-  })
+  const capabilities = createModelCapabilities(ctx)
 
   const disposeSessionEnd = ctx.on('session/disposed', session => {
     sessionPressures.delete(String(session.id))
   })
 
   const disposeStream = ctx.on('llm/stream', async function* (request, next) {
-    warmModelWindow(request.provider, request.model)
+    void capabilities.resolve(request.provider, request.model)
+    const cooldown = capabilities.waitForRoute(request, request.signal)
+    if (cooldown) await cooldown
     let lastUsage: TokenUsage | undefined
     try {
       for await (const chunk of next()) {
         if (chunk.type === 'usage') lastUsage = chunk.usage
+        if (chunk.type === 'finish' && chunk.reason.kind === 'error') capabilities.observeFailure(request, chunk.reason.failure)
         yield chunk
       }
     } finally {
@@ -221,9 +198,9 @@ export function installContextBudgetService(ctx: Context): () => void {
           + Math.max(0, Number(lastUsage.cacheWriteTokens ?? 0) || 0)
         if (used > 0) {
           const family = classifyModelFamily(request.model)
-          const routeKey = request.provider && request.model ? `${request.provider}:${request.model}` : ''
-          const contextWindow = (routeKey ? modelWindows.get(routeKey) : undefined) ?? defaultContextWindowForFamily(family)
-          const allocation = allocateContextBudget(contextWindow, request.model, request.maxTokens)
+          const modelInfo = capabilities.read(request)
+          const contextWindow = modelInfo?.context?.contextWindow ?? defaultContextWindowForFamily(family)
+          const allocation = allocateContextBudget(contextWindow, request.model, request.maxTokens ?? modelInfo?.defaultMaxTokens)
           const pressure = assessContextPressure(used, allocation)
           counters.monitoredRequests += 1
           counters.latestLevel = pressure.level
@@ -247,15 +224,19 @@ export function installContextBudgetService(ctx: Context): () => void {
 
   const dispose = ctx.provide(
     'contextBudget' as never,
-    createContextBudgetService(
-      () => ({ ...counters }),
-      sessionId => sessionPressures.get(sessionId),
-    ),
+    {
+      ...createContextBudgetService(
+        () => ({ ...counters, capabilities: capabilities.stats() }),
+        sessionId => sessionPressures.get(sessionId),
+      ),
+      resolveModel: capabilities.resolve,
+      readModel: capabilities.read,
+    },
   )
   return () => {
     disposeStream()
     disposeSessionEnd()
-    disposeAdapters()
+    capabilities.dispose()
     void dispose()
   }
 }

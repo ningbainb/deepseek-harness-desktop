@@ -1,10 +1,21 @@
-# DeepSeek Harness Desktop 7.1.0
+# DeepSeek Harness Desktop 8.0.0
 
 ## 中文
 
 ### 本次亮点
 
-7.1.0 用于本地架构治理。任务看板保留旧账本和当前 SQLite 账本的读写契约，统一 JSON 账本的暂存、回读和替换。同一个旧账本的首次读取与保存按顺序执行，避免损坏文件被多次并发归档。下面保留现有功能目录，便于核对兼容范围。
+在新会话选择「工作首页」，或从任务看板打开。选择工作区，记下关键决策、参考资料和下一步，就能生成一份可编辑的续办草稿。只有你确认后才会执行。工作流模板包含标题、指令和可选的时间规则，分享前请检查指令中的隐私信息。
+
+如果几次相同的工作只改了当天日期，托管预览会标出「执行当天」。确认后仅定时执行替换日期。分享工作流前可直接编辑标题和指令，保存为本机 JSON 文件。
+
+从电子表格复制多行到私人表格，可以先核对列名和错误行，再整批保存或撤销。已有表格可改列名和加列。成果验收支持在本机核对 JSON 必填字段，对照原答和修订副本。模型设置里的「检查模型配置」会读取最新目录，允许手动改用同一供应商的可选模型，并支持撤销。检查不会发送对话，目录结果不代表实际推理成功。
+
+#### 8.0 个人 AI 工作系统
+
+- **在工作首页接续项目** 从空白会话或任务看板打开工作首页，记录项目决定与资料，起草下一步。启用本机任务复盘后，可查看重复工作的时间规律并确认定时执行。
+- **集中处理交付与复核** 从任务动态筛选待办与交付。任务详情可以在本机核对答复的必含文字和 JSON 格式，也可授权模型分工复核、修订并复验文字。
+- **用对话创建私人表格** 说明所需的字段，创建能搜索和汇总的本地表格。核对 AI 起草的记录后再保存，支持撤销与模板分享。
+- **看懂模型状态与缓存费用** 查看模型能力检测与异常恢复情况。用量页按请求记录的费率和币种展示缓存费用差额，分开标记缺少计价依据的请求。
 
 #### 7.0 新能力与体验优化
 
@@ -52,11 +63,11 @@
 
 #### 任务与跨设备协作
 
-- **跨会话任务动态与审批收件箱** 打开「任务动态 / 审批收件箱」集中查看运行中、待审批、待回答与已完成的跨会话任务，以及工作区 Git Diff 总览，一点即回原会话。
+- **AI 工作收件箱与跨会话审批** 在任务动态筛选待处理事项与交付，查看审批、自动化建议和工作区 Git 变更，直达任务详情或原会话。
 - **配对设备核对完整参数并同步审批** 在手机端查看完整工具参数后再批准或拒绝，多设备共享主机权威结果，网络波动后自动重核待办状态。
 - **手机 /m 远程续办桌面任务** 扫码配对后在移动端 /m 工作区查看任务进度、插话、排队或旁问，断线重连自动同步进度与待审批项。
 - **飞书 / 钉钉 / 企业微信与 Webhook 通知** 支持配置主流办公 IM 与自定义 Webhook，及时推送任务完成或等待审批提醒，授权通道支持直接查任务与核对审批。
-- **任务看板与自动化定时任务** 内置任务看板与自动化计划面板，支持多任务并行跟踪、定时触发与工作区协同管理。
+- **任务看板与工作首页** 并行跟踪任务、继续原会话、记录决策和资料，基于已验收的工作规律设置定时任务，核对交付或创建工作流模板。
 - **本机、远程主机与配对设备统一管理** 从会话标题旁打开主机列表，查看本机能力、登记远程 HTTPS 主机地址，并与独立 SSH 连接清晰区分。
 - **鲸鱼桌宠快捷接办待办** 从桌面鲸鱼桌宠一键打开任务动态与审批、搜索项目资料或向指定会话旁问，支持按日间频率开启主动提醒。
 
@@ -69,7 +80,7 @@
 - **脱敏预览后再分享导出对话** 支持选择单条、片段或整场对话，在本地预览脱敏结果后导出 Markdown、HTML、JSON 或含时间轴数据的独立 HTML 包。
 - **沿执行时间轴只读回放** 按时间轴回看可见回答、工具调用结果与检查点摘要，需要回滚文件时进入检查点预览单独确认。
 - **对话内交互产物、可视化图表与 Word 导出** 原生预览 HTML、SVG、思维导图、ECharts 图表与 Excalidraw 白板并查看迭代版本；Mermaid 离线渲染导出 SVG/PNG，支持生成可编辑 Word 文档。
-- **私人小应用与 .dshapp 导入导出** 在对话中创建本地清单、账本、看板、计时器与 FSRS 间隔复习闪卡，固定到侧栏底部随时打开，并支持 .dshapp 备份导入导出。
+- **私人小应用与 .dshapp 导入导出** 在对话中创建自定义表格、本地清单、账本、看板、计时器与 FSRS 间隔复习闪卡，固定到侧栏，导入社区工作包模板或通过 .dshapp 备份。
 - **对话卡片内运行 MCP Apps** 已配置的 MCP Apps 可在隔离聊天卡片中安全交互，支持按设备与区域声明原生能力并优雅回退。
 
 #### nbfast 代码与数据工具
@@ -132,21 +143,32 @@
 
 ### 验证
 
-本地迭代的验证结果与适用范围记录在架构治理进度中。Windows 源码及定向测试按实际执行结果记录。原生平台安装和签名状态由对应正式工作流验收。 [架构治理进度](../architecture/governance-progress.md)
+Windows 本机验收使用隔离的 Electron 测试资料和本地模型夹具。正式发布须通过 Windows、macOS、Linux 原生任务及资产校验。测试夹具的计量数据仅供核对算法。
 
 ### 下载与校验
 
-7.1.0 当前用于本地迭代。公开安装包和校验文件见 7.0.0 正式发布页。 [7.0.0 正式版](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0)
+8.0.0 正在进行发布准备。[7.0.0 正式版](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0)提供已发布安装包和校验文件。
 
 ### 说明
 
-本地版本沿用官方 DSH 0.2.3-alpha.2 Runtime。旧账本的版本、文件名和各自的验证方式继续保留。发布前沿用原生三端验收和资产核对流程。
+沿用 7.1.0 的账本兼容路径和官方 DSH 0.2.3-alpha.2。启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行会产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
 ## English
 
 ### Highlights
 
-Desktop 7.1.0 is the local architecture maintenance version. Task Board preserves its legacy and current SQLite ledger contracts. The two JSON writers share temporary staging, readback validation, and atomic replacement. The legacy Host serializes initial reads and saves so concurrent requests archive a corrupt ledger only once. The feature catalog below records the behaviors covered by compatibility commitments.
+Open Work home from a blank conversation or Task Board. Choose a workspace, save project decisions and references, and review an editable draft for the next session. Saving a draft never runs it. Workflow templates include a title, a prompt and an optional schedule. Check prompt text for private information before sharing.
+
+For recurring work where only the date changes, the preview highlights the run date. Once approved, only scheduled runs replace it. You can edit a workflow title and instructions before saving a local JSON file to share.
+
+Paste rows from a spreadsheet, review mapped columns and errors, then save or undo the batch. Rename or add columns without changing existing records. Check required JSON fields locally and compare the original answer with a revised copy. In model settings, refresh the catalog to select a replacement from the same provider or undo that change. Catalog checks send no conversation content and cannot confirm inference availability.
+
+#### 8.0 Personal AI workspace
+
+- **Pick up a project in Work home** Open Work home from a blank conversation or Task Board to record decisions and references or draft a follow-up. Enable local review to discover recurring work and confirm a schedule.
+- **Review deliveries in one place** Filter work that needs attention and completed runs in Task Activity. Check required text and JSON locally or authorize specialized reviewers to assess, revise and recheck an answer.
+- **Describe a private table in chat** Choose fields for a searchable local table with totals. Review AI drafts before saving, undo an edit and share a template.
+- **Understand model health and cache costs** Inspect capability checks and recovery. Usage shows cache cost differences by currency using recorded request rates and identifies requests without pricing evidence.
 
 #### 7.0 highlights and refinements
 
@@ -194,11 +216,11 @@ Desktop 7.1.0 is the local architecture maintenance version. Task Board preserve
 
 #### Tasks & Connected Devices
 
-- **Cross-session Task Activity & Approval Inbox** Track running, awaiting-approval, blocked and completed tasks plus workspace Git diffs in one modal, and jump straight back to any session.
+- **AI work inbox and cross-session approvals** Filter pending work and deliveries, review approvals, suggested schedules and Git changes, then open a task or its original session.
 - **Review full approvals on paired devices** Inspect full tool arguments on your phone before deciding. Devices share one authoritative host decision and reconcile after drops.
 - **Continue desktop tasks on mobile /m** Scan to pair and check tasks, steer, queue or ask side questions from the /m mobile workspace with automatic reconnect sync.
 - **Feishu, DingTalk, WeCom & Webhook alerts** Configure team messaging channels or webhooks for task notifications, status queries and supported full-argument approvals.
-- **Task Board & scheduled automations** Track parallel tasks on the built-in Task Board and manage recurring scheduled automations directly from the workbench.
+- **Task Board and Work home** Track parallel tasks, resume sessions, save decisions and references, schedule recurring accepted work, review deliveries or share a workflow template.
 - **Unified hosts & paired device directory** Inspect local capabilities or bookmark remote HTTPS hosts beside the session title, cleanly separated from dedicated SSH connections.
 - **Whale companion quick pickup** Open tasks and approvals, search project knowledge or send a side question from the desktop companion with optional daytime reminders.
 
@@ -211,7 +233,7 @@ Desktop 7.1.0 is the local architecture maintenance version. Task Board preserve
 - **Redacted preview & multi-format chat export** Export one answer, a range or a full chat as Markdown, HTML, JSON or a standalone timeline HTML bundle after previewing automatic redaction.
 - **Read-only conversation timeline replay** Step through visible answers, tool outcomes and checkpoint summaries on a timeline, opening checkpoint previews separately before restoring files.
 - **Interactive artifacts, visualizations & Word export** Preview HTML, SVG, mindmaps, ECharts and Excalidraw with revision history; export offline Mermaid diagrams as SVG/PNG or generate editable Word files.
-- **Private mini-apps with .dshapp import/export** Build local checklists, ledgers, kanban boards, timers and FSRS flashcards in chat, pin them to the sidebar quick bar, and import/export .dshapp bundles.
+- **Private mini-apps with .dshapp import/export** Create custom tables, checklists, ledgers, kanban boards, timers and FSRS flashcards in chat, pin them to the sidebar, import work pack templates and back up .dshapp bundles.
 - **Isolated MCP Apps inside chat cards** Interact with configured MCP Apps inside isolated chat cards with surface-aware native rendering and clean fallbacks.
 
 #### Code & Data with nbfast
@@ -274,12 +296,12 @@ Desktop 7.1.0 is the local architecture maintenance version. Task Board preserve
 
 ### Verification
 
-The architecture progress log records checks and their scope as they run. Windows source results cover the tested Windows paths. Native installation and signature acceptance rely on each platform's release workflow. [Architecture progress](../architecture/governance-progress.md)
+Local Windows checks use isolated Electron profiles and local model fixtures. Publication requires native Windows, macOS and Linux jobs and asset verification. Fixture usage is for testing calculations only.
 
 ### Download and verification
 
-Version 7.1.0 is for local development. The 7.0.0 release page provides the public installers and checksums. [Desktop 7.0.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0)
+Desktop 8.0.0 is in release preparation. Published installers and checksums remain available on the [7.0.0 release page](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0).
 
 ### Notice
 
-The local branch uses the official DSH 0.2.3-alpha.2 runtime and preserves existing ledger filenames and schema-specific validation. Publication requires the native platform and release asset checks.
+This build retains the 7.1.0 ledger compatibility paths and official DSH 0.2.3-alpha.2 runtime. With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

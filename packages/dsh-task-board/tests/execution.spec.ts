@@ -123,6 +123,20 @@ function sampleTask() {
 }
 
 describe('ExecutionService.run', () => {
+  it('uses the original workspace for a handoff and refuses to substitute the active one', async () => {
+    const task = { ...sampleTask(), pinnedWorkspace: 'original' }
+    for (const present of [true, false]) {
+      const items = [{ workspaceId: 'current' }, ...(present ? [{ workspaceId: 'original' }] : [])]
+      const { env, connectCalls, drivers } = makeEnv({ items, recentWorkspaceId: 'current' })
+      const service = new ExecutionService(env)
+      const events: ExecutionEvent[] = []
+      await service.run(task, startExecution(task, NOW, 'e1').execution, event => { events.push(event) })
+      expect(connectCalls).toEqual(present ? ['original'] : [])
+      if (!present) expect(events).toMatchObject([{ kind: 'settled', outcome: 'failed' }])
+      drivers.get('s-1')?.setSnapshot({ running: false, turns: 1 })
+    }
+  })
+
   it('gives concurrent tasks independent sessions instead of sharing a workspace blank', async () => {
     const { env, drivers, connectCalls } = makeEnv()
     let nextId = 0

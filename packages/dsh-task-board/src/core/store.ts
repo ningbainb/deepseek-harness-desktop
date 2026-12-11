@@ -160,6 +160,19 @@ function normalizeExecutionRecord(value: unknown): ExecutionRecord | undefined {
 export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
   if (!isTaskRecordShape(value)) return undefined
   const record = value as Record<string, unknown>
+  const validWorkspace = (id: unknown): id is string => typeof id === 'string' && id.length <= 256 && id.trim().length > 0
+  if (record.pinnedWorkspace !== undefined && !validWorkspace(record.pinnedWorkspace)) return undefined
+  if (record.scheduleUsesRunDate !== undefined && (record.scheduleUsesRunDate !== true || !record.pinnedWorkspace)) return undefined
+  const journal: NonNullable<TaskRecord['journal']> = []
+  if (record.journal !== undefined) {
+    if (!Array.isArray(record.journal) || record.journal.length > 32) return undefined
+    for (const note of record.journal) {
+      if (!note || !Number.isSafeInteger(note.at) || note.at < 0 || !['next', 'decision', 'reference'].includes(note.kind)
+        || typeof note.text !== 'string' || !note.text.trim() || note.text.length > 600
+        || (note.workspaceId !== undefined && !validWorkspace(note.workspaceId))) return undefined
+      journal.push({ at: note.at, kind: note.kind, text: note.text, ...(note.workspaceId ? { workspaceId: note.workspaceId } : {}) })
+    }
+  }
   const executions = (record.executions as unknown[]).map(normalizeExecutionRecord)
   if (executions.some((entry) => entry === undefined)) return undefined
   const runs = Array.isArray(record.runs)
@@ -178,6 +191,9 @@ export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
     createdAt: record.createdAt as number,
     updatedAt: record.updatedAt as number,
     executions: executions as ExecutionRecord[],
+    ...(record.pinnedWorkspace ? { pinnedWorkspace: record.pinnedWorkspace } : {}),
+    ...(record.scheduleUsesRunDate === true ? { scheduleUsesRunDate: true as const } : {}),
+    ...(journal.length ? { journal } : {}),
     ...(record.projectId === undefined ? {} : { projectId: record.projectId as string }),
     ...(typeof record.personalRoutineOwner === 'string' ? { personalRoutineOwner: record.personalRoutineOwner } : {}),
     ...(record.isolationMode === undefined ? {} : { isolationMode: record.isolationMode as TaskRecord['isolationMode'] }),

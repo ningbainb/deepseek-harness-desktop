@@ -142,6 +142,8 @@ it('binds trial enablement to exact evidence and restores only a previously acti
       },
     }, id => isLive && id === sessionId)
     const runtime = createSkillReleaseSource(store, trialOwner)
+    expect(trialOwner(sessionId, { workspaceId })).toBe(principalId)
+    expect(trialOwner(sessionId, { workspaceId: 'mismatched-workspace' })).toBeUndefined()
     expect(await runtime.catalog(sessionId)).toEqual([locator])
     expect(await runtime.catalog('other-session')).toBeUndefined()
     isLive = false

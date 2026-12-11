@@ -2,6 +2,7 @@ import type { ModelRequestTariff } from './request-tariff.ts'
 
 export const VALUE_MODE_SETTINGS_NAMESPACE = 'value-mode'
 export const BAI_PROVIDER_ID = 'project-relay'
+export const VALUE_MODE_RESTRICTED_PROVIDERS: ReadonlySet<string> = new Set(['antigravity-cli'])
 
 export type ValueModeStrategy = 'saver' | 'balanced' | 'powerful'
 

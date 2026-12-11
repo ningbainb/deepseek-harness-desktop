@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { ModelRouteSelection, ValueModeConfig, ValueModeSettingsScope } from '../core/config.ts'
 import { isCompleteModelRoute, resolveResolvedConfig } from '../core/config.ts'
 import { ModelPicker } from './ModelPicker.tsx'
-import type { ModelCatalogLoader } from './model-catalog.ts'
+import type { ModelCatalogLoader, ValueModeModelCatalog } from './model-catalog.ts'
+import { catalogAdvice, sameRoute } from './catalog-recovery.ts'
+import { currentValueModeDictionary } from './locales.ts'
 import { useSettingsValue, useValueModeConfig } from './useValueModeConfig.ts'
 import styles from './value-mode.module.css'
 import headerStyles from './value-mode-header.module.css'
@@ -73,18 +75,12 @@ export const ValueModeHeroOnboarding: React.FC<ValueModeHeroOnboardingProps> = (
     setError(initialError ?? null)
   }, [initialError])
 
-  const loadModels = useCallback<ModelCatalogLoader>(async action => {
-    const catalog = await (action === 'retry' ? fetchModels(action) : fetchModels())
-    if (isCompleteModelRoute(defaultExpert)) {
-      const defaultExists = catalog.groups.some((group) => (
-        group.id === defaultExpert.provider && group.models.some((model) => model.id === defaultExpert.model)
-      ))
-      if (!defaultExists) {
-        throw new Error(`当前默认模型 ${formatValueModeModelLabel(defaultExpert)} 不在可用模型目录中，请先在模型设置中选择可用模型。`)
-      }
-    }
-    return catalog
-  }, [fetchModels, defaultExpert?.provider, defaultExpert?.model])
+  // A missing inherited route must not block access to the other configured models.
+  const [catalog, setCatalog] = useState<ValueModeModelCatalog>()
+  const inherited = !isCompleteModelRoute(liveConfig.expert) && isCompleteModelRoute(defaultExpert) && sameRoute(draft.expert, defaultExpert)
+  const expertAdvice = catalog && isCompleteModelRoute(draft.expert) ? catalogAdvice(draft.expert, catalog).message : undefined
+  const confirmExpert = inherited && (expertAdvice === 'missingModel' || expertAdvice === 'missingProvider' ||
+    expertAdvice === 'missingEffort' || expertAdvice === 'restrictedProvider')
 
   useEffect(() => {
     dialogRef.current?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')?.focus()
@@ -168,7 +164,9 @@ export const ValueModeHeroOnboarding: React.FC<ValueModeHeroOnboardingProps> = (
             <div className={headerStyles.setupStepBody}>
               <div className={headerStyles.setupStepHeading}>专家主控模型</div>
               <div className={headerStyles.setupStepValue}>{formatValueModeModelLabel(draft.expert)}</div>
-              {!isCompleteModelRoute(liveConfig.expert) && isCompleteModelRoute(defaultExpert) && (
+              {expertAdvice && expertAdvice !== 'listedModel' ? (
+                <div className={headerStyles.setupDefaultNote} role="status">{currentValueModeDictionary()[expertAdvice]}</div>
+              ) : inherited && (
                 <div className={headerStyles.setupDefaultNote}>已预选当前默认模型，确认后会保存到性价比模式</div>
               )}
             </div>
@@ -218,7 +216,7 @@ export const ValueModeHeroOnboarding: React.FC<ValueModeHeroOnboardingProps> = (
           <button
             type="button"
             className={`${styles.button} ${styles.buttonPrimary} ${headerStyles.setupSubmit}`}
-            disabled={saving || !isCompleteModelRoute(draft.expert) || !isCompleteModelRoute(draft.executor)}
+            disabled={saving || confirmExpert || !isCompleteModelRoute(draft.expert) || !isCompleteModelRoute(draft.executor)}
             onClick={() => void handleComplete()}
           >
             {saving ? '保存并开启中…' : '完成配置并开启'}
@@ -232,7 +230,8 @@ export const ValueModeHeroOnboarding: React.FC<ValueModeHeroOnboardingProps> = (
           current={draft[pickingTarget]}
           onSelect={handleModelSelect}
           onClose={() => setPickingTarget(null)}
-          fetchModels={loadModels}
+          fetchModels={fetchModels}
+          onCatalog={setCatalog}
         />
       )}
     </>

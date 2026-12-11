@@ -3,7 +3,9 @@
  * active. Cards open the task detail (never execute directly); the header
  * offers filter, new-task, and a back-to-chat escape.
  */
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { WorkHome, type NoteDrafts } from './WorkHome.tsx'
+import type { NewTaskInput } from '../../core/tasks.ts'
 import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
 import { COLUMNS, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
@@ -67,15 +69,35 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   )
   const [filter, setFilter] = useState('')
   const [showNew, setShowNew] = useState(false)
+  const [draft, setDraft] = useState<NewTaskInput>()
+  const [home, setHome] = useState(false)
+  // Keep unfinished notes in this board only. Never persist them or put them in a model prompt.
+  const drafts = useMemo<NoteDrafts>(() => new Map(), [controller])
+  const [approvalError, setApprovalError] = useState(false)
+  useEffect(() => {
+    const open = () => { controller.closeTask(); setHome(true) }
+    window.addEventListener('dsh:task-board:home', open)
+    return () => window.removeEventListener('dsh:task-board:home', open)
+  }, [controller])
   const [wfState, setWfState] = useState<WorkflowsState>(EMPTY_WORKFLOWS)
   const [wfRefresh, setWfRefresh] = useState(0)
   const [decidingId, setDecidingId] = useState<string>()
   const refreshWorkflows = useCallback((): void => { setWfRefresh(value => value + 1) }, [])
   useEffect(() => {
+    window.addEventListener('dsh:task-board:approvals', refreshWorkflows)
+    return () => window.removeEventListener('dsh:task-board:approvals', refreshWorkflows)
+  }, [refreshWorkflows])
+  useEffect(() => {
+    if (!snapshot.boardOpen) {
+      setWfState(state => state.pendingApprovals.length ? { ...state, pendingApprovals: [] } : state)
+      setApprovalError(false)
+      return
+    }
     if (typeof fetch !== 'function') return
     let disposed = false
     let activeController: AbortController | undefined
     const loadWorkflows = async (): Promise<void> => {
+      if (document.hidden) return
       activeController?.abort()
       const abort = new AbortController()
       activeController = abort
@@ -97,26 +119,37 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
     const timer = setInterval(() => { void loadWorkflows() }, 15_000)
     const onFocus = (): void => { void loadWorkflows() }
     window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
     return () => {
       disposed = true
       activeController?.abort()
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
     }
-  }, [wfRefresh])
-  const decideApproval = async (workflowId: string, decision: 'approve' | 'deny'): Promise<void> => {
-    if (typeof fetch !== 'function' || decidingId === workflowId) return
+  }, [wfRefresh, snapshot.boardOpen])
+  const decideApproval = async ({ workflowId, approvalId }: WorkflowPendingApproval, decision: 'approve' | 'deny'): Promise<void> => {
+    if (!snapshot.boardOpen || typeof fetch !== 'function' || decidingId !== undefined) return
+    if (!approvalId) { setApprovalError(true); return }
+    setApprovalError(false)
     setDecidingId(workflowId)
     try {
-      await fetch(PILOT_WORKFLOWS_APPROVE_PATH, {
+      const response = await fetch(PILOT_WORKFLOWS_APPROVE_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workflowId, decision }),
+        body: JSON.stringify({ workflowId, approvalId, decision }),
       })
-      refreshWorkflows()
+      if (!response.ok) setApprovalError(true)
+      if (response.ok || response.status === 404 || response.status === 409) {
+        setWfState(state => ({
+          ...state,
+          pendingApprovals: state.pendingApprovals.filter(item => item.approvalId !== approvalId),
+        }))
+      }
     } catch {
-      // Ignore network transient failures; user can retry.
+      setApprovalError(true)
     } finally {
+      refreshWorkflows()
       setDecidingId(undefined)
     }
   }
@@ -125,13 +158,23 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const selectedWorkflowRuntime = selectedWfId ? wfState.workflows.find(item => item.id === selectedWfId) : undefined
   const selectedWorkflowTriggers = selectedWfId ? wfState.recentTriggers.filter(item => item.workflowId === selectedWfId) : []
   const worktreeAvailability = controller.getWorktreeAvailability()
-  const visible = snapshot.tasks.filter(task => matchesFilter(task, filter))
+  const columns = useMemo(() => {
+    const result = new Map(COLUMNS.map(column => [column.status, [] as TaskRecord[]]))
+    if (snapshot.boardOpen || snapshot.selectedTaskId) for (const task of snapshot.tasks) {
+      if (matchesFilter(task, filter)) result.get(task.status)?.push(task)
+    }
+    return result
+  }, [snapshot.tasks, snapshot.boardOpen, snapshot.selectedTaskId, filter])
   const openTask = useCallback((id: string): void => { controller.openTask(id) }, [controller])
 
+  // Keep editors mounted across navigation. A direct task selection can also precede the board-open notification.
+  if (!snapshot.boardOpen && !selected && !showNew && !home) return null
   return (
     <div className={css.board} data-dsh-taskboard-board="">
       <header className={css.boardHeader}>
         <h2 className={css.boardTitle}>{t('board.title')}</h2>
+        <button type="button" className={css.ghostButton} aria-expanded={home} data-dsh-work-toggle=""
+          onClick={() => setHome(!home)}>{t('work.home')}</button>
         <input
           className={css.search}
           type="search"
@@ -158,6 +201,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       </header>
 
       <PersistenceNotice controller={controller} status={snapshot.persistence} />
+      {approvalError && <span role="alert">{t('work.failed')}</span>}
 
       {wfState.pendingApprovals.length > 0 && (
         <section className={css.workflowApprovalsBanner} data-dsh-workflow-approvals="" role="region" aria-label={t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}>
@@ -166,7 +210,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
           </div>
           <ul className={css.workflowApprovalsList}>
             {wfState.pendingApprovals.map(item => (
-              <li key={item.workflowId} className={css.workflowApprovalRow}>
+              <li key={item.approvalId ?? item.workflowId} className={css.workflowApprovalRow}>
                 <div className={css.workflowApprovalMeta}>
                   <span className={css.workflowApprovalTitle}>{item.title}</span>
                   <span className={css.workflowApprovalDetail}>
@@ -178,16 +222,16 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
                   <button
                     type="button"
                     className={css.primaryButton}
-                    disabled={decidingId === item.workflowId}
-                    onClick={() => { void decideApproval(item.workflowId, 'approve') }}
+                    disabled={decidingId !== undefined}
+                    onClick={() => { void decideApproval(item, 'approve') }}
                   >
                     {t('workflow.pendingApprovals.approve')}
                   </button>
                   <button
                     type="button"
                     className={css.ghostButton}
-                    disabled={decidingId === item.workflowId}
-                    onClick={() => { void decideApproval(item.workflowId, 'deny') }}
+                    disabled={decidingId !== undefined}
+                    onClick={() => { void decideApproval(item, 'deny') }}
                   >
                     {t('workflow.pendingApprovals.deny')}
                   </button>
@@ -198,6 +242,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         </section>
       )}
 
+      {home && <WorkHome controller={controller} snapshot={snapshot} drafts={drafts} draft={input => { setDraft(input); setShowNew(true) }}/>}
       {snapshot.tasks.length === 0 && wfState.pendingApprovals.length === 0 && (
         <section className={css.emptyHero} data-dsh-board-empty-hero="" aria-label={t('board.emptyHero.title')}>
           <EmptyStateWhaleArt className={css.emptyHeroArt} />
@@ -213,7 +258,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
 
       <div className={css.columns}>
         {COLUMNS.map(column => {
-          const tasks = visible.filter(task => task.status === column.status)
+          const tasks = columns.get(column.status)!
           return (
             <section key={column.status} className={css.column} data-status={column.status}>
               <header className={css.columnHeader}>
@@ -246,7 +291,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       {showNew && (
         <NewTaskModal
           controller={controller}
-          onClose={() => { setShowNew(false) }}
+          draft={draft}
+          onClose={() => { setDraft(undefined); setShowNew(false) }}
           worktreeAvailable={worktreeAvailability.available}
           worktreeReason={worktreeAvailability.reason}
         />

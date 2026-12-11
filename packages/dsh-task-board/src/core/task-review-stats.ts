@@ -1,4 +1,5 @@
 import { isSkillDraftName, type SkillCandidateSummary } from './skill-candidates.ts'
+import { parseRhythm, type WorkRhythm } from './work-rhythm.ts'
 
 export const TASK_REVIEW_STATS_PATH = '/api/dsh-task-board/v3/review-stats'
 export const TASK_REVIEW_OPPORTUNITIES_PATH = `${TASK_REVIEW_STATS_PATH}?opportunities=1`
@@ -33,6 +34,9 @@ export interface SkillOpportunity {
 }
 
 export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
+  rhythms?: WorkRhythm[]
+  followUpTasks?: string[]
+  reassessed?: number
   firstReviews?: TaskReviewCounts
   acceptedDuration?: { medianMs: number; samples: number }
   lastRecap?: TaskReviewRecap
@@ -86,8 +90,19 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
       return [{ taskId, accepted: count, ...(skillOpportunity === undefined ? {} : { skillOpportunity }) }]
     })
     : []
+  const rawRhythms = (value as Partial<TaskReviewStats>).rhythms
+  const { followUpTasks: rawFollowUps, reassessed } = value as Partial<TaskReviewStats>
+  const followUps = settings.mode === 'active' && Array.isArray(rawFollowUps)
+    ? [...new Set(rawFollowUps.slice(0, Math.min(10, needsWork)).filter(id => typeof id === 'string' && id.length && id.length <= 128))]
+    : []
+  const rhythms = settings.mode === 'active' && Array.isArray(rawRhythms)
+    ? rawRhythms.slice(0, 3).flatMap(item => parseRhythm(item) ?? []).filter(item => item.days <= accepted)
+    : []
   return {
     ...settings, accepted, needsWork,
+    ...(followUps.length ? { followUpTasks: followUps } : {}),
+    ...(first && isCount(reassessed) && reassessed && reassessed <= Math.min(first.needsWork, accepted) ? { reassessed } : {}),
+    ...(rhythms.length ? { rhythms } : {}),
     ...(first === undefined ? {} : { firstReviews: first }),
     ...(duration === undefined ? {} : { acceptedDuration: duration }),
     ...(recap === undefined ? {} : { lastRecap: recap }),

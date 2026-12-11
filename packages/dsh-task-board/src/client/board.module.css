@@ -1008,6 +1008,21 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
   font-variant-numeric: tabular-nums;
 }
 
+.delivery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.delivery .fieldLabel {
+  margin: 0;
+}
+
+.delivery .input {
+  min-width: 0;
+}
+
 .feedbackCard {
   display: flex;
   flex-direction: column;

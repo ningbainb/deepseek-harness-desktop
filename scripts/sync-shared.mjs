@@ -97,6 +97,7 @@ const MANIFEST = [
     source: 'shared/host/request-tariff.ts',
     targets: [
       'packages/dsh-value-mode/src/core/request-tariff.ts',
+      'packages/dsh-live-stats/src/request-tariff.ts',
       'packages/dsh-task-board/src/core/request-tariff.ts',
     ],
   },

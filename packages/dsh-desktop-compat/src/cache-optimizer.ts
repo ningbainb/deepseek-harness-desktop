@@ -71,21 +71,30 @@ function extractLeadingSystemText(request: { system?: unknown; messages?: unknow
 export function installCacheOptimizer(ctx: Context): () => void {
   let byFamily = createByFamily()
   let prefixBustCount = 0
-  const sessionPrefix = new Map<string, { model: string; hash: string }>()
+  const sessionPrefix = new Map<string, { provider?: string; model: string; hash: string }>()
+  const immutableHashes = new WeakMap<object, string>()
 
-  const observePrefixStability = (request: { sessionId?: unknown; model?: string; system?: unknown; messages?: unknown }): void => {
+  const observePrefixStability = (request: { sessionId?: unknown; provider?: string; model?: string; system?: unknown; messages?: unknown }): void => {
     const sessionId = request.sessionId ? String(request.sessionId) : undefined
     if (!sessionId) return
-    const systemText = extractLeadingSystemText(request)
-    if (!systemText) return
-    const hash = createHash('sha256').update(systemText).digest('hex').slice(0, 16)
+    // The SDK reuses frozen message objects across adjacent steps. One-shot requests can be mutable.
+    const first = !request.system && Array.isArray(request.messages) ? request.messages[0] : undefined
+    const frozen = first?.role === 'system' && Object.isFrozen(first) && Object.isFrozen(first.content) &&
+      (!Array.isArray(first.content) || first.content.every(Object.isFrozen))
+    let hash = frozen ? immutableHashes.get(first) : undefined
+    if (!hash) {
+      const systemText = extractLeadingSystemText(request)
+      if (!systemText) return
+      hash = createHash('sha256').update(systemText).digest('hex').slice(0, 16)
+      if (frozen) immutableHashes.set(first, hash)
+    }
     const model = request.model ?? ''
     const prev = sessionPrefix.get(sessionId)
-    if (prev && prev.model === model && prev.hash !== hash) {
+    if (prev && prev.provider === request.provider && prev.model === model && prev.hash !== hash) {
       prefixBustCount += 1
     }
     sessionPrefix.delete(sessionId)
-    sessionPrefix.set(sessionId, { model, hash })
+    sessionPrefix.set(sessionId, { provider: request.provider, model, hash })
     while (sessionPrefix.size > MAX_TRACKED_PREFIX_SESSIONS) {
       const oldest = sessionPrefix.keys().next().value
       if (oldest === undefined) break
@@ -97,9 +106,8 @@ export function installCacheOptimizer(ctx: Context): () => void {
     if (!usage) return
     const family = classifyModelFamily(model)
     const bucket = byFamily[family]
-    const input = Math.max(0, Number(usage.inputTokens ?? 0) || 0)
-    const cacheRead = Math.max(0, Number(usage.cacheReadTokens ?? 0) || 0)
-    const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens ?? 0) || 0)
+    const { inputTokens: input, cacheReadTokens: cacheRead = 0, cacheWriteTokens: cacheWrite = 0 } = usage
+    if (![input, cacheRead, cacheWrite].every(value => Number.isSafeInteger(value) && value >= 0)) return
     bucket.requests += 1
     if (cacheRead > 0) bucket.cacheHitRequests += 1
     bucket.inputTokens += input

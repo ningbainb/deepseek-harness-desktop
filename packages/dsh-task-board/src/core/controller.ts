@@ -14,6 +14,7 @@
  * navigation, reconciliation).
  */
 import { ExecutionService, type ExecutionAdmission, type ExecutionEvent } from './execution.ts'
+import { matchesDay, promptDay, renderRunDate } from './work-rhythm.ts'
 import { collectEvidence, type EvidenceStore } from './evidence.ts'
 import type { EvidenceReviewService } from './review.ts'
 import { createTaskRunReference, type Evidence, type Project, type ReviewResult, type TaskRunReference } from './runs.ts'
@@ -22,7 +23,7 @@ import { TaskLedgerV3ConflictError } from './store-v3.ts'
 import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 import type { WorktreeExecutionResult } from './worktree-execution.ts'
 import {
-  settleExecution, startExecution, withStatus,
+  settleExecution, startExecution, taskExecutionPrompt, withStatus,
   type ExecutionRecord, type NewTaskInput, type ScheduleMisfirePolicy, type ScheduleRunningPolicy, type TaskRecord, type TaskStatus,
 } from './tasks.ts'
 import { applyCreateTask } from './use-cases/task-create.ts'
@@ -48,6 +49,7 @@ export interface WorktreeAvailability {
 }
 /** Controller dependencies (all swappable in tests). */
 export interface ControllerDeps {
+  workspaceTitle?: (id: string) => string | undefined
   store: TaskStore
   exec: ExecutionService
   sessions: SessionsControllerFace
@@ -272,6 +274,10 @@ export class BoardController {
     }
   }
 
+  workspaceTitle(id: string): string {
+    return this.deps.workspaceTitle?.(id) || id
+  }
+
   /** Latest committed execution for identity-bound record reads and review. */
   getCommittedExecution(taskId: string): ExecutionRecord | undefined {
     return this.savedTasks.find(task => task.id === taskId)?.executions.at(-1)
@@ -394,6 +400,33 @@ export class BoardController {
     this.persistAndNotify()
   }
 
+  saveJournal(task: TaskRecord, journal: NonNullable<TaskRecord['journal']>): boolean {
+    if (this.persistence !== 'saved' || !this.tasks.includes(task) || journal.length > 32) return false
+    this.tasks = this.tasks.map(row => row === task ? { ...row, journal, updatedAt: this.now() } : row)
+    this.persistAndNotify()
+    return true
+  }
+
+  /** Bind the reviewed workspace and schedule in a single revision-checked write. */
+  armRhythm(task: TaskRecord, cron: string, useRunDate = false): boolean {
+    const last = task.executions.at(-1)
+    if (this.persistence !== 'saved' || !this.tasks.includes(task) || task.schedule || task.workflow
+      || task.personalRoutineOwner !== undefined || task.projectId !== undefined || task.isolationMode === 'git-worktree'
+      || task.status !== 'done' || !last?.workspaceId || last.workspaceId === 'legacy' || last.workspaceId === 'shared'
+      || last.result !== 'succeeded'
+      || (task.pinnedWorkspace && task.pinnedWorkspace !== last.workspaceId)) return false
+    if (useRunDate) {
+      const slot = promptDay(taskExecutionPrompt(task))
+      if (!slot || !matchesDay(slot, last.startedAt)) return false
+    }
+    const next = applySetSchedule(this.tasks, task.id, { enabled: true, cron, misfirePolicy: 'skip' }, this.now())
+    if (!next.applied) return false
+    this.tasks = next.tasks.map(row => row.id === task.id
+      ? { ...row, pinnedWorkspace: last.workspaceId, ...(useRunDate ? { scheduleUsesRunDate: true as const } : {}) } : row)
+    this.persistAndNotify()
+    return true
+  }
+
   deleteTask(id: string): void {
     const { tasks, selectionCleared } = applyDeleteTask(this.tasks, this.selectedTaskId, id)
     this.tasks = [...tasks]
@@ -458,6 +491,9 @@ export class BoardController {
     if (this.persistence !== 'saved' || (canStart !== undefined && !canStart())) return false
     const task = this.tasks.find(candidate => candidate.id === id)
     if (task === undefined || task.personalRoutineOwner !== undefined || task.status === 'running') return false
+    const dated = !!canStart && task.scheduleUsesRunDate
+    const slot = dated && promptDay(taskExecutionPrompt(task))
+    if (dated && (!slot || !task.pinnedWorkspace || !task.schedule?.enabled || task.isolationMode === 'git-worktree')) return false
     const beforeStart = this.tasks
     const { task: started, execution } = startExecution(task, this.now(), this.uuid())
     const next = addTaskRunReference(started, createTaskRunReference({
@@ -479,12 +515,22 @@ export class BoardController {
     // reconciliation must not pre-empt it with a session that has not
     // started a turn yet (its list row is idle, not completed).
     this.activeExecutionIds.add(execution.id)
+    // Session creation and persistence can outlive a schedule edit. Recheck the original
+    // authorization on both sides of the asynchronous session acknowledgement.
+    const stillAuthorized = () => {
+      if (!canStart) return true
+      const current = this.tasks.find(candidate => candidate.id === id)
+      return canStart() && current?.prompt === task.prompt && current.title === task.title
+        && current.pinnedWorkspace === task.pinnedWorkspace && current.projectId === task.projectId
+        && current.scheduleUsesRunDate === task.scheduleUsesRunDate
+    }
+    const observe = (event: ExecutionEvent) => this.handleExecutionEvent(event, stillAuthorized)
     const worktree = this.deps.worktreeExecution
     if (task.isolationMode === 'git-worktree' && worktree !== undefined) {
       const result = await worktree.runTask(next, execution, worktree.resolveProject?.(task), event => { this.handleExecutionEvent(event) })
       if (result.mode === 'shared-workspace-fallback') {
         this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution unavailable; shared workspace used', result.capabilityEvidence)
-        await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, event => this.handleExecutionEvent(event))
+        await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, observe)
       } else if (result.mode === 'blocked') {
         if (result.run !== undefined) this.attachRunResult(execution.id, result.run)
         else this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution blocked', result.capabilityEvidence)
@@ -494,7 +540,10 @@ export class BoardController {
       }
     } else {
       if (task.isolationMode === 'git-worktree') this.annotateRunFallback(execution.id, 'Worktree capability is not wired in this Runtime Provider; shared workspace used')
-      await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, event => this.handleExecutionEvent(event))
+      // The execution driver hashes the resolved text. Keep the approved template unchanged in the ledger.
+      const input = slot ? { ...next, prompt: renderRunDate(slot, execution.startedAt) }
+        : this.tasks.find(candidate => candidate.id === id) ?? next
+      await this.deps.exec.run(input, execution, observe)
     }
     return true
   }
@@ -513,19 +562,19 @@ export class BoardController {
     await this.runTask(id)
   }
 
-  private handleExecutionEvent(event: ExecutionEvent): Promise<ExecutionAdmission> | undefined {
+  private handleExecutionEvent(event: ExecutionEvent, stillAuthorized?: () => boolean): Promise<ExecutionAdmission> | undefined {
     if (event.kind === 'started') {
       const current = (tasks: TaskRecord[]) => {
         const execution = tasks.find(task => task.id === event.taskId && task.status === 'running')?.executions.at(-1)
         return isRunningExecution(execution) && execution.id === event.executionId ? execution : undefined
       }
-      if (this.disposed || current(this.tasks) === undefined) return Promise.resolve('superseded')
+      if (this.disposed || current(this.tasks) === undefined || stillAuthorized?.() === false) return Promise.resolve('superseded')
       const now = this.now()
       this.tasks = this.tasks.map(task => task.id === event.taskId
         ? attachExecutionSession(attachRunSession(task, event.executionId, event.sessionId, event.workspaceId, now), event, now)
         : task)
       return this.enqueueWrite(this.tasks).then(saved => {
-        if (this.disposed || current(this.tasks)?.sessionId !== event.sessionId) return 'superseded'
+        if (this.disposed || current(this.tasks)?.sessionId !== event.sessionId || stillAuthorized?.() === false) return 'superseded'
         return saved && current(this.savedTasks)?.sessionId === event.sessionId
       })
     }
@@ -1080,6 +1129,8 @@ function settleTaskRun(task: TaskRecord, event: SettledExecutionEvent, now: numb
   const resultStatus: TaskRunReference['resultStatus'] = outcome === 'succeeded' ? 'awaiting-review' : outcome
   return {
     ...settled,
+    ...(settled.pinnedWorkspace && settled.schedule?.enabled && outcome !== 'succeeded'
+      ? { schedule: { ...settled.schedule, enabled: false, nextRunAt: undefined } } : {}),
     runs: (settled.runs ?? []).map(run => run.runId === executionId
       ? {
         ...run,

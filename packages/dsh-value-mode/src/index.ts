@@ -14,10 +14,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { LlmResolvedModelInfo, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
 import {
+  VALUE_MODE_RESTRICTED_PROVIDERS,
   isConfigured,
   isEffectivelyActive,
   isCompleteModelRoute,
@@ -71,7 +72,6 @@ type DefaultModelService = {
   currentSelection?: () => DefaultModelSelection
 }
 
-const VALUE_MODE_RESTRICTED_PROVIDERS = new Set(['antigravity-cli'])
 const MAX_TRACKED_SESSION_PRESETS = 4_096
 
 type AgentPresetRegistryLike = {
@@ -261,11 +261,13 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   declareBundledPreset(ctx, 'value-mode', join(bundledPresetsRoot(), 'value-mode'))
 
   const liveExpertTurns = new WeakMap<Agent['session'], number>()
+  const failureSessions = new WeakSet<Agent['session']>()
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') liveExpertTurns.set(session, event.data.turn)
     else if (event.type === 'turn/end') {
       if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session)
       complexityBySessionId.delete(String(session.id))
+      if (failureSessions.delete(session)) valueModeState.resetExecutorFailure(String(session.id))
     } else if (event.type === 'user/message') {
       const text = extractPromptText((event.data as { content?: unknown } | undefined)?.content)
       if (text) recordSessionComplexity(String(session.id), text)
@@ -306,7 +308,23 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     },
   })
 
-  const reasoningCache = createRouteReasoningCache(ctx.llm)
+  const standalone = createRouteReasoningCache(ctx.llm)
+  type Route = { provider: string; model: string }
+  // Optional Desktop service coalesces exact lookups with context budgeting and vision.
+  const capabilities = () => ctx.get?.('contextBudget', false) as {
+    resolveModel?: (provider: string, model: string) => Promise<LlmResolvedModelInfo | undefined>
+    readModel?: (route: Route) => LlmResolvedModelInfo | undefined
+  } | undefined
+  const reasoningCache = {
+    warm(route: Route) {
+      const shared = capabilities()
+      return shared?.resolveModel && shared.readModel ? shared.resolveModel(route.provider, route.model) : standalone.warm(route)
+    },
+    read(route: Route) {
+      const shared = capabilities()
+      return shared?.resolveModel && shared.readModel ? shared.readModel(route)?.reasoning : standalone.read(route)
+    },
+  }
   const appliedModels = new WeakMap<Agent, { previous: AgentModelSelection | undefined; selected: AgentModelSelection }>()
 
   const effectiveConfigFor = (agent: Agent) => resolveEffectiveConfig(
@@ -390,7 +408,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     const selected = selectRoutedModel(previous, route, reasoningCache.read(route), {
       role: isSubagent ? 'subagent' : 'controller',
       strategy: config.strategy ?? 'balanced',
-      complexity: complexityBySessionId.get(agent.id),
+      complexity: failureSessions.has(agent.session) &&
+        valueModeState.getConsecutiveFailures(agent.id) >= resolveResolvedConfig(config).consecutiveFailuresThreshold
+        ? 'complex' : complexityBySessionId.get(agent.id),
     })
     if (!sameSelection(current, selected)) agent.model.select(selected)
     appliedModels.set(agent, { previous, selected })
@@ -408,8 +428,11 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
 
   warmConfiguredModels()
   ctx.on('llm/adapters-updated', () => {
-    reasoningCache.clear()
+    standalone.clear()
     warmConfiguredModels()
+  })
+  ctx.on('llm/models-updated', () => {
+    standalone.clear()
   })
   ctx.on('settings/document-updated', namespace => {
     if (namespace === 'ui-value-mode' || namespace === 'value-mode' || namespace === 'agent-default-model') {
@@ -434,6 +457,27 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     const text = extractPromptText((message as { content?: unknown } | undefined)?.content)
     if (text) recordSessionComplexity(agent.id, text)
     selectModelForStep(agent)
+  })
+
+  // Respond only at a threshold crossing. Keep the same provider, model, and
+  // request allowance. A successful tool restores the task's normal effort.
+  ctx.on('tools/result', (exec, result) => {
+    const { agent } = exec
+    if (!agent || exec.parent || exec.signal?.aborted) return
+    const applied = appliedModels.get(agent)
+    if (!applied || !sameSelection(agent.model.current(), applied.selected)) return
+    if (result.isError && /DENI|APPROVAL|CANCEL|ABORT|PERMISSION/iu.test(result.error?.info?.code ?? '')) return
+    if (!result.isError && !failureSessions.has(agent.session)) return
+    const threshold = resolveResolvedConfig(effectiveConfigFor(agent)).consecutiveFailuresThreshold
+    const wasElevated = valueModeState.getConsecutiveFailures(agent.id) >= threshold
+    if (result.isError) {
+      failureSessions.add(agent.session)
+      valueModeState.recordExecutorFailure(agent.id)
+    } else {
+      failureSessions.delete(agent.session)
+      valueModeState.resetExecutorFailure(agent.id)
+    }
+    if (wasElevated !== (valueModeState.getConsecutiveFailures(agent.id) >= threshold)) selectModelForStep(agent)
   })
 
   // The SDK fixes model and effort before this event. Observe the actual route
