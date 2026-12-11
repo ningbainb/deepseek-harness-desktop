@@ -1,4 +1,4 @@
-import { A as isArtifactId, C as ARTIFACT_KINDS, D as ARTIFACT_MODES, E as ARTIFACT_MIN_HEIGHT, F as MINDMAP_RUNTIME_PATH, I as ARTIFACT_URL_ATTRIBUTE, L as HTML_ATTRIBUTE, M as normalizeArtifactArgs, N as utf8ByteLength, O as ArtifactValidationError, P as validateArtifactHtml, R as HTML_TAG, S as ARTIFACT_DEFAULT_HEIGHT, T as ARTIFACT_MAX_HEIGHT, _ as MCP_APP_USER_REJECTED, b as mcpAppResourceUri, c as appStorageInput, d as parsePrivateAppSyncRecords, f as privateAppDefinition, g as MCP_APP_TIMEOUT, h as MCP_APP_MIME, j as isArtifactRecord, k as artifactSourceFromMeta, l as parseFlashcardReview, m as MCP_APP_API, o as PRIVATE_APP_TOOL, p as privateAppKinds, r as PRIVATE_APP_API, s as appIdValid, t as APP_STORAGE_QUOTA, u as parsePrivateAppBundle, v as McpAppError, w as ARTIFACT_MAX_BYTES, x as readMcpAppResource, y as asObject, z as isArtifactAttributeUrl } from "./private-app-B7kzb4KX.js";
+import { A as ARTIFACT_MAX_BYTES, B as validateArtifactHtml, C as MCP_APP_USER_REJECTED, D as readMcpAppResource, E as mcpAppResourceUri, F as artifactSourceFromMeta, G as isArtifactAttributeUrl, H as ARTIFACT_URL_ATTRIBUTE, I as isArtifactId, L as isArtifactRecord, M as ARTIFACT_MIN_HEIGHT, N as ARTIFACT_MODES, O as ARTIFACT_DEFAULT_HEIGHT, P as ArtifactValidationError, R as normalizeArtifactArgs, S as MCP_APP_TIMEOUT, T as asObject, U as HTML_ATTRIBUTE, V as MINDMAP_RUNTIME_PATH, W as HTML_TAG, _ as tableFields, b as MCP_APP_API, c as appStorageInput, d as parsePrivateAppSyncRecords, f as privateAppDefinition, g as tableCells, h as newRowKey, j as ARTIFACT_MAX_HEIGHT, k as ARTIFACT_KINDS, l as parseFlashcardReview, m as keepsTableFields, o as PRIVATE_APP_TOOL, p as privateAppKinds, r as PRIVATE_APP_API, s as appIdValid, t as APP_STORAGE_QUOTA, u as parsePrivateAppBundle, w as McpAppError, x as MCP_APP_MIME, y as tableTypes, z as utf8ByteLength } from "./private-app-Btyh9cS8.js";
 import { CHAT_ARTIFACTS_DOCX_TOOL_NAME, CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_TOOL_NAME, CHAT_ARTIFACTS_XLSX_TOOL_NAME } from "./invariant.js";
 import { createRequire } from "node:module";
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
@@ -190,6 +190,15 @@ var PrivateAppStore = class {
 	}
 	pinned(principal) {
 		return this.call("list-pinned", principal, noApp);
+	}
+	unpinned(principal) {
+		return this.call("list-unpinned", principal, noApp);
+	}
+	tableRows(principal, app) {
+		return this.call("table-rows", principal, app);
+	}
+	tableBatch(principal, app, revision, batch) {
+		return this.call("table-batch", principal, app, revision, batch);
 	}
 	exportApp(principal, app, withData) {
 		return this.call("export", principal, app, withData);
@@ -1736,23 +1745,48 @@ function registerPrivateAppRoutes(ctx, store) {
 				if (!allowed(req, peer)) throw new McpAppError(-32001, "Access denied");
 				const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname.slice(PRIVATE_APP_API.length);
 				const owner = privateAppOwner(ctx);
-				const app = /^\/(app_[a-f0-9]{32})(?:\/(pin|export|storage|review))?$/u.exec(path);
+				const readInput = async (limit) => {
+					const data = await body(req, limit);
+					if (privateAppOwner(ctx) !== owner) throw new McpAppError(-32001, "Access denied");
+					return data;
+				};
+				const app = /^\/(app_[a-f0-9]{32})(?:\/(pin|export|storage|review|rows|fields|batch))?$/u.exec(path);
 				let result;
 				if (req.method === "GET" && path === "/pinned") result = await store.pinned(owner);
-				else if (req.method === "POST" && path === "/import") result = await store.importApp(owner, parsePrivateAppBundle(await body(req, APP_STORAGE_QUOTA + 256 * 1024)));
+				else if (req.method === "GET" && path === "/unpinned") result = await store.unpinned(owner);
+				else if (req.method === "POST" && path === "/import") result = await store.importApp(owner, parsePrivateAppBundle(await readInput(APP_STORAGE_QUOTA + 256 * 1024)));
 				else if (app && req.method === "GET" && !app[2]) result = await store.describe(owner, app[1]);
+				else if (app && req.method === "GET" && app[2] === "rows") result = await store.tableRows(owner, app[1]);
 				else if (app?.[2] && req.method === "POST") {
-					const data = await body(req);
+					const data = await readInput(app[2] === "batch" ? APP_STORAGE_QUOTA + 256 * 1024 : void 0);
 					const appId = app[1];
 					const route = app[2];
 					if (route === "pin" && typeof data.pinned === "boolean") result = await store.pin(owner, appId, data.pinned);
 					else if (route === "export") result = await store.exportApp(owner, appId, data.withData === true);
 					else if (route === "review") result = await store.reviewFlashcard(owner, appId, parseFlashcardReview(data));
-					else if (route === "storage" && typeof data.operation === "string") {
+					else if (route === "batch") {
+						if (typeof data.revision !== "number" || !Number.isSafeInteger(data.revision) || data.revision < 1 || !Array.isArray(data.entries) || data.operation !== "append" && data.operation !== "undo") throw new McpAppError(-32602, "Invalid table batch");
+						result = await store.tableBatch(owner, appId, data.revision, {
+							operation: data.operation,
+							entries: data.entries
+						});
+					} else if (route === "fields") {
+						const fields = tableFields(data.fields);
+						if (Object.keys(data).length !== 2 || typeof data.revision !== "number" || !Number.isSafeInteger(data.revision) || data.revision < 1) throw new McpAppError(-32602, "Invalid table edit");
+						const { card } = await store.describe(owner, appId);
+						if (privateAppOwner(ctx) !== owner) throw new McpAppError(-32001, "Access denied");
+						if (card.revision !== data.revision) throw new McpAppError(-32009, "Table changed");
+						if (!card.fields || card.fields.some(({ id, type }, index) => fields[index]?.id !== id || fields[index]?.type !== type)) throw new McpAppError(-32602, "Keep all existing columns and types");
+						result = await store.revise(owner, appId, {
+							...card,
+							fields
+						}, data.revision);
+					} else if (route === "storage" && typeof data.operation === "string") {
 						const args = appStorageInput(data.operation, asObject(data.data) ?? {});
 						result = await store.storage(owner, appId, data.operation, args);
 					} else throw new McpAppError(-32602, "Invalid app action");
 				} else throw new McpAppError(-32004, "Private app route is unavailable");
+				if (privateAppOwner(ctx) !== owner) throw new McpAppError(-32001, "Access denied");
 				respond(res, 200, { result });
 			} catch (error) {
 				const code = error instanceof McpAppError ? error.code : -32e3;
@@ -1773,7 +1807,7 @@ function mountPrivateApps(ctx) {
 		scoped.effect(() => registerPrivateAppRoutes(scoped, store), "chat-artifacts: private apps routes");
 		scoped.effect(() => scoped.tools.register(defineTool$1({
 			name: PRIVATE_APP_TOOL,
-			description: "Create an inline private app for a personal ledger, countdown timer, checklist, Kanban board or flashcards. Use appId with the current revision to update its title or description while retaining all stored data. App data stays local and is not read by this tool.",
+			description: "Create a private local mini-app. Use table for custom forms with searchable records and numeric totals. To revise use appId and current revision. This tool cannot read or write saved records.",
 			parameters: {
 				kind: {
 					type: "string",
@@ -1796,6 +1830,36 @@ function mountPrivateApps(ctx) {
 				revision: {
 					type: "integer",
 					description: "Current revision of the existing app"
+				},
+				fields: {
+					type: "array",
+					description: "Table only. 1-12 fields. Keep existing IDs and types when renaming, reordering or adding fields.",
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							id: {
+								type: "string",
+								required: true,
+								description: "Stable lowercase ID such as cost"
+							},
+							label: {
+								type: "string",
+								required: true,
+								description: "Unique label in the user’s language"
+							},
+							type: {
+								type: "string",
+								required: true,
+								enum: tableTypes
+							}
+						}
+					}
+				},
+				draft: {
+					type: "object",
+					additionalProperties: true,
+					description: "Optional proposed table row keyed by field ID. Dates YYYY-MM-DD, numbers up to 2 decimals, check boolean. User reviews and saves locally."
 				}
 			},
 			output: {
@@ -1805,7 +1869,7 @@ function mountPrivateApps(ctx) {
 				},
 				render: (_args, value) => [{
 					type: "text",
-					text: "Private app " + value.title + " (" + value.appId + ", revision " + value.revision + ") is ready."
+					text: "Private app " + value.title + " (" + value.appId + ", revision " + value.revision + ") is ready." + (value.draft ? " Proposed row awaits user review and has not been saved." : "")
 				}],
 				presentationMeta: (_args, value) => value
 			},
@@ -1818,10 +1882,31 @@ function mountPrivateApps(ctx) {
 					kind: "session",
 					sessionId: agent.session.id
 				}).allowed) throw new McpAppError(-32001, "App creation requires an authorized local conversation");
-				const definition = privateAppDefinition(args);
-				if (args.appId === void 0) return { ...(await store.create(owner, definition)).card };
-				if (!appIdValid(args.appId) || typeof args.revision !== "number" || !Number.isSafeInteger(args.revision) || args.revision < 1) throw new McpAppError(-32602, "An app ID and its current revision are required");
-				return { ...(await store.revise(owner, args.appId, definition, args.revision)).card };
+				let previous;
+				if (args.appId !== void 0 || args.revision !== void 0) {
+					if (!appIdValid(args.appId) || typeof args.revision !== "number" || !Number.isSafeInteger(args.revision) || args.revision < 1) throw new McpAppError(-32602, "An app ID and its current revision are required");
+					previous = (await store.describe(owner, args.appId)).card;
+					if (previous.revision !== args.revision || previous.kind !== args.kind) throw new McpAppError(-32009, "App revision or kind mismatch");
+				}
+				const definition = privateAppDefinition({
+					...previous,
+					...args
+				});
+				if (previous?.fields && !keepsTableFields(previous.fields, definition.fields)) throw new McpAppError(-32602, "Keep each existing field ID and type");
+				if (args.draft && !definition.fields) throw new McpAppError(-32602, "Draft rows require a table");
+				const draft = args.draft ? {
+					key: newRowKey(randomUUID()),
+					value: tableCells(definition.fields, args.draft)
+				} : void 0;
+				execution.signal.throwIfAborted();
+				if (previous && (privateAppOwner(scoped) !== owner || !scoped.userScope.canAccess(scope, {
+					kind: "session",
+					sessionId: agent.session.id
+				}).allowed)) throw new McpAppError(-32001, "App changes require an authorized local conversation");
+				return {
+					...!previous ? (await store.create(owner, definition)).card : JSON.stringify(privateAppDefinition(previous)) === JSON.stringify(definition) ? previous : (await store.revise(owner, previous.appId, definition, previous.revision)).card,
+					...draft ? { draft } : {}
+				};
 			}
 		})), "chat-artifacts: private app tool");
 	});

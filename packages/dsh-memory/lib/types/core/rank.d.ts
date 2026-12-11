@@ -17,6 +17,13 @@ export interface RankedMemory {
     score?: number;
     reasons?: readonly MemoryMatchReason[];
 }
+/** Share term boundaries between retrieval and excerpts. Offsets refer to the
+ * original text, including supplementary Han characters and full-width words. */
+export declare function visitMemoryTerms(text: string, singleHan: string | undefined, emit: (term: string, start: number, end: number) => void, normalizedInput?: boolean): void;
+export declare function memoryQueryTerms(query: string): {
+    singleHan: string | undefined;
+    terms: Set<string>;
+};
 export declare function memoryScopeMatches(item: MemoryItem, query: Pick<MemoryQuery, 'principalId' | 'workspaceId' | 'sessionId'>): boolean;
 /** Rank only the current principal's live memories with deterministic tie breaks. */
 export declare function rankMemories(items: readonly MemoryItem[], query: MemoryQuery): RankedMemory[];

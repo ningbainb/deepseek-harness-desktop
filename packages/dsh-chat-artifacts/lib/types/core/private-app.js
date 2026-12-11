@@ -1,4 +1,5 @@
 import { asObject, McpAppError } from "./mcp-apps.js";
+import { tableCells, tableFields, tableRowKey } from "./private-table.js";
 export const APP_STORAGE_QUOTA = 5 * 1024 * 1024;
 export const APP_VALUE_LIMIT = 96 * 1024;
 export const APP_KEY_LIMIT = 128;
@@ -7,7 +8,7 @@ export const PRIVATE_APP_TOOL = 'dsh_private_app';
 export const PRIVATE_APP_KIND = 'dsh-private-app';
 export const PRIVATE_APP_API = '/api/dsh-private-apps';
 export const PRIVATE_APP_STATE_KEY = 'private-app-state';
-export const privateAppKinds = ['ledger', 'timer', 'checklist', 'kanban', 'flashcards'];
+export const privateAppKinds = ['ledger', 'timer', 'checklist', 'kanban', 'flashcards', 'table'];
 export const flashcardGrades = ['again', 'hard', 'good', 'easy'];
 export function nextDueFlashcard(entries, now) {
     // A timer waking for a later deadline must not replace the question being answered.
@@ -70,7 +71,12 @@ export function privateAppDefinition(value) {
         || data.description !== undefined && (description === undefined || description.length > 500)) {
         throw new McpAppError(-32602, 'Invalid app definition');
     }
-    return { kind: data.kind, title, ...(description ? { description } : {}) };
+    if (data.kind !== 'table' && data.fields !== undefined)
+        throw new McpAppError(-32602, 'Only tables have fields');
+    return {
+        kind: data.kind, title, ...(description ? { description } : {}),
+        ...(data.kind === 'table' ? { fields: tableFields(data.fields) } : {}),
+    };
 }
 export function privateAppCardData(value) {
     const data = asObject(value);
@@ -78,39 +84,100 @@ export function privateAppCardData(value) {
         || !Number.isSafeInteger(data.revision) || data.revision < 1)
         return undefined;
     try {
-        return { ...privateAppDefinition(data), kindMarker: PRIVATE_APP_KIND, appId: data.appId, revision: data.revision };
+        const definition = privateAppDefinition(data);
+        const draft = asObject(data.draft);
+        return {
+            ...definition, kindMarker: PRIVATE_APP_KIND, appId: data.appId, revision: data.revision,
+            ...(draft && definition.fields
+                ? { draft: { key: tableRowKey(draft.key), value: tableCells(definition.fields, draft.value) } } : {}),
+        };
     }
     catch {
         return undefined;
     }
 }
+// Desktop 7 work packs shipped mini-app.dshapp.json with app.items instead
+// of the storage envelope. Convert only those four declarative shapes.
+function workPackBundle(app) {
+    function invalid() { throw new McpAppError(-32602, 'Invalid work pack template'); }
+    function text(input, limit = 250) {
+        if (typeof input !== 'string' || !input.trim() || input.length > limit)
+            invalid();
+        return input.trim();
+    }
+    if (!Array.isArray(app.items) || !app.items.length || app.items.length > 128
+        || typeof app.packId !== 'string' || !/^[a-z0-9-]{1,64}$/u.test(app.packId))
+        invalid();
+    const definition = privateAppDefinition(app);
+    const ids = new Set();
+    const entries = app.items.map(item => {
+        const row = asObject(item);
+        if (!row)
+            invalid();
+        const id = text(row.id, 64);
+        if (ids.has(id))
+            invalid();
+        ids.add(id);
+        switch (definition.kind) {
+            case 'checklist':
+                if (typeof row.done !== 'boolean')
+                    invalid();
+                return { id, text: text(row.text), stage: Number(row.done) };
+            case 'kanban': {
+                const stage = ['verify', 'draft', 'ready'].findIndex(column => column === row.column);
+                if (stage < 0)
+                    invalid();
+                return { id, text: text(row.title), stage };
+            }
+            case 'flashcards': return { id, text: text(row.front), detail: text(row.back, 350), due: 0, repetitions: 0 };
+            case 'ledger':
+                if (typeof row.currency !== 'string' || !/^[A-Z]{3}$/u.test(row.currency)
+                    || typeof row.amount !== 'number' || !/^-?\d{1,7}(?:\.\d{1,2})?$/u.test(String(row.amount)))
+                    invalid();
+                return { id, text: text(row.label), currency: row.currency, cents: Math.round(row.amount * 100) };
+            default: return invalid();
+        }
+    });
+    return { format: 'dshapp', version: 1, definition, entries: [{ key: PRIVATE_APP_STATE_KEY, value: { entries } }] };
+}
 export function parsePrivateAppBundle(value) {
     const data = asObject(value);
+    const app = asObject(data?.app);
+    if (data?.format === 'dshapp' && data.version === 1 && app && data.definition === undefined && data.entries === undefined) {
+        return workPackBundle(app);
+    }
     if (data?.format !== 'dshapp' || data.version !== 1 || !Array.isArray(data.entries) || data.entries.length > APP_ENTRY_LIMIT) {
         throw new McpAppError(-32602, 'Invalid .dshapp file');
     }
     const keys = new Set();
+    const definition = privateAppDefinition(data.definition);
     const entries = data.entries.map(raw => {
         const entry = asObject(raw);
         const key = appStorageKey(entry?.key);
         if (!entry || !Object.hasOwn(entry, 'value') || keys.has(key))
             throw new McpAppError(-32602, 'Invalid .dshapp data');
         keys.add(key);
+        if (definition.fields)
+            return { key: tableRowKey(key), value: tableCells(definition.fields, entry.value) };
         return { key, value: entry.value };
     });
-    return { format: 'dshapp', version: 1, definition: privateAppDefinition(data.definition), entries };
+    return { format: 'dshapp', version: 1, definition, entries };
 }
 export function appStorageInput(operation, data) {
     if (operation === 'keys')
         return {};
-    if (operation === 'get' || operation === 'delete')
+    if (operation === 'get')
         return { key: appStorageKey(data.key) };
-    if (operation === 'set' && Object.hasOwn(data, 'value')) {
+    if (operation === 'delete' || operation === 'set' && Object.hasOwn(data, 'value')) {
         const expected = data.expected;
         if (expected !== undefined && expected !== null && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/u.test(expected))) {
             throw new McpAppError(-32602, 'Invalid storage revision');
         }
-        return { key: appStorageKey(data.key), value: data.value, ...(expected !== undefined ? { expected } : {}) };
+        return {
+            key: appStorageKey(data.key), ...(operation === 'set' ? { value: data.value } : {}),
+            ...(expected !== undefined ? { expected } : {}),
+            ...(data.appRevision !== undefined ? { appRevision: data.appRevision } : {}),
+        };
     }
     throw new McpAppError(-32602, 'Invalid storage operation');
 }

@@ -1,4 +1,4 @@
-import { y as asObject } from "./private-app-B7kzb4KX.js";
+import { T as asObject } from "./private-app-Btyh9cS8.js";
 import { Rating, createEmptyCard, fsrs } from "ts-fsrs";
 //#region src/host/flashcard-schedule.ts
 const scheduler = fsrs();

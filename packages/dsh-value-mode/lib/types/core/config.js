@@ -1,5 +1,6 @@
 export const VALUE_MODE_SETTINGS_NAMESPACE = 'value-mode';
 export const BAI_PROVIDER_ID = 'project-relay';
+export const VALUE_MODE_RESTRICTED_PROVIDERS = new Set(['antigravity-cli']);
 export const DEFAULT_STRATEGY = 'balanced';
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_MAX_CONTEXT_CHARS = 16000;

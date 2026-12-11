@@ -71,6 +71,15 @@ export class PrivateAppStore {
     pinned(principal) {
         return this.call('list-pinned', principal, noApp);
     }
+    unpinned(principal) {
+        return this.call('list-unpinned', principal, noApp);
+    }
+    tableRows(principal, app) {
+        return this.call('table-rows', principal, app);
+    }
+    tableBatch(principal, app, revision, batch) {
+        return this.call('table-batch', principal, app, revision, batch);
+    }
     exportApp(principal, app, withData) {
         return this.call('export', principal, app, withData);
     }

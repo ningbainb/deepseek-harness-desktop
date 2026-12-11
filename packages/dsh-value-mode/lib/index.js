@@ -12,6 +12,7 @@ import z from "@deepseek-ai/schemastery";
 //#region src/core/config.ts
 const VALUE_MODE_SETTINGS_NAMESPACE = "value-mode";
 const BAI_PROVIDER_ID = "project-relay";
+const VALUE_MODE_RESTRICTED_PROVIDERS = /* @__PURE__ */ new Set(["antigravity-cli"]);
 const DEFAULT_STRATEGY = "balanced";
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 const DEFAULT_MAX_CONTEXT_CHARS = 16e3;
@@ -1633,6 +1634,10 @@ function pickNearest(efforts, preferred) {
 		const exact = efforts.find((item) => item.id.toLowerCase() === candidate);
 		if (exact) return exact.id;
 	}
+	if (efforts.every((item) => !EFFORT_RANK.some((name) => name === item.id.toLowerCase()))) {
+		const target = preferred[0];
+		return efforts[Math.round((target === "high" || target === "max" ? 1 : target === "medium" ? .5 : 0) * (efforts.length - 1))].id;
+	}
 	const sorted = [...efforts].sort((a, b) => rankEffort(a.id) - rankEffort(b.id));
 	const targetRank = rankEffort(preferred[0] ?? "medium");
 	let best = sorted[0];
@@ -1656,9 +1661,10 @@ function classifyTaskComplexity(prompt, options) {
 	if (typeof options?.step === "number" && options.step >= 6) return "complex";
 	const text = typeof prompt === "string" ? prompt.trim() : "";
 	if (!text) return "standard";
+	if (text.length >= 600) return "complex";
 	const codeBlockCount = (text.match(/```/gu)?.length ?? 0) / 2;
 	const lineCount = text.split(/\r?\n/u).length;
-	if (text.length >= 600 || codeBlockCount >= 2 || lineCount >= 18 || COMPLEX_KEYWORDS_RE.test(text)) return "complex";
+	if (codeBlockCount >= 2 || lineCount >= 18 || COMPLEX_KEYWORDS_RE.test(text)) return "complex";
 	if (text.length <= 140 && codeBlockCount === 0 && lineCount <= 2 && (SIMPLE_LEADING_RE.test(text) || text.length <= 48)) return "simple";
 	return "standard";
 }
@@ -2208,7 +2214,6 @@ const inject = [
 function bundledPresetsRoot() {
 	return fileURLToPath(new URL("../presets/", import.meta.url));
 }
-const VALUE_MODE_RESTRICTED_PROVIDERS = /* @__PURE__ */ new Set(["antigravity-cli"]);
 const MAX_TRACKED_SESSION_PRESETS = 4096;
 /**
 * Resolve the effective agent preset for a session: live session projection
@@ -2320,11 +2325,13 @@ function apply(ctx, initialConfig = {}) {
 	syncBundledPreset(ctx);
 	declareBundledPreset(ctx, "value-mode", join(bundledPresetsRoot(), "value-mode"));
 	const liveExpertTurns = /* @__PURE__ */ new WeakMap();
+	const failureSessions = /* @__PURE__ */ new WeakSet();
 	ctx.on("session/event", (session, event) => {
 		if (event.type === "turn/start") liveExpertTurns.set(session, event.data.turn);
 		else if (event.type === "turn/end") {
 			if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session);
 			complexityBySessionId.delete(String(session.id));
+			if (failureSessions.delete(session)) valueModeState.resetExecutorFailure(String(session.id));
 		} else if (event.type === "user/message") {
 			const text = extractPromptText(event.data?.content);
 			if (text) recordSessionComplexity(String(session.id), text);
@@ -2359,7 +2366,18 @@ function apply(ctx, initialConfig = {}) {
 			return buildSystemPromptGuidance(config, { role: assembly.agent?.session.header?.origin === "subagent" ? "subagent" : "controller" });
 		}
 	});
-	const reasoningCache = createRouteReasoningCache(ctx.llm);
+	const standalone = createRouteReasoningCache(ctx.llm);
+	const capabilities = () => ctx.get?.("contextBudget", false);
+	const reasoningCache = {
+		warm(route) {
+			const shared = capabilities();
+			return shared?.resolveModel && shared.readModel ? shared.resolveModel(route.provider, route.model) : standalone.warm(route);
+		},
+		read(route) {
+			const shared = capabilities();
+			return shared?.resolveModel && shared.readModel ? shared.readModel(route)?.reasoning : standalone.read(route);
+		}
+	};
 	const appliedModels = /* @__PURE__ */ new WeakMap();
 	const effectiveConfigFor = (agent) => resolveEffectiveConfig(resolveSessionConfig(currentSource(), valueModeState.getSessionOverride(agent.id)), readDefaultExpert(ctx));
 	function routeFor(agent, config) {
@@ -2441,7 +2459,7 @@ function apply(ctx, initialConfig = {}) {
 		const selected = selectRoutedModel(previous, route, reasoningCache.read(route), {
 			role: isSubagent ? "subagent" : "controller",
 			strategy: config.strategy ?? "balanced",
-			complexity: complexityBySessionId.get(agent.id)
+			complexity: failureSessions.has(agent.session) && valueModeState.getConsecutiveFailures(agent.id) >= resolveResolvedConfig(config).consecutiveFailuresThreshold ? "complex" : complexityBySessionId.get(agent.id)
 		});
 		if (!sameSelection(current, selected)) agent.model.select(selected);
 		appliedModels.set(agent, {
@@ -2456,8 +2474,11 @@ function apply(ctx, initialConfig = {}) {
 	}
 	warmConfiguredModels();
 	ctx.on("llm/adapters-updated", () => {
-		reasoningCache.clear();
+		standalone.clear();
 		warmConfiguredModels();
+	});
+	ctx.on("llm/models-updated", () => {
+		standalone.clear();
 	});
 	ctx.on("settings/document-updated", (namespace) => {
 		if (namespace === "ui-value-mode" || namespace === "value-mode" || namespace === "agent-default-model") warmConfiguredModels();
@@ -2476,6 +2497,24 @@ function apply(ctx, initialConfig = {}) {
 		const text = extractPromptText(message?.content);
 		if (text) recordSessionComplexity(agent.id, text);
 		selectModelForStep(agent);
+	});
+	ctx.on("tools/result", (exec, result) => {
+		const { agent } = exec;
+		if (!agent || exec.parent || exec.signal?.aborted) return;
+		const applied = appliedModels.get(agent);
+		if (!applied || !sameSelection(agent.model.current(), applied.selected)) return;
+		if (result.isError && /DENI|APPROVAL|CANCEL|ABORT|PERMISSION/iu.test(result.error?.info?.code ?? "")) return;
+		if (!result.isError && !failureSessions.has(agent.session)) return;
+		const threshold = resolveResolvedConfig(effectiveConfigFor(agent)).consecutiveFailuresThreshold;
+		const wasElevated = valueModeState.getConsecutiveFailures(agent.id) >= threshold;
+		if (result.isError) {
+			failureSessions.add(agent.session);
+			valueModeState.recordExecutorFailure(agent.id);
+		} else {
+			failureSessions.delete(agent.session);
+			valueModeState.resetExecutorFailure(agent.id);
+		}
+		if (wasElevated !== valueModeState.getConsecutiveFailures(agent.id) >= threshold) selectModelForStep(agent);
 	});
 	ctx.on("agent/request", async (payload, next) => {
 		const resolved = await next();
@@ -2561,4 +2600,4 @@ function apply(ctx, initialConfig = {}) {
 	});
 }
 //#endregion
-export { BAI_PROVIDER_ID, Config, DEFAULT_ALLOW_REVIEW, DEFAULT_AUTO_REVIEW_KEYWORDS, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_STRATEGY, VALUE_MODE_RUNTIME_TELEMETRY_PREFIX, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, VALUE_MODE_SETTINGS_NAMESPACE, apply, assessValueModeHealth, buildExpertSystemPrompt, buildSystemPromptGuidance, bundledPresetsRoot, checkRouteAvailability, consultExpertCallView, createConsultExpertTool, dshHome, emitValueModeRuntimeTelemetry, hasExplicitModelRoutes, inject, isCompleteModelRoute, isConfigured, isEffectivelyActive, isPendingBaiModel, isRouteConfigured, isSubagentRequestLimit, name, parseExpertResponse, readValueModeHealth, resolveEffectiveConfig, resolveExpertRoute, resolveResolvedConfig, resolveSessionAgentPreset, resolveSessionConfig, routeErrorType, routeParameters, valueModeState };
+export { BAI_PROVIDER_ID, Config, DEFAULT_ALLOW_REVIEW, DEFAULT_AUTO_REVIEW_KEYWORDS, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_SUBAGENT_REQUESTS_PER_TURN, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_STRATEGY, VALUE_MODE_RESTRICTED_PROVIDERS, VALUE_MODE_RUNTIME_TELEMETRY_PREFIX, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, VALUE_MODE_SETTINGS_NAMESPACE, apply, assessValueModeHealth, buildExpertSystemPrompt, buildSystemPromptGuidance, bundledPresetsRoot, checkRouteAvailability, consultExpertCallView, createConsultExpertTool, dshHome, emitValueModeRuntimeTelemetry, hasExplicitModelRoutes, inject, isCompleteModelRoute, isConfigured, isEffectivelyActive, isPendingBaiModel, isRouteConfigured, isSubagentRequestLimit, name, parseExpertResponse, readValueModeHealth, resolveEffectiveConfig, resolveExpertRoute, resolveResolvedConfig, resolveSessionAgentPreset, resolveSessionConfig, routeErrorType, routeParameters, valueModeState };

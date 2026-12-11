@@ -176,21 +176,51 @@ function toPublicMemoryItem(item) {
 function lexicalText(value) {
 	return value.normalize("NFKC").slice(0, MAX_MEMORY_QUERY_LENGTH);
 }
+/** Share term boundaries between retrieval and excerpts. Offsets refer to the
+* original text, including supplementary Han characters and full-width words. */
+function visitMemoryTerms(text, singleHan, emit, normalizedInput = false) {
+	const matches = text.matchAll(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu);
+	for (const match of matches) {
+		const token = match[0];
+		if (/^\p{Script=Han}+$/u.test(token)) {
+			const characters = [...token];
+			let start = match.index;
+			for (let index = 0; index < characters.length; index++) {
+				const first = characters[index];
+				const second = characters[index + 1];
+				const third = characters[index + 2];
+				if (singleHan === first) emit(first, start, start + first.length);
+				if (second) {
+					const pair = first + second;
+					emit(pair, start, start + pair.length);
+					if (third) emit(pair + third, start, start + pair.length + third.length);
+				}
+				start += first.length;
+			}
+		} else if (token.length > 1) {
+			const start = match.index;
+			const end = start + token.length;
+			const normalized = normalizedInput ? token : token.normalize("NFKC");
+			const full = normalized.toLowerCase();
+			emit(full, start, end);
+			if (normalized === full && !normalized.includes("_")) continue;
+			for (const word of normalized.replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2").replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[_ ]/u)) if (word.length > 1 && word !== full) emit(word, start, end);
+		}
+	}
+}
 function tokens(normalized, singleHan) {
 	const result = /* @__PURE__ */ new Set();
-	if (singleHan !== void 0 && normalized.includes(singleHan)) result.add(singleHan);
-	const matches = normalized.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? [];
-	for (const token of matches) if (/^\p{Script=Han}+$/u.test(token)) {
-		const characters = [...token];
-		for (let index = 0; index < characters.length - 1; index++) {
-			result.add(characters.slice(index, index + 2).join(""));
-			if (index + 2 < characters.length) result.add(characters.slice(index, index + 3).join(""));
-		}
-	} else if (token.length > 1) {
-		result.add(token.toLowerCase());
-		for (const word of token.replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2").replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[_ ]/u)) if (word.length > 1) result.add(word);
-	}
+	visitMemoryTerms(normalized, singleHan, (term) => result.add(term), true);
 	return result;
+}
+function memoryQueryTerms(query) {
+	const text = lexicalText(query);
+	const term = text.trim();
+	const singleHan = /^\p{Script=Han}$/u.test(term) ? term : void 0;
+	return {
+		singleHan,
+		terms: tokens(text, singleHan)
+	};
 }
 function memoryScopeMatches(item, query) {
 	if (item.principalId !== query.principalId) return false;
@@ -208,46 +238,68 @@ function scopeRank(item, query) {
 /** Rank only the current principal's live memories with deterministic tie breaks. */
 function rankMemories(items, query) {
 	const queryText = query.query ?? "";
-	const normalizedQuery = lexicalText(queryText);
-	const term = normalizedQuery.trim();
-	const singleHan = /^\p{Script=Han}$/u.test(term) ? term : void 0;
-	const queryTokens = tokens(normalizedQuery, singleHan);
+	const { singleHan, terms } = memoryQueryTerms(queryText);
+	const listAll = !queryText.trim();
+	if (!listAll && !terms.size) return [];
+	const postings = /* @__PURE__ */ new Map();
+	for (const term of terms) postings.set(term, [
+		[],
+		[],
+		[]
+	]);
+	let count = 0;
+	let totalLength = 0;
 	const corpus = [];
 	for (const item of items) {
 		const rank = scopeRank(item, query);
 		if (rank === void 0) continue;
-		corpus.push({
+		const row = {
 			item,
 			rank,
-			content: tokens(lexicalText(item.content), singleHan),
-			tags: tokens(lexicalText(item.tags.join(" ")), singleHan)
-		});
-	}
-	const frequency = /* @__PURE__ */ new Map();
-	for (const { content, tags } of corpus) for (const term of queryTokens) if (content.has(term) || tags.has(term)) frequency.set(term, (frequency.get(term) ?? 0) + 1);
-	const averageLength = corpus.reduce((sum, row) => sum + row.content.size, 0) / corpus.length || 1;
-	const ranked = [];
-	for (const { item, rank, content, tags } of corpus) {
-		let contentOverlap = 0;
-		let tagOverlap = 0;
-		let score = 0;
-		for (const term of queryTokens) {
-			const contentMatch = Number(content.has(term));
-			const tagMatch = Number(tags.has(term));
-			contentOverlap += contentMatch;
-			tagOverlap += tagMatch;
-			const termWeight = contentMatch + 2 * tagMatch;
-			if (termWeight === 0) continue;
-			const df = frequency.get(term) ?? 0;
-			score += Math.log(1 + (corpus.length - df + .5) / (df + .5)) * (termWeight * 2.2) / (termWeight + 1.2 * (.25 + .75 * content.size / averageLength));
+			length: 0,
+			contentOverlap: 0,
+			tagOverlap: 0,
+			score: 0
+		};
+		if (!listAll) {
+			count++;
+			const content = tokens(lexicalText(item.content), singleHan);
+			const tags = tokens(lexicalText(item.tags.join(" ")), singleHan);
+			row.length = content.size;
+			totalLength += row.length;
+			for (const word of content.size < terms.size ? content : terms) {
+				const buckets = postings.get(word);
+				if (!buckets || !content.has(word)) continue;
+				row.contentOverlap++;
+				buckets[tags.has(word) ? 2 : 0].push(row);
+			}
+			for (const word of tags.size < terms.size ? tags : terms) {
+				const buckets = postings.get(word);
+				if (!buckets || !tags.has(word)) continue;
+				row.tagOverlap++;
+				if (!content.has(word)) buckets[1].push(row);
+			}
+			if (!row.contentOverlap && !row.tagOverlap) continue;
 		}
+		corpus.push(row);
+	}
+	const averageLength = totalLength / count || 1;
+	for (const buckets of postings.values()) {
+		const frequency = buckets[0].length + buckets[1].length + buckets[2].length;
+		if (!frequency) continue;
+		const idf = Math.log(1 + (count - frequency + .5) / (frequency + .5));
+		for (const [index, hits] of buckets.entries()) {
+			const weight = index + 1;
+			for (const row of hits) row.score += idf * (weight * 2.2) / (weight + 1.2 * (.25 + .75 * row.length / averageLength));
+		}
+	}
+	const ranked = [];
+	for (const { item, rank, contentOverlap, tagOverlap, score } of corpus) {
 		const itemOverlap = contentOverlap + tagOverlap * 2;
-		if (queryText.trim() !== "" && itemOverlap === 0) continue;
 		const reasons = contentOverlap ? ["keyword"] : [];
 		if (tagOverlap) reasons.push("tags");
 		if (item.pinned) reasons.push("pinned");
 		const age = Math.max(0, query.now - item.updatedAt);
-		score *= 1 + .15 * Math.exp(-age / (30 * 864e5));
 		ranked.push({
 			item: {
 				...item,
@@ -256,7 +308,7 @@ function rankMemories(items, query) {
 			scopeRank: rank,
 			overlap: itemOverlap,
 			reason: contentOverlap && tagOverlap ? "content-and-tag" : tagOverlap ? "tag" : "content",
-			score,
+			score: score * (1 + .15 * Math.exp(-age / (30 * 864e5))),
 			reasons
 		});
 	}
@@ -319,10 +371,42 @@ function rankIndexedMemories(items, hits) {
 		}];
 	});
 }
-function summarize(item, tier, text, limit) {
+function passageCenter(text, query) {
+	const width = Math.floor(192 / 3);
+	const hits = [];
+	const frequency = /* @__PURE__ */ new Map();
+	let left = 0;
+	let best = 0;
+	let center = 0;
+	visitMemoryTerms(text, query.singleHan, (term, start, end) => {
+		if (!query.terms.has(term)) return;
+		hits.push({
+			term,
+			start
+		});
+		frequency.set(term, (frequency.get(term) ?? 0) + 1);
+		while (left < hits.length - 1 && end - hits[left].start > width) {
+			const old = hits[left++].term;
+			const remaining = frequency.get(old) - 1;
+			if (remaining) frequency.set(old, remaining);
+			else frequency.delete(old);
+		}
+		if (frequency.size > best) {
+			best = frequency.size;
+			center = Math.floor((hits[left].start + end) / 2);
+		}
+	});
+	return center;
+}
+function summarize(item, tier, text, limit, center) {
 	const truncated = text.length > limit;
 	let summary = text;
-	if (truncated) summary = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "").trimEnd() + "…";
+	if (truncated) {
+		const start = Math.max(0, Math.min(text.length - limit + 1, center - Math.floor((limit - 2) / 2)));
+		const end = start === text.length - limit + 1 ? text.length : start + limit - (start ? 2 : 1);
+		const excerpt = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, "").trim();
+		summary = (start ? "…" : "") + excerpt + (end < text.length ? "…" : "");
+	}
 	return {
 		tier,
 		id: item.id,
@@ -335,11 +419,14 @@ function summarize(item, tier, text, limit) {
 function summarizeRecall(items, query, indexed) {
 	const excluded = new Set(query.excluded);
 	const visible = items.filter((item) => !excluded.has(item.id) && matchesRecallScope(item, query));
-	return (indexed && query.indexed ? rankIndexedMemories(visible, query.indexed.matches) : rankMemories(visible, query)).map(({ item, reason, reasons, score }) => {
+	const ranked = indexed && query.indexed ? rankIndexedMemories(visible, query.indexed.matches) : rankMemories(visible, query);
+	let terms;
+	return ranked.map(({ item, reason, reasons, score }) => {
 		const text = item.content.trim().replace(/\s+/gu, " ");
+		const center = text.length > 96 && query.query ? passageCenter(text, terms ??= memoryQueryTerms(query.query)) : 0;
 		return {
-			l0: summarize(item, "L0", text, 96),
-			l1: summarize(item, "L1", text, 320),
+			l0: summarize(item, "L0", text, 96, center),
+			l1: summarize(item, "L1", text, 320, center),
 			expiresAt: item.expiresAt,
 			reason: reason ?? "content",
 			reasons,
@@ -468,4 +555,4 @@ const DEFAULT_GROWTH_MEMORY_REVIEW_STATE = {
 	pending: 0
 };
 //#endregion
-export { MAX_MEMORY_QUERY_LENGTH as A, containsSensitiveMemoryContent as B, rankMemories as C, MAX_MEMORY_INJECTION_ITEMS as D, MAX_MEMORY_ID_LENGTH as E, MEMORY_SENSITIVE_MESSAGE as F, isSafeMemoryId as G, emptyMemorySnapshot as H, MEMORY_SETTINGS_NAMESPACE as I, normalizeMemorySnapshot as K, MemoryValidationError as L, MAX_MEMORY_TAG_LENGTH as M, MAX_PENDING_MEMORY_SUGGESTIONS as N, MAX_MEMORY_INJECTION_LENGTH as O, MEMORY_SCHEMA_VERSION as P, assertMemoryItem as R, memoryScopeMatches as S, MAX_MEMORY_CONTENT_LENGTH as T, isMemoryScope as U, createMemoryItem as V, isMemorySource as W, matchesRecallScope as _, growthCaptureRetryDelay as a, summarizeRecall as b, DEFAULT_MEMORY_REVIEW_STATS as c, parseTurnSource as d, memoryIndexGeneration as f, findRecallRecord as g, MAX_MEMORY_L1_SUMMARY_LENGTH as h, DEFAULT_GROWTH_OBSERVATION_STATE as i, MAX_MEMORY_TAGS as j, MAX_MEMORY_ITEMS as k, isMemoryReviewMode as l, MAX_MEMORY_L0_SUMMARY_LENGTH as m, sameGrowthMemoryReviewCandidate as n, parseGrowthCaptureReference as o, MAX_MEMORY_L0_INJECTION_LENGTH as p, toPublicMemoryItem as q, sameGrowthMemoryReviewSource as r, parseGrowthObservationSource as s, DEFAULT_GROWTH_MEMORY_REVIEW_STATE as t, TURN_CANDIDATE_RETENTION_MS as u, rankIndexedMemories as v, renderMemoryItems as w, MEMORY_PROMPT_SECTION_TEMPLATE as x, renderMemoryRecall as y, assertMemorySnapshot as z };
+export { MAX_MEMORY_INJECTION_LENGTH as A, assertMemoryItem as B, memoryScopeMatches as C, MAX_MEMORY_CONTENT_LENGTH as D, visitMemoryTerms as E, MAX_PENDING_MEMORY_SUGGESTIONS as F, isMemoryScope as G, containsSensitiveMemoryContent as H, MEMORY_SCHEMA_VERSION as I, normalizeMemorySnapshot as J, isMemorySource as K, MEMORY_SENSITIVE_MESSAGE as L, MAX_MEMORY_QUERY_LENGTH as M, MAX_MEMORY_TAGS as N, MAX_MEMORY_ID_LENGTH as O, MAX_MEMORY_TAG_LENGTH as P, MEMORY_SETTINGS_NAMESPACE as R, memoryQueryTerms as S, renderMemoryItems as T, createMemoryItem as U, assertMemorySnapshot as V, emptyMemorySnapshot as W, toPublicMemoryItem as Y, matchesRecallScope as _, growthCaptureRetryDelay as a, summarizeRecall as b, DEFAULT_MEMORY_REVIEW_STATS as c, parseTurnSource as d, memoryIndexGeneration as f, findRecallRecord as g, MAX_MEMORY_L1_SUMMARY_LENGTH as h, DEFAULT_GROWTH_OBSERVATION_STATE as i, MAX_MEMORY_ITEMS as j, MAX_MEMORY_INJECTION_ITEMS as k, isMemoryReviewMode as l, MAX_MEMORY_L0_SUMMARY_LENGTH as m, sameGrowthMemoryReviewCandidate as n, parseGrowthCaptureReference as o, MAX_MEMORY_L0_INJECTION_LENGTH as p, isSafeMemoryId as q, sameGrowthMemoryReviewSource as r, parseGrowthObservationSource as s, DEFAULT_GROWTH_MEMORY_REVIEW_STATE as t, TURN_CANDIDATE_RETENTION_MS as u, rankIndexedMemories as v, rankMemories as w, MEMORY_PROMPT_SECTION_TEMPLATE as x, renderMemoryRecall as y, MemoryValidationError as z };

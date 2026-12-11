@@ -1,35 +1,36 @@
 import { type PrivateAppCardData } from '../core/private-app.ts';
 export declare function openSqliteEndpoint(options: unknown): {
-    dispatch(operation: string, args: readonly unknown[]): PrivateAppCardData[] | {
-        card: PrivateAppCardData;
-        pinned: boolean;
+    dispatch(operation: string, args: readonly unknown[]): string[] | PrivateAppCardData[] | {
+        deleted: boolean;
+        saved?: undefined;
+        revision?: undefined;
     } | {
         saved: boolean;
         revision: string;
+        deleted?: undefined;
     } | {
         keys: import("node:sqlite").SQLOutputValue[];
         found?: undefined;
         value?: undefined;
         revision?: undefined;
-        deleted?: undefined;
     } | {
         found: boolean;
         value: unknown;
         revision: string;
         keys?: undefined;
-        deleted?: undefined;
     } | {
         found: boolean;
         revision: null;
         keys?: undefined;
         value?: undefined;
-        deleted?: undefined;
     } | {
-        deleted: boolean;
-        keys?: undefined;
-        found?: undefined;
-        value?: undefined;
-        revision?: undefined;
+        format: string;
+        version: number;
+        definition: import("../core/private-app.ts").PrivateAppDefinition;
+        entries: {
+            key: import("node:sqlite").SQLOutputValue;
+            value: any;
+        }[];
     } | {
         id: string;
         revision: import("node:sqlite").SQLOutputValue;
@@ -46,26 +47,20 @@ export declare function openSqliteEndpoint(options: unknown): {
     }[] | {
         added: number;
         skipped: number;
-    } | Promise<{
+    } | {
+        card: PrivateAppCardData;
+        pinned: boolean;
+    } | {
+        key: import("node:sqlite").SQLOutputValue;
+        value: any;
+        revision: string;
+    }[] | Promise<{
         value: {
             entries: unknown[];
         };
         revision: string;
     }> | {
-        format: string;
-        version: number;
-        definition: import("../core/private-app.ts").PrivateAppDefinition;
-        entries: {
-            key: import("node:sqlite").SQLOutputValue;
-            value: any;
-        }[];
-        pinned?: undefined;
-    } | {
         pinned: boolean;
-        format?: undefined;
-        version?: undefined;
-        definition?: undefined;
-        entries?: undefined;
     };
     close(): void;
 };

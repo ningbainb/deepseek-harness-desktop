@@ -1,7 +1,7 @@
 import React from 'react';
 import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client';
 import { BAI_PROVIDER_ID, type ModelRouteSelection } from '../core/config.ts';
-import { type ModelCatalogLoader } from './model-catalog.ts';
+import { type ModelCatalogLoader, type ValueModeModelCatalog } from './model-catalog.ts';
 export type { ValueModeModelCatalog } from './model-catalog.ts';
 export interface ModelPickerProps {
     title: string;
@@ -9,6 +9,7 @@ export interface ModelPickerProps {
     onSelect: (selection: ModelRouteSelection) => void;
     onClose: () => void;
     fetchModels?: ModelCatalogLoader;
+    onCatalog?: (catalog: ValueModeModelCatalog) => void;
 }
 export { BAI_PROVIDER_ID };
 /** Keep the Desktop-recommended bai provider first without disturbing the catalog's remaining order. */

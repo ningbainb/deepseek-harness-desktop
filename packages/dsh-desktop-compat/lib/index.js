@@ -14688,7 +14688,7 @@ function registerPilotWorkflowRuntime(ctx) {
 	const folderWatchers = /* @__PURE__ */ new Map();
 	const webPollers = /* @__PURE__ */ new Map();
 	const retryTimers = /* @__PURE__ */ new Map();
-	const inFlightWorkflows = /* @__PURE__ */ new Set();
+	const inFlightWorkflows = /* @__PURE__ */ new Map();
 	const pendingApprovals = /* @__PURE__ */ new Map();
 	const activeRunBudgets = /* @__PURE__ */ new Map();
 	const getWorkspaces = () => {
@@ -14721,6 +14721,12 @@ function registerPilotWorkflowRuntime(ctx) {
 		retryTimers.delete(id);
 		clearTimeout(timer);
 	};
+	const revokeWorkflow = (id) => {
+		pendingApprovals.delete(id);
+		clearRetryTimer(id);
+		const running = inFlightWorkflows.get(id);
+		if (running) running.revoked = true;
+	};
 	const disposeBudgetGuard = ctx.on("llm/stream", async function* (request, next) {
 		const sessionId = request.sessionId ? String(request.sessionId) : void 0;
 		const budget = sessionId ? activeRunBudgets.get(sessionId) : void 0;
@@ -14750,7 +14756,11 @@ function registerPilotWorkflowRuntime(ctx) {
 		const spec = coordinator.list().find((item) => item.id === workflowId);
 		if (!spec || !spec.enabled) return;
 		if (spec.approval.mode === "before-run" && !options.approved) {
-			pendingApprovals.set(workflowId, receipt);
+			clearRetryTimer(workflowId);
+			pendingApprovals.set(workflowId, {
+				...receipt,
+				approvalId: randomUUID()
+			});
 			ctx.emit?.("pilot/workflow-approval-required", {
 				workflowId,
 				title: spec.title,
@@ -14779,7 +14789,8 @@ function registerPilotWorkflowRuntime(ctx) {
 		const workspaces = getWorkspaces();
 		const cwd = (spec.trigger.folderPath ? resolveContainedFolder(spec.trigger.folderPath, workspaces) : void 0)?.workspacePath ?? workspaces[0]?.path;
 		if (!cwd) return;
-		inFlightWorkflows.add(workflowId);
+		const run = { revoked: false };
+		inFlightWorkflows.set(workflowId, run);
 		const sessionId = SessionId(`pilot-wf-${spec.id.replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 32)}-${Date.now().toString(36)}`);
 		const maxRequests = Math.max(1, spec.budget.maxRequests ?? 12);
 		activeRunBudgets.set(String(sessionId), {
@@ -14812,6 +14823,7 @@ function registerPilotWorkflowRuntime(ctx) {
 					agentCtx.on("agent/request-error", async ({ failure }, next) => failure.code === "PILOT_WORKFLOW_REQUEST_CAP" ? void 0 : next(), { prepend: true });
 				}
 			});
+			if (disposed || run.revoked) return;
 			const { agent } = handle;
 			agent.followup(freezeMessage({
 				id: MessageId(`pilot-wf-msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`),
@@ -14833,7 +14845,7 @@ function registerPilotWorkflowRuntime(ctx) {
 			await handle?.dispose().catch(() => {});
 			inFlightWorkflows.delete(workflowId);
 		}
-		if (disposed) return;
+		if (disposed || run.revoked) return;
 		const recovery = coordinator.recordOutcome(spec.id, outcome, errorMessage, { sessionId: String(sessionId) });
 		if (recovery.action === "pause") syncWatchers();
 		else if (recovery.action === "retry" && recovery.retryAfterMs && recovery.retryAfterMs > 0) {
@@ -14969,6 +14981,7 @@ function registerPilotWorkflowRuntime(ctx) {
 	coordinator = {
 		register(spec) {
 			baseCoordinator.register(spec);
+			revokeWorkflow(spec.id);
 			persist();
 			syncWatchers();
 		},
@@ -14976,8 +14989,7 @@ function registerPilotWorkflowRuntime(ctx) {
 			const removed = baseCoordinator.remove(id);
 			stopFolderWatcher(id);
 			stopWebPoller(id);
-			clearRetryTimer(id);
-			pendingApprovals.delete(id);
+			revokeWorkflow(id);
 			if (removed) persist();
 			return removed;
 		},
@@ -14986,7 +14998,10 @@ function registerPilotWorkflowRuntime(ctx) {
 		recordOutcome(id, outcome, error, meta) {
 			const result = baseCoordinator.recordOutcome(id, outcome, error, meta);
 			persist();
-			if (result.action === "pause") syncWatchers();
+			if (result.action === "pause") {
+				revokeWorkflow(id);
+				syncWatchers();
+			}
 			return result;
 		},
 		matchEvent: (event) => baseCoordinator.matchEvent(event),
@@ -15058,11 +15073,25 @@ function registerPilotWorkflowRuntime(ctx) {
 						});
 						return;
 					}
+					if (body.decision !== "approve" && body.decision !== "deny") {
+						sendJson(response, 400, {
+							ok: false,
+							error: "invalid-decision"
+						});
+						return;
+					}
 					const pending = pendingApprovals.get(workflowId);
 					if (!pending) {
 						sendJson(response, 404, {
 							ok: false,
 							error: "no-pending-approval"
+						});
+						return;
+					}
+					if (body.approvalId !== pending.approvalId) {
+						sendJson(response, 409, {
+							ok: false,
+							error: "stale-approval"
 						});
 						return;
 					}
@@ -15288,6 +15317,147 @@ function registerPilotWorkflowRuntime(ctx) {
 	};
 }
 //#endregion
+//#region src/model-capabilities.ts
+const MAX_ROUTES = 128;
+const TTL_MS = 5 * 6e4;
+const LOOKUP_MS = 2500;
+const MAX_WAIT_MS = 5e3;
+/** One bounded cache per Desktop host. No probing with user content or speculative model calls. */
+function createModelCapabilities(ctx) {
+	const routes = /* @__PURE__ */ new Map();
+	const waits = /* @__PURE__ */ new Set();
+	const key = (route) => JSON.stringify([route.provider, route.model]);
+	let delayedRequests = 0;
+	let restoredLookups = 0;
+	let disposed = false;
+	function invalidate(provider) {
+		for (const [id, entry] of routes) {
+			if (provider !== void 0 && entry.provider !== provider) continue;
+			routes.delete(id);
+			entry.cancel?.();
+		}
+	}
+	function resolve(provider, model) {
+		if (!provider || !model || disposed) return Promise.resolve(void 0);
+		const id = key({
+			provider,
+			model
+		});
+		const entry = routes.get(id) ?? {
+			provider,
+			expires: 0,
+			failures: 0,
+			coolUntil: 0
+		};
+		routes.delete(id);
+		routes.set(id, entry);
+		if (routes.size > MAX_ROUTES) {
+			const oldest = routes.keys().next().value;
+			const victim = routes.get(oldest);
+			routes.delete(oldest);
+			victim?.cancel?.();
+		}
+		if (entry.pending) return entry.pending;
+		if (entry.expires > Date.now()) return Promise.resolve(entry.metadata);
+		const llm = ctx.get("llm", false);
+		if (typeof llm?.resolveModelInfo !== "function") return Promise.resolve(void 0);
+		const controller = new AbortController();
+		const deadline = new Promise((done) => {
+			entry.cancel = () => {
+				controller.abort();
+				done(void 0);
+			};
+		});
+		const timer = setTimeout(entry.cancel, LOOKUP_MS);
+		timer.unref?.();
+		const lookup = Promise.resolve().then(() => controller.signal.aborted ? void 0 : llm.resolveModelInfo(provider, model, controller.signal)).catch(() => void 0);
+		entry.pending = Promise.race([lookup, deadline]).then((metadata) => {
+			clearTimeout(timer);
+			entry.pending = void 0;
+			entry.cancel = void 0;
+			if (routes.get(id) !== entry) return;
+			if (metadata?.provider === provider && metadata.id === model) {
+				if (entry.failures) restoredLookups++;
+				entry.failures = 0;
+				entry.metadata = metadata;
+				entry.expires = Date.now() + TTL_MS;
+				return metadata;
+			}
+			entry.metadata = void 0;
+			entry.expires = Date.now() + Math.min(6e4, 1e3 * 2 ** Math.min(entry.failures++, 6));
+		});
+		return entry.pending;
+	}
+	function read(route) {
+		const entry = routes.get(key(route));
+		return entry && entry.expires > Date.now() ? entry.metadata : void 0;
+	}
+	function observeFailure(route, failure) {
+		const entry = routes.get(key(route));
+		if (!entry) return;
+		if ([
+			"UNSUPPORTED_CONTENT",
+			"UNKNOWN_MODEL",
+			"MODEL_UNSUPPORTED",
+			"UNSUPPORTED_REASONING_EFFORT"
+		].includes(failure.code)) {
+			routes.delete(key(route));
+			entry.cancel?.();
+			return;
+		}
+		const wait = failure.providerRetryAfterMs;
+		if ((failure.status === 429 || failure.code === "RATE_LIMIT" || failure.status === 503) && wait !== void 0 && Number.isFinite(wait) && wait > 0 && wait <= MAX_WAIT_MS) entry.coolUntil = Math.max(entry.coolUntil, Date.now() + Math.ceil(wait));
+	}
+	function waitForRoute(route, signal) {
+		if (!signal || signal.aborted) return;
+		const remaining = (routes.get(key(route))?.coolUntil ?? 0) - Date.now();
+		if (remaining <= 0 || remaining > MAX_WAIT_MS) return;
+		delayedRequests++;
+		return new Promise((done) => {
+			const finish = () => {
+				clearTimeout(timer);
+				waits.delete(finish);
+				signal.removeEventListener("abort", finish);
+				done();
+			};
+			const timer = setTimeout(finish, remaining);
+			waits.add(finish);
+			signal.addEventListener("abort", finish, { once: true });
+		});
+	}
+	const unregister = [ctx.on("llm/adapters-updated", () => invalidate()), ctx.on("llm/models-updated", invalidate)];
+	return {
+		read,
+		resolve,
+		observeFailure,
+		waitForRoute,
+		stats() {
+			let known = 0, vision = 0, failed = 0;
+			const now = Date.now();
+			for (const entry of routes.values()) {
+				if (entry.failures) failed++;
+				if (entry.metadata && entry.expires > now) {
+					known++;
+					if (entry.metadata.inputModalities?.includes("image")) vision++;
+				}
+			}
+			return {
+				known,
+				vision,
+				failed,
+				restoredLookups,
+				delayedRequests
+			};
+		},
+		dispose() {
+			disposed = true;
+			for (const finish of waits) finish();
+			unregister.forEach((stop) => stop());
+			invalidate();
+		}
+	};
+}
+//#endregion
 //#region src/context-budget.ts
 const CJK_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/gu;
 const CODE_PUNCT_RE = /[{}[\]()<>:=;,.+\-*/!&|^~?%#@\\]/gu;
@@ -15331,8 +15501,9 @@ function estimateTextTokensForModel(text, modelId) {
 	if (!text) return 0;
 	const family = classifyModelFamily(modelId);
 	const rates = FAMILY_RATES[family];
-	const cjkCount = text.match(CJK_RE)?.length ?? 0;
-	const codeCount = text.match(CODE_PUNCT_RE)?.length ?? 0;
+	let cjkCount = 0, codeCount = 0;
+	while (CJK_RE.test(text)) cjkCount++;
+	while (CODE_PUNCT_RE.test(text)) codeCount++;
 	const remaining = Math.max(0, text.length - cjkCount - codeCount);
 	const total = cjkCount / rates.cjkCharsPerToken + codeCount / rates.codeCharsPerToken + remaining / rates.latinCharsPerToken;
 	return Math.max(1, Math.ceil(total));
@@ -15396,7 +15567,6 @@ function defaultContextWindowForFamily(family) {
 	}
 }
 const MAX_TRACKED_CONTEXT_SESSIONS = 64;
-const MAX_CACHED_MODEL_WINDOWS = 128;
 function installContextBudgetService(ctx) {
 	const counters = {
 		monitoredRequests: 0,
@@ -15406,41 +15576,19 @@ function installContextBudgetService(ctx) {
 		latestLevel: "normal"
 	};
 	const sessionPressures = /* @__PURE__ */ new Map();
-	const modelWindows = /* @__PURE__ */ new Map();
-	const pendingLookups = /* @__PURE__ */ new Set();
-	const warmModelWindow = (provider, model) => {
-		if (!provider || !model) return;
-		const key = `${provider}:${model}`;
-		if (modelWindows.has(key) || pendingLookups.has(key)) return;
-		const llm = ctx.get("llm", false);
-		if (typeof llm?.resolveModelInfo !== "function") return;
-		pendingLookups.add(key);
-		Promise.resolve().then(() => llm.resolveModelInfo(provider, model, AbortSignal.timeout(2500))).then((info) => {
-			const win = info?.context?.contextWindow;
-			if (typeof win === "number" && Number.isFinite(win) && win >= 8192) {
-				modelWindows.set(key, Math.floor(win));
-				while (modelWindows.size > MAX_CACHED_MODEL_WINDOWS) {
-					const oldest = modelWindows.keys().next().value;
-					if (oldest === void 0) break;
-					modelWindows.delete(oldest);
-				}
-			}
-		}).catch(() => {}).finally(() => {
-			pendingLookups.delete(key);
-		});
-	};
-	const disposeAdapters = ctx.on("llm/adapters-updated", () => {
-		modelWindows.clear();
-	});
+	const capabilities = createModelCapabilities(ctx);
 	const disposeSessionEnd = ctx.on("session/disposed", (session) => {
 		sessionPressures.delete(String(session.id));
 	});
 	const disposeStream = ctx.on("llm/stream", async function* (request, next) {
-		warmModelWindow(request.provider, request.model);
+		capabilities.resolve(request.provider, request.model);
+		const cooldown = capabilities.waitForRoute(request, request.signal);
+		if (cooldown) await cooldown;
 		let lastUsage;
 		try {
 			for await (const chunk of next()) {
 				if (chunk.type === "usage") lastUsage = chunk.usage;
+				if (chunk.type === "finish" && chunk.reason.kind === "error") capabilities.observeFailure(request, chunk.reason.failure);
 				yield chunk;
 			}
 		} finally {
@@ -15448,8 +15596,8 @@ function installContextBudgetService(ctx) {
 				const used = Math.max(0, Number(lastUsage.inputTokens ?? 0) || 0) + Math.max(0, Number(lastUsage.cacheReadTokens ?? 0) || 0) + Math.max(0, Number(lastUsage.cacheWriteTokens ?? 0) || 0);
 				if (used > 0) {
 					const family = classifyModelFamily(request.model);
-					const routeKey = request.provider && request.model ? `${request.provider}:${request.model}` : "";
-					const pressure = assessContextPressure(used, allocateContextBudget((routeKey ? modelWindows.get(routeKey) : void 0) ?? defaultContextWindowForFamily(family), request.model, request.maxTokens));
+					const modelInfo = capabilities.read(request);
+					const pressure = assessContextPressure(used, allocateContextBudget(modelInfo?.context?.contextWindow ?? defaultContextWindowForFamily(family), request.model, request.maxTokens ?? modelInfo?.defaultMaxTokens));
 					counters.monitoredRequests += 1;
 					counters.latestLevel = pressure.level;
 					counters.maxUtilization = Math.max(counters.maxUtilization, Math.round(pressure.utilization * 1e3) / 1e3);
@@ -15469,11 +15617,18 @@ function installContextBudgetService(ctx) {
 			}
 		}
 	}, { global: true });
-	const dispose = ctx.provide("contextBudget", createContextBudgetService(() => ({ ...counters }), (sessionId) => sessionPressures.get(sessionId)));
+	const dispose = ctx.provide("contextBudget", {
+		...createContextBudgetService(() => ({
+			...counters,
+			capabilities: capabilities.stats()
+		}), (sessionId) => sessionPressures.get(sessionId)),
+		resolveModel: capabilities.resolve,
+		readModel: capabilities.read
+	});
 	return () => {
 		disposeStream();
 		disposeSessionEnd();
-		disposeAdapters();
+		capabilities.dispose();
 		dispose();
 	};
 }
@@ -15520,17 +15675,25 @@ function installCacheOptimizer(ctx) {
 	let byFamily = createByFamily();
 	let prefixBustCount = 0;
 	const sessionPrefix = /* @__PURE__ */ new Map();
+	const immutableHashes = /* @__PURE__ */ new WeakMap();
 	const observePrefixStability = (request) => {
 		const sessionId = request.sessionId ? String(request.sessionId) : void 0;
 		if (!sessionId) return;
-		const systemText = extractLeadingSystemText(request);
-		if (!systemText) return;
-		const hash = createHash("sha256").update(systemText).digest("hex").slice(0, 16);
+		const first = !request.system && Array.isArray(request.messages) ? request.messages[0] : void 0;
+		const frozen = first?.role === "system" && Object.isFrozen(first) && Object.isFrozen(first.content) && (!Array.isArray(first.content) || first.content.every(Object.isFrozen));
+		let hash = frozen ? immutableHashes.get(first) : void 0;
+		if (!hash) {
+			const systemText = extractLeadingSystemText(request);
+			if (!systemText) return;
+			hash = createHash("sha256").update(systemText).digest("hex").slice(0, 16);
+			if (frozen) immutableHashes.set(first, hash);
+		}
 		const model = request.model ?? "";
 		const prev = sessionPrefix.get(sessionId);
-		if (prev && prev.model === model && prev.hash !== hash) prefixBustCount += 1;
+		if (prev && prev.provider === request.provider && prev.model === model && prev.hash !== hash) prefixBustCount += 1;
 		sessionPrefix.delete(sessionId);
 		sessionPrefix.set(sessionId, {
+			provider: request.provider,
 			model,
 			hash
 		});
@@ -15544,9 +15707,12 @@ function installCacheOptimizer(ctx) {
 		if (!usage) return;
 		const family = classifyModelFamily(model);
 		const bucket = byFamily[family];
-		const input = Math.max(0, Number(usage.inputTokens ?? 0) || 0);
-		const cacheRead = Math.max(0, Number(usage.cacheReadTokens ?? 0) || 0);
-		const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens ?? 0) || 0);
+		const { inputTokens: input, cacheReadTokens: cacheRead = 0, cacheWriteTokens: cacheWrite = 0 } = usage;
+		if (![
+			input,
+			cacheRead,
+			cacheWrite
+		].every((value) => Number.isSafeInteger(value) && value >= 0)) return;
 		bucket.requests += 1;
 		if (cacheRead > 0) bucket.cacheHitRequests += 1;
 		bucket.inputTokens += input;
@@ -15646,10 +15812,28 @@ const DELEGATION_TOOLS = /* @__PURE__ */ new Set([
 	"subagent_fork",
 	"consult_expert"
 ]);
+const JSON_READ_TOOLS = /* @__PURE__ */ new Set([
+	"fast_read_files",
+	"fast_search",
+	"fast_follow",
+	"fast_result",
+	"fast_stat",
+	"fast_ast_search",
+	"fast_table"
+]);
+/** Only compact an exact nbfast JSON projection. Never rebuild text from a redacted or partial result. */
+function compactProjection(value, text) {
+	if (text.length < 256 || text.length > 131072 || !text.startsWith("{\n  \"")) return;
+	try {
+		if (JSON.stringify(value, null, 2) !== text) return;
+		const compact = JSON.stringify(value);
+		if (compact.length + 64 <= text.length) return compact;
+	} catch {}
+}
 function canonicalize(value, depth = 0) {
 	if (depth > 8 || value === null || typeof value !== "object") return value;
 	if (Array.isArray(value)) return value.map((item) => canonicalize(item, depth + 1));
-	const sorted = {};
+	const sorted = Object.create(null);
 	for (const key of Object.keys(value).sort()) sorted[key] = canonicalize(value[key], depth + 1);
 	return sorted;
 }
@@ -15658,17 +15842,15 @@ function stableHash(value) {
 	return createHash("sha256").update(text).digest("hex").slice(0, 24);
 }
 function normalizePathKey(rawPath) {
-	return rawPath.trim().replace(/\\/gu, "/").toLowerCase();
+	return process.platform === "win32" ? rawPath.replace(/\\/gu, "/") : rawPath;
 }
 function targetFromRecord(record) {
 	const rawPath = record.path ?? record.Path ?? record.file_path ?? record.filePath ?? record.file;
 	if (typeof rawPath !== "string" || rawPath.trim() === "") return void 0;
 	const pathKey = normalizePathKey(rawPath);
-	const start = record.offset ?? record.start_line ?? record.StartLine ?? record.startLine ?? "";
-	const end = record.limit ?? record.end_line ?? record.EndLine ?? record.endLine ?? "";
 	return {
 		pathKey,
-		rangeKey: `${pathKey}|${String(start)}|${String(end)}`
+		rangeKey: `${pathKey}|${stableHash(record)}`
 	};
 }
 function readTargetsFromArgs(args) {
@@ -15711,7 +15893,7 @@ function delegationPromptKey(args) {
 	const record = args;
 	const prompt = record.prompt ?? record.Prompt ?? record.question ?? record.task;
 	if (typeof prompt !== "string" || prompt.trim() === "") return void 0;
-	return stableHash(prompt.trim().replace(/\s+/gu, " ").toLowerCase());
+	return stableHash(record);
 }
 function normalizeErrorSignature(raw) {
 	return raw.trim().replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/gu, "<ts>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, "<uuid>").replace(/\b(?:req|call|pid|id)[=:\s_-]*[0-9a-f]{6,}\b/giu, "<id>").replace(/\b\d+(?:\.\d+)?\s*(?:ms|s)\b/giu, "<dur>").replace(/\s+/gu, " ").slice(0, 160);
@@ -15742,7 +15924,9 @@ function installLoopGuard(ctx) {
 	const counters = {
 		blockedReads: 0,
 		blockedRetries: 0,
-		blockedDelegations: 0
+		blockedDelegations: 0,
+		compactedResults: 0,
+		removedBytes: 0
 	};
 	const stateFor = (sessionId) => {
 		let state = sessions.get(sessionId);
@@ -15765,7 +15949,7 @@ function installLoopGuard(ctx) {
 		clearSession(String(session.id));
 	});
 	const disposeTurnEvent = ctx.on("session/event", (session, event) => {
-		if (event.type === "turn/end") clearSession(String(session.id));
+		if (event.type === "turn/end" || String(event.type) === "compaction/summary" || typeof event.surfaceOp === "object" && event.surfaceOp?.op === "replace") clearSession(String(session.id));
 	});
 	const disposePre = ctx.on("tools/pre-execute", async (exec, next) => {
 		const sessionId = exec.agent?.session?.id ? String(exec.agent.session.id) : void 0;
@@ -15779,6 +15963,7 @@ function installLoopGuard(ctx) {
 			} else state.readCounts.clear();
 		}
 		const readTargets = READ_TOOLS.has(toolName) ? readTargetsFromArgs(exec.arguments) : [];
+		for (const target of readTargets) target.rangeKey += `|${toolName}`;
 		if (readTargets.length > 0) {
 			if (readTargets.every((target) => (state.readCounts.get(target.rangeKey) ?? 0) >= 2)) {
 				counters.blockedReads += 1;
@@ -15819,12 +16004,17 @@ function installLoopGuard(ctx) {
 			...readTargets.length > 0 ? { readKeys: readTargets.map((target) => target.rangeKey) } : {},
 			...pendingDelegationKey ? { delegationKey: pendingDelegationKey } : {}
 		});
-		const decision = await next();
-		if (decision && typeof decision === "object" && "kind" in decision && decision.kind === "deny") {
-			if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey);
-			if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId);
+		let admitted = false;
+		try {
+			const decision = await next();
+			admitted = decision?.kind === "allow" || decision?.kind === "ask";
+			return decision;
+		} finally {
+			if (!admitted) {
+				if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey);
+				if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId);
+			}
 		}
-		return decision;
 	});
 	const disposePost = ctx.on("tools/post-execute", async (exec, result, next) => {
 		const decision = await next();
@@ -15835,6 +16025,7 @@ function installLoopGuard(ctx) {
 		if (!state || !meta) return decision;
 		state.lastCallKeyByCallId.delete(exec.callId);
 		if (meta.delegationKey) state.inFlightDelegationKeys.delete(meta.delegationKey);
+		if (decision && decision.kind !== "accept") return decision;
 		const errorSig = extractResultError(result);
 		if (errorSig) {
 			const prev = state.failureCounts.get(meta.argsKey);
@@ -15845,9 +16036,33 @@ function installLoopGuard(ctx) {
 		} else {
 			state.failureCounts.delete(meta.argsKey);
 			if (meta.delegationKey) state.delegationKeys.add(meta.delegationKey);
-			if (meta.readKeys) for (const rangeKey of meta.readKeys) state.readCounts.set(rangeKey, (state.readCounts.get(rangeKey) ?? 0) + 1);
+			const batch = result.value;
+			if (meta.readKeys && !(batch?.error || batch?.spilled || Array.isArray(batch?.items) && batch.items.some((item) => item?.error))) for (const rangeKey of meta.readKeys) state.readCounts.set(rangeKey, (state.readCounts.get(rangeKey) ?? 0) + 1);
+			if (decision?.kind === "accept" && !exec.parent && !result.isError && JSON_READ_TOOLS.has(exec.name) && decision.content === void 0 && decision.value === void 0 && result.content.length === 1) {
+				const original = result.content[0];
+				if (original?.type === "text") {
+					const text = compactProjection(result.value, original.text);
+					if (text) {
+						counters.compactedResults++;
+						counters.removedBytes += original.text.length - text.length;
+						return {
+							...decision,
+							content: [{
+								...original,
+								text
+							}]
+						};
+					}
+				}
+			}
 		}
 		return decision;
+	});
+	const disposeResult = ctx.on("tools/result", (exec) => {
+		const state = exec.agent && sessions.get(String(exec.agent.session.id));
+		const meta = state?.lastCallKeyByCallId.get(exec.callId);
+		if (meta?.delegationKey) state?.inFlightDelegationKeys.delete(meta.delegationKey);
+		state?.lastCallKeyByCallId.delete(exec.callId);
 	});
 	const service = {
 		stats: () => ({ ...counters }),
@@ -15857,6 +16072,7 @@ function installLoopGuard(ctx) {
 	return () => {
 		disposePre();
 		disposePost();
+		disposeResult();
 		disposeSessionEnd();
 		disposeTurnEvent();
 		disposeService();

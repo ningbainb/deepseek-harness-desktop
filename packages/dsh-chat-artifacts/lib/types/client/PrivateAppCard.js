@@ -2,37 +2,20 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { asObject, McpAppError } from "../core/mcp-apps.js";
 import { APP_STORAGE_QUOTA, PRIVATE_APP_API, PRIVATE_APP_STATE_KEY, flashcardGrades, nextDueFlashcard, privateAppCardData, } from "../core/private-app.js";
+import { PrivateTable } from "./PrivateTable.js";
+import { readAppState, updateEntry } from "../core/private-app-state.js";
 import { downloadDiagram } from "./diagram-export.js";
 import css from './artifact.module.css';
 const UPDATE = 'dsh-private-app-pin-changed';
+// The same table can be open in a conversation and in the sidebar. Only broadcast
+// committed changes to these components, never to the page or the transcript.
+const rowChanges = new EventTarget();
+function publishRows(appId, rows, keys) {
+    rowChanges.dispatchEvent(new CustomEvent(appId, { detail: { rows, keys } }));
+}
 const OWNER_HEADER = { 'x-dsh-private-apps': '1', 'content-type': 'application/json' };
 const storageKey = PRIVATE_APP_STATE_KEY;
 const canUseApps = () => typeof window !== 'undefined' && window.self === window.top && window.location.protocol === 'dsh-runtime:';
-function appState(raw) {
-    const value = asObject(raw);
-    const entries = [];
-    if (Array.isArray(value?.entries)) {
-        for (const input of value.entries.slice(0, 128)) {
-            const item = asObject(input);
-            if (typeof item?.id !== 'string' || typeof item.text !== 'string' || !item.text.trim())
-                continue;
-            const fsrs = asObject(item.fsrs);
-            entries.push({
-                id: item.id.slice(0, 64), text: item.text.slice(0, 250),
-                ...(typeof item.detail === 'string' ? { detail: item.detail.slice(0, 350) } : {}),
-                ...(typeof item.cents === 'number' && Number.isSafeInteger(item.cents) ? { cents: item.cents } : {}),
-                ...(item.stage === 0 || item.stage === 1 || item.stage === 2 ? { stage: item.stage } : {}),
-                ...(typeof item.due === 'number' && Number.isSafeInteger(item.due) ? { due: item.due } : {}),
-                ...(typeof item.repetitions === 'number' && Number.isSafeInteger(item.repetitions) ? { repetitions: item.repetitions } : {}),
-                ...(fsrs ? { fsrs } : {}),
-            });
-        }
-    }
-    return {
-        entries,
-        ...(typeof value?.deadline === 'number' && Number.isSafeInteger(value.deadline) ? { deadline: value.deadline } : {}),
-    };
-}
 async function action(path, body, signal) {
     const request = { headers: OWNER_HEADER, signal, cache: 'no-store', credentials: 'same-origin' };
     const response = await fetch(PRIVATE_APP_API + path, body === undefined ? request : { ...request, method: 'POST', body: JSON.stringify(body) });
@@ -45,11 +28,13 @@ async function action(path, body, signal) {
 }
 export function PrivateAppCard({ initial, t }) {
     const [app, setApp] = useState(initial);
+    const [records, setRecords] = useState([]);
     const [state, setState] = useState({ entries: [] });
     const [revision, setRevision] = useState(null);
     const [pinned, setPinned] = useState(false);
     const [pending, setPending] = useState(false);
     const [ready, setReady] = useState(false);
+    const [readOnly, setReadOnly] = useState(false);
     const [notice, setNotice] = useState();
     const [withData, setWithData] = useState(false);
     const [showAnswer, setShowAnswer] = useState();
@@ -58,10 +43,29 @@ export function PrivateAppCard({ initial, t }) {
     const base = '/' + initial.appId;
     const local = canUseApps();
     const loadState = useCallback(async (signal) => {
+        const info = asObject(await action(base, undefined, signal));
+        const latest = privateAppCardData(info?.card);
+        if (!latest)
+            throw new McpAppError(-32000, 'Invalid app');
+        if (signal?.aborted)
+            return;
+        setApp(previous => previous.appId === latest.appId && previous.revision > latest.revision ? previous : latest);
+        setPinned(info?.pinned === true);
+        if (latest.kind === 'table') {
+            rowChanges.dispatchEvent(new CustomEvent('definition:' + latest.appId, { detail: latest }));
+            const rows = await action(base + '/rows', undefined, signal);
+            if (!Array.isArray(rows))
+                throw new McpAppError(-32000, 'Missing table records');
+            if (!signal?.aborted)
+                setRecords(rows.reverse());
+            return;
+        }
         const raw = asObject(await action(base + '/storage', { operation: 'get', data: { key: storageKey } }, signal));
         if (signal?.aborted)
             return;
-        setState(appState(raw?.value));
+        const parsed = raw?.found === false ? { entries: [] } : readAppState(latest.kind, raw?.value);
+        setReadOnly(!parsed);
+        setState(parsed ?? { entries: [] });
         setRevision(typeof raw?.revision === 'string' ? raw.revision : null);
         setNow(Date.now());
     }, [base]);
@@ -71,12 +75,6 @@ export function PrivateAppCard({ initial, t }) {
         const abort = new AbortController();
         const load = async () => {
             try {
-                const raw = asObject(await action(base, undefined, abort.signal));
-                const latest = privateAppCardData(raw?.card);
-                if (!latest || abort.signal.aborted)
-                    return;
-                setApp(latest);
-                setPinned(raw?.pinned === true);
                 await loadState(abort.signal);
                 if (!abort.signal.aborted)
                     setReady(true);
@@ -90,6 +88,26 @@ export function PrivateAppCard({ initial, t }) {
         void load();
         return () => abort.abort();
     }, [initial.revision, local, base, loadState]);
+    useEffect(() => {
+        if (!local || app.kind !== 'table')
+            return;
+        const receive = (event) => {
+            const { keys, rows } = event.detail;
+            const changed = new Set(keys);
+            setRecords(previous => [...rows, ...previous.filter(entry => !changed.has(entry.key))]
+                .sort((a, b) => a.key === b.key ? 0 : a.key > b.key ? -1 : 1));
+        };
+        rowChanges.addEventListener(app.appId, receive);
+        const revise = (event) => {
+            const next = event.detail;
+            setApp(previous => previous.revision < next.revision ? next : previous);
+        };
+        rowChanges.addEventListener('definition:' + app.appId, revise);
+        return () => {
+            rowChanges.removeEventListener(app.appId, receive);
+            rowChanges.removeEventListener('definition:' + app.appId, revise);
+        };
+    }, [app.appId, app.kind, local]);
     useEffect(() => {
         if (!state.deadline || state.deadline <= Date.now())
             return;
@@ -129,6 +147,8 @@ export function PrivateAppCard({ initial, t }) {
                 setNotice('private.conflict');
                 await loadState().catch(() => setNotice('private.failed'));
             }
+            else if (error instanceof McpAppError && error.code === -32005)
+                setNotice('private.full');
             else
                 setNotice('private.failed');
         }
@@ -136,7 +156,46 @@ export function PrivateAppCard({ initial, t }) {
             setPending(false);
         }
     }
-    function save(next) {
+    function changeRow({ key, expected, value }, done) {
+        void run(async () => {
+            const raw = asObject(await action(base + '/storage', {
+                operation: value ? 'set' : 'delete', data: { key, expected, value, appRevision: app.revision },
+            }));
+            if (value ? typeof raw?.revision !== 'string' : raw?.deleted !== true)
+                throw new McpAppError(-32000, 'Row update failed');
+            const row = value ? { key, value, revision: raw.revision } : undefined;
+            publishRows(app.appId, row ? [row] : [], [key]);
+            done(row?.revision ?? null);
+        });
+    }
+    function changeBatch(batch, done) {
+        void run(async () => {
+            const revisions = await action(base + '/batch', { ...batch, revision: app.revision });
+            if (!Array.isArray(revisions) || revisions.length !== (batch.operation === 'append' ? batch.entries.length : 0)
+                || !revisions.every(value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value))) {
+                throw new McpAppError(-32000, 'Missing table revisions');
+            }
+            const rows = batch.operation === 'append'
+                ? batch.entries.map((entry, index) => ({ ...entry, revision: revisions[index] })) : [];
+            publishRows(app.appId, rows, batch.entries.map(entry => entry.key));
+            done(rows.map(({ key, revision }) => ({ key, revision })));
+        });
+    }
+    function changeFields(fields, revision, done) {
+        void run(async () => {
+            const result = asObject(await action(base + '/fields', { revision, fields }));
+            const card = privateAppCardData(result?.card);
+            if (!card?.fields || card.appId !== app.appId || card.revision <= revision)
+                throw new McpAppError(-32000, 'Table edit failed');
+            rowChanges.dispatchEvent(new CustomEvent('definition:' + card.appId, { detail: card }));
+            window.dispatchEvent(new Event(UPDATE));
+            setNotice('private.fieldsSaved');
+            done();
+        });
+    }
+    function save(next, resetForm = false) {
+        if (readOnly)
+            return;
         return run(async () => {
             const raw = asObject(await action(base + '/storage', {
                 operation: 'set', data: { key: storageKey, value: next, expected: revision },
@@ -145,7 +204,8 @@ export function PrivateAppCard({ initial, t }) {
                 throw new McpAppError(-32000, 'Missing app data revision');
             setState(next);
             setRevision(raw.revision);
-            form.current?.reset();
+            if (resetForm)
+                form.current?.reset();
         });
     }
     function add(event) {
@@ -155,19 +215,26 @@ export function PrivateAppCard({ initial, t }) {
             const minutes = Number(fields.get('value'));
             if (Number.isFinite(minutes) && minutes > 0 && minutes <= 1440) {
                 setNow(Date.now());
-                void save({ entries: [], deadline: Date.now() + Math.ceil(minutes * 60_000) });
+                void save({ ...state, entries: [], deadline: Date.now() + Math.ceil(minutes * 60_000) }, true);
             }
             return;
         }
         const text = String(fields.get('label') ?? '').trim();
-        if (!text || state.entries.length >= 128)
+        if (!text)
             return;
+        if (state.entries.length >= 128) {
+            setNotice('private.full');
+            return;
+        }
         const entry = { id: crypto.randomUUID(), text };
         if (app.kind === 'ledger') {
             const amount = Number(fields.get('value'));
             if (!Number.isFinite(amount) || Math.abs(amount) > 10_000_000)
                 return;
             entry.cents = Math.round(amount * 100);
+            const currency = fields.get('currency');
+            if (typeof currency === 'string' && /^[A-Z]{3}$/u.test(currency))
+                entry.currency = currency;
         }
         if (app.kind === 'checklist' || app.kind === 'kanban')
             entry.stage = 0;
@@ -179,10 +246,7 @@ export function PrivateAppCard({ initial, t }) {
             entry.due = 0;
             entry.repetitions = 0;
         }
-        void save({ entries: [...state.entries, entry] });
-    }
-    function update(item, changes) {
-        void save({ entries: state.entries.map(entry => entry.id === item.id ? { ...entry, ...changes } : entry) });
+        void save({ ...state, entries: [...state.entries, entry] }, true);
     }
     function review(item, grade) {
         if (!revision)
@@ -191,7 +255,10 @@ export function PrivateAppCard({ initial, t }) {
             const raw = asObject(await action(base + '/review', { cardId: item.id, grade, expected: revision }));
             if (typeof raw?.revision !== 'string')
                 throw new McpAppError(-32000, 'Missing app data revision');
-            setState(appState(raw.value));
+            const updated = readAppState(app.kind, raw.value);
+            if (!updated)
+                throw new McpAppError(-32000, 'Invalid app data');
+            setState(updated);
             setRevision(raw.revision);
             setShowAnswer(undefined);
             setNow(Date.now());
@@ -199,6 +266,7 @@ export function PrivateAppCard({ initial, t }) {
     }
     function exportApp() {
         return run(async () => {
+            setWithData(false);
             const bundle = await action(base + '/export', { withData });
             const name = app.title.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '_').replace(/[ .]+$/u, '') || 'private-app';
             downloadDiagram(name + '.dshapp', new Blob([JSON.stringify(bundle)], { type: 'application/json' }));
@@ -206,16 +274,23 @@ export function PrivateAppCard({ initial, t }) {
     }
     const remaining = Math.max(0, Math.ceil(((state.deadline ?? 0) - now) / 1000));
     const timer = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
-    const total = state.entries.reduce((sum, entry) => sum + (entry.cents ?? 0), 0);
+    const totals = new Map();
+    if (app.kind === 'ledger') {
+        for (const { currency = '', cents = 0 } of state.entries)
+            totals.set(currency, (totals.get(currency) ?? 0) + cents);
+        if (!totals.size)
+            totals.set('', 0);
+    }
     const due = app.kind === 'flashcards' ? nextDueFlashcard(state.entries, now) : undefined;
     const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries;
-    const disabled = !ready || pending;
-    return _jsxs("section", { className: css.privateApp, "data-private-app-id": app.appId, "aria-label": app.title, children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: app.title }), local && _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => void run(async () => {
+    const busy = !ready || pending;
+    const disabled = busy || readOnly;
+    return _jsxs("section", { className: css.privateApp, "data-private-app-id": app.appId, "aria-label": app.title, children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: app.title }), local && _jsx("button", { type: "button", className: css.actionButton, disabled: busy, onClick: () => void run(async () => {
                             const desired = !pinned;
                             await action(base + '/pin', { pinned: desired });
                             setPinned(desired);
                             window.dispatchEvent(new Event(UPDATE));
-                        }), children: t(pinned ? 'private.unpin' : 'private.pin') })] }), app.description && _jsx("p", { children: app.description }), !local ? _jsx("p", { children: t('private.desktop') }) : _jsxs(_Fragment, { children: [app.kind === 'timer' && _jsx("output", { className: css.privateTimer, "aria-label": t('private.remaining'), children: timer }), app.kind === 'ledger' && _jsxs("output", { children: [t('private.balance'), " ", (total / 100).toFixed(2)] }), app.kind === 'flashcards' && ready && rows.length === 0 && _jsx("p", { children: t('private.noDue') }), rows.length > 0 && _jsx("ul", { className: css.privateItems, children: rows.map(item => _jsxs("li", { children: [app.kind === 'checklist' ? _jsxs("label", { children: [_jsx("input", { type: "checkbox", checked: item.stage === 1, disabled: disabled, onChange: () => update(item, { stage: item.stage === 1 ? 0 : 1 }) }), item.text] }) : _jsx("span", { children: item.text }), app.kind === 'ledger' && _jsx("span", { children: ((item.cents ?? 0) / 100).toFixed(2) }), app.kind === 'kanban' && _jsxs("select", { "aria-label": t('private.status'), disabled: disabled, value: item.stage ?? 0, onChange: event => update(item, { stage: Number(event.currentTarget.value) }), children: [_jsx("option", { value: "0", children: t('private.todo') }), _jsx("option", { value: "1", children: t('private.doing') }), _jsx("option", { value: "2", children: t('private.done') })] }), app.kind === 'flashcards' && (showAnswer !== item.id ? _jsx("button", { type: "button", className: css.actionButton, onClick: () => setShowAnswer(item.id), children: t('private.answer') }) : _jsxs(_Fragment, { children: [_jsx("p", { children: item.detail }), flashcardGrades.map(grade => _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => review(item, grade), children: t(grade === 'good' ? 'private.remembered' : `private.${grade}`) }, grade))] })), _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => void save({ entries: state.entries.filter(entry => entry.id !== item.id) }), children: t('private.remove') })] }, item.id)) }), _jsxs("form", { className: css.privateControls, ref: form, onSubmit: add, children: [app.kind !== 'timer' && _jsx("input", { required: true, disabled: disabled, name: "label", maxLength: 250, "aria-label": t(app.kind === 'flashcards' ? 'private.question' : 'private.entry'), placeholder: t(app.kind === 'flashcards' ? 'private.question' : 'private.entry') }), app.kind === 'ledger' && _jsx("input", { required: true, disabled: disabled, name: "value", type: "number", step: "0.01", "aria-label": t('private.amount'), placeholder: t('private.amount') }), app.kind === 'timer' && _jsx("input", { required: true, disabled: disabled, name: "value", type: "number", min: "0.1", max: "1440", step: "0.1", "aria-label": t('private.minutes'), placeholder: t('private.minutes') }), app.kind === 'flashcards' && _jsx("input", { required: true, disabled: disabled, name: "value", maxLength: 350, "aria-label": t('private.answer'), placeholder: t('private.answer') }), _jsx("button", { type: "submit", className: css.actionButton, disabled: disabled, children: t(app.kind === 'timer' ? 'private.start' : 'private.add') }), app.kind === 'timer' && state.deadline !== undefined && _jsx("button", { type: "button", disabled: disabled, className: css.actionButton, onClick: () => void save({ entries: [] }), children: t('private.reset') })] }), _jsxs("footer", { className: css.privateControls, children: [_jsxs("label", { children: [_jsx("input", { type: "checkbox", checked: withData, onChange: event => setWithData(event.currentTarget.checked) }), t('private.includeData')] }), _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => void exportApp(), children: t('private.export') })] }), notice && _jsx("p", { role: "status", children: t(notice) })] })] });
+                        }), children: t(pinned ? 'private.unpin' : 'private.pin') })] }), app.description && _jsx("p", { children: app.description }), !local ? _jsx("p", { children: t('private.desktop') }) : _jsxs(_Fragment, { children: [app.kind === 'timer' && _jsx("output", { className: css.privateTimer, "aria-label": t('private.remaining'), children: timer }), [...totals].map(([currency, total]) => _jsxs("output", { children: [t('private.balance'), " ", (total / 100).toFixed(2), " ", currency] }, currency)), readOnly && _jsx("p", { role: "alert", children: t('private.readOnly') }), app.kind === 'flashcards' && ready && !readOnly && rows.length === 0 && _jsx("p", { children: t('private.noDue') }), rows.length > 0 && _jsx("ul", { className: css.privateItems, children: rows.map(item => _jsxs("li", { children: [app.kind === 'checklist' ? _jsxs("label", { children: [_jsx("input", { type: "checkbox", checked: item.stage === 1, disabled: disabled, onChange: () => void save(updateEntry(state, item.id, item.stage === 1 ? 0 : 1, app.kind)) }), item.text] }) : _jsx("span", { children: item.text }), app.kind === 'ledger' && _jsxs("span", { children: [((item.cents ?? 0) / 100).toFixed(2), " ", item.currency] }), app.kind === 'kanban' && _jsxs("select", { "aria-label": t('private.status'), disabled: disabled, value: item.stage ?? 0, onChange: event => void save(updateEntry(state, item.id, Number(event.currentTarget.value), app.kind)), children: [_jsx("option", { value: "0", children: t('private.todo') }), _jsx("option", { value: "1", children: t('private.doing') }), _jsx("option", { value: "2", children: t('private.done') })] }), app.kind === 'flashcards' && (showAnswer !== item.id ? _jsx("button", { type: "button", className: css.actionButton, onClick: () => setShowAnswer(item.id), children: t('private.answer') }) : _jsxs(_Fragment, { children: [_jsx("p", { children: item.detail }), flashcardGrades.map(grade => _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => review(item, grade), children: t(grade === 'good' ? 'private.remembered' : `private.${grade}`) }, grade))] })), _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => void save({ ...state, entries: state.entries.filter(entry => entry.id !== item.id) }), children: t('private.remove') })] }, item.id)) }), app.fields ? _jsx(PrivateTable, { app: app, fields: app.fields, rows: records, disabled: disabled, draft: initial.draft, onChange: changeRow, onFields: changeFields, onBatch: changeBatch, t: t }, app.appId) : _jsxs("form", { className: css.privateControls, ref: form, onSubmit: add, children: [app.kind !== 'timer' && _jsx("input", { required: true, disabled: disabled, name: "label", maxLength: 250, "aria-label": t(app.kind === 'flashcards' ? 'private.question' : 'private.entry'), placeholder: t(app.kind === 'flashcards' ? 'private.question' : 'private.entry') }), app.kind === 'ledger' && _jsx("input", { required: true, disabled: disabled, name: "value", type: "number", step: "0.01", "aria-label": t('private.amount'), placeholder: t('private.amount') }), app.kind === 'ledger' && _jsx("input", { disabled: disabled, name: "currency", size: 6, maxLength: 3, pattern: "[a-zA-Z]{3}", "aria-label": t('private.currency'), placeholder: t('private.currency'), onInput: event => { event.currentTarget.value = event.currentTarget.value.toUpperCase(); } }), app.kind === 'timer' && _jsx("input", { required: true, disabled: disabled, name: "value", type: "number", min: "0.1", max: "1440", step: "0.1", "aria-label": t('private.minutes'), placeholder: t('private.minutes') }), app.kind === 'flashcards' && _jsx("input", { required: true, disabled: disabled, name: "value", maxLength: 350, "aria-label": t('private.answer'), placeholder: t('private.answer') }), _jsx("button", { type: "submit", className: css.actionButton, disabled: disabled, children: t(app.kind === 'timer' ? 'private.start' : 'private.add') }), app.kind === 'timer' && state.deadline !== undefined && _jsx("button", { type: "button", disabled: disabled, className: css.actionButton, onClick: () => void save({ ...state, deadline: undefined }), children: t('private.reset') })] }), _jsxs("footer", { className: css.privateControls, children: [_jsxs("label", { children: [_jsx("input", { type: "checkbox", disabled: busy, checked: withData, onChange: event => setWithData(event.currentTarget.checked) }), t('private.includeData')] }), _jsx("button", { type: "button", className: css.actionButton, disabled: busy, onClick: () => void exportApp(), children: t('private.export') })] }), notice && _jsx("p", { role: "status", children: t(notice) })] })] });
 }
 function PrivateAppsIcon({ size }) {
     return _jsxs("svg", { width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [_jsx("rect", { x: "2.2", y: "2.2", width: "4.6", height: "4.6", rx: "1.2" }), _jsx("rect", { x: "9.2", y: "2.2", width: "4.6", height: "4.6", rx: "1.2" }), _jsx("rect", { x: "2.2", y: "9.2", width: "4.6", height: "4.6", rx: "1.2" }), _jsx("rect", { x: "9.2", y: "9.2", width: "4.6", height: "4.6", rx: "1.2" })] });
@@ -225,42 +300,59 @@ export function PrivateAppsSidebar({ t, wide }) {
     const fileInput = useRef(null);
     const [open, setOpen] = useState(false);
     const [apps, setApps] = useState([]);
+    const [unpinned, setUnpinned] = useState(false);
     const [selected, setSelected] = useState();
     const [error, setError] = useState(false);
     const [importing, setImporting] = useState(false);
-    const load = useCallback(async () => {
-        try {
-            const value = await action('/pinned');
-            if (Array.isArray(value))
-                setApps(value.flatMap(item => privateAppCardData(item) ?? []));
-        }
-        catch {
-            setError(true);
-        }
-    }, []);
     useEffect(() => {
         if (!open)
             return;
-        void load();
-        const refresh = () => { void load(); };
+        let active;
+        const refresh = () => {
+            active?.abort();
+            active = new AbortController();
+            const { signal } = active;
+            void action(unpinned ? '/unpinned' : '/pinned', undefined, signal).then(value => {
+                if (!signal.aborted && Array.isArray(value))
+                    setApps(value.flatMap(item => privateAppCardData(item) ?? []));
+            }).catch(() => { if (!signal.aborted)
+                setError(true); });
+        };
+        setApps([]);
+        refresh();
         window.addEventListener(UPDATE, refresh);
-        return () => window.removeEventListener(UPDATE, refresh);
-    }, [open, load]);
-    async function importFile(file) {
-        if (!file || importing)
+        return () => {
+            active?.abort();
+            window.removeEventListener(UPDATE, refresh);
+        };
+    }, [open, unpinned]);
+    async function importApp(file) {
+        if (importing)
             return;
         setImporting(true);
         setError(false);
         try {
-            if (file.size > APP_STORAGE_QUOTA + 256 * 1024)
+            if (file && file.size > APP_STORAGE_QUOTA + 256 * 1024)
                 throw new Error('Oversized app');
-            const bundle = asObject(JSON.parse(await file.text()));
+            const bundle = file ? asObject(JSON.parse(await file.text())) : {
+                format: 'dshapp', version: 1, entries: [],
+                definition: {
+                    title: t('private.tracker'), kind: 'table',
+                    fields: [
+                        { id: 'item', label: t('private.item'), type: 'text' },
+                        { id: 'cost', label: t('private.amount'), type: 'number' },
+                        { id: 'date', label: t('private.date'), type: 'date' },
+                        { id: 'paid', label: t('private.paid'), type: 'check' },
+                    ],
+                },
+            };
             if (!bundle)
                 throw new Error('Invalid app');
             const result = asObject(await action('/import', bundle));
             const card = privateAppCardData(result?.card);
             if (!card)
                 throw new Error('Invalid imported app');
+            setUnpinned(false);
             setSelected(card);
             window.dispatchEvent(new Event(UPDATE));
         }
@@ -277,8 +369,13 @@ export function PrivateAppsSidebar({ t, wide }) {
         return null;
     return _jsxs(_Fragment, { children: [_jsxs("button", { type: "button", className: css.privateSidebarTrigger, "data-private-app-sidebar": "", "data-wide": wide ? 'wide' : 'rail', title: t('private.sidebar'), "aria-label": t('private.sidebar'), onClick: () => {
                     setSelected(undefined);
+                    setUnpinned(false);
                     setError(false);
                     dialog.current?.showModal();
                     setOpen(true);
-                }, children: [_jsx(PrivateAppsIcon, { size: wide ? 15 : 18 }), wide && _jsx("span", { className: css.privateSidebarLabel, children: t('private.sidebar') })] }), _jsxs("dialog", { className: css.privateDialog, ref: dialog, onClose: () => { setOpen(false); setSelected(undefined); }, "aria-label": t('private.sidebar'), children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: t('private.sidebar') }), _jsx("button", { type: "button", className: css.actionButton, onClick: () => dialog.current?.close(), children: t('card.close') })] }), _jsx("input", { type: "file", accept: ".dshapp", ref: fileInput, hidden: true, onChange: event => void importFile(event.currentTarget.files?.[0]) }), _jsxs("div", { className: css.privateControls, children: [_jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => fileInput.current?.click(), children: t('private.import') }), selected && _jsx("button", { type: "button", className: css.actionButton, onClick: () => setSelected(undefined), children: t('private.back') })] }), error && _jsx("p", { role: "status", children: t('private.failed') }), selected ? _jsx(PrivateAppCard, { initial: selected, t: t }, selected.appId) : _jsx("ul", { className: css.privateItems, children: apps.map(app => _jsx("li", { children: _jsx("button", { type: "button", className: css.actionButton, onClick: () => setSelected(app), children: app.title }) }, app.appId)) })] })] });
+                }, children: [_jsx(PrivateAppsIcon, { size: wide ? 15 : 18 }), wide && _jsx("span", { className: css.privateSidebarLabel, children: t('private.sidebar') })] }), _jsxs("dialog", { className: css.privateDialog, ref: dialog, onClose: () => { setOpen(false); setSelected(undefined); }, "aria-label": t('private.sidebar'), children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: t('private.sidebar') }), _jsx("button", { type: "button", className: css.actionButton, onClick: () => dialog.current?.close(), children: t('card.close') })] }), _jsx("input", { type: "file", accept: ".dshapp,.dshapp.json", ref: fileInput, hidden: true, onChange: event => {
+                            const file = event.currentTarget.files?.[0];
+                            if (file)
+                                void importApp(file);
+                        } }), !selected && _jsx("p", { className: css.privateHint, children: t('private.example') }), _jsxs("div", { className: css.privateControls, children: [!selected && _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => void importApp(), children: t('private.startTracker') }), !selected && _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => { setUnpinned(value => !value); setError(false); }, children: t(unpinned ? 'private.pinned' : 'private.unpinned') }), _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => fileInput.current?.click(), children: t('private.import') }), selected && _jsx("button", { type: "button", className: css.actionButton, onClick: () => setSelected(undefined), children: t('private.back') })] }), error && _jsx("p", { role: "status", children: t('private.failed') }), selected ? _jsx(PrivateAppCard, { initial: selected, t: t }, selected.appId) : _jsx("ul", { className: css.privateItems, children: apps.map(app => _jsx("li", { children: _jsx("button", { type: "button", className: css.actionButton, onClick: () => setSelected(app), children: app.title }) }, app.appId)) })] })] });
 }

@@ -1,4 +1,4 @@
-import { memoryScopeMatches, rankMemories } from "./rank.js";
+import { memoryQueryTerms, memoryScopeMatches, rankMemories, visitMemoryTerms } from "./rank.js";
 import { MAX_MEMORY_INJECTION_ITEMS } from "./schema.js";
 export const MAX_MEMORY_L0_SUMMARY_LENGTH = 96;
 export const MAX_MEMORY_L1_SUMMARY_LENGTH = 320;
@@ -26,11 +26,44 @@ export function rankIndexedMemories(items, hits) {
             }];
     });
 }
-function summarize(item, tier, text, limit) {
+// Prefer the passage covering the most distinct query terms, so a repeated
+// header cannot outweigh a specific decision later in the record. Reserve a
+// third of the L0 window for context, including negation and qualifiers.
+function passageCenter(text, query) {
+    const width = Math.floor(MAX_MEMORY_L0_SUMMARY_LENGTH * 2 / 3);
+    const hits = [];
+    const frequency = new Map();
+    let left = 0;
+    let best = 0;
+    let center = 0;
+    visitMemoryTerms(text, query.singleHan, (term, start, end) => {
+        if (!query.terms.has(term))
+            return;
+        hits.push({ term, start });
+        frequency.set(term, (frequency.get(term) ?? 0) + 1);
+        while (left < hits.length - 1 && end - hits[left].start > width) {
+            const old = hits[left++].term;
+            const remaining = frequency.get(old) - 1;
+            if (remaining)
+                frequency.set(old, remaining);
+            else
+                frequency.delete(old);
+        }
+        if (frequency.size > best) {
+            best = frequency.size;
+            center = Math.floor((hits[left].start + end) / 2);
+        }
+    });
+    return center;
+}
+function summarize(item, tier, text, limit, center) {
     const truncated = text.length > limit;
     let summary = text;
     if (truncated) {
-        summary = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…';
+        const start = Math.max(0, Math.min(text.length - limit + 1, center - Math.floor((limit - 2) / 2)));
+        const end = start === text.length - limit + 1 ? text.length : start + limit - (start ? 2 : 1);
+        const excerpt = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '').trim();
+        summary = (start ? '…' : '') + excerpt + (end < text.length ? '…' : '');
     }
     return { tier, id: item.id, updatedAt: item.updatedAt, scope: item.scope, summary, truncated };
 }
@@ -38,11 +71,14 @@ export function summarizeRecall(items, query, indexed) {
     const excluded = new Set(query.excluded);
     const visible = items.filter(item => !excluded.has(item.id) && matchesRecallScope(item, query));
     const ranked = indexed && query.indexed ? rankIndexedMemories(visible, query.indexed.matches) : rankMemories(visible, query);
+    let terms;
     return ranked.map(({ item, reason, reasons, score }) => {
         const text = item.content.trim().replace(/\s+/gu, ' ');
+        const center = text.length > MAX_MEMORY_L0_SUMMARY_LENGTH && query.query
+            ? passageCenter(text, terms ??= memoryQueryTerms(query.query)) : 0;
         return {
-            l0: summarize(item, 'L0', text, MAX_MEMORY_L0_SUMMARY_LENGTH),
-            l1: summarize(item, 'L1', text, MAX_MEMORY_L1_SUMMARY_LENGTH),
+            l0: summarize(item, 'L0', text, MAX_MEMORY_L0_SUMMARY_LENGTH, center),
+            l1: summarize(item, 'L1', text, MAX_MEMORY_L1_SUMMARY_LENGTH, center),
             expiresAt: item.expiresAt,
             reason: reason ?? 'content', reasons, score,
         };

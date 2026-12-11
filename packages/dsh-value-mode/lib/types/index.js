@@ -9,7 +9,7 @@
 import { lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isEffectivelyActive, isCompleteModelRoute, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig, } from "./core/config.js";
+import { VALUE_MODE_RESTRICTED_PROVIDERS, isEffectivelyActive, isCompleteModelRoute, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig, } from "./core/config.js";
 import { buildSystemPromptGuidance, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, } from "./core/policy.js";
 import { createConsultExpertTool } from "./core/expert.js";
 import { valueModeState } from "./core/state.js";
@@ -40,7 +40,6 @@ export { dshHome } from "./dsh-home.js";
 export function bundledPresetsRoot() {
     return fileURLToPath(new URL('../presets/', import.meta.url));
 }
-const VALUE_MODE_RESTRICTED_PROVIDERS = new Set(['antigravity-cli']);
 const MAX_TRACKED_SESSION_PRESETS = 4_096;
 /**
  * Resolve the effective agent preset for a session: live session projection
@@ -203,6 +202,7 @@ export function apply(ctx, initialConfig = {}) {
     syncBundledPreset(ctx);
     declareBundledPreset(ctx, 'value-mode', join(bundledPresetsRoot(), 'value-mode'));
     const liveExpertTurns = new WeakMap();
+    const failureSessions = new WeakSet();
     ctx.on('session/event', (session, event) => {
         if (event.type === 'turn/start')
             liveExpertTurns.set(session, event.data.turn);
@@ -210,6 +210,8 @@ export function apply(ctx, initialConfig = {}) {
             if (liveExpertTurns.get(session) === event.data.turn)
                 liveExpertTurns.delete(session);
             complexityBySessionId.delete(String(session.id));
+            if (failureSessions.delete(session))
+                valueModeState.resetExecutorFailure(String(session.id));
         }
         else if (event.type === 'user/message') {
             const text = extractPromptText(event.data?.content);
@@ -251,7 +253,19 @@ export function apply(ctx, initialConfig = {}) {
             return buildSystemPromptGuidance(config, { role });
         },
     });
-    const reasoningCache = createRouteReasoningCache(ctx.llm);
+    const standalone = createRouteReasoningCache(ctx.llm);
+    // Optional Desktop service coalesces exact lookups with context budgeting and vision.
+    const capabilities = () => ctx.get?.('contextBudget', false);
+    const reasoningCache = {
+        warm(route) {
+            const shared = capabilities();
+            return shared?.resolveModel && shared.readModel ? shared.resolveModel(route.provider, route.model) : standalone.warm(route);
+        },
+        read(route) {
+            const shared = capabilities();
+            return shared?.resolveModel && shared.readModel ? shared.readModel(route)?.reasoning : standalone.read(route);
+        },
+    };
     const appliedModels = new WeakMap();
     const effectiveConfigFor = (agent) => resolveEffectiveConfig(resolveSessionConfig(currentSource(), valueModeState.getSessionOverride(agent.id)), readDefaultExpert(ctx));
     function routeFor(agent, config) {
@@ -340,7 +354,9 @@ export function apply(ctx, initialConfig = {}) {
         const selected = selectRoutedModel(previous, route, reasoningCache.read(route), {
             role: isSubagent ? 'subagent' : 'controller',
             strategy: config.strategy ?? 'balanced',
-            complexity: complexityBySessionId.get(agent.id),
+            complexity: failureSessions.has(agent.session) &&
+                valueModeState.getConsecutiveFailures(agent.id) >= resolveResolvedConfig(config).consecutiveFailuresThreshold
+                ? 'complex' : complexityBySessionId.get(agent.id),
         });
         if (!sameSelection(current, selected))
             agent.model.select(selected);
@@ -358,8 +374,11 @@ export function apply(ctx, initialConfig = {}) {
     }
     warmConfiguredModels();
     ctx.on('llm/adapters-updated', () => {
-        reasoningCache.clear();
+        standalone.clear();
         warmConfiguredModels();
+    });
+    ctx.on('llm/models-updated', () => {
+        standalone.clear();
     });
     ctx.on('settings/document-updated', namespace => {
         if (namespace === 'ui-value-mode' || namespace === 'value-mode' || namespace === 'agent-default-model') {
@@ -386,6 +405,32 @@ export function apply(ctx, initialConfig = {}) {
         if (text)
             recordSessionComplexity(agent.id, text);
         selectModelForStep(agent);
+    });
+    // Respond only at a threshold crossing. Keep the same provider, model, and
+    // request allowance. A successful tool restores the task's normal effort.
+    ctx.on('tools/result', (exec, result) => {
+        const { agent } = exec;
+        if (!agent || exec.parent || exec.signal?.aborted)
+            return;
+        const applied = appliedModels.get(agent);
+        if (!applied || !sameSelection(agent.model.current(), applied.selected))
+            return;
+        if (result.isError && /DENI|APPROVAL|CANCEL|ABORT|PERMISSION/iu.test(result.error?.info?.code ?? ''))
+            return;
+        if (!result.isError && !failureSessions.has(agent.session))
+            return;
+        const threshold = resolveResolvedConfig(effectiveConfigFor(agent)).consecutiveFailuresThreshold;
+        const wasElevated = valueModeState.getConsecutiveFailures(agent.id) >= threshold;
+        if (result.isError) {
+            failureSessions.add(agent.session);
+            valueModeState.recordExecutorFailure(agent.id);
+        }
+        else {
+            failureSessions.delete(agent.session);
+            valueModeState.resetExecutorFailure(agent.id);
+        }
+        if (wasElevated !== (valueModeState.getConsecutiveFailures(agent.id) >= threshold))
+            selectModelForStep(agent);
     });
     // The SDK fixes model and effort before this event. Observe the actual route
     // for telemetry without changing the selection that tools and prompts used.

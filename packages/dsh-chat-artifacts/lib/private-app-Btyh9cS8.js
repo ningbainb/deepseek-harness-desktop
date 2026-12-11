@@ -245,6 +245,69 @@ var McpAppError = class extends Error {
 	}
 };
 //#endregion
+//#region src/core/private-table.ts
+const tableTypes = [
+	"text",
+	"date",
+	"number",
+	"check"
+];
+function invalid(message) {
+	throw new McpAppError(-32602, message);
+}
+function tableFields(input) {
+	if (!Array.isArray(input) || !input.length || input.length > 12) invalid("Expected 1 to 12 fields");
+	const ids = /* @__PURE__ */ new Set();
+	const labels = /* @__PURE__ */ new Set();
+	return input.map((item) => {
+		const field = asObject(item);
+		const id = field?.id;
+		const type = tableTypes.find((value) => value === field?.type);
+		const label = typeof field?.label === "string" ? field.label.trim() : "";
+		if (!field || Object.keys(field).length !== 3 || typeof id !== "string" || !/^[a-z][a-z0-9_]{0,31}$/u.test(id) || id in Object.prototype || id === "prototype" || ids.has(id) || !type || !label || label.length > 40 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(label) || labels.has(label.toLowerCase())) invalid("Use distinct field labels, stable lowercase IDs and supported field types");
+		ids.add(id);
+		labels.add(label.toLowerCase());
+		return {
+			id,
+			type,
+			label
+		};
+	});
+}
+function keepsTableFields(previous, next) {
+	return previous.every((old) => next.some((field) => field.id === old.id && field.type === old.type));
+}
+function tableCells(fields, input) {
+	const data = asObject(input);
+	if (!data || Object.keys(data).some((id) => !fields.some((field) => field.id === id))) invalid("Unknown table field");
+	const cells = {};
+	for (const { id, type } of fields) {
+		if (!Object.hasOwn(data, id)) continue;
+		const raw = data[id];
+		if (type === "check") {
+			if (typeof raw !== "boolean") invalid("Expected a checkbox value");
+			cells[id] = raw;
+			continue;
+		}
+		if (typeof raw !== "string" && !(type === "number" && typeof raw === "number")) invalid("Invalid cell");
+		const text = String(raw).trim();
+		if (!text) continue;
+		if (text.length > 250 || /[\u0000-\u001f\u007f]/u.test(text)) invalid("Invalid text");
+		if (type === "date" && (!/^(?!0000)\d{4}-\d{2}-\d{2}$/u.test(text) || !Number.isFinite(Date.parse(text)) || new Date(text).toISOString().slice(0, 10) !== text)) invalid("Expected YYYY-MM-DD");
+		if (type === "number" && !/^-?\d{1,10}(?:\.\d{1,2})?$/u.test(text)) invalid("Expected a number with at most two decimal places");
+		cells[id] = text;
+	}
+	if (!Object.keys(cells).length) invalid("Enter at least one value");
+	return cells;
+}
+function tableRowKey(value) {
+	if (typeof value !== "string" || !/^row:\d{13}:[a-f0-9]{32}$/u.test(value)) invalid("Invalid row ID");
+	return value;
+}
+function newRowKey(uuid) {
+	return tableRowKey("row:" + Date.now() + ":" + uuid.replaceAll("-", ""));
+}
+//#endregion
 //#region src/core/private-app.ts
 const APP_STORAGE_QUOTA = 5 * 1024 * 1024;
 const APP_VALUE_LIMIT = 96 * 1024;
@@ -257,7 +320,8 @@ const privateAppKinds = [
 	"timer",
 	"checklist",
 	"kanban",
-	"flashcards"
+	"flashcards",
+	"table"
 ];
 const flashcardGrades = [
 	"again",
@@ -310,46 +374,121 @@ function privateAppDefinition(value) {
 	const title = typeof data?.title === "string" ? data.title.trim() : "";
 	const description = typeof data?.description === "string" ? data.description.trim() : void 0;
 	if (!data || !privateAppKinds.some((kind) => kind === data.kind) || title.length < 1 || title.length > 100 || data.description !== void 0 && (description === void 0 || description.length > 500)) throw new McpAppError(-32602, "Invalid app definition");
+	if (data.kind !== "table" && data.fields !== void 0) throw new McpAppError(-32602, "Only tables have fields");
 	return {
 		kind: data.kind,
 		title,
-		...description ? { description } : {}
+		...description ? { description } : {},
+		...data.kind === "table" ? { fields: tableFields(data.fields) } : {}
 	};
 }
-function parsePrivateAppBundle(value) {
-	const data = asObject(value);
-	if (data?.format !== "dshapp" || data.version !== 1 || !Array.isArray(data.entries) || data.entries.length > 512) throw new McpAppError(-32602, "Invalid .dshapp file");
-	const keys = /* @__PURE__ */ new Set();
-	const entries = data.entries.map((raw) => {
-		const entry = asObject(raw);
-		const key = appStorageKey(entry?.key);
-		if (!entry || !Object.hasOwn(entry, "value") || keys.has(key)) throw new McpAppError(-32602, "Invalid .dshapp data");
-		keys.add(key);
-		return {
-			key,
-			value: entry.value
-		};
+function workPackBundle(app) {
+	function invalid() {
+		throw new McpAppError(-32602, "Invalid work pack template");
+	}
+	function text(input, limit = 250) {
+		if (typeof input !== "string" || !input.trim() || input.length > limit) invalid();
+		return input.trim();
+	}
+	if (!Array.isArray(app.items) || !app.items.length || app.items.length > 128 || typeof app.packId !== "string" || !/^[a-z0-9-]{1,64}$/u.test(app.packId)) invalid();
+	const definition = privateAppDefinition(app);
+	const ids = /* @__PURE__ */ new Set();
+	const entries = app.items.map((item) => {
+		const row = asObject(item);
+		if (!row) invalid();
+		const id = text(row.id, 64);
+		if (ids.has(id)) invalid();
+		ids.add(id);
+		switch (definition.kind) {
+			case "checklist":
+				if (typeof row.done !== "boolean") invalid();
+				return {
+					id,
+					text: text(row.text),
+					stage: Number(row.done)
+				};
+			case "kanban": {
+				const stage = [
+					"verify",
+					"draft",
+					"ready"
+				].findIndex((column) => column === row.column);
+				if (stage < 0) invalid();
+				return {
+					id,
+					text: text(row.title),
+					stage
+				};
+			}
+			case "flashcards": return {
+				id,
+				text: text(row.front),
+				detail: text(row.back, 350),
+				due: 0,
+				repetitions: 0
+			};
+			case "ledger":
+				if (typeof row.currency !== "string" || !/^[A-Z]{3}$/u.test(row.currency) || typeof row.amount !== "number" || !/^-?\d{1,7}(?:\.\d{1,2})?$/u.test(String(row.amount))) invalid();
+				return {
+					id,
+					text: text(row.label),
+					currency: row.currency,
+					cents: Math.round(row.amount * 100)
+				};
+			default: return invalid();
+		}
 	});
 	return {
 		format: "dshapp",
 		version: 1,
-		definition: privateAppDefinition(data.definition),
-		entries
+		definition,
+		entries: [{
+			key: PRIVATE_APP_STATE_KEY,
+			value: { entries }
+		}]
+	};
+}
+function parsePrivateAppBundle(value) {
+	const data = asObject(value);
+	const app = asObject(data?.app);
+	if (data?.format === "dshapp" && data.version === 1 && app && data.definition === void 0 && data.entries === void 0) return workPackBundle(app);
+	if (data?.format !== "dshapp" || data.version !== 1 || !Array.isArray(data.entries) || data.entries.length > 512) throw new McpAppError(-32602, "Invalid .dshapp file");
+	const keys = /* @__PURE__ */ new Set();
+	const definition = privateAppDefinition(data.definition);
+	return {
+		format: "dshapp",
+		version: 1,
+		definition,
+		entries: data.entries.map((raw) => {
+			const entry = asObject(raw);
+			const key = appStorageKey(entry?.key);
+			if (!entry || !Object.hasOwn(entry, "value") || keys.has(key)) throw new McpAppError(-32602, "Invalid .dshapp data");
+			keys.add(key);
+			if (definition.fields) return {
+				key: tableRowKey(key),
+				value: tableCells(definition.fields, entry.value)
+			};
+			return {
+				key,
+				value: entry.value
+			};
+		})
 	};
 }
 function appStorageInput(operation, data) {
 	if (operation === "keys") return {};
-	if (operation === "get" || operation === "delete") return { key: appStorageKey(data.key) };
-	if (operation === "set" && Object.hasOwn(data, "value")) {
+	if (operation === "get") return { key: appStorageKey(data.key) };
+	if (operation === "delete" || operation === "set" && Object.hasOwn(data, "value")) {
 		const expected = data.expected;
 		if (expected !== void 0 && expected !== null && (typeof expected !== "string" || !/^[a-f0-9]{64}$/u.test(expected))) throw new McpAppError(-32602, "Invalid storage revision");
 		return {
 			key: appStorageKey(data.key),
-			value: data.value,
-			...expected !== void 0 ? { expected } : {}
+			...operation === "set" ? { value: data.value } : {},
+			...expected !== void 0 ? { expected } : {},
+			...data.appRevision !== void 0 ? { appRevision: data.appRevision } : {}
 		};
 	}
 	throw new McpAppError(-32602, "Invalid storage operation");
 }
 //#endregion
-export { isArtifactId as A, ARTIFACT_KINDS as C, ARTIFACT_MODES as D, ARTIFACT_MIN_HEIGHT as E, MINDMAP_RUNTIME_PATH as F, ARTIFACT_URL_ATTRIBUTE as I, HTML_ATTRIBUTE as L, normalizeArtifactArgs as M, utf8ByteLength as N, ArtifactValidationError as O, validateArtifactHtml as P, HTML_TAG as R, ARTIFACT_DEFAULT_HEIGHT as S, ARTIFACT_MAX_HEIGHT as T, MCP_APP_USER_REJECTED as _, PRIVATE_APP_STATE_KEY as a, mcpAppResourceUri as b, appStorageInput as c, parsePrivateAppSyncRecords as d, privateAppDefinition as f, MCP_APP_TIMEOUT as g, MCP_APP_MIME as h, PRIVATE_APP_KIND as i, isArtifactRecord as j, artifactSourceFromMeta as k, parseFlashcardReview as l, MCP_APP_API as m, APP_VALUE_LIMIT as n, PRIVATE_APP_TOOL as o, privateAppKinds as p, PRIVATE_APP_API as r, appIdValid as s, APP_STORAGE_QUOTA as t, parsePrivateAppBundle as u, McpAppError as v, ARTIFACT_MAX_BYTES as w, readMcpAppResource as x, asObject as y, isArtifactAttributeUrl as z };
+export { ARTIFACT_MAX_BYTES as A, validateArtifactHtml as B, MCP_APP_USER_REJECTED as C, readMcpAppResource as D, mcpAppResourceUri as E, artifactSourceFromMeta as F, isArtifactAttributeUrl as G, ARTIFACT_URL_ATTRIBUTE as H, isArtifactId as I, isArtifactRecord as L, ARTIFACT_MIN_HEIGHT as M, ARTIFACT_MODES as N, ARTIFACT_DEFAULT_HEIGHT as O, ArtifactValidationError as P, normalizeArtifactArgs as R, MCP_APP_TIMEOUT as S, asObject as T, HTML_ATTRIBUTE as U, MINDMAP_RUNTIME_PATH as V, HTML_TAG as W, tableFields as _, PRIVATE_APP_STATE_KEY as a, MCP_APP_API as b, appStorageInput as c, parsePrivateAppSyncRecords as d, privateAppDefinition as f, tableCells as g, newRowKey as h, PRIVATE_APP_KIND as i, ARTIFACT_MAX_HEIGHT as j, ARTIFACT_KINDS as k, parseFlashcardReview as l, keepsTableFields as m, APP_VALUE_LIMIT as n, PRIVATE_APP_TOOL as o, privateAppKinds as p, PRIVATE_APP_API as r, appIdValid as s, APP_STORAGE_QUOTA as t, parsePrivateAppBundle as u, tableRowKey as v, McpAppError as w, MCP_APP_MIME as x, tableTypes as y, utf8ByteLength as z };

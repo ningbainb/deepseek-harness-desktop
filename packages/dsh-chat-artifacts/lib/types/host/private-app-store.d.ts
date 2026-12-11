@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { type JsonRecord } from '../core/mcp-apps.ts';
 import type { AppStorageOperation, FlashcardReview, PrivateAppBundle, PrivateAppCardData, PrivateAppDefinition, PrivateAppSyncRecord } from '../core/private-app.ts';
+import type { TableBatch, TableRow } from '../core/private-table.ts';
 export declare function privateAppOwner(ctx: Context): string;
 export declare class PrivateAppStore {
     private readonly path;
@@ -24,6 +25,9 @@ export declare class PrivateAppStore {
         pinned: boolean;
     }>;
     pinned(principal: string): Promise<PrivateAppCardData[]>;
+    unpinned(principal: string): Promise<PrivateAppCardData[]>;
+    tableRows(principal: string, app: string): Promise<TableRow[]>;
+    tableBatch(principal: string, app: string, revision: number, batch: TableBatch): Promise<string[]>;
     exportApp(principal: string, app: string, withData: boolean): Promise<PrivateAppBundle>;
     importApp(principal: string, bundle: PrivateAppBundle): Promise<{
         card: PrivateAppCardData;

@@ -1,6 +1,7 @@
 import type { ModelRequestTariff } from './request-tariff.ts';
 export declare const VALUE_MODE_SETTINGS_NAMESPACE = "value-mode";
 export declare const BAI_PROVIDER_ID = "project-relay";
+export declare const VALUE_MODE_RESTRICTED_PROVIDERS: ReadonlySet<string>;
 export type ValueModeStrategy = 'saver' | 'balanced' | 'powerful';
 export type ValueModeRole = 'controller' | 'subagent';
 export interface ModelRouteSelection {

@@ -15,6 +15,7 @@ export function createModelCatalogLoader(ctx, translate) {
     const removers = [
         ctx.on('connection/reset', invalidate),
         ctx.remote.$on('llm/adapters-updated', invalidate),
+        ctx.remote.$on('llm/models-updated', invalidate),
         ctx.remote.$on('settings/document-updated', invalidate),
         ctx.remote.$on('credentials/reference-updated', invalidate),
         ctx.remote.$on('credentials/record-updated', key => {
@@ -26,12 +27,14 @@ export function createModelCatalogLoader(ctx, translate) {
         ctx.get('connection').generation.subscribe(invalidate),
     ];
     ctx.effect(() => () => { disposed = true; invalidate(); removers.forEach(remove => remove()); }, 'value-mode: model catalog lifetime');
-    return function fetchModels(request = MAX_CATALOG_REVISION_RETRIES) {
+    function fetchModels(request = MAX_CATALOG_REVISION_RETRIES) {
         if (disposed)
             return Promise.reject(new Error(translate('catalogUnavailable')));
         // A revision refresh may still be pending after the picker has shown its deadline.
         if (request === 'retry' && pending)
             invalidate();
+        if (request === 'retry' && cached?.value.failures?.length)
+            cached = undefined;
         if (cached && cached.expires > Date.now())
             return Promise.resolve(cached.value);
         if (pending)
@@ -55,7 +58,7 @@ export function createModelCatalogLoader(ctx, translate) {
             if (disposed || started !== revision)
                 throw new ModelCatalogChangedError(translate('catalogChanged'));
             // Short-lived UI reuse only. The Host remains the source of models and permissions.
-            cached = { value, expires: Date.now() + 30_000 };
+            cached = { value, expires: Date.now() + (value.failures.length ? 3_000 : 30_000) };
             return value;
         }).catch(error => {
             // Packaged startup can publish a newer settings document or Runtime
@@ -73,5 +76,10 @@ export function createModelCatalogLoader(ctx, translate) {
         });
         pending = operation;
         return operation;
+    }
+    fetchModels.refresh = () => {
+        cached = undefined;
+        return fetchModels('retry');
     };
+    return fetchModels;
 }

@@ -4,9 +4,11 @@
  * and output reserve relative to the active model's context window.
  */
 import type { Context } from '@deepseek-ai/cordis';
+import { createModelCapabilities } from './model-capabilities.ts';
 export type ModelTokenizerFamily = 'deepseek' | 'claude' | 'gpt' | 'gemini' | 'generic';
 export type ContextPressureLevel = 'normal' | 'elevated' | 'critical';
 export interface ContextBudgetStats {
+    capabilities?: ReturnType<ReturnType<typeof createModelCapabilities>['stats']>;
     monitoredRequests: number;
     elevatedCount: number;
     criticalCount: number;
@@ -32,6 +34,8 @@ export interface ContextPressureReport {
     trimMemoryHint: boolean;
 }
 export interface ContextBudgetService {
+    resolveModel?: ReturnType<typeof createModelCapabilities>['resolve'];
+    readModel?: ReturnType<typeof createModelCapabilities>['read'];
     classifyFamily(modelId?: string): ModelTokenizerFamily;
     estimateTextTokens(text: string, modelId?: string): number;
     allocate(contextWindow: number, modelId?: string, maxOutputTokens?: number): ContextBudgetAllocation;

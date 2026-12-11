@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { asObject } from "../core/mcp-apps.js";
 import { APP_ENTRY_LIMIT, APP_STORAGE_QUOTA, APP_VALUE_LIMIT, appStorageInput, parseFlashcardReview, parsePrivateAppBundle, parsePrivateAppSyncRecords, privateAppDefinition, PRIVATE_APP_KIND, PRIVATE_APP_STATE_KEY, } from "../core/private-app.js";
 import { openPrivateSqlite, transaction } from "./private-sqlite.js";
+import { keepsTableFields, tableCells, tableRowKey } from "../core/private-table.js";
 function fail(code) { throw Object.assign(new Error('Private app database request failed'), { code }); }
 const revision = (json) => createHash('sha256').update(json).digest('hex');
 function encodeEntry(key, value) {
@@ -92,19 +93,95 @@ export function openSqliteEndpoint(options) {
                 ? { found: true, value: JSON.parse(found.json), revision: revision(found.json) }
                 : { found: false, revision: null };
         }
-        if (operation === 'delete')
-            return { deleted: Number(remove.run(...args, key).changes) !== 0 };
-        const entry = encodeEntry(key, data.value);
         return transaction(db, () => {
+            let next = data.value;
+            if (scope.app.startsWith('app_')) {
+                const row = app.get(...args);
+                if (!row)
+                    return fail('not-found');
+                const { fields } = privateAppDefinition(JSON.parse(String(row.definition)));
+                if (fields) {
+                    if (row.revision !== data.appRevision || !Object.hasOwn(data, 'expected'))
+                        return fail('revision-conflict');
+                    try {
+                        tableRowKey(key);
+                        if (operation === 'set')
+                            next = tableCells(fields, data.value);
+                    }
+                    catch {
+                        return fail('invalid');
+                    }
+                }
+            }
             const old = value.get(...args, key);
             if (Object.hasOwn(data, 'expected') && data.expected !== (typeof old?.json === 'string' ? revision(old.json) : null))
                 return fail('revision-conflict');
+            if (operation === 'delete')
+                return { deleted: Number(remove.run(...args, key).changes) !== 0 };
+            const entry = encodeEntry(key, next);
             const current = usage.get(...args);
             if (Number(current?.bytes) - Number(old?.bytes ?? 0) + entry.bytes > APP_STORAGE_QUOTA
                 || !old && Number(current?.count) >= APP_ENTRY_LIMIT)
                 return fail('quota');
             set.run(...args, entry.key, entry.json, entry.bytes);
             return { saved: true, revision: revision(entry.json) };
+        });
+    }
+    function tableBatch(owner, appRevision, input) {
+        const batch = asObject(input);
+        const entries = batch?.entries;
+        if (!Array.isArray(entries) || !entries.length || entries.length > APP_ENTRY_LIMIT
+            || (batch?.operation !== 'append' && batch?.operation !== 'undo'))
+            return fail('invalid');
+        const identity = [owner.principal, owner.app];
+        return transaction(db, () => {
+            const current = app.get(...identity);
+            if (!current || current.revision !== appRevision)
+                return fail('revision-conflict');
+            const { fields } = privateAppDefinition(JSON.parse(String(current.definition)));
+            if (!fields)
+                return fail('invalid');
+            const budget = usage.get(...identity);
+            let bytes = Number(budget?.bytes);
+            if (batch.operation === 'append' && Number(budget?.count) + entries.length > APP_ENTRY_LIMIT)
+                return fail('quota');
+            const revisions = [];
+            for (const raw of entries) {
+                const item = asObject(raw);
+                if (!item || Object.keys(item).length !== 2)
+                    return fail('invalid');
+                let key;
+                try {
+                    key = tableRowKey(item.key);
+                }
+                catch {
+                    return fail('invalid');
+                }
+                const existing = value.get(...identity, key);
+                if (batch.operation === 'undo') {
+                    if (typeof existing?.json !== 'string' || item.revision !== revision(existing.json))
+                        return fail('revision-conflict');
+                    remove.run(...identity, key);
+                    continue;
+                }
+                // Never overwrite an existing row, including on retry after a lost response.
+                if (existing)
+                    return fail('revision-conflict');
+                let cells;
+                try {
+                    cells = tableCells(fields, item.value);
+                }
+                catch {
+                    return fail('invalid');
+                }
+                const entry = encodeEntry(key, cells);
+                bytes += entry.bytes;
+                if (bytes > APP_STORAGE_QUOTA)
+                    return fail('quota');
+                set.run(...identity, key, entry.json, entry.bytes);
+                revisions.push(revision(entry.json));
+            }
+            return revisions;
         });
     }
     function addApp(owner, data, entries, pinned) {
@@ -124,6 +201,12 @@ export function openSqliteEndpoint(options) {
             return describe(owner.app, { definition: json, revision: 1, pinned: Number(pinned) });
         });
     }
+    function bundle(principal, id, definition, withData) {
+        return {
+            format: 'dshapp', version: 1, definition: privateAppDefinition(JSON.parse(definition)),
+            entries: withData ? rows.all(principal, id).map(item => ({ key: item.key, value: JSON.parse(String(item.json)) })) : [],
+        };
+    }
     function exportSync(principal) {
         // Carry sidebar order in the existing backup array, newest first.
         const snapshot = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? ORDER BY updated_at DESC, app');
@@ -137,10 +220,7 @@ export function openSqliteEndpoint(options) {
                 return fail('quota');
             return snapshot.all(principal).map(row => ({
                 id: String(row.app), revision: row.revision, pinned: row.pinned === 1,
-                bundle: {
-                    format: 'dshapp', version: 1, definition: privateAppDefinition(JSON.parse(String(row.definition))),
-                    entries: rows.all(principal, row.app).map(item => ({ key: item.key, value: JSON.parse(String(item.json)) })),
-                },
+                bundle: bundle(principal, String(row.app), String(row.definition), true),
             }));
         }
         finally {
@@ -208,9 +288,9 @@ export function openSqliteEndpoint(options) {
                 return exportSync(owner.principal);
             if (operation === 'sync-restore')
                 return restoreSync(owner.principal, args[2]);
-            if (operation === 'list-pinned') {
-                const pinned = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = 1 ORDER BY updated_at DESC, app');
-                return pinned.all(owner.principal).map(row => describe(String(row.app), row).card);
+            if (operation === 'list-pinned' || operation === 'list-unpinned') {
+                const list = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = ? ORDER BY updated_at DESC, app');
+                return list.all(owner.principal, Number(operation === 'list-pinned')).map(row => describe(String(row.app), row).card);
             }
             if (operation === 'create')
                 return addApp(owner, args[2], [], false);
@@ -219,21 +299,39 @@ export function openSqliteEndpoint(options) {
                 // File imports have no chat card to reopen them from.
                 return addApp(owner, bundle.definition, bundle.entries, true);
             }
+            if (operation === 'export') {
+                // Keep the schema and rows on the same snapshot even if another
+                // window is simultaneously adding a field and filling in its values.
+                db.exec('BEGIN');
+                try {
+                    const current = app.get(...identity);
+                    if (!current)
+                        return fail('not-found');
+                    return bundle(owner.principal, owner.app, String(current.definition), args[2] === true);
+                }
+                finally {
+                    db.exec('ROLLBACK');
+                }
+            }
             const row = app.get(...identity);
             if (!row)
                 return fail('not-found');
             switch (operation) {
                 case 'describe': return describe(owner.app, row);
+                case 'table-batch': return tableBatch(owner, args[2], args[3]);
+                case 'table-rows': {
+                    if (!privateAppDefinition(JSON.parse(String(row.definition))).fields)
+                        return fail('kind-conflict');
+                    return rows.all(...identity).map(item => ({
+                        key: item.key, value: JSON.parse(String(item.json)), revision: revision(String(item.json)),
+                    }));
+                }
                 case 'storage': return storage(String(args[2]), owner, asObject(args[3]) ?? {});
                 case 'review-flashcard': {
                     if (privateAppDefinition(JSON.parse(String(row.definition))).kind !== 'flashcards')
                         return fail('kind-conflict');
                     return reviewFlashcard(owner, args[2]);
                 }
-                case 'export': return {
-                    format: 'dshapp', version: 1, definition: privateAppDefinition(JSON.parse(String(row.definition))),
-                    entries: args[2] === true ? rows.all(...identity).map(item => ({ key: item.key, value: JSON.parse(String(item.json)) })) : [],
-                };
                 case 'pin': {
                     db.prepare('UPDATE private_app SET pinned = ?, updated_at = ? WHERE principal = ? AND app = ?')
                         .run(args[2] === true ? 1 : 0, Date.now(), ...identity);
@@ -241,7 +339,8 @@ export function openSqliteEndpoint(options) {
                 }
                 case 'revise': {
                     const definition = privateAppDefinition(args[2]);
-                    if (privateAppDefinition(JSON.parse(String(row.definition))).kind !== definition.kind)
+                    const previous = privateAppDefinition(JSON.parse(String(row.definition)));
+                    if (previous.kind !== definition.kind || previous.fields && !keepsTableFields(previous.fields, definition.fields))
                         return fail('kind-conflict');
                     const result = db.prepare('UPDATE private_app SET definition = ?, revision = revision + 1, updated_at = ? WHERE principal = ? AND app = ? AND revision = ?')
                         .run(JSON.stringify(definition), Date.now(), ...identity, Number(args[3]));

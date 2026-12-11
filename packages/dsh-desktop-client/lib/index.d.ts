@@ -6,7 +6,7 @@
 export declare const DESKTOP_CLIENT_API_VERSION = "1.2.0";
 export type DesktopSurface = 'extensions' | 'updates';
 export type DesktopDockSetting = 'control-center' | 'value-mode' | 'models' | 'usage' | 'plugin-options' | 'prompt-customizer';
-export type DesktopDockTab = 'plugins' | 'market' | 'skills';
+export type DesktopDockTab = 'plugins' | 'market' | 'skills' | 'work-packs';
 export type DesktopSurfaceOpenOptions = Readonly<{
     setting?: DesktopDockSetting;
     tab?: DesktopDockTab;
