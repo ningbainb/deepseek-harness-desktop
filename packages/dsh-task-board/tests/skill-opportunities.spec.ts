@@ -94,9 +94,11 @@ it('offers a follow-up only for the most recent answer and counts actual feedbac
   await withTask(async ({ run, vote, stats, changeMode, store }) => {
     const id = await run('original', promptDigest, 'needs-work')
     expect((await stats()).followUpTasks).toEqual(['task'])
+    expect((await stats()).followUpRuns).toEqual([{ taskId: 'task', eventId: id }])
     expect(await store.taskReviewStats(owner)).not.toHaveProperty('stats.followUpTasks')
     await changeMode('paused')
     expect((await stats()).followUpTasks).toBeUndefined()
+    expect((await stats()).followUpRuns).toBeUndefined()
     await changeMode('active')
     await vote(id, 'accepted')
     expect((await stats()).followUpTasks).toBeUndefined()

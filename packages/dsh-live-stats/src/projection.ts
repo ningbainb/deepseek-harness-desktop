@@ -412,11 +412,16 @@ function beginRequest(turn: number, step: number, input: number): ActiveStep {
   }
 }
 
+/** Ignore empty adapter placeholders consistently in both the live view and the ledger. */
+export function hasReportedTokens(usage: TokenUsage | undefined): usage is TokenUsage {
+  if (!usage) return false
+  const counts = [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens ?? 0, usage.cacheWriteTokens ?? 0]
+  return counts.every(count => Number.isSafeInteger(count) && count >= 0) && counts.some(count => count > 0)
+}
+
 function exactStep(step: ActiveStep, usage: TokenUsage): ActiveStep {
+  if (!hasReportedTokens(usage)) return step
   const buckets = bucketsFrom(usage)
-  const counts = Object.values(buckets)
-  // Some adapters emit zero-filled usage when the provider sent no counters.
-  if (counts.every(count => count === 0) || counts.some(count => !Number.isSafeInteger(count) || count < 0)) return step
   const reasoning = usage.reasoningTokens
   return {
     ...step,

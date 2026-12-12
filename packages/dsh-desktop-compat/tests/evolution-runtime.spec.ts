@@ -49,6 +49,35 @@ describe('7.0 Evolution runtime optimizations', () => {
       expect((await runCall('f2', 'bash', failArgsReordered, { isError: true, error: { message: 'Failed at 2026-12-08T10:02:30Z req=99887766' } }))?.kind).toBe('allow')
       expect((await runCall('f3', 'bash', failArgs, { isError: true, error: { message: 'Failed' } }))?.kind).toBe('deny')
       expect(guard.stats().blockedRetries).toBe(1)
+
+      // A failed test process is a successful shell dispatch in the SDK.
+      const cwd = join(tmpdir(), 'check-workspace')
+      const command = { command: 'npm test', workdir: cwd }
+      const failed = { isError: false, content: [], value: { kind: 'foreground', exitCode: 1, cwd, stderr: { text: 'test failed' } } }
+      const runCheck = async (id: string, args = command) => (await runCall(id, 'pwsh', args, failed)).kind
+      expect(await runCheck('v1')).toBe('allow')
+      expect(await runCheck('v2')).toBe('allow')
+      expect(await runCheck('v3')).toBe('deny')
+      expect(await runCheck('other-dir', { ...command, workdir: join(tmpdir(), 'other') })).toBe('allow')
+      for (let n = 0; n < 3; n++) {
+        expect(await runCheck('compound-' + n, { ...command, command: 'npm test && npm run update' })).toBe('allow')
+      }
+      await runCall('stat', 'fast_stat', { path: 'a.ts' }, { isError: false, content: [] })
+      await runCall('preview', 'fast_edit_batch', { path: 'a.ts', dryRun: true }, {
+        isError: false, value: { ok: true, dryRun: true, path: 'a.ts', previousRevision: 'a', nextRevision: 'b' },
+      })
+      const edit = (id: string, path: string) => runCall(id, 'edit', { file_path: path }, {
+        isError: false, value: { path, before: 'a', after: 'b' },
+      })
+      await edit('unrelated', join(tmpdir(), 'elsewhere', 'a.ts'))
+      await edit('outside-relative', join('..', 'elsewhere', 'a.ts'))
+      expect(await runCheck('v4')).toBe('deny')
+      await edit('fix', join(cwd, 'a.ts'))
+      expect(await runCheck('v5')).toBe('allow')
+      await edit('more', join(cwd, 'b.ts'))
+      expect(await runCheck('v6')).toBe('deny')
+      ctx.emit('session/event', session as never, { type: 'turn/end' } as never)
+      expect(await runCheck('v7')).toBe('allow')
     } finally {
       dispose()
     }
@@ -67,6 +96,10 @@ describe('7.0 Evolution runtime optimizations', () => {
     const dispose = installContextBudgetService(ctx)
     try {
       const service = ctx.get('contextBudget' as never, false) as ContextBudgetService
+      const small = service.allocate(4_096, 'local')
+      expect(small.contextWindow).toBe(4_096)
+      expect(small.outputReserve + small.systemBudget + small.memoryBudget + small.toolsBudget + small.historyBudget).toBe(4_096)
+      expect(service.assessPressure(2_800, small).level).toBe('critical')
       const runStream = async (usage: { inputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }) => {
         const iter = (ctx as unknown as {
           waterfall: (name: string, req: unknown, next: () => AsyncIterable<unknown>) => AsyncIterable<unknown>
@@ -84,6 +117,7 @@ describe('7.0 Evolution runtime optimizations', () => {
           messages: [],
         } as never, async function* () {
           yield { type: 'usage', usage: { outputTokens: 200, ...usage } }
+          yield { type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
         }) as AsyncIterable<unknown>
         for await (const _chunk of gen) { /* drain */ }
       }
@@ -98,6 +132,9 @@ describe('7.0 Evolution runtime optimizations', () => {
       expect(pressure?.usedTokens).toBe(82_000)
       expect(pressure?.level).toBe('critical')
       expect(pressure?.shouldCompact).toBe(true)
+      await runStream({ inputTokens: 0 })
+      expect(service.pressureForSession('sess-ctx')).toBeUndefined()
+      expect(service.stats().monitoredRequests).toBe(2)
     } finally {
       dispose()
     }
@@ -116,6 +153,7 @@ describe('7.0 Evolution runtime optimizations', () => {
           messages: [{ role: 'system', content: systemPrompt }],
         } as never, async function* () {
           yield { type: 'usage', usage: { outputTokens: 100, ...usage } }
+          yield { type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
         }) as AsyncIterable<unknown>
         for await (const _chunk of gen) { /* drain */ }
       }
@@ -124,6 +162,7 @@ describe('7.0 Evolution runtime optimizations', () => {
       await runStream('Stable system prompt v1', { inputTokens: 1000, cacheReadTokens: 4000, cacheWriteTokens: 0 })
       // Mutating leading system message mid-session counts as prefix bust
       await runStream('Mutated system prompt v2', { inputTokens: 1000, cacheReadTokens: 0, cacheWriteTokens: 4000 })
+      await runStream('Mutated system prompt v2', { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })
 
       const snap = cache.snapshot()
       expect(snap.totalRequests).toBe(3)

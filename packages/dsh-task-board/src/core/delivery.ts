@@ -16,6 +16,25 @@ export interface DeliveryCriteria {
   terms: string
 }
 
+/** Explicit, owner-only preferences. No model, answer or approval is retained. */
+export interface DeliveryChecklist {
+  revision: number
+  rules: (DeliveryCriteria & { fields: string }) | null
+}
+
+export function parseDeliveryChecklist(input: unknown): DeliveryChecklist | undefined {
+  if (!input || typeof input !== 'object' || Object.keys(input).length !== 2) return
+  const { revision, rules } = input as DeliveryChecklist
+  if (!Number.isSafeInteger(revision) || revision < 0) return
+  if (rules === null) return { revision, rules: null }
+  if (!rules || typeof rules !== 'object' || Object.keys(rules).length !== 3) return
+  const { terms, json, fields } = rules
+  if (typeof terms !== 'string' || typeof fields !== 'string' || typeof json !== 'boolean'
+    || terms.length > DELIVERY_TERMS_LIMIT || fields.length > DELIVERY_TERMS_LIMIT
+    || (!json && (!terms.trim() || fields))) return
+  return { revision, rules: { terms, json, fields } }
+}
+
 export type ReviewRole = 'coverage' | 'consistency' | 'verify'
 export interface DeliveryFinding {
   role: ReviewRole

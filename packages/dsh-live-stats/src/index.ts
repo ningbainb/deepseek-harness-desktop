@@ -6,7 +6,7 @@ import { parseRequestTariff, type ModelRequestTariff, type RequestCostUsage } fr
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { resolveEstimatorConfig } from './estimator.ts'
 import type { EstimatorConfig } from './estimator.ts'
-import { createLiveTokenUsageProjectionDefinition } from './projection.ts'
+import { createLiveTokenUsageProjectionDefinition, hasReportedTokens } from './projection.ts'
 import type { LiveTokenUsageState } from './projection.ts'
 import { resolvePricingConfig } from './pricing.ts'
 import type { PriceMode } from './pricing.ts'
@@ -144,18 +144,21 @@ export async function apply(
     // Snapshot prices on admission. A changed catalog or exchange rate must never reprice old work.
     type Session = Parameters<ProjectionHandle<LiveTokenUsageState>['stateOf']>[0]
     const estimates = new WeakMap<Session, { turn: number; key: string }>()
-    const tariffs = new WeakMap<Session, ModelRequestTariff>()
+    type RequestRoute = { provider: string; model: string; tariff?: ModelRequestTariff }
+    const requests = new WeakMap<Session, RequestRoute>()
     const reports = new WeakMap<Session, {
-      provider?: string; model?: string; tariff?: ModelRequestTariff; usage?: RequestCostUsage; seq: number
+      provider?: string; model?: string; tariff?: ModelRequestTariff; usage?: RequestCostUsage; seq: number; time: number
     }>()
-    function snapshotTariff(session: Session, route = session.requestHeader()?.config) {
-      tariffs.delete(session)
+    function snapshotRequest(session: Session, route: RequestRoute | undefined = session.requestContext() ?? session.requestHeader()?.config) {
+      requests.delete(session)
       if (!route) return
+      const request: RequestRoute = { provider: route.provider, model: route.model }
+      requests.set(session, request)
       try {
         const source = ctx.get('configuredModelRequestTariff', false) as
           ((provider: string, model: string) => unknown) | undefined
         const tariff = parseRequestTariff(source?.(route.provider, route.model))
-        if (tariff?.provider === route.provider && tariff.model === route.model) tariffs.set(session, tariff)
+        if (tariff?.provider === route.provider && tariff.model === route.model) request.tariff = tariff
       } catch { /* Optional pricing failures must not interrupt the conversation. */ }
     }
     return ctx.on('session/event', (session, event) => {
@@ -165,7 +168,7 @@ export async function apply(
         if (previous?.turn === event.data.turn) ledgerStore.finishEstimate(previous.key, event.data.reason.kind !== 'completed')
         estimates.delete(session)
         reports.delete(session)
-        tariffs.delete(session)
+        requests.delete(session)
         return
       }
       if (event.type === 'step/start') {
@@ -175,11 +178,11 @@ export async function apply(
         ledgerStore.finishEstimate(key, true)
         estimates.delete(session)
         reports.delete(session)
-        snapshotTariff(session)
+        snapshotRequest(session)
         return
       }
-      if (event.type === 'request/header') {
-        snapshotTariff(session, event.data.header.config)
+      if (event.type === 'request/header' || event.type === 'request/context') {
+        snapshotRequest(session, event.type === 'request/header' ? event.data.header.config : event.data)
         return
       }
       if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
@@ -191,32 +194,35 @@ export async function apply(
           cacheReadTokens: prior.usage.cacheReadTokens, cacheWriteTokens: prior.usage.cacheWriteTokens,
           reasoningTokens: prior.usage.reasoningTokens,
           provider: prior.provider, model: prior.model, tokenSource: 'provider',
-          countTurn: false, tariff: prior.tariff, reportedUsage: prior.usage,
+          countTurn: false, timestamp: prior.time, tariff: prior.tariff, reportedUsage: prior.usage,
           dedupeKey: `${session.id}:${event.data.turn}:${event.data.step}:attempt:${prior.seq}`,
         })
-        const route = event.type === 'assistant/message' ? event.data.message.source : session.requestHeader()?.config
-        let usage = event.type === 'assistant/message' ? event.data.usage : undefined
+        const request = requests.get(session)
+        const route = event.type === 'assistant/message'
+          ? event.data.message.source : request ?? session.requestContext() ?? session.requestHeader()?.config
+        let usage = event.type === 'assistant/message' && hasReportedTokens(event.data.usage) ? event.data.usage : undefined
         // Token counters are individual chunks even in a compacted stream.
         for (let i = event.data.stream.length - 1; !usage && i >= 0; i--) {
           const record = event.data.stream[i]
-          if (record.type === 'chunk' && record.chunk.type === 'usage') usage = record.chunk.usage
+          if (record.type === 'chunk' && record.chunk.type === 'usage' && hasReportedTokens(record.chunk.usage)) usage = record.chunk.usage
         }
         reports.set(session, {
-          provider: route?.provider, model: route?.model, tariff: tariffs.get(session), usage, seq: event.seq,
+          provider: route?.provider, model: route?.model, tariff: request?.tariff, usage, seq: event.seq, time: event.time,
         })
-        if (event.type === 'assistant/attempt') snapshotTariff(session)
+        if (event.type === 'assistant/attempt') snapshotRequest(session, request)
         return
       }
       if (event.type !== 'step/end') return
       const pending = reports.get(session)
       reports.delete(session)
-      tariffs.delete(session)
+      requests.delete(session)
       const last = projection?.stateOf(session).last
       if (!last || last.turn !== event.data.turn || last.step !== event.data.step) return
       const key = `${session.id}:${last.turn}:${last.step}`
       const route = pending ?? session.requestContext() ?? session.requestHeader()?.config
       const recorded = ledgerStore.recordUsage({
         provider: route?.provider, model: route?.model,
+        timestamp: pending?.time ?? event.time,
         tariff: pending?.tariff, reportedUsage: pending?.usage,
         inputTokens: last.buckets.uncachedInputTokens,
         outputTokens: last.buckets.outputTokens,

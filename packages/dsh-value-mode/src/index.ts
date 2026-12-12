@@ -389,10 +389,13 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     }, async session => { await budgetCtx.sessions.flush(session) }, configuredTariff)
   })
 
-  function selectModelForStep(agent: Agent): void {
+  function selectModelForStep(agent: Agent, effortOnlyFor?: AgentModelSelection): void {
     const applied = appliedModels.get(agent)
     const config = effectiveConfigFor(agent)
     const route = routeFor(agent, config)
+    // A tool outcome may adjust effort on the current route. Defer changes
+    // to the provider or model (including restoration) until the next input.
+    if (effortOnlyFor && !sameModel(route, effortOnlyFor)) return
     if (!route && !applied) return
 
     const current = agent.model.current()
@@ -477,7 +480,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       failureSessions.delete(agent.session)
       valueModeState.resetExecutorFailure(agent.id)
     }
-    if (wasElevated !== (valueModeState.getConsecutiveFailures(agent.id) >= threshold)) selectModelForStep(agent)
+    if (wasElevated !== (valueModeState.getConsecutiveFailures(agent.id) >= threshold)) {
+      selectModelForStep(agent, applied.selected)
+    }
   })
 
   // The SDK fixes model and effort before this event. Observe the actual route

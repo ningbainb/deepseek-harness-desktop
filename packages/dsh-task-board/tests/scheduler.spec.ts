@@ -58,6 +58,36 @@ function makeHarness(overrides: Partial<SchedulerDeps> = {}): Harness {
 }
 
 describe('SchedulerService.tick', () => {
+  it('skips a missed workspace routine before its next occurrence, then runs once on time', async () => {
+    const h = makeHarness()
+    const due = at(2026, 1, 1, 9, 0)
+    const task = withSchedule(scheduledTask('daily', '0 9 * * *', due), { misfirePolicy: 'skip' }, due)
+    h.setTasks([{ ...task, pinnedWorkspace: 'finance' }])
+    h.setNow(at(2026, 1, 2, 8, 0))
+    await h.scheduler.tick()
+    expect(h.runs).toEqual([])
+    expect(h.applied[0]).toEqual({ id: task.id, nextRunAt: at(2026, 1, 2, 9, 0), lastTriggeredAt: undefined })
+    h.setNow(at(2026, 1, 2, 9, 0, 56))
+    await h.scheduler.tick()
+    await h.scheduler.tick()
+    expect(h.runs).toEqual([task.id])
+  })
+
+  it('rolls a committed browser claim forward after restart without re-dispatching the same slot', async () => {
+    const h = makeHarness()
+    const due = at(2026, 1, 1, 10, 0)
+    const task = { ...scheduledTask('daily', '0 10 * * *', due), pinnedWorkspace: 'finance' }
+    const execution = { id: 'claim', sessionId: 'actual', browserScheduledAt: due, startedAt: due + 100,
+      endedAt: undefined, result: undefined, error: undefined }
+    h.setTasks([{ ...task, status: 'running', executions: [execution] }])
+    await h.scheduler.tick()
+    expect(h.applied).toEqual([])
+    h.setTasks([{ ...task, status: 'done', executions: [{ ...execution, endedAt: due + 200, result: 'succeeded' }] }])
+    await h.scheduler.tick()
+    expect(h.runs).toEqual([])
+    expect(h.applied).toEqual([{ id: task.id, nextRunAt: at(2026, 1, 2, 10, 0), lastTriggeredAt: due + 100 }])
+  })
+
   it('keeps an explicitly personal routine in the Host even during browser fallback', async () => {
     const h = makeHarness()
     h.setTasks([{ ...scheduledTask('personal', '* * * * *', at(2026, 1, 1, 10, 0)), personalRoutineOwner: 'profile-owner' }])

@@ -3,7 +3,7 @@
  * active. Cards open the task detail (never execute directly); the header
  * offers filter, new-task, and a back-to-chat escape.
  */
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WorkHome, type NoteDrafts } from './WorkHome.tsx'
 import type { NewTaskInput } from '../../core/tasks.ts'
 import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
@@ -29,6 +29,7 @@ interface WorkflowsState {
   workflows: readonly WorkflowRuntimeInfo[]
   recentTriggers: readonly WorkflowTriggerReceiptItem[]
   pendingApprovals: readonly WorkflowPendingApproval[]
+  focusWorkflow?: string
 }
 
 const EMPTY_WORKFLOWS: WorkflowsState = { workflows: [], recentTriggers: [], pendingApprovals: [] }
@@ -82,14 +83,32 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const [wfState, setWfState] = useState<WorkflowsState>(EMPTY_WORKFLOWS)
   const [wfRefresh, setWfRefresh] = useState(0)
   const [decidingId, setDecidingId] = useState<string>()
+  const approvalTarget = useRef<string | undefined>(undefined)
+  const approvalBanner = useRef<HTMLElement>(null)
   const refreshWorkflows = useCallback((): void => { setWfRefresh(value => value + 1) }, [])
   useEffect(() => {
-    window.addEventListener('dsh:task-board:approvals', refreshWorkflows)
-    return () => window.removeEventListener('dsh:task-board:approvals', refreshWorkflows)
+    function openApprovals(event: Event) {
+      const id = (event as CustomEvent<{ taskId?: unknown }>).detail?.taskId
+      approvalTarget.current = typeof id === 'string' && id.length > 0 && id.length <= 128 ? 'task:' + id : ''
+      setWfState(state => ({ ...state, pendingApprovals: [], focusWorkflow: undefined }))
+      setApprovalError(false)
+      refreshWorkflows()
+    }
+    window.addEventListener('dsh:task-board:approvals', openApprovals)
+    return () => window.removeEventListener('dsh:task-board:approvals', openApprovals)
   }, [refreshWorkflows])
+  const focusIndex = wfState.focusWorkflow ? wfState.pendingApprovals.findIndex(row => row.workflowId === wfState.focusWorkflow) : -1
+  useEffect(() => {
+    if (wfState.focusWorkflow === undefined || !snapshot.boardOpen) return
+    const banner = approvalBanner.current
+    const target = banner?.querySelectorAll('li')[focusIndex] ?? banner
+    target?.focus()
+  }, [wfState, focusIndex, snapshot.boardOpen])
   useEffect(() => {
     if (!snapshot.boardOpen) {
-      setWfState(state => state.pendingApprovals.length ? { ...state, pendingApprovals: [] } : state)
+      approvalTarget.current = undefined
+      setWfState(state => state.pendingApprovals.length || state.focusWorkflow !== undefined
+        ? { ...state, pendingApprovals: [], focusWorkflow: undefined } : state)
       setApprovalError(false)
       return
     }
@@ -103,16 +122,22 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       activeController = abort
       try {
         const res = await fetch(PILOT_WORKFLOWS_PATH, { signal: abort.signal, cache: 'no-store' })
-        if (!res.ok || disposed || abort.signal.aborted) return
+        if (disposed || abort.signal.aborted) return
+        if (!res.ok) throw new Error('Workflow approvals unavailable')
         const body = await res.json() as Partial<WorkflowsState> & { ok?: boolean }
-        if (body?.ok !== true || disposed || abort.signal.aborted) return
+        if (disposed || abort.signal.aborted) return
+        if (body?.ok !== true) throw new Error('Invalid workflow response')
+        if (approvalTarget.current !== undefined) setApprovalError(false)
         setWfState({
           workflows: Array.isArray(body.workflows) ? body.workflows : [],
           recentTriggers: Array.isArray(body.recentTriggers) ? body.recentTriggers : [],
           pendingApprovals: Array.isArray(body.pendingApprovals) ? body.pendingApprovals : [],
+          focusWorkflow: approvalTarget.current,
         })
+        approvalTarget.current = undefined
       } catch {
-        // Ignore when compat route is absent (e.g. standalone unit tests).
+        // The companion service is optional until a user explicitly navigates to it.
+        if (!disposed && !abort.signal.aborted && approvalTarget.current !== undefined) setApprovalError(true)
       }
     }
     void loadWorkflows()
@@ -144,6 +169,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         setWfState(state => ({
           ...state,
           pendingApprovals: state.pendingApprovals.filter(item => item.approvalId !== approvalId),
+          focusWorkflow: undefined,
         }))
       }
     } catch {
@@ -202,15 +228,17 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
 
       <PersistenceNotice controller={controller} status={snapshot.persistence} />
       {approvalError && <span role="alert">{t('work.failed')}</span>}
+      {wfState.focusWorkflow !== undefined && (!wfState.pendingApprovals.length || (wfState.focusWorkflow && focusIndex < 0))
+        && <span role="status">{t('work.approvalGone')}</span>}
 
       {wfState.pendingApprovals.length > 0 && (
-        <section className={css.workflowApprovalsBanner} data-dsh-workflow-approvals="" role="region" aria-label={t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}>
+        <section ref={approvalBanner} tabIndex={-1} className={css.workflowApprovalsBanner} data-dsh-workflow-approvals="" role="region" aria-label={t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}>
           <div className={css.workflowApprovalsHead}>
             <strong>{t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}</strong>
           </div>
           <ul className={css.workflowApprovalsList}>
             {wfState.pendingApprovals.map(item => (
-              <li key={item.approvalId ?? item.workflowId} className={css.workflowApprovalRow}>
+              <li key={item.approvalId ?? item.workflowId} tabIndex={-1} className={css.workflowApprovalRow}>
                 <div className={css.workflowApprovalMeta}>
                   <span className={css.workflowApprovalTitle}>{item.title}</span>
                   <span className={css.workflowApprovalDetail}>

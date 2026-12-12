@@ -1,5 +1,7 @@
 export const workZh = {
   'work.home': '工作首页', 'work.inbox': 'AI 工作收件箱', 'work.project': '工作区',
+  'work.approvalGone': '该审批已不在待处理列表中。',
+  'work.interrupted': '定时任务启动中断，已暂停。请先核对会话，再决定是否重新执行。',
   'work.previous': '其他工作区或未绑定的记录 · {count} 条，仅供查阅，不写入草稿',
   'work.details': '查看详情', 'work.scheduled': '定时执行已启用 · 下次执行时间 {time}',
   'work.today': '〔执行当天〕', 'work.enableDated': '确认按当天日期定时执行',
@@ -31,6 +33,8 @@ export const workZh = {
 
 export const workEn: Record<keyof typeof workZh, string> = {
   'work.home': 'Work home', 'work.inbox': 'AI work inbox', 'work.project': 'Workspace',
+  'work.approvalGone': 'This approval is no longer pending.',
+  'work.interrupted': 'Scheduled start interrupted. The schedule is paused. Check the session before running again.',
   'work.previous': '{count} notes from other or unassigned workspaces · excluded from drafts',
   'work.details': 'View details', 'work.scheduled': 'Schedule enabled · next run {time}',
   'work.today': '[run date]', 'work.enableDated': 'Schedule with the current date',

@@ -36,6 +36,7 @@ export interface SkillOpportunity {
 export interface TaskReviewStats extends TaskReviewModeChange, TaskReviewCounts {
   rhythms?: WorkRhythm[]
   followUpTasks?: string[]
+  followUpRuns?: Array<{ taskId: string; eventId: string }>
   reassessed?: number
   firstReviews?: TaskReviewCounts
   acceptedDuration?: { medianMs: number; samples: number }
@@ -91,16 +92,21 @@ export function parseTaskReviewStats(value: unknown): TaskReviewStats | undefine
     })
     : []
   const rawRhythms = (value as Partial<TaskReviewStats>).rhythms
-  const { followUpTasks: rawFollowUps, reassessed } = value as Partial<TaskReviewStats>
+  const { followUpTasks: rawFollowUps, followUpRuns: rawRuns, reassessed } = value as Partial<TaskReviewStats>
   const followUps = settings.mode === 'active' && Array.isArray(rawFollowUps)
     ? [...new Set(rawFollowUps.slice(0, Math.min(10, needsWork)).filter(id => typeof id === 'string' && id.length && id.length <= 128))]
     : []
+  const followUpRuns = settings.mode === 'active' && Array.isArray(rawRuns)
+    ? rawRuns.slice(0, 10).flatMap(row => row && followUps.includes(row.taskId)
+      && typeof row.eventId === 'string' && row.eventId.length > 0 && row.eventId.length <= 128
+      ? [{ taskId: row.taskId, eventId: row.eventId }] : []) : undefined
   const rhythms = settings.mode === 'active' && Array.isArray(rawRhythms)
     ? rawRhythms.slice(0, 3).flatMap(item => parseRhythm(item) ?? []).filter(item => item.days <= accepted)
     : []
   return {
     ...settings, accepted, needsWork,
     ...(followUps.length ? { followUpTasks: followUps } : {}),
+    ...(followUpRuns !== undefined ? { followUpRuns } : {}),
     ...(first && isCount(reassessed) && reassessed && reassessed <= Math.min(first.needsWork, accepted) ? { reassessed } : {}),
     ...(rhythms.length ? { rhythms } : {}),
     ...(first === undefined ? {} : { firstReviews: first }),

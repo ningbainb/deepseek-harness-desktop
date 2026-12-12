@@ -33,6 +33,31 @@ it('links a single task workflow directly and routes other approval sets to the 
     .toMatchObject({ schedules: 0, skills: 0, approvals: 0 })
 })
 
+it('keeps history but counts only outstanding task runs and exact reviewed deliveries', () => {
+  const run = (taskId: string, eventId: string, status: ActivityStatus) => ({
+    taskId, eventId, status, eventType: 'task/run', timestamp: 1, hostId: 'host', sessionId: 's',
+  })
+  const current = run('retry', 'new', 'completed')
+  const needsWork = run('review', '1', 'completed')
+  const failed = run('broken', '2', 'failed')
+  const rows = [current, needsWork, failed, run('retry', 'old', 'failed'), run('broken', '1', 'interrupted')]
+  const hints = summarizeSources({ ok: true, pendingApprovals: [{ workflowId: 'task:another' }] }, {
+    mode: 'active', followUpTasks: ['retry', 'review', 'offscreen'],
+    followUpRuns: [{ taskId: 'retry', eventId: 'old' }, { taskId: 'review', eventId: '1' }, { taskId: 'offscreen', eventId: '3' }],
+  })
+  const result = groupActivity(rows, hints)
+  expect(result.all).toBe(rows)
+  expect(result.attention).toEqual([needsWork, failed])
+  expect(result.deliveries).toEqual([current])
+  expect([...result.needsWork]).toEqual([needsWork])
+  expect(result.followUps).toEqual(['review', 'offscreen'])
+  expect(result.extraPending).toBe(2)
+  const legacy = groupActivity(rows, summarizeSources(undefined, { mode: 'active', followUpTasks: ['review'] }))
+  expect(legacy.followUps).toEqual(['review'])
+  expect(legacy.deliveries).toEqual([current, needsWork])
+  expect(summarizeSources(undefined, { mode: 'active', followUpTasks: ['review'], followUpRuns: [null, {}, { taskId: 'review' }] }).followUps).toEqual([])
+})
+
 it('refreshes visible companion sources on focus, coalesces events and aborts on hide or unmount', async () => {
   const tab = Object.assign(new EventTarget(), { hidden: false })
   const browser = new EventTarget()

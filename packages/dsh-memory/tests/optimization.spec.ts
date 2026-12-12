@@ -65,6 +65,32 @@ describe('memory reliability and visible controls', () => {
     }
   })
 
+  it.each([false, true])('centers split identifiers, adjacent terms and normalized matches on the original text (indexed=%s)', indexed => {
+    const filler = 'a\u0301'.repeat(220)
+    const accent = 'Re\u0301sume\u0301'
+    const cases = [
+      { query: 'résumé', text: filler + '! ' + accent + '! ' + filler, target: accent },
+      { query: 'build', text: 'prefix_'.repeat(90) + 'SmokeBuildFlag must stay disabled.', target: 'SmokeBuildFlag must stay disabled.' },
+      { query: 'release policy', text: 'release notes and draft policy. '.repeat(22) + 'Do not change the release policy.', target: 'Do not change the release policy.' },
+    ]
+    for (const { query, text, target } of cases) {
+      const item = createMemoryItem({ id: 'record', principalId: owner, scope: 'workspace', workspaceId,
+        source: 'explicit', createdAt: 1, updatedAt: 1, content: text })
+      const [match] = summarizeRecall([item, { ...item, id: 'other', workspaceId: 'other' as WorkspaceId }], {
+        principalId: owner, workspaceId, query, now: 2, excluded: [],
+        indexed: { revision: 'test', matches: ['other', item.id].map(id => ({ id, updatedAt: 1, reasons: ['keyword'], score: 1 })) },
+      }, indexed)
+      for (const { summary, id } of [match.l0, match.l1]) {
+        expect(id).toBe(item.id)
+        expect(summary).toContain(target)
+        if (target === accent) {
+          expect(summary.startsWith('…a\u0301')).toBe(true)
+          expect(summary.endsWith('a\u0301…')).toBe(true)
+        }
+      }
+    }
+  })
+
   it('computes document frequency per eligible record while weighting content and tag matches independently', () => {
     const template = { principalId: owner, scope: 'global', source: 'explicit', createdAt: 1, updatedAt: 1 } as const
     const both = createMemoryItem({ ...template, id: 'both', content: 'Build release', tags: ['build'] })
@@ -100,6 +126,23 @@ describe('memory reliability and visible controls', () => {
     })
     const prompt = service.prepareRecall(session, '鲸', true)
     expect(prompt.split('\n').map(line => JSON.parse(line).id)).toEqual([visible.id])
+  })
+
+  it('fits only complete JSON records under pressure and records exactly the included memories', async () => {
+    const { service, context, session } = await fixture()
+    for (const name of ['one', 'two', 'three', 'four']) {
+      await service.save(context, { scope: 'global', content: 'typescript ' + name + ' ' + 'detail '.repeat(14) })
+    }
+    await service.searchRecall(session, 'typescript')
+    const full = service.prepareRecall(session, 'typescript', true)
+    const reduced = service.prepareRecall(session, 'typescript', true, 450)
+    expect(reduced.length).toBeLessThanOrEqual(450)
+    expect(reduced.length).toBeGreaterThan(0)
+    expect(full.length).toBeGreaterThan(reduced.length)
+    const ids = reduced.split('\n').map(line => JSON.parse(line).id)
+    expect(service.latestRecallEvidence(session).map(item => item.id)).toEqual(ids)
+    expect(service.prepareRecall(session, 'typescript', true, 1)).toBe('')
+    expect(service.latestRecallEvidence(session)).toEqual([])
   })
 
   it('removes deleted memories from session ignore counts without restoring surviving items', async () => {

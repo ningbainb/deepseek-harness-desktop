@@ -79,6 +79,7 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
   const submit = (): void => {
     const workflow = buildWorkflow()
     const task = controller.createTask({ title, description, prompt, isolationMode, workflow,
+      suggestedCron: draft?.suggestedCron, hasJournalContext: draft?.hasJournalContext,
       ...(draft?.pinnedWorkspace ? { pinnedWorkspace: draft.pinnedWorkspace } : {}) })
     if (task === undefined) {
       setError(t('new.required'))

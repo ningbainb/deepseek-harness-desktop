@@ -3,10 +3,10 @@ import { parseRunFeedbackChange, TASK_RUN_FEEDBACK_PATH, type RunFeedbackChange,
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { TaskRunCost } from './TaskRunCost.tsx'
-import { DeliveryReview } from './DeliveryReview.tsx'
+import { DeliveryReview, ForgetDeliveryChecks } from './DeliveryReview.tsx'
 
 export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishedAt }: RunFeedbackKey & RunFeedbackExecution) {
-  const [receipt, setReceipt] = useState<RunFeedbackChange>()
+  const [receipt, setReceipt] = useState<RunFeedbackChange | null>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<TaskBoardKey>()
   const url = `${TASK_RUN_FEEDBACK_PATH}?${new URLSearchParams({ taskId, executionId })}`
@@ -20,13 +20,13 @@ export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishe
         if (value?.sessionId !== sessionId || value.startedAt !== startedAt || value.finishedAt !== finishedAt) return undefined
         return parseRunFeedbackChange(value)
       })
-      .then(value => { if (!controller.signal.aborted) setReceipt(value) })
-      .catch(() => { /* Browser-only and older Hosts can omit this feature. */ })
+      .then(value => { if (!controller.signal.aborted) setReceipt(value ?? null) })
+      .catch(() => { if (!controller.signal.aborted) setReceipt(null) })
     return () => { controller.abort() }
   }, [url, sessionId, startedAt, finishedAt])
 
   async function submit(decision: RunFeedbackDecision): Promise<void> {
-    if (receipt === undefined || saving) return
+    if (!receipt || saving) return
     setSaving(true)
     setError(undefined)
     try {
@@ -50,6 +50,8 @@ export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishe
   }
 
   if (receipt === undefined) return null
+  // The owner can still remove private checks after the run history expires.
+  if (receipt === null) return <ForgetDeliveryChecks key={taskId} taskId={taskId} />
   const state = receipt.decision === 'accepted' ? 'detail.feedback.accepted'
     : receipt.decision === 'needs-work' ? 'detail.feedback.needsWork' : 'detail.feedback.pending'
   return (

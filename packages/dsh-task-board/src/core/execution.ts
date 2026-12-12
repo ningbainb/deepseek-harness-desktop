@@ -15,6 +15,8 @@
 import { taskExecutionPrompt, type ExecutionRecord, type TaskRecord, type TurnBoundary } from './tasks.ts'
 import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 
+export const BROWSER_START_INTERRUPTED = 'Scheduled start interrupted. Check the session before running again.'
+
 /** The narrow sessions face the service needs. */
 export interface SessionsExecutionFace {
   list: {
@@ -284,7 +286,7 @@ export class ExecutionService {
    * @param task - a task whose latest execution has no endedAt.
    * @returns a settled event when the session state proves completion, else undefined.
    */
-  async reconcile(task: TaskRecord): Promise<ExecutionEvent | undefined> {
+  async reconcile(task: TaskRecord, checkInterruptedStart = false): Promise<ExecutionEvent | undefined> {
     const execution = task.executions[task.executions.length - 1]
     if (execution === undefined || execution.sessionId === undefined || execution.finishedAt !== undefined || execution.endedAt !== undefined) return undefined
     const list = this.env.sessions.list.getSnapshot()
@@ -317,8 +319,23 @@ export class ExecutionService {
         reference = this.env.sessions.acquire(execution.sessionId)
         await reference.ready
         const { eventSource, session } = reference.binding
-        const outcome = completedTurn(eventSource?.getSnapshot().entries, session.getSnapshot(), match)
+        const entries = eventSource?.getSnapshot().entries
+        const snapshot = session.getSnapshot()
+        const outcome = completedTurn(entries, snapshot, match)
         if (outcome) return { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
+        // A crash can separate persistence of a new session from prompt submission.
+        // Only a successful cold read of the exact idle, unchanged boundary can
+        // establish that case. Missing or advancing history remains pending.
+        const boundary = execution.turnBoundary
+        if (checkInterruptedStart && execution.browserScheduledAt !== undefined && boundary && entries
+          && !snapshot.running && !summary.completed && !snapshot.turnEnds?.size
+          && ('seq' in boundary ? entries.at(-1)?.event.seq === boundary.seq : boundary.count === 0 && entries.length === 0)) {
+          const current = this.env.sessions.list.getSnapshot()
+          const row = current.byId[execution.sessionId]
+          if (current.phase === 'ready' && row?.running === false && !row.completed && row.updatedAt === summary.updatedAt) {
+            return { kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed', error: BROWSER_START_INTERRUPTED }
+          }
+        }
         return undefined
       } catch {
         // A failed history open is not evidence of completion. The next reconcile can retry.

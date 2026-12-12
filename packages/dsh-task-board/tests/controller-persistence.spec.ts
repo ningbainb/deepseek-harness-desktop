@@ -33,6 +33,31 @@ function setup(tasks: TaskRecord[] = [initial()]) {
 }
 
 describe('task persistence recovery', () => {
+  it.each(['external', 'conflict'])('recovers an abandoned browser slot received through %s without another session event', async kind => {
+    vi.useFakeTimers()
+    const due = NOW - 180_000
+    const row = { ...initial(), pinnedWorkspace: 'finance', schedule: { ...initial().schedule!, nextRunAt: due } }
+    const { task, execution } = startExecution(row, due + 1, 'sibling-claim')
+    execution.browserScheduledAt = due
+    const ctx = setup([row])
+    try {
+      ctx.setSaved([task])
+      if (kind === 'conflict') {
+        vi.mocked(ctx.store.save).mockRejectedValueOnce(Object.assign(new Error('slot already claimed'), { name: 'TaskLedgerV3ConflictError' }))
+        expect(await ctx.controller.runTask(row.id, () => true)).toBe(false)
+      } else ctx.external()
+      await flush()
+      expect(ctx.controller.getSnapshot().persistence).toBe('saved')
+      await vi.advanceTimersByTimeAsync(351)
+      await ctx.controller.waitForPersistence()
+      expect(ctx.saved()[0]).toMatchObject({ status: 'failed', schedule: { enabled: false } })
+      expect(ctx.exec.run).not.toHaveBeenCalled()
+    } finally {
+      ctx.controller.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['connect', 'acknowledge'] as const)('revokes the pending schedule while waiting to %s', async phase => {
     const ctx = setup()
     await ctx.controller.runTask('task-a', () => ctx.controller.getSnapshot().tasks[0].schedule?.enabled === true)

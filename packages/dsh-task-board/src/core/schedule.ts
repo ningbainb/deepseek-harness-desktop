@@ -126,7 +126,9 @@ export function defaultTimeZone(): string {
  * instant. Passing `undefined` preserves the legacy local-time implementation.
  */
 export function nextRunAtMsInTimeZone(expr: string, fromMs: number, timeZone: string | undefined): number | undefined {
-  if (timeZone === undefined) return nextRunAtMs(expr, fromMs)
+  // Most rules store the local IANA zone. Native Date getters handle its DST
+  // transitions without formatting thousands of wall-clock strings per rule.
+  if (timeZone === undefined || timeZone === Intl.DateTimeFormat().resolvedOptions().timeZone) return nextRunAtMs(expr, fromMs)
   if (!isValidTimeZone(timeZone)) return undefined
   const schedule = parseCron(expr)
   if (schedule === null) return undefined

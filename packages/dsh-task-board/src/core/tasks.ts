@@ -7,6 +7,7 @@
 
 import type { IsolationMode, RuntimeProviderEvidence, TaskRunReference } from './runs.ts'
 import type { TaskExecutionOutcome, ScheduledTask } from './task-scheduler-contract.ts'
+import { isValidCron } from './schedule.ts'
 
 /** Task lifecycle status, one per kanban column. */
 export type TaskStatus = 'backlog' | 'todo' | 'running' | 'done' | 'failed'
@@ -34,6 +35,8 @@ export interface ExecutionRecord {
   turnBoundary?: TurnBoundary
   /** Identifies the Host dispatch allowed to publish this cron slot's result. */
   hostDispatchId?: string
+  /** Due instant claimed by the browser with the start write, before any provider side effects. */
+  browserScheduledAt?: number
   /** When the run started (ms epoch). */
   startedAt: number
   /** When the run settled; absent while still running. */
@@ -153,8 +156,22 @@ export interface WorkflowDefinition {
   compiledAt?: number
 }
 
+/** Informational only. Imported hints never grant permission or arm a timer. */
+interface DraftHints {
+  suggestedCron?: string
+  hasJournalContext?: true
+}
+
+export function draftHints(input: { suggestedCron?: unknown; hasJournalContext?: unknown }): DraftHints {
+  const cron = input.suggestedCron
+  return {
+    ...(typeof cron === 'string' && cron.length <= 80 && isValidCron(cron) ? { suggestedCron: cron.trim() } : {}),
+    ...(input.hasJournalContext === true ? { hasJournalContext: true } : {}),
+  }
+}
+
 /** One task on the board. */
-export interface TaskRecord extends ScheduledTask {
+export interface TaskRecord extends ScheduledTask, DraftHints {
   /** Optional explicit destination. Never silently substitute the currently selected workspace. */
   pinnedWorkspace?: string
   /** Confirmed substitution on automatic runs only. Manual runs keep the original prompt. */
@@ -183,7 +200,7 @@ export interface TaskRecord extends ScheduledTask {
   workflow?: WorkflowDefinition
 }
 
-/** Input for creating a task. */
+/** A note stays associated with the workspace in which it was authored. */
 export interface JournalEntry {
   at: number
   kind: 'decision' | 'reference' | 'next'
@@ -191,7 +208,8 @@ export interface JournalEntry {
   workspaceId?: string
 }
 
-export interface NewTaskInput {
+/** Input for creating a task. */
+export interface NewTaskInput extends DraftHints {
   pinnedWorkspace?: string
   title: string
   description: string
@@ -242,6 +260,7 @@ export function createTask(input: NewTaskInput, now: number, id: string): TaskRe
     createdAt: now,
     updatedAt: now,
     executions: [],
+    ...draftHints(input),
     ...(input.pinnedWorkspace ? { pinnedWorkspace: input.pinnedWorkspace } : {}),
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.isolationMode === undefined ? {} : { isolationMode: input.isolationMode }),

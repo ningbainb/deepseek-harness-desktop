@@ -400,11 +400,11 @@ export class MemoryService {
   }
 
   /** The official prompt provider reads only a bounded, current L0 projection. */
-  prepareRecall(context: MemoryRequestContext, query: string, enabled: boolean): string {
+  prepareRecall(context: MemoryRequestContext, query: string, enabled: boolean, budget?: number): string {
     if (!context.sessionId || !this.authorizedContext(context)) return ''
     query = query.slice(0, MAX_MEMORY_QUERY_LENGTH)
     const cached = enabled && query.trim() ? this.cachedRecall(context, this.recallKey(context, query)) : []
-    const { text, included } = renderMemoryRecall(cached ?? [])
+    const { text, included } = renderMemoryRecall(cached ?? [], budget)
     const status: MemoryActivity['status'] = !enabled ? 'disabled' : !query.trim() ? 'empty-query'
       : cached === undefined ? 'loading' : included.length ? 'ready' : 'no-match'
     const activity = included.map(({ l0, reason, score, reasons }) => ({

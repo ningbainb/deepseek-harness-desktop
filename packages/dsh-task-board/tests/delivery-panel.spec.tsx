@@ -20,15 +20,114 @@ async function fill(field: HTMLTextAreaElement, text: string) {
   })
 }
 
+it('refreshes checks on reopen, keeps unsaved edits and can forget without a readable answer', async () => {
+  document.documentElement.lang = 'en'
+  const evidence = { prompt: 'Return JSON only', answer: '{}', proof: 'run', tools: 0, errors: 0 }
+  let revision = 1
+  const token = 'a'.repeat(64)
+  const posts: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)))
+      return { ok: true, json: async () => ({ forgotten: true }) }
+    }
+    if (url.includes('forget=1')) return { ok: true, json: async () => ({ forget: token }) }
+    const rules = revision === 2 ? null : { terms: '', json: true, fields: 'private' }
+    return { ok: revision < 4, json: async () => ({ evidence, providers: [], checklist: { revision, rules } }) }
+  })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<DeliveryReview taskId="task" executionId="run" sourceVersion="version" />))
+    const details = host.querySelector('details')!
+    const toggle = (open: boolean) => act(async () => { details.open = open; details.dispatchEvent(new Event('toggle')) })
+    const fields = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label*="top-level"]')!
+    await toggle(true)
+    expect(fields().value).toBe('private')
+    await toggle(false)
+    revision = 2
+    await toggle(true)
+    expect(fields().value).toBe('')
+    await fill(fields(), 'draft')
+    await toggle(false)
+    revision = 3
+    await toggle(true)
+    expect(fields().value).toBe('draft')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Saved checks changed')
+    expect(host.querySelector('[data-dsh-delivery-checklist]')).toBeNull()
+    await toggle(false)
+    revision = 4
+    await toggle(true)
+    expect(fields()).toBeNull()
+    const forget = [...host.querySelectorAll('button')].find(button => button.textContent === 'Forget checks')!
+    await act(async () => forget.click())
+    expect(posts).toEqual([{ forget: token }])
+    expect(host.textContent).toContain('Saved checks removed')
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('recovers a local preview without spending calls and requires new consent after a partial review', async () => {
+  document.documentElement.lang = 'en'
+  const evidence = { prompt: 'Return JSON only', answer: '{"id":5}', tools: 1, errors: 1, proof: 'run-1' }
+  let missing = true
+  const approvals: Array<{ id: string; approved: boolean }> = []
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      approvals.push(JSON.parse(String(init.body)))
+      return { ok: true, json: async () => ({
+        status: 'incomplete', calls: 2, metered: 0,
+        findings: [{ role: 'coverage', verdict: 'pass', quote: 'id', note: 'Present' }],
+      }) }
+    }
+    if (missing) { missing = false; return { ok: false } }
+    return { ok: true, json: async () => url.startsWith(DELIVERY_PATH)
+      ? { evidence, providers: ['personal'] } : { models: ['chosen-model'] } }
+  })
+  vi.stubGlobal('fetch', fetch)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<DeliveryReview taskId="task" executionId="first" sourceVersion="version" />))
+    const details = host.querySelector('details')!
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+    const reload = host.querySelector('button')!
+    expect(reload.textContent).toContain('Reload local reply')
+    await act(async () => { reload.click() })
+    expect(approvals).toHaveLength(0)
+    expect(host.textContent).toContain(evidence.answer)
+    const selects = host.querySelectorAll('select')
+    for (const field of selects) await act(async () => {
+      field.selectedIndex = 1
+      field.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const submit = host.querySelector('button')!
+    await act(async () => { submit.click() })
+    expect(approvals).toHaveLength(1)
+    expect(host.textContent).toContain('Missing reviews')
+    expect(submit.textContent).toContain('Authorize a new review')
+    await act(async () => { submit.click() })
+    expect(approvals).toHaveLength(2)
+    expect(approvals.every(item => item.approved)).toBe(true)
+    expect(approvals[0]!.id).not.toBe(approvals[1]!.id)
+    await act(async () => root.render(<DeliveryReview taskId="other" executionId="next" sourceVersion="next-version" />))
+    expect(host.textContent).not.toContain(evidence.answer)
+    expect(host.querySelector('details')!.open).toBe(false)
+  } finally { await act(async () => root.unmount()) }
+})
+
 it('opens a local preview on demand, confirms the selected model and lets the user copy only the verified revision', async () => {
   document.documentElement.lang = 'en'
   const evidence = { prompt: 'Return JSON only', answer: 'invalid', tools: 3, errors: 1, proof: 'version-A' }
   const writeText = vi.fn()
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const saving = init?.method === 'POST' && JSON.parse(String(init.body)).checklist
+    if (saving) return { ok: true, json: async () => ({ checklist: { revision: 1, rules: saving.rules } }) }
     const value = init?.method === 'POST'
       ? { status: 'revised', revision: '{"id":123}', findings: [], calls: 4, metered: 3, input: 42, output: 24 }
-      : url.startsWith(DELIVERY_PATH) ? { evidence, providers: ['personal'] } : { models: ['chosen-model'] }
+      : url.startsWith(DELIVERY_PATH) ? { evidence, providers: ['personal'], checklist: { revision: 0, rules: null } } : { models: ['chosen-model'] }
     return { ok: true, json: async () => value }
   })
   vi.stubGlobal('fetch', fetch)
@@ -47,7 +146,7 @@ it('opens a local preview on demand, confirms the selected model and lets the us
       field.value = value
       field.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const submit = host.querySelector('button')!
+    const submit = host.querySelector<HTMLButtonElement>('[data-dsh-delivery-authorize]')!
     expect(submit.disabled).toBe(true)
     const fields = host.querySelector<HTMLTextAreaElement>('textarea[aria-label*="top-level"]')!
     await fill(fields, 'id\nprivateField')
@@ -74,6 +173,13 @@ it('opens a local preview on demand, confirms the selected model and lets the us
     expect(host.textContent).toContain('unconfirmed')
     expect(host.textContent).toContain('invalid')
     expect(writeText).not.toHaveBeenCalled()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dsh-delivery-checklist] button')!.click())
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(JSON.parse(String(fetch.mock.calls[3]![1]!.body))).toEqual({
+      proof: 'version-A', checklist: { revision: 0, rules: { json: true, fields: 'id', terms: '' } },
+    })
+    expect(host.textContent).toContain('42 input / 24 output')
+    expect(submit.disabled).toBe(true)
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-delivery-status] button')!.click() })
     expect(writeText).toHaveBeenCalledExactlyOnceWith('{"id":123}')
   } finally { await act(async () => root.unmount()) }

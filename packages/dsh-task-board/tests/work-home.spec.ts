@@ -111,6 +111,31 @@ it('recognizes dated daily work across tasks, then changes only scheduled input,
   }
 })
 
+it('claims a due slot in the original save and pauses an interrupted start after reopening', async () => {
+  const store = new InMemoryTaskStore()
+  const due = when(5)
+  const row = task('a', 'one', 'confirm totals')
+  store.save([{ ...row, schedule: { enabled: true, cron: '0 9 * * *', nextRunAt: due, lastTriggeredAt: undefined } }])
+  const deps = { store, now: () => due + 300, uuid: () => 'interrupted',
+    exec: { run: async () => {} } as unknown as ExecutionService,
+    sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} } }
+  const controller = new BoardController(deps)
+  await controller.start()
+  try {
+    expect(await controller.runTask('a', () => true)).toBe(true)
+    const saved = normalizeTaskRecord(store.load()[0])!
+    expect(saved.executions.at(-1)).toMatchObject({ browserScheduledAt: due, id: 'interrupted' })
+    store.save([saved])
+  } finally { controller.dispose() }
+  const reopened = new BoardController({ ...deps, now: () => when(5, 9, 4) })
+  await reopened.start()
+  try {
+    await reopened.waitForPersistence()
+    expect(store.load()[0]).toMatchObject({ status: 'failed', schedule: { enabled: false } })
+    expect(store.load()[0]!.executions.at(-1)?.error).toMatch(/interrupted/)
+  } finally { reopened.dispose() }
+})
+
 it('binds schedules in one saved revision and pauses on failure or prompt changes', async () => {
   const store = new InMemoryTaskStore()
   store.save([task('a', 'one', 'confirm totals')])

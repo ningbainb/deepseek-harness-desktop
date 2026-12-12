@@ -19,6 +19,8 @@ import { formatScheduleTime, formatTime } from './TaskCard.tsx'
 import { EvidencePanel } from './EvidencePanel.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
 import { RunFeedback } from './RunFeedback.tsx'
+import { BROWSER_START_INTERRUPTED } from '../../core/execution.ts'
+import { ForgetDeliveryChecks } from './DeliveryReview.tsx'
 import {
   buildWorkflowFromDraft,
   workflowDraftFromDefinition,
@@ -72,6 +74,7 @@ const STATUS_KEY: Record<TaskStatus, TaskBoardKey> = {
 }
 
 function routineAllowanceNotice(error: string | undefined, personalRoutine: boolean): string | undefined {
+  if (error === BROWSER_START_INTERRUPTED) return t('work.interrupted')
   if (!personalRoutine || error === undefined) return undefined
   if (error.startsWith(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED)) return t('detail.personalRoutine.allowanceExhausted')
   if (error.startsWith(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE)) return t('detail.personalRoutine.allowanceUnavailable')
@@ -123,7 +126,7 @@ const SCHEDULE_PRESETS: ReadonlyArray<{ cron: string; label: TaskBoardKey }> = [
 /** The scheduled-runs editor: enable toggle, cron input + presets, next-run info. */
 function ScheduleSection({ controller, task }: { controller: BoardController; task: TaskRecord }) {
   const schedule = task.schedule
-  const [cron, setCron] = useState(schedule?.cron ?? '0 9 * * *')
+  const [cron, setCron] = useState(schedule?.cron ?? task.suggestedCron ?? '0 9 * * *')
   const [enabled, setEnabled] = useState(schedule?.enabled ?? false)
   const [nextRunAt, setNextRunAt] = useState<number | undefined>(schedule?.nextRunAt)
   const [lastTriggeredAt, setLastTriggeredAt] = useState<number | undefined>(schedule?.lastTriggeredAt)
@@ -132,12 +135,12 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
   // Keep the editor in sync when the task record changes underneath (the
   // schedule rolls forward as runs trigger).
   useEffect(() => {
-    setCron(schedule?.cron ?? '0 9 * * *')
+    setCron(schedule?.cron ?? task.suggestedCron ?? '0 9 * * *')
     setEnabled(schedule?.enabled ?? false)
     setNextRunAt(schedule?.nextRunAt)
     setLastTriggeredAt(schedule?.lastTriggeredAt)
     setError(undefined)
-  }, [task.id, schedule?.enabled, schedule?.cron, schedule?.nextRunAt, schedule?.lastTriggeredAt])
+  }, [task.id, task.suggestedCron, schedule?.enabled, schedule?.cron, schedule?.nextRunAt, schedule?.lastTriggeredAt])
 
   /** Validate + persist the current cron text (Enter or blur). */
   const saveCron = (value: string): void => {
@@ -148,7 +151,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
       return
     }
     setError(undefined)
-    if (trimmed !== schedule?.cron) controller.setSchedule(task.id, { cron: trimmed })
+    if (trimmed !== (schedule?.cron ?? task.suggestedCron)) controller.setSchedule(task.id, { cron: trimmed })
   }
 
   /** Arm/disarm the schedule (arming first persists the edited cron). */
@@ -159,8 +162,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
       return
     }
     setError(undefined)
-    if (next && trimmed !== schedule?.cron) controller.setSchedule(task.id, { cron: trimmed })
-    if (controller.setSchedule(task.id, { enabled: next })) setEnabled(next)
+    if (controller.setSchedule(task.id, { enabled: next, ...(next ? { cron: trimmed } : {}) })) setEnabled(next)
   }
 
   const applyPreset = (preset: string): void => {
@@ -492,14 +494,14 @@ export function TaskDetail({
           </section>
 
           {/* A saved execution can still be reviewed while its task has an unsaved edit. */}
-          {lastExecution !== undefined && reviewable !== undefined && persistence !== 'saving' && (
+          {lastExecution !== undefined && reviewable !== undefined && current.executions.at(-1)?.id === lastExecution.id ? (
             <RunFeedback
               key={JSON.stringify([current.id, lastExecution.id, reviewable])}
               taskId={current.id}
               executionId={lastExecution.id}
               {...reviewable}
             />
-          )}
+          ) : !personalRoutine && !running && current.executions.length > 0 && <ForgetDeliveryChecks key={current.id} taskId={current.id} />}
 
           <section className={css.detailSection}>
             <h4>{t('board.status')}</h4>

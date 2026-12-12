@@ -64,6 +64,25 @@ describe('Host-scoped workbench', () => {
     hub.question('a', abort.signal)
     expect((await hub.service.snapshot()).rows).toEqual([])
   })
+  it('bounds repeated access checks per snapshot and never forwards extra board fields', async () => {
+    let checks = 0
+    let granted = true
+    const board = Array.from({ length: 300 }, (_, i) => ({
+      sessionId: 'a', taskId: 't', eventId: String(i), timestamp: i, status: 'completed' as const,
+      arguments: 'private', prompt: 'private', hostId: 'foreign',
+    }))
+    const hub = createActivity({ ...deps(), board: () => ({ read: async () => board }),
+      access: () => () => { checks++; return granted } })
+    const snapshot = await hub.service.snapshot()
+    expect(checks).toBe(1)
+    expect(snapshot.more).toBe(true)
+    expect(snapshot.rows).toHaveLength(200)
+    expect(snapshot.rows[0]).toMatchObject({ hostId: snapshot.host.id, eventId: '299' })
+    expect(JSON.stringify(snapshot)).not.toContain('private')
+    granted = false
+    expect((await hub.service.snapshot()).rows).toEqual([])
+    expect(checks).toBe(2)
+  })
   const start = (seq: number) => ({ type: 'turn/start', seq: SessionSeq(seq), time: seq, data: { turn: 0 } } as const)
   const end = (seq: number, kind: 'completed' | 'forked' | 'interrupted') => ({ type: 'turn/end', seq: SessionSeq(seq), time: seq, data: { turn: 0, reason: { kind } } } as const)
   it('separates forked SDK seeds from owned turns and reinstates authoritative lower sequences on reattach', async () => {

@@ -142,6 +142,29 @@ describe('ValueMode Request Routing', () => {
     expect(standalone).not.toHaveBeenCalled()
   })
 
+  it('keeps effort changes on the current route until a new input selects a replacement', () => {
+    const expert = { provider: 'openai', model: 'first' }
+    const executor = { provider: 'deepseek', model: 'worker' }
+    const config = { enabled: true, expert, executor, consecutiveFailuresThreshold: 1 }
+    apply(ctx, config)
+    let selection = { provider: 'deepseek', model: 'original' }
+    const agent = { id: 'pending', session: { id: 'pending', header: { agentPreset: 'value-mode' } },
+      model: { current: () => selection, select: (next: typeof selection) => { selection = next } } }
+    const claim = () => ctx.emit('agent/inbox/claimed', { agent, message: { content: 'hi' } } as never)
+    claim()
+    expect(selection).toMatchObject(expert)
+    const providers = ctx.llm.listProviders()
+    vi.mocked(ctx.llm.listProviders).mockReturnValue([])
+    ctx.emit('tools/result', { agent } as never, { isError: true } as never)
+    expect(selection).toMatchObject(expert)
+    vi.mocked(ctx.llm.listProviders).mockReturnValue(providers)
+    config.expert = { provider: 'deepseek', model: 'replacement' }
+    ctx.emit('tools/result', { agent } as never, { isError: false } as never)
+    expect(selection).toMatchObject(expert)
+    claim()
+    expect(selection).toMatchObject(config.expert)
+  })
+
   it('routes delegated subagent sessions to the executor worker model', async () => {
     apply(ctx, {
       enabled: true,

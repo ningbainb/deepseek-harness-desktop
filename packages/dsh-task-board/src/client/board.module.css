@@ -1467,6 +1467,11 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 }
 
 .workflowApprovalsList {
+  min-height: 0;
+  max-height: min(30vh, 280px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1476,6 +1481,7 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 }
 
 .workflowApprovalRow {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1485,6 +1491,12 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.16));
   background: var(--dsw-alias-bg-layer-1);
+}
+
+.workflowApprovalRow:focus,
+.workflowApprovalsBanner:focus {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe);
+  outline-offset: -2px;
 }
 
 .workflowApprovalMeta {

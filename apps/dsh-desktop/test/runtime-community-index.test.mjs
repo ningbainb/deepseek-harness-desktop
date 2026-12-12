@@ -173,6 +173,55 @@ test('slow Workshop reads share one in-flight scan, while refresh and changed pr
   }
 })
 
+test('plugin panels share isolated display data but always read live status, review changes and explicit refresh', async () => {
+  const { bindDesktopDisplayMetadata, bindDesktopBundleInventory, DESKTOP_COMMUNITY_INDEX_URL } = await import(moduleUrl)
+  let revision = 'one'
+  let time = 0
+  let reads = 0
+  let enabled = false
+  const packages = { resolution: {}, metaOf: () => ({ title: { en: String(++reads) } }) }
+  const original = packages.metaOf
+  const list = async (base = 'file:///a') => ({ enabled, meta: packages.metaOf('example', base) })
+  const inventory = { list }
+  const manager = { listPlugins: list, async listBundles() { return [{ name: 'example', rows: [], ...await list() }] } }
+  const market = { async search() { return manager.listBundles() } }
+  const metadata = bindDesktopDisplayMetadata(packages, () => revision, () => time)
+  const detachInventory = metadata.attach(inventory, 'list')
+  const detachPlugins = metadata.attach(manager, 'listPlugins')
+  const bundles = bindDesktopBundleInventory(manager, () => revision, () => time, metadata)
+  const detachMarket = bundles.attachMarket(market)
+  try {
+    const first = await inventory.list()
+    first.meta.title.en = 'edited'
+    enabled = true
+    assert.deepEqual(await manager.listPlugins(), { enabled, meta: { title: { en: '1' } } })
+    await manager.listBundles()
+    assert.equal(reads, 1)
+    assert.equal((await inventory.list('file:///b')).meta.title.en, '2')
+    assert.equal((await list()).meta.title.en, '3', 'outside a panel read, query SDK directly')
+    packages.resolution = {}
+    await market.search(DESKTOP_COMMUNITY_INDEX_URL, {})
+    assert.equal(reads, 4)
+    await market.search(DESKTOP_COMMUNITY_INDEX_URL, { refresh: true })
+    assert.equal(reads, 5)
+    revision = 'two'
+    assert.equal((await manager.listPlugins()).meta.title.en, '6')
+    time += 5_001
+    assert.equal((await manager.listPlugins()).meta.title.en, '7')
+    revision = undefined
+    await Promise.all([manager.listPlugins(), inventory.list()])
+    assert.equal(reads, 9)
+  } finally {
+    detachMarket()
+    bundles.dispose()
+    detachPlugins()
+    detachInventory()
+    metadata.dispose()
+  }
+  assert.equal(packages.metaOf, original)
+  assert.equal(inventory.list, list)
+})
+
 test('unknown SDK inventory formats remain readable without rewriting them', async () => {
   const { presentWorkbenchBundles } = await import('../src/workbench-bundle-presentation.mjs')
   const newer = { entries: [], cursor: 'more' }

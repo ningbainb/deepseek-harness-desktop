@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { APP_ENTRY_LIMIT, type PrivateAppCardData } from '../core/private-app.ts'
 import {
   TABLE_FIELD_LIMIT, newRowKey, tableCells, tableFields, tableTotal, tableTypes,
@@ -21,6 +21,16 @@ type Props = {
   t: (key: ChatArtifactsKey) => string
 }
 const pageSize = 8
+
+// Old records may predate this field. An untouched mixed checkbox is missing,
+// not an explicit "no". The browser clears indeterminate on the first click.
+function CheckCell({ name, value, disabled }: { name: string; value: TableCells[string] | undefined; disabled: boolean }) {
+  const box = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    if (box.current) box.current.indeterminate = value === undefined
+  }, [value])
+  return <input ref={box} name={name} type="checkbox" disabled={disabled} defaultChecked={value === true} />
+}
 
 function FieldEditor({ app, fields, disabled, onFields, t, close }: Pick<Props, 'app' | 'fields' | 'disabled' | 'onFields' | 't'> & { close: () => void }) {
   const [revision, setRevision] = useState(app.revision)
@@ -180,8 +190,18 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (stale || disabled || full) return
-    const data = new FormData(event.currentTarget)
-    const input = Object.fromEntries(fields.map(({ id, type }) => [id, type === 'check' ? data.has('cell-' + id) : data.get('cell-' + id)]))
+    const input: TableCells = {}
+    for (const { id, type } of fields) {
+      const cell = event.currentTarget.elements.namedItem('cell-' + id)
+      if (cell instanceof HTMLInputElement && type === 'check') {
+        if (!cell.indeterminate) input[id] = cell.checked
+      } else if (cell instanceof HTMLInputElement || cell instanceof HTMLTextAreaElement) {
+        input[id] = cell.value
+      } else {
+        setInvalid(true)
+        return
+      }
+    }
     if (!editing && fields.some(field => field.type !== 'check') && !Object.values(input).some(value =>
       value === true || typeof value === 'string' && value.trim())) {
       setInvalid(true)
@@ -206,7 +226,9 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
       <div className={css.tableFields}>
         {fields.map(({ id, label, type }) => <label key={id}>
           <span>{label}</span>
-          {type === 'check' ? <input name={'cell-' + id} disabled={disabled} type="checkbox" defaultChecked={source?.value[id] === true} />
+          {type === 'check' ? <CheckCell name={'cell-' + id} disabled={disabled} value={source ? source.value[id] : false} />
+            : type === 'text' ? <textarea name={'cell-' + id} disabled={disabled} defaultValue={String(source?.value[id] ?? '')}
+              rows={Math.min(4, String(source?.value[id] ?? '').split('\n').length)} onPaste={event => event.stopPropagation()} />
             : <input name={'cell-' + id} disabled={disabled} type={type} defaultValue={String(source?.value[id] ?? '')}
               maxLength={250} step={type === 'number' ? '0.01' : undefined} />}
         </label>)}
@@ -261,7 +283,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
               <button className={css.actionButton} type="button" disabled={disabled} onClick={() => {
                 setEditing(row)
                 setInvalid(false)
-                requestAnimationFrame(() => form.current?.querySelector('input')?.focus())
+                requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('input, textarea')?.focus())
               }}>{t('private.edit')}</button>
               <button className={css.actionButton} type="button" disabled={disabled}
                 onClick={() => commit({ key: row.key, expected: row.revision })}>{t('private.remove')}</button>

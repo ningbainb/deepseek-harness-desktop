@@ -13,7 +13,7 @@
  * owns only the orchestration seam (state, persistence, notify, execution,
  * navigation, reconciliation).
  */
-import { ExecutionService, type ExecutionAdmission, type ExecutionEvent } from './execution.ts'
+import { BROWSER_START_INTERRUPTED, ExecutionService, type ExecutionAdmission, type ExecutionEvent } from './execution.ts'
 import { matchesDay, promptDay, renderRunDate } from './work-rhythm.ts'
 import { collectEvidence, type EvidenceStore } from './evidence.ts'
 import type { EvidenceReviewService } from './review.ts'
@@ -261,6 +261,8 @@ export class BoardController {
     this.listeners.clear()
     if (this.reconcileTimer !== undefined) clearTimeout(this.reconcileTimer)
     this.reconcileTimer = undefined
+    if (this.claimTimer !== undefined) clearTimeout(this.claimTimer)
+    this.claimTimer = undefined
   }
 
   // --- snapshot / subscription ------------------------------------------------
@@ -496,6 +498,11 @@ export class BoardController {
     if (dated && (!slot || !task.pinnedWorkspace || !task.schedule?.enabled || task.isolationMode === 'git-worktree')) return false
     const beforeStart = this.tasks
     const { task: started, execution } = startExecution(task, this.now(), this.uuid())
+    const due = canStart && task.pinnedWorkspace && task.schedule?.enabled ? task.schedule.nextRunAt : undefined
+    if (due !== undefined && due <= execution.startedAt) {
+      if (task.executions.some(run => run.browserScheduledAt === due)) return false
+      execution.browserScheduledAt = due
+    }
     const next = addTaskRunReference(started, createTaskRunReference({
       runId: execution.runId ?? execution.id,
       workspaceId: execution.workspaceId ?? 'shared',
@@ -509,7 +516,7 @@ export class BoardController {
     // record before opening an agent session. If the Host claimed the same
     // task between a stale ownership read and this save, RemoteTaskStoreV3
     // returns a revision conflict and no second agent is started.
-    if (!await this.persistExecutionStart(beforeStart)) return false
+    if (!await this.persistExecutionStart(beforeStart, execution.browserScheduledAt !== undefined)) return false
     // This page owns the settlement of its own launches: the live watch
     // (ExecutionService.run) settles on the turn boundary, and list
     // reconciliation must not pre-empt it with a session that has not
@@ -625,9 +632,23 @@ export class BoardController {
 
   /** Debounce timer for {@link reconcileRunningTasks}. */
   private reconcileTimer: ReturnType<typeof setTimeout> | undefined = undefined
+  /** One wakeup for any interrupted scheduled starts, never a background polling loop. */
+  private claimTimer: ReturnType<typeof setTimeout> | undefined
 
   /** Whether a reconcile pass is underway (single-flight guard). */
   private reconcileInFlight = false
+  private reconcileExternalClaim = false
+
+  /** An idle sibling may receive a claim after startup and never see a session-list event. */
+  private watchExternalClaims(tasks: TaskRecord[]): void {
+    if (this.disposed || !tasks.some(task => {
+      const run = task.executions.at(-1)
+      return task.status === 'running' && !!task.pinnedWorkspace && run?.browserScheduledAt !== undefined
+        && !this.activeExecutionIds.has(run.id)
+    })) return
+    if (this.reconcileInFlight) this.reconcileExternalClaim = true
+    else this.scheduleReconcile()
+  }
 
   /**
    * Debounce + single-flight trigger for the running-task reconciliation.
@@ -645,17 +666,36 @@ export class BoardController {
 
   /** Settle tasks left 'running' whose sessions already finished. */
   private async reconcileRunningTasks(): Promise<void> {
-    if (this.reconcileInFlight) return
+    if (this.disposed) return
+    if (this.reconcileInFlight) {
+      this.watchExternalClaims(this.tasks)
+      return
+    }
     this.reconcileInFlight = true
     try {
       type Settled = Extract<ExecutionEvent, { kind: 'settled' }>
-      const events: Array<{ taskId: string; event: Settled }> = []
+      const events: Array<{ taskId: string; event: Settled; sessionId?: string }> = []
+      let nextCheck = Infinity
       for (const task of this.tasks) {
         if (task.status !== 'running' || task.personalRoutineOwner !== undefined) continue
         const execution = task.executions[task.executions.length - 1]
         // Runs launched on this page settle through their live watch (turn
         // boundary); reconciliation exists for background/leftover runs.
         if (execution !== undefined && this.activeExecutionIds.has(execution.id)) continue
+        let checkInterruptedStart = false
+        if (task.pinnedWorkspace && execution?.browserScheduledAt !== undefined
+          && !execution.hostDispatchId && isRunningExecution(execution)) {
+          // A sibling may still be opening the session. After a grace period,
+          // recover as a visible failure, never by resending the model request.
+          const remaining = execution.startedAt + 120_000 - this.now()
+          if (remaining > 0) nextCheck = Math.min(nextCheck, Math.max(remaining, 5_000), 120_000)
+          else checkInterruptedStart = true
+          if (!execution.sessionId) {
+            if (checkInterruptedStart) events.push({ taskId: task.id, event: { kind: 'settled', taskId: task.id,
+              executionId: execution.id, outcome: 'failed', error: BROWSER_START_INTERRUPTED } })
+            continue
+          }
+        }
         const runId = execution?.runId ?? execution?.id
         const run = runId === undefined ? undefined : task.runs?.find(candidate => candidate.runId === runId)
         const worktree = this.deps.worktreeExecution
@@ -680,12 +720,18 @@ export class BoardController {
           })
           continue
         }
-        const event = await this.deps.exec.reconcile(task)
-        if (event !== undefined && event.kind === 'settled') events.push({ taskId: task.id, event })
+        const event = await this.deps.exec.reconcile(task, checkInterruptedStart)
+        if (event !== undefined && event.kind === 'settled') events.push({ taskId: task.id, event, sessionId: execution?.sessionId })
       }
+      if (this.disposed) return
+      if (this.claimTimer !== undefined) clearTimeout(this.claimTimer)
+      this.claimTimer = Number.isFinite(nextCheck) ? setTimeout(() => {
+        this.claimTimer = undefined
+        void this.reconcileRunningTasks()
+      }, nextCheck) : undefined
       if (events.length === 0) return
       let changed = false
-      for (const { taskId, event } of events) {
+      for (const { taskId, event, sessionId } of events) {
         // The reconcile call above awaited: a sibling tab may have rewritten
         // the ledger (storage event reload) meanwhile. Re-read the freshest
         // record now so the stale task captured before the await can never
@@ -693,6 +739,8 @@ export class BoardController {
         const task = this.tasks.find(candidate => candidate.id === taskId)
         if (task === undefined) continue
         if (task.status !== 'running') continue
+        const latest = task.executions.at(-1)
+        if (latest?.browserScheduledAt !== undefined && (this.activeExecutionIds.has(latest.id) || latest.sessionId !== sessionId)) continue
         const settlement = this.stageTaskSettlement(task, event)
         if (settlement === undefined) continue
         if (settlement.separateEvidence !== undefined) void this.persistSharedEvidence(task.id, settlement.separateEvidence)
@@ -702,6 +750,10 @@ export class BoardController {
       if (changed) this.persistAndNotify()
     } finally {
       this.reconcileInFlight = false
+      if (this.reconcileExternalClaim && !this.disposed) {
+        this.reconcileExternalClaim = false
+        this.scheduleReconcile()
+      }
     }
   }
 
@@ -890,6 +942,7 @@ export class BoardController {
   private applyExternalSnapshot(next: TaskRecord[]): void {
     const previous = this.tasks
     this.tasks = next
+    this.watchExternalClaims(next)
     for (const settlement of externalHostScheduledSettlements(previous, next)) {
       const key = `${settlement.task.id}\u0000${settlement.event.executionId}`
       if (this.externallyNotifiedHostSettlements.has(key)) continue
@@ -904,7 +957,7 @@ export class BoardController {
    * I/O failure, reload the authoritative task list and leave the task
    * unlaunched so the caller can retry through the current scheduler owner.
    */
-  private async persistExecutionStart(previousTasks: TaskRecord[]): Promise<boolean> {
+  private async persistExecutionStart(previousTasks: TaskRecord[], browserClaim: boolean): Promise<boolean> {
     const previousIds = new Set(previousTasks.flatMap(task => task.executions.map(execution => execution.id)))
     const newExecutions = this.tasks.flatMap(task => task.executions.filter(execution => !previousIds.has(execution.id)).map(execution => ({ id: execution.id, status: previousTasks.find(previous => previous.id === task.id)?.status ?? 'todo' as TaskStatus })))
     const attempt = this.enqueueWrite(this.tasks, {
@@ -926,8 +979,15 @@ export class BoardController {
         if (version !== this.writeVersion) return false
         this.tasks = tasks
         this.savedTasks = tasks
+        this.watchExternalClaims(tasks)
         this.externalReadFailed = false
         this.draftBase = undefined
+        // A sibling may have claimed this slot first. The failed admission
+        // was discarded and the authoritative reload above has no local edits.
+        if (browserClaim && this.persistence === 'conflict') {
+          this.persistence = 'saved'
+          if (this.externalRequested) this.requestExternalReload()
+        }
       } catch (reloadError) {
         console.error('[dsh-task-board] execution admission reload failed', reloadError)
         if (version === this.writeVersion) this.tasks = previousTasks

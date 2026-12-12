@@ -1,14 +1,43 @@
 import { APP_ENTRY_LIMIT, APP_STORAGE_QUOTA } from './private-app.ts'
-import { TABLE_FIELD_LIMIT, tableCells, type TableCells, type TableField } from './private-table.ts'
+import { TABLE_CELL_LIMIT, TABLE_FIELD_LIMIT, tableCells, type TableCells, type TableField } from './private-table.ts'
 
-// TSV copied from a spreadsheet can quote cells and double literal quotes.
-// Our single-line text fields reject embedded tabs and newlines rather than
-// interpreting a fragment of a quoted cell as a separate record.
-function cells(line: string): string[] {
-  return line.split('\t', TABLE_FIELD_LIMIT + 1).map(raw => {
+// Spreadsheet TSV quotes cells containing tabs and line breaks. Scan logical
+// records before unescaping, keeping only enough rows/columns to detect overflow.
+function records(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let start = 0
+  let leading = true
+  let quoted = false
+  for (let i = 0; i <= text.length; i++) {
+    const char = text[i]
+    if (i === text.length || !quoted && (char === '\t' || char === '\n')) {
+      if (row.length <= TABLE_FIELD_LIMIT) row.push(text.slice(start, i))
+      if (char !== '\t') {
+        rows.push(row)
+        if (rows.length >= APP_ENTRY_LIMIT + 2) break
+        row = []
+      }
+      start = i + 1
+      leading = true
+    } else if (quoted) {
+      if (char === '"') {
+        if (text[i + 1] === '"') i++
+        else quoted = false
+      }
+    } else if (leading && char.trim()) {
+      leading = false
+      quoted = char === '"'
+    }
+  }
+  return rows
+}
+
+function cells(row: string[]): string[] {
+  return row.map(raw => {
     const text = raw.trim()
     if (!text.startsWith('"')) return text
-    if (!/^"(?:[^"]|"")*"$/u.test(text)) throw new Error('Invalid quoted cell')
+    if (text.length > TABLE_CELL_LIMIT * 2 + 2 || !/^"(?:[^"]|"")*"$/u.test(text)) throw new Error('Invalid quoted cell')
     return text.slice(1, -1).replaceAll('""', '"')
   })
 }
@@ -20,7 +49,7 @@ export function previewTablePaste(text: string, fields: TableField[], available:
   }
   if (!text) return result
   if (text.length > APP_STORAGE_QUOTA) return { ...result, issue: 'capacity' as const }
-  const lines = text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n', APP_ENTRY_LIMIT + 2)
+  const lines = records(text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').replace(/\n$/u, ''))
   let first: string[]
   try { first = cells(lines[0]) } catch { return { ...result, errors: [1] } }
   const labels = new Map(fields.map(field => [field.label.toLowerCase(), field]))

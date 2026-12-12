@@ -807,6 +807,49 @@ describe('liveTokenUsage projection', () => {
 })
 
 describe('ledger bridge', () => {
+  it('keeps each retry on its reporting day and resolved route despite trailing zero counters', async () => {
+    vi.useFakeTimers()
+    const midnight = Date.UTC(2026, 0, 2)
+    vi.setSystemTime(midnight - 1_000)
+    const { ctx, session, ledgerFilePath } = await harness()
+    const { LedgerStore } = await import('../src/ledger-store.ts')
+    ctx.provide('configuredModelRequestTariff', (provider: string, model: string) => ({
+      provider, model, currency: provider === 'first' ? 'USD' : 'CNY',
+      uncachedInputPerMillion: provider === 'first' ? '1' : '2', cacheReadPerMillion: '0.1', cacheWritePerMillion: '3', outputPerMillion: '4',
+    }))
+    const position = { turn: 1, step: 1 }
+    const empty = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    const counter = (usage: TokenUsage) => ({ type: 'chunk' as const, time: Date.now(), chunk: { type: 'usage' as const, usage } })
+    try {
+      session.append('step/start', position)
+      session.append('request/header', { header: { config: { provider: 'alias', model: 'default' } }, reason: 'initial' })
+      session.append('request/context', { provider: 'first', model: 'one' })
+      session.append('assistant/attempt', { ...position, stream: [
+        counter({ inputTokens: 2, outputTokens: 1, cacheReadTokens: 1, totalTokens: 4 }), counter(empty),
+      ] })
+      vi.setSystemTime(midnight + 1_000)
+      session.append('request/context', { provider: 'second', model: 'two' })
+      session.append('assistant/message', {
+        ...position, usage: empty, stream: [counter({ inputTokens: 3, outputTokens: 1, cacheWriteTokens: 1, totalTokens: 5 })],
+        message: createMessage({
+          role: 'assistant', content: [{ type: 'text', text: 'ok' }], source: { kind: 'model', provider: 'second', model: 'two' },
+        }),
+      }, { surfaceOp: 'append' })
+      vi.setSystemTime(midnight + 86_400_000)
+      session.append('step/end', position)
+      const summary = new LedgerStore({ filePath: ledgerFilePath }).getSummary()
+      expect(summary.recentDays.slice(-3)).toMatchObject([
+        { totalTokens: 4, turns: 0, byModel: { one: { tokens: 4 } } },
+        { totalTokens: 5, turns: 1, byModel: { two: { tokens: 5 } } },
+        { totalTokens: 0, turns: 0 },
+      ])
+      expect(summary.tariffTotals).toEqual([
+        { currency: 'USD', pricedTokens: 4, amount: '0.0000061', cacheDelta: '0.0000009' },
+        { currency: 'CNY', pricedTokens: 5, amount: '0.000013', cacheDelta: '-0.000001' },
+      ])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('keeps billed failed attempts alongside the final response without counting extra turns', async () => {
     const { ctx, session, ledgerFilePath } = await harness()
     const { LedgerStore } = await import('../src/ledger-store.ts')

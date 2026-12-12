@@ -77,14 +77,14 @@ function Suggestion({ task, item, controller, onConfirm }: {
 }
 
 type Draft = (input: NewTaskInput) => void
-export type NoteDrafts = Map<string, { kind: JournalEntry['kind']; text: string }>
+export type NoteDrafts = Map<string, { taskId: string; kind: JournalEntry['kind']; text: string }>
 
 function Journal({ task, controller, snapshot, draft, drafts, identity }: {
   task: TaskRecord; controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: NoteDrafts; identity: string
 }) {
-  const [{ text, kind }, setInput] = useState(() => drafts.get(identity) ?? { text: '', kind: 'next' as const })
+  const [{ text, kind }, setInput] = useState(() => drafts.get(identity) ?? { taskId: task.id, text: '', kind: 'next' as const })
   function change(text: string, kind: JournalEntry['kind']) {
-    const next = { text, kind }
+    const next = { taskId: task.id, text, kind }
     setInput(next)
     if (text) drafts.set(identity, next)
     else drafts.delete(identity)
@@ -106,6 +106,7 @@ function Journal({ task, controller, snapshot, draft, drafts, identity }: {
     const body = context.map(({ title, note }) => [title, t(`work.${note.kind}`), note.text].join(' · ')).join('\n')
     draft({ title: t('work.follow', { title: task.title }), description: task.description,
       prompt: [t('work.question'), task.title, ...(body ? [t('work.context'), body] : [])].join('\n'),
+      ...(body ? { hasJournalContext: true } : {}),
       ...(workspaceId ? { pinnedWorkspace: workspaceId } : {}) })
   }
   const renderNote = (note: JournalEntry, i: number) => <div className={styles.row} key={i}>
@@ -162,10 +163,18 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
   useEffect(() => { if (task) setId(task.id) }, [task?.id])
   useEffect(() => {
     if (!drafts.size) return
-    const live = new Set(tasks.map(row => JSON.stringify([row.id, taskWorkspace(row)])))
-    for (const key of drafts.keys()) if (!live.has(key)) drafts.delete(key)
+    // A task can acquire a new workspace, or have none during session startup.
+    // Retain its drafts under their original scope until the task is deleted.
+    const live = new Set(tasks.map(row => row.id))
+    for (const [key, entry] of drafts) if (!live.has(entry.taskId)) drafts.delete(key)
   }, [tasks, drafts])
   const session = task?.executions.at(-1)?.sessionId
+  const needsWork = (row: TaskRecord) => {
+    const latest = row.executions.at(-1)
+    return row.status === 'done' && (stats?.followUpRuns
+      ? stats.followUpRuns.some(item => item.taskId === row.id && item.eventId === (latest?.runId ?? latest?.id))
+      : stats?.followUpTasks?.includes(row.id))
+  }
   useEffect(() => {
     if (!snapshot.boardOpen || !controller.hasReviewService()) return
     let current: AbortController | undefined
@@ -209,7 +218,7 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
     {task ? <>
       <div className={styles.row}>
         <select className={styles.focus} aria-label={t('work.focus')} value={task.id} onChange={e => setId(e.target.value)}>
-          {visible.map(row => <option key={row.id} value={row.id}>{stats?.followUpTasks?.includes(row.id) ? t('work.pending') + ' · ' : ''}{row.title}</option>)}
+          {visible.map(row => <option key={row.id} value={row.id}>{needsWork(row) ? t('work.pending') + ' · ' : ''}{row.title}</option>)}
         </select>
         <span>{!scope && workspace && controller.workspaceTitle(workspace) + ' · '}{t(`board.status.${task.status}`)} · {formatTime(task.updatedAt)}</span>
         <button type="button" className={css.ghostButton} onClick={() => controller.openTask(task.id)}>{t('work.details')}</button>

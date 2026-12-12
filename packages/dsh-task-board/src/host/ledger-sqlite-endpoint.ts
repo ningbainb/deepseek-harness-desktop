@@ -180,6 +180,12 @@ function makeLedgerEndpoint(
         const [principalId, now, revision] = args as [string, number, number]
         return feedback.review.recap(principalId, now, revision)
       }
+      if (operation === 'delivery-checklist') {
+        return feedback.checklist(...args as Parameters<typeof feedback.checklist>)
+      }
+      if (operation === 'forget-delivery-checks') {
+        return feedback.forgetChecklist(...args as Parameters<typeof feedback.forgetChecklist>)
+      }
       if (operation === 'run-feedback') {
         const [source, principalId, change, now] = args as [RunFeedbackSource, string, RunFeedbackChange | undefined, number]
         return feedback.resolve(source, principalId, change, now, skillReleases.linkReview)

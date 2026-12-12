@@ -53,6 +53,17 @@ export interface ContextBudgetService {
 const CJK_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/gu
 const CODE_PUNCT_RE = /[{}[\]()<>:=;,.+\-*/!&|^~?%#@\\]/gu
 
+/** A zero-filled trailer is not a replacement for a measured prompt in the same stream. */
+export function reportedPromptUsage(usage: TokenUsage) {
+  const { inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0 } = usage
+  if (![inputTokens, cacheReadTokens, cacheWriteTokens].every(
+    count => Number.isSafeInteger(count) && count >= 0,
+  )) return
+  const total = inputTokens + cacheReadTokens + cacheWriteTokens
+  if (!Number.isSafeInteger(total) || total === 0) return
+  return { inputTokens, cacheReadTokens, cacheWriteTokens, total }
+}
+
 const FAMILY_RATES: Record<ModelTokenizerFamily, { cjkCharsPerToken: number; latinCharsPerToken: number; codeCharsPerToken: number }> = {
   deepseek: { cjkCharsPerToken: 1.55, latinCharsPerToken: 3.9, codeCharsPerToken: 3.1 },
   claude: { cjkCharsPerToken: 1.45, latinCharsPerToken: 3.8, codeCharsPerToken: 3.0 },
@@ -91,17 +102,17 @@ export function allocateContextBudget(
   modelId?: string,
   maxOutputTokens?: number,
 ): ContextBudgetAllocation {
-  const safeWindow = Number.isFinite(contextWindow) && contextWindow >= 8_192 ? Math.floor(contextWindow) : 128_000
+  const safeWindow = Number.isFinite(contextWindow) && contextWindow >= 1 ? Math.floor(contextWindow) : 128_000
   const family = classifyModelFamily(modelId)
   const outputReserve = Math.min(
     Math.floor(safeWindow * 0.25),
     Math.max(2_048, Number.isFinite(maxOutputTokens) && (maxOutputTokens ?? 0) > 0 ? Math.floor(maxOutputTokens!) : 8_192),
   )
-  const usable = Math.max(4_096, safeWindow - outputReserve)
+  const usable = safeWindow - outputReserve
   const systemBudget = Math.floor(usable * 0.12)
   const memoryBudget = Math.min(12_000, Math.floor(usable * 0.08))
   const toolsBudget = Math.floor(usable * 0.15)
-  const historyBudget = Math.max(2_048, usable - systemBudget - memoryBudget - toolsBudget)
+  const historyBudget = usable - systemBudget - memoryBudget - toolsBudget
   return {
     family,
     contextWindow: safeWindow,
@@ -110,7 +121,7 @@ export function allocateContextBudget(
     memoryBudget,
     toolsBudget,
     historyBudget,
-    compressionThreshold: Math.floor(usable * 0.82),
+    compressionThreshold: Math.max(1, Math.floor(usable * 0.82)),
   }
 }
 
@@ -172,7 +183,7 @@ export function installContextBudgetService(ctx: Context): () => void {
     maxUtilization: 0,
     latestLevel: 'normal',
   }
-  const sessionPressures = new Map<string, ContextPressureReport>()
+  const sessionPressures = new Map<string, { pressure?: ContextPressureReport }>()
   const capabilities = createModelCapabilities(ctx)
 
   const disposeSessionEnd = ctx.on('session/disposed', session => {
@@ -180,44 +191,41 @@ export function installContextBudgetService(ctx: Context): () => void {
   })
 
   const disposeStream = ctx.on('llm/stream', async function* (request, next) {
+    // Give each stream its own slot. Late completions cannot overwrite a newer
+    // request or resurrect a session after disposal.
+    const sessionId = request.sessionId ? String(request.sessionId) : undefined
+    const slot: { pressure?: ContextPressureReport } = {}
+    if (sessionId) {
+      sessionPressures.delete(sessionId)
+      sessionPressures.set(sessionId, slot)
+      if (sessionPressures.size > MAX_TRACKED_CONTEXT_SESSIONS) {
+        const oldest = sessionPressures.keys().next().value
+        if (oldest !== undefined) sessionPressures.delete(oldest)
+      }
+    }
     void capabilities.resolve(request.provider, request.model)
     const cooldown = capabilities.waitForRoute(request, request.signal)
     if (cooldown) await cooldown
-    let lastUsage: TokenUsage | undefined
+    let used = 0
     try {
       for await (const chunk of next()) {
-        if (chunk.type === 'usage') lastUsage = chunk.usage
+        if (chunk.type === 'usage') used = reportedPromptUsage(chunk.usage)?.total ?? used
         if (chunk.type === 'finish' && chunk.reason.kind === 'error') capabilities.observeFailure(request, chunk.reason.failure)
         yield chunk
       }
     } finally {
-      if (lastUsage) {
-        // SDK input, cacheRead, and cacheWrite buckets are disjoint.
-        const used = Math.max(0, Number(lastUsage.inputTokens ?? 0) || 0)
-          + Math.max(0, Number(lastUsage.cacheReadTokens ?? 0) || 0)
-          + Math.max(0, Number(lastUsage.cacheWriteTokens ?? 0) || 0)
-        if (used > 0) {
-          const family = classifyModelFamily(request.model)
-          const modelInfo = capabilities.read(request)
-          const contextWindow = modelInfo?.context?.contextWindow ?? defaultContextWindowForFamily(family)
-          const allocation = allocateContextBudget(contextWindow, request.model, request.maxTokens ?? modelInfo?.defaultMaxTokens)
-          const pressure = assessContextPressure(used, allocation)
-          counters.monitoredRequests += 1
-          counters.latestLevel = pressure.level
-          counters.maxUtilization = Math.max(counters.maxUtilization, Math.round(pressure.utilization * 1000) / 1000)
-          if (pressure.level === 'elevated') counters.elevatedCount += 1
-          if (pressure.level === 'critical') counters.criticalCount += 1
-          const sessionId = request.sessionId ? String(request.sessionId) : undefined
-          if (sessionId) {
-            sessionPressures.delete(sessionId)
-            sessionPressures.set(sessionId, pressure)
-            while (sessionPressures.size > MAX_TRACKED_CONTEXT_SESSIONS) {
-              const oldest = sessionPressures.keys().next().value
-              if (oldest === undefined) break
-              sessionPressures.delete(oldest)
-            }
-          }
-        }
+      if (used > 0) {
+        const family = classifyModelFamily(request.model)
+        const modelInfo = capabilities.read(request)
+        const contextWindow = modelInfo?.context?.contextWindow ?? defaultContextWindowForFamily(family)
+        const allocation = allocateContextBudget(contextWindow, request.model, request.maxTokens ?? modelInfo?.defaultMaxTokens)
+        const pressure = assessContextPressure(used, allocation)
+        counters.monitoredRequests += 1
+        counters.latestLevel = pressure.level
+        counters.maxUtilization = Math.max(counters.maxUtilization, Math.round(pressure.utilization * 1000) / 1000)
+        if (pressure.level === 'elevated') counters.elevatedCount += 1
+        if (pressure.level === 'critical') counters.criticalCount += 1
+        slot.pressure = pressure
       }
     }
   }, { global: true })
@@ -227,7 +235,7 @@ export function installContextBudgetService(ctx: Context): () => void {
     {
       ...createContextBudgetService(
         () => ({ ...counters, capabilities: capabilities.stats() }),
-        sessionId => sessionPressures.get(sessionId),
+        sessionId => sessionPressures.get(sessionId)?.pressure,
       ),
       resolveModel: capabilities.resolve,
       readModel: capabilities.read,

@@ -559,6 +559,26 @@ describe('scheduled execution turn outcomes', () => {
     expect(release).toHaveBeenCalledOnce()
   })
 
+  it('only flags a stale browser claim after successfully reading an unchanged idle session', async () => {
+    const { env, summaries } = makeEnv()
+    const driver = new FakeDriver()
+    summaries.set('s-1', { running: false })
+    env.sessions.acquire = () => ({ binding: { session: driver, eventSource: driver.eventSource },
+      ready: Promise.resolve(), release: vi.fn() })
+    const { task, execution } = startExecution(sampleTask(), NOW, 'claim')
+    const claimed = { ...task, pinnedWorkspace: 'ws-1', executions: [{ ...execution,
+      sessionId: 's-1', browserScheduledAt: NOW, turnBoundary: { seq: 3 } }] }
+    driver.eventSource.replace([{ event: { type: 'session/name', seq: 3 } }])
+    expect(await new ExecutionService(env).reconcile(claimed)).toBeUndefined()
+    expect(await new ExecutionService(env).reconcile(claimed, true)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/interrupted/) })
+    driver.eventSource.replace([{ event: { type: 'user/message', seq: 4 } }])
+    expect(await new ExecutionService(env).reconcile(claimed, true)).toBeUndefined()
+    summaries.set('s-1', { running: true })
+    driver.eventSource.replace([{ event: { type: 'session/name', seq: 3 } }])
+    expect(await new ExecutionService(env).reconcile(claimed, true)).toBeUndefined()
+    expect(driver.promptCalls).toEqual([])
+  })
+
   it('keeps an unreadable cold session pending until a subsequent reconciliation can load it', async () => {
     const { env, summaries } = makeEnv()
     summaries.set('s-1', { running: false })

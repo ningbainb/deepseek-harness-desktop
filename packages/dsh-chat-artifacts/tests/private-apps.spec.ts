@@ -1,4 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -288,6 +290,51 @@ describe('custom private tables', () => {
   const value = { name: 'A', cost: '0.10', due: '2028-02-29', paid: false }
   const draft = { key, value }
 
+  it('moves preview tables and their exact rows out of the 7.1 pin and backup queries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-private-app-upgrade-'))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const path = join(root, 'apps.v1.sqlite')
+    const oldId = 'app_' + 'a'.repeat(32)
+    const tableId = 'app_' + 'b'.repeat(32)
+    const freshId = 'app_' + 'c'.repeat(32)
+    const original = openSqliteEndpoint({ path })
+    try {
+      original.dispatch('create', ['owner', oldId, { kind: 'ledger', title: 'Legacy' }])
+      original.dispatch('pin', ['owner', oldId, true])
+      original.dispatch('create', ['guest', tableId, { kind: 'timer', title: 'Other owner' }])
+      original.dispatch('storage', ['guest', tableId, 'set', { key, value: 'Unrelated' }])
+    } finally { original.close() }
+    const mixed = new DatabaseSync(path)
+    const json = JSON.stringify(value, null, 2)
+    try {
+      mixed.prepare('INSERT INTO private_app VALUES (?, ?, ?, 3, 1, 10)').run('owner', tableId, JSON.stringify(definition))
+      mixed.prepare('INSERT INTO private_app_value VALUES (?, ?, ?, ?, ?)').run('owner', tableId, key, json, Buffer.byteLength(key + json))
+    } finally { mixed.close() }
+    const upgraded = openSqliteEndpoint({ path })
+    try {
+      expect(upgraded.dispatch('list-pinned', ['owner', oldId])).toMatchObject([{ appId: oldId }, { appId: tableId, revision: 3 }])
+      expect(upgraded.dispatch('table-rows', ['owner', tableId])).toEqual([
+        { key, value, revision: createHash('sha256').update(json).digest('hex') },
+      ])
+      expect(upgraded.dispatch('storage', ['guest', tableId, 'get', { key }])).toMatchObject({ value: 'Unrelated' })
+      upgraded.dispatch('import', ['owner', freshId, { format: 'dshapp', version: 1, definition, entries: [draft] }])
+      const backup = parsePrivateAppSyncRecords(upgraded.dispatch('sync-export', ['owner', oldId]))
+      expect(backup).toHaveLength(3)
+      expect(backup.find(record => record.id === tableId)?.bundle.entries).toEqual([draft])
+    } finally { upgraded.close() }
+    const rollback = new DatabaseSync(path)
+    try {
+      expect(rollback.prepare("SELECT app, pinned FROM private_app WHERE principal = 'owner'").all()).toEqual([{ app: oldId, pinned: 1 }])
+      expect(rollback.prepare("SELECT key FROM private_app_value WHERE principal = 'owner'").all()).toEqual([])
+      rollback.prepare('UPDATE private_app SET pinned = 0 WHERE principal = ? AND app = ?').run('owner', oldId)
+    } finally { rollback.close() }
+    const reopened = openSqliteEndpoint({ path })
+    try {
+      expect(reopened.dispatch('list-unpinned', ['owner', oldId])).toMatchObject([{ appId: oldId }])
+      expect(reopened.dispatch('list-pinned', ['owner', oldId])).toMatchObject([{ appId: freshId }, { appId: tableId }])
+    } finally { reopened.close() }
+  })
+
   it('previews spreadsheet paste in header or positional order and reports each invalid line', () => {
     const matched = previewTablePaste('\uFEFFPaid\tCost\tItem\r\n是\t3.40\t"Pen ""A"""\r\nno\t1\tPaper\r\n', fields, 2)
     expect(matched).toMatchObject({
@@ -329,6 +376,39 @@ describe('custom private tables', () => {
     const tooMany = Array.from({ length: 511 }, (_, i) => ({ key: key.slice(0, -4) + i.toString(16).padStart(4, '0'), value }))
     await expect(batch(1, { operation: 'append', entries: tooMany })).rejects.toMatchObject({ code: -32005 })
     expect(await store.tableRows('owner', card.appId)).toHaveLength(2)
+  })
+
+  it('keeps Chinese spreadsheet records intact across multiline paste, schema changes and backup import', async () => {
+    const columns = tableFields([
+      { id: 'serial', label: '订单号', type: 'text' }, { id: 'note', label: '备注', type: 'text' },
+      { id: 'cost', label: '金额', type: 'number' }, { id: 'paid', label: '已收款', type: 'check' },
+    ])
+    const source = '订单号\t备注\t金额\t已收款\r\n00001234567890123456\t"第一行\r\n\t含""引号""的第二行"\t0003.40\t\r\n0002\t\t0.00\t否\r\n'
+    const preview = previewTablePaste(source, columns, 2)
+    const expected = [
+      { serial: '00001234567890123456', note: '第一行\n\t含"引号"的第二行', cost: '0003.40' },
+      { serial: '0002', cost: '0.00', paid: false },
+    ]
+    expect(preview).toMatchObject({ header: true, total: 2, errors: [], rows: expected })
+    const { store } = await fixture()
+    const { card } = await store.create('owner', { kind: 'table', title: '订单', fields: columns })
+    const entries = preview.rows.map((value, index) => ({ key: key.slice(0, -1) + index, value }))
+    await store.tableBatch('owner', card.appId, 1, { operation: 'append', entries })
+    const next = tableFields([{ id: 'sent', label: '已发货', type: 'check' }, ...columns.toReversed()])
+    await store.revise('owner', card.appId, { kind: 'table', title: '订单', fields: next }, 1)
+    const bundle = await store.exportApp('owner', card.appId, true)
+    const copy = await store.importApp('owner', parsePrivateAppBundle(JSON.parse(JSON.stringify(bundle))))
+    expect((await store.tableRows('owner', copy.card.appId)).map(row => row.value)).toEqual(expected)
+    expect(tableTotal(Array.from({ length: 512 }, () => ({ key, revision: 'test', value: { cost: '9999999999.99' } })), 'cost'))
+      .toBe('5119999999994.88')
+  })
+
+  it('rejects malformed spreadsheet cells as a whole batch and reports logical row numbers', () => {
+    const source = 'Item\tCost\n"第一行\n第二行"\t1.25\n'
+    for (const bad of ['"未关闭\n下一行\t1', '"备注"内容\t1', '编号\t1.005', '编号\t12345678901', '含\u0000控制符\t9']) {
+      expect(previewTablePaste(source + bad, fields, 5)).toMatchObject({ errors: [3], rows: [] })
+    }
+    expect(previewTablePaste('Item\n"\n首行留空\n"\n', fields, 1).rows).toEqual([{ name: '\n首行留空\n' }])
   })
 
   it('enforces a declarative, bounded schema and never imports executable behavior', () => {

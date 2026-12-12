@@ -202,7 +202,7 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
     if (Number(row.reassessed) > 0) stats.reassessed = Number(row.reassessed)
     const verifiedByTask = new Map<string, { tasks: readonly TaskRecord[]; reviews: VerifiedTaskReview[] }>()
     if (stats.accepted > 0 || (stats.mode === 'active' && findOpportunity && stats.needsWork)) {
-      const followUps: string[] = []
+      const followUps: NonNullable<TaskReviewStats['followUpRuns']> = []
       const durations = listReviewSources.all(principalId, now - TASK_REVIEW_RETENTION_MS, now, MAX_RETAINED_REVIEWS).flatMap(row => {
         const { decision } = row
         if (decision !== 'accepted' && (decision !== 'needs-work' || stats.mode !== 'active' || findOpportunity === undefined)) return []
@@ -217,8 +217,11 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
         if (findOpportunity !== undefined) entry.reviews.push(verified)
         // A negative verdict belongs to its exact answer. Never flag a newer run of the same task.
         const current = entry.tasks[0]
+        const latest = current?.executions.at(-1)
         if (decision === 'needs-work' && current?.status === 'done' && current.personalRoutineOwner === undefined
-          && current.executions.at(-1)?.id === verified.source.executionId && followUps.length < 10) followUps.push(taskId)
+          && latest?.id === verified.source.executionId && followUps.length < 10) {
+          followUps.push({ taskId, eventId: latest.runId ?? latest.id })
+        }
         if (decision !== 'accepted') return []
         const { source } = verified
         const elapsed = source.finishedAt - source.startedAt
@@ -226,7 +229,10 @@ export function openTaskReviewStats(db: DatabaseSync, readTasks: (taskId: string
       })
       const acceptedDuration = summarizeDuration(durations)
       if (acceptedDuration !== undefined) stats.acceptedDuration = acceptedDuration
-      if (followUps.length) stats.followUpTasks = followUps
+      if (followUps.length) {
+        stats.followUpTasks = followUps.map(row => row.taskId)
+        stats.followUpRuns = followUps
+      }
     }
     if (stats.mode === 'active' && findOpportunity && stats.accepted >= 3) {
       const rhythms = discoverWorkRhythms(verifiedByTask.values(), now)

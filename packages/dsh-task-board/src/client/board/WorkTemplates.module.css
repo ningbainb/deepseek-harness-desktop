@@ -25,6 +25,16 @@
   border-radius: 9px;
 }
 .preview button { margin-inline-start: auto; }
+.review {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-bg-layer-2);
+  overflow-wrap: anywhere;
+}
+.review p { margin: 0; }
+.review .time { cursor: pointer; }
 .preview pre {
   margin: 0;
   max-height: 8em;

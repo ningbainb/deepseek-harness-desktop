@@ -7,6 +7,7 @@
  *    with the exact same normalized prompt in the same turn.
  */
 import { createHash } from 'node:crypto'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 
 export interface LoopGuardStats {
@@ -31,6 +32,47 @@ const WRITE_OR_MUTATION_TOOLS = new Set([
 const DELEGATION_TOOLS = new Set(['subagent', 'subagent_fork', 'consult_expert'])
 const JSON_READ_TOOLS = new Set(['fast_read_files', 'fast_search', 'fast_follow', 'fast_result', 'fast_stat', 'fast_ast_search', 'fast_table'])
 
+// Only exact foreground checks are eligible. Redirects, command chains, setup
+// scripts, --fix, snapshot updates and environment prefixes stay ordinary calls.
+const VERIFICATION_COMMANDS = new Set([
+  'npm test', 'npm run test', 'pnpm test', 'pnpm run test', 'yarn test', 'bun test',
+  'npm run typecheck', 'pnpm typecheck', 'pnpm run typecheck', 'tsc --noEmit',
+  'node --test', 'vitest run', 'pnpm exec vitest run', 'jest', 'pytest', 'python -m pytest',
+  'go test', 'go test ./...', 'cargo test', 'cargo check',
+])
+
+function isVerification(tool: string, args: unknown): boolean {
+  if ((tool !== 'bash' && tool !== 'pwsh') || !args || typeof args !== 'object') return false
+  const { command, run_in_background } = args as Record<string, unknown>
+  return typeof command === 'string' && !run_in_background && VERIFICATION_COMMANDS.has(command.trim())
+}
+
+function changedSource(change: unknown, cwd?: string): boolean {
+  if (!change || typeof change !== 'object') return false
+  const { path, before, after } = change as Record<string, unknown>
+  if (typeof path !== 'string' || !/\.(?:[cm]?[jt]sx?|py|go|rs|json|toml|ya?ml)$/iu.test(path)) return false
+  if (cwd) {
+    const local = relative(cwd, resolve(cwd, path))
+    if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) return false
+  }
+  return before !== after && (typeof before === 'string' || before === null) && (typeof after === 'string' || after === null)
+}
+
+/** Trust only committed SDK/nbfast edits, never a shell exit code or a preview. */
+function changedVerificationInput(tool: string, value: unknown, cwd?: string): boolean {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  if (row.dryRun || row.error || row.cancelled || row.ok === false) return false
+  if (tool === 'write' || tool === 'edit') return changedSource(row, cwd)
+  if (tool === 'fast_edit_batch') {
+    return row.ok === true && row.dryRun === false && typeof row.revision === 'string' &&
+      typeof row.previousRevision === 'string' && changedSource({ path: row.path, before: row.previousRevision, after: row.revision }, cwd)
+  }
+  return tool === 'apply_patch' && row.phase === 'commit' && Array.isArray(row.operations) &&
+    row.operations.some(item => item?.status === 'completed' && Array.isArray(item.changes) &&
+      item.changes.some((change: unknown) => changedSource(change, cwd)))
+}
+
 /** Only compact an exact nbfast JSON projection. Never rebuild text from a redacted or partial result. */
 function compactProjection(value: unknown, text: string): string | undefined {
   if (text.length < 256 || text.length > 131_072 || !text.startsWith('{\n  "')) return
@@ -48,12 +90,15 @@ interface ReadTarget {
 
 interface SessionLoopState {
   readCounts: Map<string, number>
-  failureCounts: Map<string, { count: number; lastError: string }>
+  failureCounts: Map<string, { count: number; lastError: string; verification?: { cwd?: string; edited: boolean } }>
+  rechecked: Set<string>
   delegationKeys: Set<string>
   inFlightDelegationKeys: Set<string>
   lastCallKeyByCallId: Map<string, {
     toolName: string
     argsKey: string
+    verification: boolean
+    recheck: boolean
     readKeys?: string[]
     delegationKey?: string
   }>
@@ -181,6 +226,16 @@ function extractResultError(result: unknown): string | undefined {
   return 'tool-error'
 }
 
+// The SDK reports a foreground process exit as a successful tool dispatch.
+// Compare the failure output without retaining it in the denial message.
+function verificationError(value: unknown): string | undefined {
+  const row = value as { kind?: string; exitCode?: number; aborted?: boolean; timedOut?: boolean; stdout?: { text?: string }; stderr?: { text?: string } } | undefined
+  if (row?.kind !== 'foreground' || !Number.isSafeInteger(row.exitCode) || !row.exitCode || row.aborted || row.timedOut) return
+  const text = row.stderr?.text || row.stdout?.text || ''
+  if (typeof text !== 'string') return
+  return 'exit ' + row.exitCode + ' / ' + stableHash(normalizeErrorSignature(text.slice(0, 2048)))
+}
+
 export function installLoopGuard(ctx: Context): () => void {
   const sessions = new Map<string, SessionLoopState>()
   const counters: LoopGuardStats = {
@@ -193,6 +248,7 @@ export function installLoopGuard(ctx: Context): () => void {
       state = {
         readCounts: new Map(),
         failureCounts: new Map(),
+        rechecked: new Set(),
         delegationKeys: new Set(),
         inFlightDelegationKeys: new Set(),
         lastCallKeyByCallId: new Map(),
@@ -211,9 +267,15 @@ export function installLoopGuard(ctx: Context): () => void {
   })
 
   const disposeTurnEvent = ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end' || String(event.type) === 'compaction/summary' ||
-      (typeof event.surfaceOp === 'object' && event.surfaceOp?.op === 'replace')) {
+    if (event.type === 'turn/end' || (event.type === 'user/message' && event.data?.source?.kind === 'user')) {
       clearSession(String(session.id))
+    } else if (String(event.type) === 'compaction/summary' ||
+      (typeof event.surfaceOp === 'object' && event.surfaceOp?.op === 'replace')) {
+      // Old file contents can leave the prompt during compaction. A compaction
+      // does not establish that a broken command has been fixed.
+      const state = sessions.get(String(session.id))
+      state?.readCounts.clear()
+      state?.delegationKeys.clear()
     }
   })
 
@@ -224,6 +286,8 @@ export function installLoopGuard(ctx: Context): () => void {
     const toolName = exec.name
 
     // Any mutating tool invalidates cached unchanged-file read tracking.
+    const verification = isVerification(toolName, exec.arguments)
+    // A test script can still regenerate source files or snapshots.
     if (WRITE_OR_MUTATION_TOOLS.has(toolName)) {
       const mutated = mutatedPathsFromArgs(exec.arguments)
       if (mutated.length > 0) {
@@ -256,13 +320,15 @@ export function installLoopGuard(ctx: Context): () => void {
     // 2. Repeated identical failing tool calls (block on 3rd consecutive identical failure).
     const argsKey = `${toolName}:${stableHash(exec.arguments)}`
     const priorFailure = state.failureCounts.get(argsKey)
-    if (priorFailure && priorFailure.count >= 2) {
+    const recheck = verification && priorFailure?.verification?.edited === true && !state.rechecked.has(argsKey)
+    if (priorFailure && priorFailure.count >= 2 && !recheck) {
       counters.blockedRetries += 1
       return {
         kind: 'deny',
         reason: `Loop Guard: identical ${toolName} call already failed ${priorFailure.count} times (${priorFailure.lastError}). Inspect the error and adjust arguments or approach before retrying.`,
       }
     }
+    if (recheck) state.rechecked.add(argsKey)
 
     // 3. Redundant delegation with identical prompt in the same turn (completed or in-flight).
     let pendingDelegationKey: string | undefined
@@ -286,6 +352,8 @@ export function installLoopGuard(ctx: Context): () => void {
       state.lastCallKeyByCallId.set(exec.callId, {
         toolName,
         argsKey,
+        verification,
+        recheck,
         ...(readTargets.length > 0 ? { readKeys: readTargets.map(target => target.rangeKey) } : {}),
         ...(pendingDelegationKey ? { delegationKey: pendingDelegationKey } : {}),
       })
@@ -297,6 +365,7 @@ export function installLoopGuard(ctx: Context): () => void {
       return decision
     } finally {
       if (!admitted) {
+        if (recheck) state.rechecked.delete(argsKey)
         if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey)
         if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId)
       }
@@ -316,15 +385,24 @@ export function installLoopGuard(ctx: Context): () => void {
     }
 
     if (decision && decision.kind !== 'accept') return decision
-    const errorSig = extractResultError(result)
+    const errorSig = extractResultError(result) ?? (meta.verification ? verificationError(result.value) : undefined)
     if (errorSig) {
       const prev = state.failureCounts.get(meta.argsKey)
+      const cwd = (result.value as { cwd?: unknown } | undefined)?.cwd
       state.failureCounts.set(meta.argsKey, {
         count: prev && prev.lastError === errorSig ? prev.count + 1 : 1,
         lastError: errorSig,
+        ...(meta.verification ? { verification: { cwd: typeof cwd === 'string' ? cwd : undefined, edited: false } } : {}),
       })
     } else {
       state.failureCounts.delete(meta.argsKey)
+      if (WRITE_OR_MUTATION_TOOLS.has(meta.toolName) && !exec.signal?.aborted) {
+        for (const { count, verification } of state.failureCounts.values()) {
+          if (count >= 2 && verification && !verification.edited && changedVerificationInput(meta.toolName, result.value, verification.cwd)) {
+            verification.edited = true
+          }
+        }
+      }
       if (meta.delegationKey) {
         state.delegationKeys.add(meta.delegationKey)
       }
@@ -356,6 +434,7 @@ export function installLoopGuard(ctx: Context): () => void {
     const state = exec.agent && sessions.get(String(exec.agent.session.id))
     const meta = state?.lastCallKeyByCallId.get(exec.callId)
     if (meta?.delegationKey) state?.inFlightDelegationKeys.delete(meta.delegationKey)
+    if (meta?.recheck) state?.rechecked.delete(meta.argsKey)
     state?.lastCallKeyByCallId.delete(exec.callId)
     return undefined
   })

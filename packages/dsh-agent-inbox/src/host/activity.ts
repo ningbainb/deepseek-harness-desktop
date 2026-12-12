@@ -83,13 +83,20 @@ export function createActivity(deps: {
     return finish
   }
   const snapshot: WorkbenchService['snapshot'] = async () => {
-    const allowed = deps.access()
+    const canAccess = deps.access()
     const source = deps.board()
     let board: Awaited<ReturnType<BoardActivitySource['read']>> = []
     let boardFailed = false
     if (source) {
       try { board = await source.read() }
       catch { boardFailed = true }
+    }
+    // Board histories can contain hundreds of runs for a single session. Read
+    // permissions only after the async load and never reuse them across snapshots.
+    const permissions = new Map<string, boolean>()
+    const allowed = (id: string) => {
+      if (!permissions.has(id)) permissions.set(id, canAccess(id))
+      return permissions.get(id) === true
     }
     const capabilities = source && !boardFailed ? [...host.capabilities, 'task-board'] : host.capabilities
     const active = [...rows.values()].filter(r => allowed(r.sessionId))
@@ -100,7 +107,9 @@ export function createActivity(deps: {
       if (!allowed(run.sessionId)) continue
       const live = bySession.get(run.sessionId)
       if (live && (run.status === 'running' || run.timestamp >= live.timestamp)) onBoard.add(run.sessionId)
-      records.push({ hostId, ...run, eventType: 'task/run', detailRef: run.taskId, model: live?.model })
+      // Do not forward extra fields from a companion plugin across the host boundary.
+      records.push({ hostId, sessionId: run.sessionId, taskId: run.taskId, eventId: run.eventId,
+        timestamp: run.timestamp, status: run.status, title: run.title, eventType: 'task/run', detailRef: run.taskId, model: live?.model })
     }
     records.push(...active.filter(row => !onBoard.has(row.sessionId)), ...[...questions.values()].filter(row => allowed(row.sessionId)))
     for (const item of deps.pending()) {

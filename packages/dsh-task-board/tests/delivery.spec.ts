@@ -128,6 +128,8 @@ it.each([
   ['pass', [finding('pass')], true, 'pass', 1],
   ['uncertain', [finding('uncertain')], true, 'manual', 1],
   ['invented quote', [finding('pass', 'not in the reply')], true, 'incomplete', 1],
+  ['requirement without an answer excerpt', [finding('pass', 'Return JSON only')], true, 'incomplete', 1],
+  ['unsupported revision verdict', [finding('revise'), revision, finding('pass', 'Return JSON only')], true, 'incomplete', 3],
   ['no permission', [finding('revise')], false, 'manual', 1],
   ['malformed repair', [finding('revise'), 'invalid'], true, 'manual', 2],
   ['no progress', [finding('revise'), answer], true, 'manual', 2],
@@ -170,9 +172,32 @@ it('stops on model invalidation or loss of owner access without dispatching a re
   expect(sent).toHaveLength(1)
 })
 
-async function request(route: WebRoute, sourceVersion: string, body?: unknown, owner = true) {
+it('accounts for a cancelled admission and never starts a second dispatch for the same role', async () => {
+  const cancel = new AbortController()
+  const settle = vi.fn()
+  const admit = vi.fn(async () => { await Promise.resolve(); cancel.abort(); return 'admitted' as const })
+  let attempts: boolean[] = []
+  const runtime: SkillEvaluationModel = {
+    providers: () => ['provider'], models: async () => ['model'],
+    prepare: async () => ({
+      invalidated: new AbortController().signal,
+      complete: async ({ canDispatch }) => {
+        attempts = await Promise.all([canDispatch!(), canDispatch!()])
+        return { outcome: 'cancelled' }
+      },
+    }),
+  }
+  const report = await reviewDelivery(evidence, input, runtime, { admit, settle }, source, () => true, cancel.signal)
+  expect(report).toMatchObject({ status: 'incomplete', calls: 0, findings: [] })
+  expect(attempts).toEqual([false, false])
+  expect(admit).toHaveBeenCalledOnce()
+  expect(settle).toHaveBeenCalledExactlyOnceWith({ id: 'delivery:request-1:coverage', outcome: 'cancelled', usage: undefined })
+})
+
+async function request(route: WebRoute, sourceVersion: string | null, body?: unknown, owner = true) {
   const input = Object.assign(Readable.from(body === undefined ? [] : [JSON.stringify(body)]), {
-    url: route.path + '?taskId=task&executionId=run&sourceVersion=' + sourceVersion, method: body === undefined ? 'GET' : 'POST',
+    url: route.path + '?taskId=task&' + (sourceVersion === null ? 'forget=1' : 'executionId=run&sourceVersion=' + sourceVersion),
+    method: body === undefined ? 'GET' : 'POST',
     socket: { remoteAddress: '127.0.0.1' },
     headers: { host: '127.0.0.1:41023', origin: 'http://127.0.0.1:41023', 'content-type': 'application/json' },
   }) as unknown as IncomingMessage
@@ -182,6 +207,29 @@ async function request(route: WebRoute, sourceVersion: string, body?: unknown, o
   await route.handler(input, response as unknown as ServerResponse, owner ? { principal: { kind: 'owner' } } as never : undefined)
   return { status: writeHead.mock.calls[0]?.[0], body: JSON.parse(end.mock.calls[0]?.[0] ?? 'null') }
 }
+
+it('closes the allowance receipt when the ledger fails after admission and before dispatch', async () => {
+  const { history, log } = trace()
+  const { runtime, sent } = engine([finding('pass')])
+  log.splice(4, 1)
+  log.forEach((event, seq) => { event.seq = seq })
+  const settle = vi.fn()
+  let outage = false
+  const route = makeDeliveryRoute({ deliverySource: async () => {
+    if (outage) { outage = false; throw new Error('ledger unavailable') }
+    return source
+  } }, {
+    owner: () => 'desktop-owner', canReadRun: () => true, history, model: () => runtime,
+    lifetime: new AbortController().signal, budget: () => ({
+      admit: async () => { outage = true; return 'admitted' }, settle,
+    }),
+  })
+  const preview = await request(route, source.sourceVersion)
+  const review = await request(route, source.sourceVersion, { ...input, proof: preview.body.evidence.proof })
+  expect(review.body).toMatchObject({ status: 'incomplete', calls: 0 })
+  expect(sent).toEqual([])
+  expect(settle).toHaveBeenCalledExactlyOnceWith({ id: 'delivery:request-1:coverage', outcome: 'cancelled' })
+})
 
 it('binds the paid team to the previewed run, meters each role once in SQLite and never auto-accepts a repair', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-delivery-'))
@@ -208,7 +256,23 @@ it('binds the paid team to the previewed run, meters each role once in SQLite an
     const preview = await request(route, sourceVersion)
     expect(preview.body.evidence).toMatchObject({ prompt, answer })
     expect(JSON.stringify(preview.body)).not.toContain('private')
+    expect((await request(route, null)).status).toBe(404)
     const approved = { ...input, proof: preview.body.evidence.proof }
+    const rules = { json: true, terms: 'sum', fields: 'private field' }
+    const remember = { proof: approved.proof, checklist: { revision: 0, rules } }
+    expect(preview.body.checklist).toEqual({ revision: 0, rules: null })
+    expect((await request(route, sourceVersion, { ...remember, approved: true })).status).toBe(400)
+    expect((await request(route, sourceVersion, { ...remember, proof: 'stale' })).status).toBe(409)
+    expect((await request(route, sourceVersion, remember, false)).status).toBe(403)
+    expect((await request(route, sourceVersion, remember)).body.checklist).toEqual({ revision: 1, rules })
+    expect((await request(route, sourceVersion, remember)).status).toBe(409)
+    expect((await request(route, sourceVersion)).body.checklist).toEqual({ revision: 1, rules })
+    const staleRemoval = (await request(route, null)).body
+    expect(staleRemoval).toEqual({ forget: expect.stringMatching(/^[0-9a-f]{64}$/u) })
+    const live = (await store.deliverySource(key))!
+    expect(await store.deliveryChecklist(live, 'another-owner')).toEqual({ revision: 0, rules: null })
+    expect(await store.deliveryChecklist({ ...live, workspaceId: 'another-space' }, owner())).toBeUndefined()
+    expect(JSON.stringify(await store.load())).not.toContain('private field')
     expect((await request(route, sourceVersion, { ...approved, approved: false })).status).toBe(400)
     expect((await request(route, sourceVersion, { ...approved, proof: 'stale' })).status).toBe(409)
     allowed.mockReturnValue(false)
@@ -224,12 +288,41 @@ it('binds the paid team to the previewed run, meters each role once in SQLite an
     expect(prepare).toHaveBeenCalledWith('provider', 'model', 1024, expect.any(AbortSignal))
     expect(sent[0]!.skill).not.toEqual(sent[1]!.skill)
     expect(JSON.parse(sent[2]!.prompt).issues).toEqual(['Check addition'])
+    expect(JSON.parse(sent[2]!.prompt).excerpts).toEqual(['sum'])
     expect(sent[3]!.prompt).not.toContain('Check addition')
+    expect(JSON.parse(sent[3]!.prompt)).not.toHaveProperty('excerpts')
     expect(JSON.stringify(sent)).not.toContain('private')
     expect((await store.load()).tasks).toEqual(original.tasks)
     expect(await store.runFeedback(key, owner)).toMatchObject({ status: 'ok', receipt: { decision: null } })
     expect((await request(route, sourceVersion, approved)).body.calls).toBe(0)
     expect(sent).toHaveLength(4)
+    const forget = { proof: approved.proof, checklist: { revision: 1, rules: null } }
+    expect((await request(route, sourceVersion, forget)).body.checklist).toEqual({ revision: 2, rules: null })
+    expect((await request(route, sourceVersion, remember)).status).toBe(409)
+    await store.save([])
+    await store.save(original.tasks)
+    const restored = await request(route, sourceVersion)
+    expect(restored.body.checklist).toEqual({ revision: 0, rules: null })
+    expect((await request(route, sourceVersion, remember)).status).toBe(409)
+    expect((await request(route, sourceVersion, { ...remember, proof: restored.body.evidence.proof })).body.checklist).toEqual({ revision: 1, rules })
+    expect((await request(route, null, staleRemoval)).status).toBe(409)
+    const retry = startExecution(original.tasks[0]!, 110, 'failed-attempt')
+    retry.execution.workspaceId = source.workspaceId
+    await store.save([settleExecution(retry.task, retry.execution.id, 'failed', 120, 'offline')])
+    const reads = vi.spyOn(history, 'readEvent')
+    expect((await request(route, null, undefined, false)).status).toBe(403)
+    allowed.mockReturnValue(false)
+    expect((await request(route, null)).status).toBe(404)
+    allowed.mockReturnValue(true)
+    const removal = (await request(route, null)).body
+    expect(removal).toEqual({ forget: expect.stringMatching(/^[0-9a-f]{64}$/u) })
+    expect((await request(route, null, { ...removal, approved: true })).status).toBe(400)
+    expect((await request(route, null, removal)).body).toEqual({ forgotten: true })
+    expect((await request(route, null)).status).toBe(404)
+    expect(reads).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(4)
+    await store.save(original.tasks)
+    expect((await request(route, sourceVersion)).body.checklist).toEqual({ revision: 2, rules: null })
     const db = new DatabaseSync(join(root, 'tasks-v3.sqlite'), { readOnly: true })
     try {
       const rows = db.prepare('SELECT * FROM task_routine_model_requests_v1').all()

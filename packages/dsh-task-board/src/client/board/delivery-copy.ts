@@ -1,6 +1,11 @@
 import { taskBoardLanguage } from '../locales.ts'
 
 const zh = {
+  remember: '记住检查项', update: '更新检查项', remembered: '已记住检查项', forget: '忘记检查项',
+  reuse: '仅在本机、同一工作区的这个任务中复用。不会自动调用模型。',
+  forgotten: '已清除保存的检查项。本次输入仍可使用。',
+  checksRemoved: '已清除保存的检查项。', removeFailed: '无法清除检查项，请重新打开任务后重试。',
+  conflict: '保存的检查项已变更。已保留本次修改，暂未覆盖。', discard: '放弃本次修改并重新载入检查项',
   fields: '必需的顶层 JSON 字段，每行一个（可选）',
   private: '此清单只在本机核对，不会作为条件发给模型。字段名区分大小写。',
   object: '要核对顶层字段，JSON 必须是对象。',
@@ -18,6 +23,11 @@ const zh = {
 }
 
 const en: Record<keyof typeof zh, string> = {
+  remember: 'Remember checks', update: 'Update checks', remembered: 'Checks saved', forget: 'Forget checks',
+  reuse: 'Reused locally for this task in this workspace. No automatic model calls.',
+  forgotten: 'Saved checks removed. Current inputs are still available.',
+  checksRemoved: 'Saved checks removed.', removeFailed: 'Could not remove checks. Reopen the task and try again.',
+  conflict: 'Saved checks changed. Your edits are still here and have not overwritten them.', discard: 'Discard edits and reload checks',
   fields: 'Required top-level JSON fields, one per line (optional)',
   private: 'This case-sensitive list is checked locally and excluded from model criteria.',
   object: 'A JSON object is required to check top-level fields.',

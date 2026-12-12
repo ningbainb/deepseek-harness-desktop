@@ -93,30 +93,93 @@ function overrideServiceMethod(service, key, method) {
   }
 }
 
+// The SDK reads the same translated names and icons for inventory, plugin
+// switches and bundles. Share only these presentation reads during a scan.
+// Loader state, permissions, starts, installs and mutation checks remain live.
+export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now) {
+  if (typeof packages?.metaOf !== 'function') return
+  const context = new AsyncLocalStorage()
+  const metaOf = packages.metaOf
+  let recent
+  let expiry
+  function invalidate() {
+    clearTimeout(expiry)
+    recent?.rows.clear()
+    recent = undefined
+  }
+  const restore = overrideServiceMethod(packages, 'metaOf', function (name, parent, ...rest) {
+    const scan = context.getStore()
+    const base = parent instanceof URL ? parent.href : parent
+    if (!scan || scan !== recent || scan.resolution !== packages.resolution || rest.length
+      || typeof name !== 'string' || typeof base !== 'string') return metaOf.call(this, name, parent, ...rest)
+    const key = JSON.stringify([base, name])
+    if (scan.rows.has(key)) return structuredClone(scan.rows.get(key))
+    const value = metaOf.call(this, name, parent)
+    if (scan.rows.size < 512 && value && !value.error && typeof value.then !== 'function') {
+      try { scan.rows.set(key, structuredClone(value)) } catch { /* Unknown SDK metadata stays uncached. */ }
+    }
+    return value
+  })
+  async function read(operation) {
+    const resolution = packages.resolution
+    const revision = getRevision()
+    if (revision === undefined || !resolution) {
+      invalidate()
+      return operation()
+    }
+    const age = recent?.completed === undefined ? 0 : now() - recent.completed
+    if (!recent || recent.revision !== revision || recent.resolution !== resolution || age < 0 || age > 5_000) {
+      invalidate()
+      recent = { revision, resolution, rows: new Map() }
+    }
+    const scan = recent
+    try {
+      return await context.run(scan, operation)
+    } finally {
+      if (scan === recent && scan.completed === undefined) {
+        scan.completed = now()
+        expiry = setTimeout(invalidate, 5_000)
+        expiry.unref?.()
+      }
+    }
+  }
+  function attach(service, key) {
+    const original = service?.[key]
+    if (typeof original !== 'function') return () => {}
+    return overrideServiceMethod(service, key, function (...args) {
+      return read(() => original.apply(this, args))
+    })
+  }
+  return { read, attach, invalidate, get resolution() { return packages.resolution },
+    dispose() { invalidate(); restore(); context.disable() } }
+}
+
 // Official Discover decorates each entry from the same bundle inventory that
 // the Plugins panel has just read. Reuse that scan only for bundled Workshop
 // requests. Other reads, including mutation preconditions, stay authoritative.
-export function bindDesktopBundleInventory(manager, getRevision, now = Date.now) {
+export function bindDesktopBundleInventory(manager, getRevision, now = Date.now, metadata) {
   const workshopRead = new AsyncLocalStorage()
   const readBundles = manager.listBundles
   let recent
   const invalidate = () => { recent = undefined }
   const listBundles = function (...args) {
     const revision = getRevision()
-    if (workshopRead.getStore() && revision !== undefined && recent?.revision === revision) {
+    const resolution = metadata?.resolution
+    if (workshopRead.getStore() && revision !== undefined && recent?.revision === revision && recent.resolution === resolution) {
       // A slow disk scan must not expire while its callers are still waiting for the same revision.
       if (recent.at === undefined) return recent.result
       const elapsed = now() - recent.at
       if (elapsed >= 0 && elapsed <= 5_000) return recent.result
     }
     invalidate()
-    const result = Promise.resolve(readBundles.apply(this, args)).then(presentWorkbenchBundles)
+    const load = () => readBundles.apply(this, args)
+    const result = Promise.resolve(metadata ? metadata.read(load) : load()).then(presentWorkbenchBundles)
     if (revision !== undefined && getRevision() === revision) {
-      const record = { revision, at: undefined, result }
+      const record = { revision, resolution, at: undefined, result }
       recent = record
       void result.then(() => {
         if (recent !== record) return
-        if (getRevision() === revision) record.at = now()
+        if (getRevision() === revision && metadata?.resolution === resolution) record.at = now()
         else invalidate()
       }, () => { if (recent === record) invalidate() })
     }
@@ -128,6 +191,7 @@ export function bindDesktopBundleInventory(manager, getRevision, now = Date.now)
     attachMarket(market) {
       const searchMarket = market.search
       const search = function (url, ...args) {
+        if (args[0]?.refresh === true) metadata?.invalidate()
         if (url === DESKTOP_COMMUNITY_INDEX_URL) return workshopRead.run(args[0]?.refresh !== true, () => searchMarket.call(this, url, ...args))
         return searchMarket.call(this, url, ...args)
       }
@@ -154,8 +218,17 @@ export function installDesktopWorkshopInventory(ctx, profileDir) {
   ctx.inject(['pluginManager'], scope => {
     const manager = scope.get('pluginManager')
     if (typeof manager?.listBundles !== 'function') return
-    const { attachMarket, invalidate, dispose } = bindDesktopBundleInventory(manager, profileRevision)
-    scope.on('plugin-manager/changed', invalidate)
+    const metadata = bindDesktopDisplayMetadata(scope.get('pluginPackages'), profileRevision)
+    if (metadata) {
+      const detach = metadata.attach(manager, 'listPlugins')
+      scope.effect(() => () => { detach(); metadata.dispose() }, 'Desktop display metadata')
+      scope.inject(['pluginInventory'], inventoryScope => {
+        const inventory = inventoryScope.get('pluginInventory')
+        inventoryScope.effect(() => metadata.attach(inventory, 'list'), 'Desktop inventory presentation')
+      })
+    }
+    const { attachMarket, invalidate, dispose } = bindDesktopBundleInventory(manager, profileRevision, Date.now, metadata)
+    scope.on('plugin-manager/changed', () => { invalidate(); metadata?.invalidate() })
     scope.effect(() => dispose, 'Desktop plugin inventory')
     scope.inject(['pluginMarket'], marketScope => {
       const market = marketScope.get('pluginMarket')

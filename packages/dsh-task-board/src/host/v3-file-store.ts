@@ -26,7 +26,8 @@ import type { SkillReleaseCommand, SkillReleaseResult } from '../core/skill-rele
 import { parseRequestTariff } from '../core/request-tariff.ts'
 import type { TaskRunModelInput, TaskRunModelMeter } from '../core/task-run-model-meter.ts'
 import type { ExecutionRecord, TaskRecord } from '../core/tasks.ts'
-import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
+import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult, type RunFeedbackSource } from './run-feedback-source.ts'
+import type { DeliveryChecklist } from '../core/delivery.ts'
 import type { ScheduledGrowthReceipt, ScheduledGrowthScope, TaskBoardGrowthData } from './scheduled-growth-sqlite.ts'
 import type { RoutineModelAdmission, RoutineModelBudgetCommand, RoutineModelUnsettledRow } from './skill-evaluation-sqlite.ts'
 import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
@@ -61,6 +62,13 @@ export interface TaskStoreV3Snapshot {
   projects: Project[]
   tasks: TaskRecord[]
   evidences: Evidence[]
+}
+
+type DeliverySource = RunFeedbackSource & { generation?: string }
+
+function deliveryIdentity(task: TaskRecord): string {
+  const run = task.executions.at(-1)
+  return JSON.stringify([task.createdAt, run?.id, run?.workspaceId])
 }
 
 /**
@@ -130,6 +138,7 @@ export class HostTaskStoreV3 {
   private readonly database?: SqliteWorkerClient
   private databaseRevision?: number
   private readonly growthConsentGenerations = new Map<string, number>()
+  private deliveryGenerations = new Map<string, { identity: string; nonce: string }>()
   private readonly runningModelRuns = new WeakMap<TaskLedgerDocumentV3,
     Map<string, { taskId: string; execution: ExecutionRecord } | null>>()
 
@@ -150,13 +159,55 @@ export class HostTaskStoreV3 {
     await this.database?.close()
   }
 
-  /** A read-only review needs one immutable anchor, never a copy of the whole ledger. */
-  async deliverySource(key: RunFeedbackKey): Promise<ReturnType<typeof resolveRunFeedbackSource>> {
-    let source: ReturnType<typeof resolveRunFeedbackSource>
+  /** A read-only preview must not write a row just to protect revision zero. */
+  private deliveryGeneration(task: TaskRecord): string {
+    const existing = this.deliveryGenerations.get(task.id)
+    if (existing) return existing.nonce
+    const nonce = randomUUID()
+    this.deliveryGenerations.set(task.id, { identity: deliveryIdentity(task), nonce })
+    return nonce
+  }
+
+  async deliverySource(key: RunFeedbackKey): Promise<DeliverySource | undefined> {
+    let source: DeliverySource | undefined
     await this.enqueue(async () => {
-      source = resolveRunFeedbackSource((await this.currentDocument()).tasks, key)
+      const { tasks } = await this.currentDocument()
+      source = resolveRunFeedbackSource(tasks, key)
+      if (source) source.generation = this.deliveryGeneration(tasks.find(task => task.id === key.taskId)!)
     })
     return source
+  }
+
+  async deliveryChecklist(source: DeliverySource, principal: string, change?: DeliveryChecklist): Promise<DeliveryChecklist | 'conflict' | undefined> {
+    const database = this.database
+    if (!database) return
+    let result: DeliveryChecklist | 'conflict' | undefined
+    await this.enqueue(async () => {
+      if (!source.generation || source.generation !== this.deliveryGenerations.get(source.taskId)?.nonce) return
+      result = await database.call('delivery-checklist', source, principal, change, this.databaseRevision)
+    })
+    return result
+  }
+
+  /** Only expose a one-version removal token, even if a new attempt has no readable reply. */
+  async forgetDeliveryChecks(taskId: string, principal: string, allowed: (scope: ScheduledGrowthScope) => boolean, token?: string) {
+    const database = this.database
+    if (!database) return
+    let result: string | undefined
+    await this.enqueue(async () => {
+      const tasks = (await this.currentDocument()).tasks.filter(task => task.id === taskId)
+      if (tasks.length !== 1) return
+      const task = tasks[0]!
+      const runs = [...task.executions].reverse()
+      const workspaceId = runs.find(run => run.workspaceId)?.workspaceId
+      if (!workspaceId || workspaceId === 'shared' || workspaceId === 'legacy') return
+      const sessionId = runs.find(run => run.workspaceId === workspaceId && run.sessionId)?.sessionId
+      if (!sessionId || !allowed({ workspaceId, sessionId })) return
+      const value = await database.call<string | undefined>('forget-delivery-checks',
+        [taskId, principal, workspaceId, task.createdAt], this.databaseRevision, this.deliveryGeneration(task), token)
+      if (allowed({ workspaceId, sessionId })) result = value
+    })
+    return result
   }
 
   async load(): Promise<TaskLedgerDocumentV3> {
@@ -574,6 +625,8 @@ export class HostTaskStoreV3 {
     if (this.database) {
       const revision = await this.database.call<number | undefined>('revision')
       if (revision !== this.databaseRevision || !this.document) {
+        // An external publisher may have deleted and restored an identical task.
+        this.deliveryGenerations.clear()
         this.document = await this.database.call<TaskLedgerDocumentV3 | undefined>('load')
         this.databaseRevision = this.document?.revision
       }
@@ -646,6 +699,16 @@ export class HostTaskStoreV3 {
   }
 
   private notify(document: TaskLedgerDocumentV3): void {
+    if (this.deliveryGenerations.size) {
+      const live = new Map<string, { identity: string; nonce: string }>()
+      for (const task of document.tasks) {
+        const entry = this.deliveryGenerations.get(task.id)
+        if (!entry) { live.delete(task.id); continue }
+        this.deliveryGenerations.delete(task.id)
+        if (entry.identity === deliveryIdentity(task)) live.set(task.id, entry)
+      }
+      this.deliveryGenerations = live
+    }
     for (const listener of [...this.listeners]) {
       try {
         listener(structuredClone(document))

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   checkLocalDelivery, deliveryChanges, DELIVERY_MAX_TOKENS, DELIVERY_PATH, DELIVERY_TERMS_LIMIT, reviewPlan, suggestCriteria, unfenceJson,
-  type DeliveryCriteria, type DeliveryEvidence, type DeliveryReport,
+  parseDeliveryChecklist, type DeliveryChecklist, type DeliveryCriteria, type DeliveryEvidence, type DeliveryReport,
 } from '../../core/delivery.ts'
 import type { RunFeedbackKey } from '../../core/run-feedback.ts'
 import { TASK_SKILL_EVALUATIONS_PATH } from '../../core/skill-evaluation.ts'
@@ -13,6 +13,7 @@ import styles from './DeliveryReview.module.css'
 interface Preview {
   evidence: DeliveryEvidence
   providers: string[]
+  checklist?: DeliveryChecklist
 }
 
 function Checks({ result, original = false }: { result: ReturnType<typeof checkLocalDelivery>; original?: boolean }) {
@@ -96,19 +97,32 @@ function ReviewResults({ report, context }: { report: DeliveryReport; context: R
   </div>
 }
 
-function ReviewEditor({ url, evidence, providers }: Preview & { url: string }) {
-  const [criteria, setCriteria] = useState<DeliveryCriteria>(() => suggestCriteria(evidence.prompt))
-  const [fields, setFields] = useState('')
+function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }: Preview & {
+  url: string; visible: boolean; onSaved: (next: DeliveryChecklist) => void
+}) {
+  const saved = parseDeliveryChecklist(checklist)
+  const [forgotten, setForgotten] = useState(false)
+  const [draft, setDraft] = useState<{ base?: number; rules: NonNullable<DeliveryChecklist['rules']> }>()
+  const criteria = draft?.rules ?? saved?.rules ?? suggestCriteria(evidence.prompt)
+  const fields = draft?.rules.fields ?? saved?.rules?.fields ?? ''
+  const conflict = !!draft && draft.base !== saved?.revision
   const [manual, setManual] = useState<string>()
   const [provider, setProvider] = useState('')
   const [models, setModels] = useState<string[]>()
   const [model, setModel] = useState('')
   const [repair, setRepair] = useState(false)
-  const [report, setReport] = useState<DeliveryReport>()
+  const [reviewed, setReviewed] = useState<DeliveryCriteria & { result: DeliveryReport }>()
+  // Persisting local checks does not change what the model reviewed. A response
+  // that arrives after another window changed the criteria cannot apply to them.
+  const report = reviewed?.terms === criteria.terms && reviewed.json === criteria.json ? reviewed.result : undefined
   const [error, setError] = useState<TaskBoardKey>()
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState<'review' | 'save'>()
+  const busy = operation !== undefined
   const pending = useRef<AbortController>()
   useEffect(() => () => pending.current?.abort(), [])
+  useEffect(() => {
+    if (!visible && forgotten) { setDraft(undefined); setForgotten(false) }
+  }, [visible, forgotten])
   useEffect(() => {
     if (!provider) return
     const controller = new AbortController()
@@ -121,33 +135,63 @@ function ReviewEditor({ url, evidence, providers }: Preview & { url: string }) {
 
   const plan = reviewPlan(evidence)
   const labels = deliveryCopy()
+  const retryable = report?.status === 'incomplete' || report?.status === 'budget'
+  const missing = retryable ? plan.filter(role => !report.findings.some(item => item.role === role)) : []
   const local = checkLocalDelivery(evidence.answer, criteria, fields)
   const clean = local.invalidJson ? unfenceJson(evidence.answer) : undefined
   const context: RevisionContext = { original: evidence.answer, fields, criteria, editing: manual !== undefined, edit: setManual }
-  const cleared = () => { setReport(undefined); setError(undefined) }
+  const cleared = () => { setReviewed(undefined); setError(undefined) }
+  const edit = (change: Partial<NonNullable<DeliveryChecklist['rules']>>) => {
+    setForgotten(false)
+    setDraft({ base: draft ? draft.base : saved?.revision, rules: { ...criteria, fields, ...change } })
+  }
+  const rules = { ...criteria, fields: criteria.json ? fields : '' }
+  const unchanged = saved?.rules?.terms === rules.terms && saved.rules.json === rules.json && saved.rules.fields === rules.fields
+  const remember = async (forget: boolean) => {
+    if (!saved || conflict || pending.current) return
+    const request = pending.current = new AbortController()
+    setOperation('save')
+    setError(undefined)
+    try {
+      const response = await fetch(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal: request.signal,
+        body: JSON.stringify({ proof: evidence.proof, checklist: { revision: saved.revision, rules: forget ? null : rules } }),
+      })
+      const next = response.ok && parseDeliveryChecklist((await response.json()).checklist)
+      if (request.signal.aborted) return
+      if (next && next.revision === saved.revision + 1) {
+        onSaved(next)
+        setDraft(forget ? { base: next.revision, rules: { ...criteria, fields } } : undefined)
+        setForgotten(forget && !draft)
+      }
+      else setError(response.status === 409 ? 'delivery.checksConflict' : 'delivery.checksError')
+    } catch { if (!request.signal.aborted) setError('delivery.checksError') }
+    finally { if (pending.current === request) { pending.current = undefined; setOperation(undefined) } }
+  }
   const run = async () => {
     if (pending.current || !provider || !models?.includes(model)) return
     const request = new AbortController()
     pending.current = request
     cleared()
-    setBusy(true)
+    setOperation('review')
     try {
       const response = await fetch(url, {
         method: 'POST', headers: { 'content-type': 'application/json' }, signal: request.signal,
-        body: JSON.stringify({ id: crypto.randomUUID(), provider, model, approved: true, repair, ...criteria,
+        body: JSON.stringify({ id: crypto.randomUUID(), provider, model, approved: true, repair, terms: criteria.terms, json: criteria.json,
           locale: taskBoardLanguage(), proof: evidence.proof }),
       })
       const value = await response.json()
       if (request.signal.aborted) return
       if (value.code === 'delivery-busy') setError('delivery.busy')
       else if (!response.ok || !Array.isArray(value.findings)) setError('delivery.unavailable')
-      else setReport(value)
+      else setReviewed({ terms: criteria.terms, json: criteria.json, result: value })
     } catch { if (!request.signal.aborted) setError('delivery.unavailable') }
     finally {
-      if (pending.current === request) { pending.current = undefined; setBusy(false) }
+      if (pending.current === request) { pending.current = undefined; setOperation(undefined) }
     }
   }
 
+  if (!visible) return null
   return <div className={css.delivery}>
     <p className={css.scheduleMeta}>{t('delivery.source', { count: String(evidence.tools), errors: String(evidence.errors) })}</p>
     <p className={css.fieldLabel}>{t('delivery.prompt')}</p>
@@ -156,18 +200,29 @@ function ReviewEditor({ url, evidence, providers }: Preview & { url: string }) {
     <pre className={css.promptBlock}>{evidence.answer}</pre>
     <textarea className={css.input} disabled={busy} rows={2} aria-label={t('delivery.terms')}
       maxLength={DELIVERY_TERMS_LIMIT} placeholder={t('delivery.terms')} value={criteria.terms}
-      onChange={event => { cleared(); setCriteria({ ...criteria, terms: event.target.value }) }} />
+      onChange={event => { cleared(); edit({ terms: event.target.value }) }} />
     <label className={css.scheduleToggle}>
       <input type="checkbox" disabled={busy} checked={criteria.json}
-        onChange={event => { cleared(); setCriteria({ ...criteria, json: event.target.checked }) }} />
+        onChange={event => { cleared(); edit({ json: event.target.checked }) }} />
       {t('delivery.json')}
     </label>
     {criteria.json && <>
-      <textarea className={css.input} rows={2} maxLength={DELIVERY_TERMS_LIMIT} aria-label={labels.fields}
-        placeholder={labels.fields} spellCheck={false} value={fields} onChange={event => setFields(event.target.value)} />
+      <textarea className={css.input} rows={2} disabled={busy} maxLength={DELIVERY_TERMS_LIMIT} aria-label={labels.fields}
+        placeholder={labels.fields} spellCheck={false} value={fields} onChange={event => edit({ fields: event.target.value })} />
       <p className={css.scheduleMeta}>{labels.private}</p>
     </>}
     {criteria.json || criteria.terms.trim() ? <Checks result={local} original /> : <p className={css.scheduleMeta}>{t('delivery.local')}</p>}
+    {conflict ? <div className={css.moveRow}>
+      <span role="alert" className={css.executionError}>{labels.conflict}</span>
+      <button type="button" className={css.ghostButton} disabled={busy}
+        onClick={() => { setDraft(undefined); cleared() }}>{labels.discard}</button>
+    </div> : saved && (saved.rules || rules.json || rules.terms.trim()) && <div className={css.moveRow} data-dsh-delivery-checklist="">
+      <button type="button" className={css.ghostButton} disabled={busy || unchanged || (!rules.json && !rules.terms.trim())}
+        onClick={() => void remember(false)}>{unchanged ? labels.remembered : saved.rules ? labels.update : labels.remember}</button>
+      {saved.rules && <button type="button" className={css.ghostButton} disabled={busy}
+        onClick={() => void remember(true)}>{labels.forget}</button>}
+      <span className={css.scheduleMeta} role="status">{forgotten ? labels.forgotten : labels.reuse}</span>
+    </div>}
     {clean && <>
       <p className={css.scheduleMeta}>{t('delivery.unfenced')}</p>
       <Revision text={clean} origin="local" context={context} />
@@ -194,15 +249,20 @@ function ReviewEditor({ url, evidence, providers }: Preview & { url: string }) {
         {t('delivery.consent', { count: String(plan.length + (repair ? 2 : 0)), tokens: String(DELIVERY_MAX_TOKENS) })}
       </p>
       <div className={css.moveRow}>
-        <button type="button" className={css.ghostButton} disabled={!model || busy || !!report} onClick={() => { void run() }}>
-          {t(busy ? 'delivery.running' : 'delivery.start')}
+        <button type="button" data-dsh-delivery-authorize="" className={css.ghostButton} disabled={!model || busy || (!!report && !retryable)} onClick={() => { void run() }}>
+          {operation === 'review' ? t('delivery.running') : retryable
+            ? (taskBoardLanguage() === 'en' ? 'Authorize a new review' : '重新授权完整复核')
+            : t('delivery.start')}
         </button>
-        {busy && <button type="button" className={css.ghostButton}
+        {operation === 'review' && <button type="button" className={css.ghostButton}
           onClick={() => { pending.current?.abort(); setError('delivery.cancelled') }}>{t('delivery.stop')}</button>}
       </div>
     </> : <p className={css.scheduleMeta}>{t('skillEvaluation.noProviders')}</p>}
     {error && <p role="alert" className={css.executionError}>{t(error)}</p>}
     {report && <ReviewResults report={report} context={context} />}
+    {missing.length > 0 && <p className={css.scheduleMeta}>
+      {taskBoardLanguage() === 'en' ? 'Missing reviews' : '未取得结论的角色'} · {missing.map(role => t('delivery.' + role as TaskBoardKey)).join(' / ')}
+    </p>}
     {manual !== undefined ? <Revision text={manual} origin="manual" context={context} /> :
       <div className={css.moveRow}>
         <button type="button" className={css.ghostButton} onClick={() => setManual(evidence.answer)}>{labels.editOriginal}</button>
@@ -210,26 +270,84 @@ function ReviewEditor({ url, evidence, providers }: Preview & { url: string }) {
   </div>
 }
 
+/** This capability never fetches the original conversation or the saved text. */
+export function ForgetDeliveryChecks({ taskId }: { taskId: string }) {
+  const url = DELIVERY_PATH + '?' + new URLSearchParams({ taskId, forget: '1' })
+  const [token, setToken] = useState<string>()
+  const [status, setStatus] = useState<'busy' | 'checksRemoved' | 'removeFailed'>()
+  const request = useRef<AbortController>()
+  const labels = deliveryCopy()
+  useEffect(() => {
+    setToken(undefined)
+    setStatus(undefined)
+    const controller = request.current = new AbortController()
+    void fetch(url, { cache: 'no-store', signal: controller.signal })
+      .then(async response => response.ok ? (await response.json()).forget : undefined)
+      .then(value => {
+        if (!controller.signal.aborted && typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)) setToken(value)
+      })
+      .catch(() => { /* Older hosts and unavailable workspaces have no removal action. */ })
+    return () => controller.abort()
+  }, [url])
+  const forget = async () => {
+    const signal = request.current?.signal
+    if (!token || status || !signal || signal.aborted) return
+    setStatus('busy')
+    try {
+      const response = await fetch(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal,
+        body: JSON.stringify({ forget: token }),
+      })
+      const removed = response.ok && (await response.json()).forgotten === true
+      if (!signal.aborted) setStatus(removed ? 'checksRemoved' : 'removeFailed')
+    } catch { if (!signal.aborted) setStatus('removeFailed') }
+  }
+  if (!token) return null
+  if (status && status !== 'busy') return <p className={css.scheduleMeta} role="status">{labels[status]}</p>
+  return <button type="button" className={css.ghostButton} disabled={!!status} onClick={() => void forget()}>{labels.forget}</button>
+}
+
 /** Never open the private session history just because a task card is visible. */
 export function DeliveryReview({ taskId, executionId, sourceVersion }: RunFeedbackKey & { sourceVersion: string }) {
-  const [opened, setOpened] = useState(false)
-  const [preview, setPreview] = useState<Preview | null>()
   const url = DELIVERY_PATH + '?' + new URLSearchParams({ taskId, executionId, sourceVersion })
+  return <DeliveryPanel key={url} url={url} taskId={taskId} />
+}
+
+function DeliveryPanel({ url, taskId }: { url: string; taskId: string }) {
+  const [opened, setOpened] = useState(false)
+  const [preview, setPreview] = useState<Preview>()
+  const [status, setStatus] = useState<'loading' | 'unavailable' | 'ready'>('loading')
+  const [retry, setRetry] = useState(0)
   useEffect(() => {
     if (!opened) return
     const request = new AbortController()
     void fetch(url, { signal: request.signal, cache: 'no-store' })
       .then(async response => response.ok ? response.json() : null)
       .then(value => {
-        if (!request.signal.aborted) setPreview(value?.evidence && Array.isArray(value.providers) ? value : null)
+        if (request.signal.aborted) return
+        if (!value?.evidence || !Array.isArray(value.providers)) return setStatus('unavailable')
+        setPreview(previous => previous && previous.evidence.proof === value.evidence.proof
+          && (previous.checklist?.revision ?? 0) > value.checklist?.revision ? previous : value)
+        setStatus('ready')
       })
-      .catch(() => { if (!request.signal.aborted) setPreview(null) })
+      .catch(() => { if (!request.signal.aborted) setStatus('unavailable') })
     return () => request.abort()
-  }, [url, opened])
+  }, [url, opened, retry])
   return <details className={css.workflowAccordion} data-dsh-delivery-review=""
-    onToggle={event => { if (event.currentTarget.open) setOpened(true) }}>
+    onToggle={event => {
+      const open = event.currentTarget.open
+      if (!open) setStatus('loading')
+      setOpened(open)
+    }}>
     <summary className={css.workflowSummary}><span>{t('delivery.title')}</span></summary>
-    {preview ? <ReviewEditor url={url} {...preview} /> :
-      <p className={css.scheduleMeta} role="status">{t(preview === null ? 'delivery.unavailable' : 'delivery.loading')}</p>}
+    {preview && <ReviewEditor key={preview.evidence.proof} url={url} {...preview} visible={opened && status === 'ready'}
+      onSaved={next => setPreview(current => current && current.evidence.proof === preview.evidence.proof
+        && next.revision > (current.checklist?.revision ?? -1) ? { ...current, checklist: next } : current)} />}
+    {status !== 'ready' && <p className={css.scheduleMeta} role="status">{t(status === 'unavailable' ? 'delivery.unavailable' : 'delivery.loading')}</p>}
+    {status === 'unavailable' && <button type="button" className={css.ghostButton}
+      onClick={() => { setStatus('loading'); setRetry(value => value + 1) }}>
+      {taskBoardLanguage() === 'en' ? 'Reload local reply' : '重新读取本机答复'}
+    </button>}
+    {status === 'unavailable' && <ForgetDeliveryChecks taskId={taskId} />}
   </details>
 }

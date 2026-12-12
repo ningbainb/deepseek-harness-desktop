@@ -5,8 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { classifyModelFamily, type ModelTokenizerFamily } from './context-budget.ts'
+import { classifyModelFamily, reportedPromptUsage, type ModelTokenizerFamily } from './context-budget.ts'
 
 export interface CacheFamilyMetrics {
   requests: number
@@ -102,12 +101,11 @@ export function installCacheOptimizer(ctx: Context): () => void {
     }
   }
 
-  const recordUsage = (model: string | undefined, usage: TokenUsage | undefined): void => {
+  const recordUsage = (model: string | undefined, usage: ReturnType<typeof reportedPromptUsage>): void => {
     if (!usage) return
     const family = classifyModelFamily(model)
     const bucket = byFamily[family]
-    const { inputTokens: input, cacheReadTokens: cacheRead = 0, cacheWriteTokens: cacheWrite = 0 } = usage
-    if (![input, cacheRead, cacheWrite].every(value => Number.isSafeInteger(value) && value >= 0)) return
+    const { inputTokens: input, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } = usage
     bucket.requests += 1
     if (cacheRead > 0) bucket.cacheHitRequests += 1
     bucket.inputTokens += input
@@ -152,14 +150,15 @@ export function installCacheOptimizer(ctx: Context): () => void {
 
   const disposeStream = ctx.on('llm/stream', async function* (request, next) {
     observePrefixStability(request)
-    let lastUsage: TokenUsage | undefined
+    const generation = byFamily
+    let lastUsage: ReturnType<typeof reportedPromptUsage>
     try {
       for await (const chunk of next()) {
-        if (chunk.type === 'usage') lastUsage = chunk.usage
+        if (chunk.type === 'usage') lastUsage = reportedPromptUsage(chunk.usage) ?? lastUsage
         yield chunk
       }
     } finally {
-      recordUsage(request.model, lastUsage)
+      if (generation === byFamily) recordUsage(request.model, lastUsage)
     }
   }, { global: true })
 

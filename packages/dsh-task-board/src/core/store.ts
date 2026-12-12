@@ -14,7 +14,7 @@ import type {
   ExecutionRecord, ScheduleLease, ScheduleRule, TaskRecord, TaskStatus, TurnBoundary,
   WorkflowApprovalMode, WorkflowDefinition, WorkflowRecoveryAction, WorkflowTriggerKind,
 } from './tasks.ts'
-import { isTaskStatus } from './tasks.ts'
+import { draftHints, isTaskStatus } from './tasks.ts'
 
 /** Persistence seam for the task ledger. */
 export interface TaskStore {
@@ -144,6 +144,9 @@ function normalizeExecutionRecord(value: unknown): ExecutionRecord | undefined {
     sessionId: entry.sessionId as string | undefined,
     ...(turnBoundary === undefined ? {} : { turnBoundary }),
     ...(hostDispatchId === undefined ? {} : { hostDispatchId }),
+    ...(typeof entry.browserScheduledAt === 'number' && Number.isSafeInteger(entry.browserScheduledAt)
+      && entry.browserScheduledAt >= 0 && entry.browserScheduledAt <= entry.startedAt
+      ? { browserScheduledAt: entry.browserScheduledAt } : {}),
     startedAt: entry.startedAt,
     endedAt: entry.endedAt as number | undefined,
     ...(entry.finishedAt === undefined ? {} : { finishedAt: entry.finishedAt as number }),
@@ -191,6 +194,7 @@ export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
     createdAt: record.createdAt as number,
     updatedAt: record.updatedAt as number,
     executions: executions as ExecutionRecord[],
+    ...draftHints(record),
     ...(record.pinnedWorkspace ? { pinnedWorkspace: record.pinnedWorkspace } : {}),
     ...(record.scheduleUsesRunDate === true ? { scheduleUsesRunDate: true as const } : {}),
     ...(journal.length ? { journal } : {}),

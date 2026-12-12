@@ -1928,6 +1928,12 @@ async function verifyTaskReview() {
   await delivery.getByRole('checkbox', { name: '要求输出纯 JSON' }).check()
   await delivery.getByText('原答复无法直接解析为 JSON。', { exact: true }).waitFor()
   assert.ok(await delivery.getByRole('button', { name: '授权并复核' }).isDisabled())
+  const verifyChecklist = !withRepeatedReviews && !withRecap && !withTaskModelCost && !withGrowthReport
+  if (verifyChecklist) {
+    await delivery.getByRole('checkbox', { name: '要求输出纯 JSON' }).uncheck()
+    await delivery.getByRole('button', { name: '记住检查项', exact: true }).click()
+    await delivery.getByRole('button', { name: '已记住检查项', exact: true }).waitFor()
+  }
   await delivery.locator('summary').click()
   assert.equal(providerRequests, requestsBeforePreview)
   assert.deepEqual(await page.evaluate(async path => (await fetch(path, { cache: 'no-store' })).json(), feedbackUrl), accepted)
@@ -1953,6 +1959,17 @@ async function verifyTaskReview() {
   await completed().click()
   review = board.getByRole('region', { name: '成果验收' })
   await review.getByText('已验收通过', { exact: true }).waitFor()
+  if (verifyChecklist) {
+    const beforeRestore = providerRequests
+    const reopened = review.locator('[data-dsh-delivery-review]')
+    await reopened.locator('summary').click()
+    await reopened.getByText('所选本机检查已通过。', { exact: true }).waitFor()
+    assert.equal(await reopened.getByRole('textbox', { name: /必含文字/u }).inputValue(), 'ready for review')
+    await reopened.getByRole('button', { name: '忘记检查项', exact: true }).click()
+    await reopened.getByText('已清除保存的检查项。本次输入仍可使用。', { exact: true }).waitFor()
+    await reopened.locator('summary').click()
+    assert.equal(providerRequests, beforeRestore)
+  }
   if (withTaskModelCost) {
     stage = 'restore the original accepted estimate after a tariff change'
     await assertRunCost(page, review, settledTask.id, run.id, accepted)

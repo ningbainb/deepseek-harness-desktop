@@ -159,13 +159,27 @@ export class SchedulerService {
           this.deps.applySchedule(task.id, repaired, undefined)
           continue
         }
-        const { missed, nextRunAt: next } = advanceDueSlot(schedule.cron, schedule.nextRunAt, now, schedule.timezone)
-        if (missed && schedule.misfirePolicy !== 'run-once') {
+        const due = schedule.nextRunAt
+        // A browser may close after dispatch but before the schedule rolls forward.
+        // Never invalidate another live tab's authorization during session creation.
+        const claim = task.pinnedWorkspace && task.executions.find(run => run.browserScheduledAt === due)
+        if (claim && task.status === 'running') continue
+        const checkedAt = this.deps.now()
+        const { missed, nextRunAt: next } = advanceDueSlot(schedule.cron, due, checkedAt, schedule.timezone)
+        if (claim) {
+          this.deps.applySchedule(task.id, next, claim.startedAt)
+          continue
+        }
+        // Approved workspace routines skip stale slots even when the next daily
+        // or weekly occurrence is still in the future. Allow one tick plus jitter.
+        const tooLate = () => task.pinnedWorkspace && schedule.misfirePolicy === 'skip'
+          && this.deps.now() - due > (this.deps.tickMs ?? 60_000) + 5_000
+        if (tooLate() || (missed && schedule.misfirePolicy !== 'run-once')) {
           this.deps.applySchedule(task.id, next, schedule.lastTriggeredAt)
           continue
         }
         const accepted = await this.deps.runTask(task.id, () => !this.disposed && scheduleIsCurrent())
-        if (accepted && scheduleIsCurrent()) this.deps.applySchedule(task.id, next, now)
+        if (accepted && scheduleIsCurrent()) this.deps.applySchedule(task.id, next, checkedAt)
       }
     } finally {
       this.ticking = false

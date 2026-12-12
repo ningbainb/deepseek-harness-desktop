@@ -2,6 +2,7 @@ import { asObject, McpAppError } from './mcp-apps.ts'
 
 export const tableTypes = ['text', 'date', 'number', 'check'] as const
 export const TABLE_FIELD_LIMIT = 12
+export const TABLE_CELL_LIMIT = 250
 export type TableField = { id: string; label: string; type: typeof tableTypes[number] }
 export type TableCells = Record<string, string | boolean>
 export type TableDraft = { key: string; value: TableCells }
@@ -51,9 +52,12 @@ export function tableCells(fields: TableField[], input: unknown): TableCells {
       continue
     }
     if (typeof raw !== 'string' && !(type === 'number' && typeof raw === 'number')) invalid('Invalid cell')
-    const text = String(raw).trim()
-    if (!text) continue
-    if (text.length > 250 || /[\u0000-\u001f\u007f]/u.test(text)) invalid('Invalid text')
+    const source = String(raw)
+    // Keep cell-internal spreadsheet whitespace, including blank lines, through
+    // paste, editing and .dshapp round trips. Retain the single-line trim policy.
+    const text = type === 'text' && /[\r\n\t]/u.test(source) ? source.replace(/\r\n?/gu, '\n') : source.trim()
+    if (!text.trim()) continue
+    if (text.length > TABLE_CELL_LIMIT || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(text)) invalid('Invalid text')
     if (type === 'date' && (!/^(?!0000)\d{4}-\d{2}-\d{2}$/u.test(text)
       || !Number.isFinite(Date.parse(text)) || new Date(text).toISOString().slice(0, 10) !== text)) invalid('Expected YYYY-MM-DD')
     // At most 512 rows of 10 digits and 2 decimal places fit safely in integer hundredths.

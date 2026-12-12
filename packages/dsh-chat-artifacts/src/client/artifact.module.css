@@ -70,7 +70,7 @@
 }
 .privateTable input[type="checkbox"] { margin: 8px 0; justify-self: start; }
 .privateTable input[type="search"] { flex: 1 1 130px; }
-.privateTable input:focus-visible, .privateTable button:focus-visible, .privateTable summary:focus-visible, .privateTable select:focus-visible {
+.privateTable input:focus-visible, .privateTable textarea:focus-visible, .privateTable button:focus-visible, .privateTable summary:focus-visible, .privateTable select:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary, #4d78e8);
   outline-offset: 1px;
 }
@@ -79,7 +79,8 @@
 .privateTable output { font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .privateTable summary { cursor: pointer; }
 .privateTable details p { margin-block: 5px; }
-.privateTable textarea { resize: vertical; }
+.privateTable textarea { resize: vertical; tab-size: 4; }
+.fieldEditor .privateHint, .tableScroll tbody td:not(:last-child) { white-space: pre-wrap; tab-size: 4; }
 .fieldEditor { padding-block: 8px; border-block: 1px solid var(--dsw-alias-border-l2, #dadde3); }
 .fieldLine { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .fieldLine input { flex: 1 1 140px; }

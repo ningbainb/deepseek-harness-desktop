@@ -41,6 +41,31 @@ async function mount(initialTask?: TaskRecord) {
   return { store, saved: () => saved, container }
 }
 
+it('retains a note during session creation without exposing it in a different workspace', async () => {
+  const task: TaskRecord = { ...createTask({ title: 'Invoices', description: '', prompt: 'Check' }, 1, 'a'),
+    status: 'done', executions: [{ id: 'e1', sessionId: 's1', workspaceId: 'work', startedAt: 1, endedAt: 2,
+      result: 'succeeded', error: undefined }] }
+  const { container, store } = await mount(task)
+  await act(async () => { controller!.openBoard(); window.dispatchEvent(new Event('dsh:task-board:home')) })
+  const note = () => container.querySelector<HTMLInputElement>('[data-dsh-work-journal] input')!
+  const refresh = async (row: TaskRecord) => {
+    store.load = () => [row]
+    await act(async () => { await controller!.reloadSavedTasks() })
+  }
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note(), 'unsaved invoice')
+    note().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const { task: pending, execution } = startExecution(task, 3, 'e2')
+  await refresh(pending)
+  expect(note().value).toBe('unsaved invoice')
+  await refresh({ ...pending, executions: [...task.executions, { ...execution, sessionId: 's2', workspaceId: 'other' }] })
+  expect(note().value).toBe('')
+  await refresh(task)
+  expect(note().value).toBe('unsaved invoice')
+  expect(store.save).not.toHaveBeenCalled()
+})
+
 it('only arms the reviewed workspace after explicit confirmation and a fresh consent check', async () => {
   vi.stubGlobal('crypto', webcrypto)
   document.documentElement.lang = 'en'
@@ -83,6 +108,24 @@ it('only arms the reviewed workspace after explicit confirmation and a fresh con
   })
   expect(saved()[0]).toMatchObject({ pinnedWorkspace: 'finance', schedule: { cron: '10 9 * * 1-5', enabled: true } })
   expect(home().querySelector('[data-dsh-work-rhythm]')).toBeNull()
+})
+
+it('focuses the refreshed approval from the inbox and reports an expired target without deciding it', async () => {
+  const { container } = await mount()
+  let ids = ['a', 'b']
+  const requests = vi.fn(async (_url: string) => Response.json({ ok: true, pendingApprovals: ids.map(id => ({
+    workflowId: 'task:' + id, approvalId: 'nonce-' + id, title: 'Review ' + id, at: 1,
+  })) }))
+  vi.stubGlobal('fetch', requests)
+  const open = () => window.dispatchEvent(new CustomEvent('dsh:task-board:approvals', { detail: { taskId: 'b' } }))
+  await act(async () => { controller!.closeTask(); controller!.openBoard(); open() })
+  const banner = () => container.querySelector('[data-dsh-workflow-approvals]')!
+  expect(document.activeElement).toBe(banner().querySelectorAll('li')[1])
+  ids = ['a']
+  await act(async () => { open() })
+  expect(document.activeElement).toBe(banner())
+  expect(container.textContent).toContain('该审批已不在待处理列表中')
+  expect(requests.mock.calls.flat().join(' ')).not.toContain('/approve')
 })
 
 it('reviews only the newly loaded approval after reopening and refreshes on a stale decision', async () => {
@@ -235,6 +278,7 @@ it.each([true, false])('checks the saved execution receipt independently of a dr
   vi.stubGlobal('fetch', fetchReceipt)
   const { container, store } = await mount({ ...task, status: 'done', executions: [{ id: 'execution-1', sessionId: 'session-1',
     startedAt: 3, endedAt: 7, finishedAt: 7, result: 'succeeded', error: undefined }] })
+  const initialReview = container.querySelector('[aria-label="成果验收"]')
   vi.mocked(store.save).mockRejectedValueOnce(Object.assign(new Error('concurrent edit'), { name: 'TaskLedgerV3ConflictError' }))
   await act(async () => {
     controller!.updateTask(task.id, { description: 'A draft edit' })
@@ -247,6 +291,7 @@ it.each([true, false])('checks the saved execution receipt independently of a dr
     return
   }
   expect(review).not.toBeNull()
+  expect(review).toBe(initialReview)
   expect(review!.textContent).toContain('待验收')
   const accept = [...review!.querySelectorAll('button')].find(button => button.textContent === '验收通过')!
   await act(async () => { accept.click() })

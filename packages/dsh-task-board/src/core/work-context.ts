@@ -2,7 +2,9 @@ import type { JournalEntry, TaskRecord } from './tasks.ts'
 import { isValidCron } from './schedule.ts'
 
 export function taskWorkspace(task: TaskRecord): string | undefined {
-  const id = task.pinnedWorkspace ?? task.executions.at(-1)?.workspaceId
+  const latest = task.executions.at(-1)
+  const launching = task.status === 'running' && !latest?.sessionId && !latest?.workspaceId
+  const id = task.pinnedWorkspace ?? (launching ? task.executions.at(-2) : latest)?.workspaceId
   return !id || id === 'legacy' || id === 'shared' ? undefined : id
 }
 
@@ -54,7 +56,7 @@ export function selectContext(task: TaskRecord, tasks: readonly TaskRecord[], bu
 
 /** Share intent and optional time pattern only. No path bindings, grants, history or live trigger. */
 export function portableDraft(task: TaskRecord): string {
-  const cron = task.schedule?.cron
+  const cron = task.schedule?.cron ?? task.suggestedCron
   return JSON.stringify({ format: 'ningbainb/workflow@1', title: task.title, prompt: task.prompt,
     ...(cron && isValidCron(cron) ? { cron } : {}) }, null, 2)
 }
@@ -62,7 +64,7 @@ export function portableDraft(task: TaskRecord): string {
 export function readPortableDraft(text: string): { title: string; prompt: string; cron?: string } | undefined {
   if (text.length > 32_768) return
   try {
-    const row = JSON.parse(text)
+    const row = JSON.parse(text.replace(/^\uFEFF/u, ''))
     if (!row || row.format !== 'ningbainb/workflow@1' || Object.keys(row).some(k => !['format','title','prompt','cron'].includes(k))
       || typeof row.title !== 'string' || !row.title.trim() || row.title.length > 240
       || typeof row.prompt !== 'string' || row.prompt.length > 16_000

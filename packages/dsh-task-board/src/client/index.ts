@@ -37,6 +37,7 @@ import { selectPreferredTaskStore } from './host-store.ts'
 import { RemoteTaskStoreV3 } from './v3-host-store.ts'
 import { RemoteWorktreeReviewClient } from './worktree-client.ts'
 import { shouldRunTaskInClientScheduler } from './host-scheduler.ts'
+import { legacyScheduledRun } from './legacy-schedule.ts'
 import { notifyDesktopExecutionSettled, type DesktopNotificationBridge } from './desktop-notifications.ts'
 import { EvidenceReviewService } from '../core/review.ts'
 import { mountSidebarEntry } from './sidebar-entry.ts'
@@ -239,7 +240,9 @@ export function apply(ctx: ClientContext): void {
       const scheduler = new SchedulerService({
         tasks: () => controller.getSnapshot().tasks,
         now: () => Date.now(),
-        runTask: (id, canStart) => controller.runTask(id, canStart),
+        runTask: store === v3Store
+          ? (id, canStart) => controller.runTask(id, canStart)
+          : legacyScheduledRun(controller, store),
         applySchedule: (id, nextRunAt, lastTriggeredAt) =>
           controller.applyScheduleNextRun(id, nextRunAt, lastTriggeredAt),
         ready: () => sessions.list.getSnapshot().phase === 'ready',
@@ -313,7 +316,10 @@ export function apply(ctx: ClientContext): void {
           const detail = (event as CustomEvent<{ taskId?: unknown; openReview?: unknown; openApprovals?: unknown; home?: unknown }>).detail
           if (detail?.openApprovals === true) {
             controller.closeTask()
-            window.dispatchEvent(new Event('dsh:task-board:approvals'))
+            // Navigate by task only. Approval credentials stay in the fresh Host response.
+            const taskId = typeof detail.taskId === 'string' ? detail.taskId : undefined
+            window.dispatchEvent(new CustomEvent('dsh:task-board:approvals', { detail: { taskId } }))
+            return
           }
           if (detail?.home === true) window.dispatchEvent(new Event('dsh:task-board:home'))
           if (typeof detail?.taskId === 'string') {

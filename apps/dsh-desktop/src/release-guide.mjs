@@ -731,7 +731,7 @@ export const RELEASE_GUIDES = Object.freeze({
       topic: '8.0 个人 AI 工作系统',
       items: [
         { id: 'work-home', icon: 'layout', title: '在工作首页接续项目', description: '从空白会话或任务看板打开工作首页，记录项目决定与资料，起草下一步。启用本机任务复盘后，可查看重复工作的时间规律并确认定时执行。', actionLabel: '打开工作首页', actionKind: 'work-home' },
-        { id: 'trusted-delivery', icon: 'shield', title: '集中处理交付与复核', description: '从任务动态筛选待办与交付。任务详情可以在本机核对答复的必含文字和 JSON 格式，也可授权模型分工复核、修订并复验文字。', actionLabel: '打开工作收件箱', actionKind: 'work-inbox' },
+        { id: 'trusted-delivery', icon: 'shield', title: '集中处理交付与复核', description: '从 AI 工作收件箱查看待办和交付。在任务详情检查必含文字和 JSON 字段，可记住或清除检查项。另行授权后，模型可分工复核、修订并复验文字。', actionLabel: '打开工作收件箱', actionKind: 'work-inbox' },
         { id: 'local-apps', icon: 'terminal', title: '用对话创建私人表格', description: '说明所需的字段，创建能搜索和汇总的本地表格。核对 AI 起草的记录后再保存，支持撤销与模板分享。', actionLabel: '打开私人应用', actionKind: 'private-apps' },
         { id: 'model-efficiency', icon: 'sparkles', title: '看懂模型状态与缓存费用', description: '查看模型能力检测与异常恢复情况。用量页按请求记录的费率和币种展示缓存费用差额，分开标记缺少计价依据的请求。', actionLabel: '查看模型设置', actionKind: 'models' },
       ],
@@ -742,7 +742,7 @@ export const RELEASE_GUIDES = Object.freeze({
       topic: '8.0 Personal AI workspace',
       items: [
         { id: 'work-home', icon: 'layout', title: 'Pick up a project in Work home', description: 'Open Work home from a blank conversation or Task Board to record decisions and references or draft a follow-up. Enable local review to discover recurring work and confirm a schedule.', actionLabel: 'Open Work home', actionKind: 'work-home' },
-        { id: 'trusted-delivery', icon: 'shield', title: 'Review deliveries in one place', description: 'Filter work that needs attention and completed runs in Task Activity. Check required text and JSON locally or authorize specialized reviewers to assess, revise and recheck an answer.', actionLabel: 'Open work inbox', actionKind: 'work-inbox' },
+        { id: 'trusted-delivery', icon: 'shield', title: 'Review deliveries in one place', description: 'Open the AI work inbox to review results. Save or forget local checks for required text and JSON fields. Model review, revision and verification require separate approval.', actionLabel: 'Open work inbox', actionKind: 'work-inbox' },
         { id: 'local-apps', icon: 'terminal', title: 'Describe a private table in chat', description: 'Choose fields for a searchable local table with totals. Review AI drafts before saving, undo an edit and share a template.', actionLabel: 'Open private apps', actionKind: 'private-apps' },
         { id: 'model-efficiency', icon: 'sparkles', title: 'Understand model health and cache costs', description: 'Inspect capability checks and recovery. Usage shows cache cost differences by currency using recorded request rates and identifies requests without pricing evidence.', actionLabel: 'Model settings', actionKind: 'models' },
       ],
