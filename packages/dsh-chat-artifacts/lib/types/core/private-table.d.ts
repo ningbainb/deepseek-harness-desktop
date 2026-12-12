@@ -1,5 +1,6 @@
 export declare const tableTypes: readonly ["text", "date", "number", "check"];
 export declare const TABLE_FIELD_LIMIT = 12;
+export declare const TABLE_CELL_LIMIT = 250;
 export type TableField = {
     id: string;
     label: string;

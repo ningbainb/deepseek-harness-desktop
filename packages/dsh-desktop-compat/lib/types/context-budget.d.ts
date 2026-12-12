@@ -4,6 +4,7 @@
  * and output reserve relative to the active model's context window.
  */
 import type { Context } from '@deepseek-ai/cordis';
+import type { TokenUsage } from '@deepseek-ai/dsh-llm';
 import { createModelCapabilities } from './model-capabilities.ts';
 export type ModelTokenizerFamily = 'deepseek' | 'claude' | 'gpt' | 'gemini' | 'generic';
 export type ContextPressureLevel = 'normal' | 'elevated' | 'critical';
@@ -43,6 +44,13 @@ export interface ContextBudgetService {
     pressureForSession(sessionId: string): ContextPressureReport | undefined;
     stats(): ContextBudgetStats;
 }
+/** A zero-filled trailer is not a replacement for a measured prompt in the same stream. */
+export declare function reportedPromptUsage(usage: TokenUsage): {
+    inputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    total: number;
+} | undefined;
 export declare function classifyModelFamily(modelId?: string): ModelTokenizerFamily;
 /** Estimate tokens distinguishing CJK, code syntax, and Latin prose per model family. */
 export declare function estimateTextTokensForModel(text: string, modelId?: string): number;

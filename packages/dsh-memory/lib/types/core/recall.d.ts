@@ -37,7 +37,7 @@ export declare function matchesRecallScope(item: MemoryItem, query: MemoryQuery)
 export declare function findRecallRecord(items: readonly MemoryItem[], query: MemoryQuery, id: string, updatedAt: number): MemoryItem | undefined;
 export declare function rankIndexedMemories(items: readonly MemoryItem[], hits: readonly MemorySearchMatch[]): RankedMemory[];
 export declare function summarizeRecall(items: readonly MemoryItem[], query: MemoryRecallQuery, indexed: boolean): MemoryRecallMatch[];
-export declare function renderMemoryRecall(matches: readonly MemoryRecallMatch[]): {
+export declare function renderMemoryRecall(matches: readonly MemoryRecallMatch[], budget?: number): {
     text: string;
     included: MemoryRecallMatch[];
 };

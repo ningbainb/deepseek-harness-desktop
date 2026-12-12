@@ -618,18 +618,17 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             if (memoryContext === undefined)
                 return '';
             const enabled = currentConfig().enabled;
-            let rendered = service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? '', enabled);
-            if (enabled && rendered !== '') {
+            const query = entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? '';
+            let maxChars;
+            if (enabled && query.trim()) {
                 try {
                     const budgetSvc = ctx.get('contextBudget', false);
                     const level = budgetSvc?.pressureForSession?.(String(entry.session.id))?.level;
-                    const maxChars = level === 'critical' ? 450 : level === 'elevated' ? 900 : undefined;
-                    if (maxChars !== undefined && rendered.length > maxChars) {
-                        rendered = `${rendered.slice(0, maxChars).trimEnd()}\n…`;
-                    }
+                    maxChars = level === 'critical' ? 450 : level === 'elevated' ? 900 : undefined;
                 }
                 catch { }
             }
+            const rendered = service.prepareRecall(memoryContext, query, enabled, maxChars);
             const turnNo = entry.pendingTurn ?? entry.currentTurn;
             if (enabled && rendered !== '' && turnNo !== undefined) {
                 try {

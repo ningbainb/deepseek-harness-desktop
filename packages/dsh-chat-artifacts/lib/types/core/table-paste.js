@@ -1,14 +1,48 @@
 import { APP_ENTRY_LIMIT, APP_STORAGE_QUOTA } from "./private-app.js";
-import { TABLE_FIELD_LIMIT, tableCells } from "./private-table.js";
-// TSV copied from a spreadsheet can quote cells and double literal quotes.
-// Our single-line text fields reject embedded tabs and newlines rather than
-// interpreting a fragment of a quoted cell as a separate record.
-function cells(line) {
-    return line.split('\t', TABLE_FIELD_LIMIT + 1).map(raw => {
+import { TABLE_CELL_LIMIT, TABLE_FIELD_LIMIT, tableCells } from "./private-table.js";
+// Spreadsheet TSV quotes cells containing tabs and line breaks. Scan logical
+// records before unescaping, keeping only enough rows/columns to detect overflow.
+function records(text) {
+    const rows = [];
+    let row = [];
+    let start = 0;
+    let leading = true;
+    let quoted = false;
+    for (let i = 0; i <= text.length; i++) {
+        const char = text[i];
+        if (i === text.length || !quoted && (char === '\t' || char === '\n')) {
+            if (row.length <= TABLE_FIELD_LIMIT)
+                row.push(text.slice(start, i));
+            if (char !== '\t') {
+                rows.push(row);
+                if (rows.length >= APP_ENTRY_LIMIT + 2)
+                    break;
+                row = [];
+            }
+            start = i + 1;
+            leading = true;
+        }
+        else if (quoted) {
+            if (char === '"') {
+                if (text[i + 1] === '"')
+                    i++;
+                else
+                    quoted = false;
+            }
+        }
+        else if (leading && char.trim()) {
+            leading = false;
+            quoted = char === '"';
+        }
+    }
+    return rows;
+}
+function cells(row) {
+    return row.map(raw => {
         const text = raw.trim();
         if (!text.startsWith('"'))
             return text;
-        if (!/^"(?:[^"]|"")*"$/u.test(text))
+        if (text.length > TABLE_CELL_LIMIT * 2 + 2 || !/^"(?:[^"]|"")*"$/u.test(text))
             throw new Error('Invalid quoted cell');
         return text.slice(1, -1).replaceAll('""', '"');
     });
@@ -22,7 +56,7 @@ export function previewTablePaste(text, fields, available, header) {
         return result;
     if (text.length > APP_STORAGE_QUOTA)
         return { ...result, issue: 'capacity' };
-    const lines = text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n', APP_ENTRY_LIMIT + 2);
+    const lines = records(text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').replace(/\n$/u, ''));
     let first;
     try {
         first = cells(lines[0]);

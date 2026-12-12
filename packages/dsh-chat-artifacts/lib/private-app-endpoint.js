@@ -1,4 +1,4 @@
-import { T as asObject, a as PRIVATE_APP_STATE_KEY, c as appStorageInput, d as parsePrivateAppSyncRecords, f as privateAppDefinition, g as tableCells, i as PRIVATE_APP_KIND, l as parseFlashcardReview, m as keepsTableFields, u as parsePrivateAppBundle, v as tableRowKey } from "./private-app-Btyh9cS8.js";
+import { T as asObject, a as PRIVATE_APP_STATE_KEY, c as appStorageInput, d as parsePrivateAppSyncRecords, f as privateAppDefinition, g as tableCells, i as PRIVATE_APP_KIND, l as parseFlashcardReview, m as keepsTableFields, u as parsePrivateAppBundle, v as tableRowKey } from "./private-app-DcMCf-ug.js";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -324,7 +324,7 @@ function openSqliteEndpoint(options) {
 		if (!card || typeof card.text !== "string" || !card.text.trim() || typeof card.detail !== "string" || !card.detail.trim()) return fail("invalid");
 		const now = /* @__PURE__ */ new Date();
 		if (typeof card.due === "number" && Number.isSafeInteger(card.due) && card.due > now.getTime()) return fail("revision-conflict");
-		const { scheduleFlashcard } = await import("./flashcard-schedule-6wOi1GBC.js");
+		const { scheduleFlashcard } = await import("./flashcard-schedule-D-g0he49.js");
 		const next = {
 			...state,
 			entries: entries.with(index, scheduleFlashcard(card, grade, now))

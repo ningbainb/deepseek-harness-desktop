@@ -2442,10 +2442,11 @@ function apply(ctx, initialConfig = {}) {
 			await budgetCtx.sessions.flush(session);
 		}, configuredTariff);
 	});
-	function selectModelForStep(agent) {
+	function selectModelForStep(agent, effortOnlyFor) {
 		const applied = appliedModels.get(agent);
 		const config = effectiveConfigFor(agent);
 		const route = routeFor(agent, config);
+		if (effortOnlyFor && !sameModel(route, effortOnlyFor)) return;
 		if (!route && !applied) return;
 		const current = agent.model.current();
 		const previous = applied && sameSelection(current, applied.selected) ? applied.previous : current;
@@ -2514,7 +2515,7 @@ function apply(ctx, initialConfig = {}) {
 			failureSessions.delete(agent.session);
 			valueModeState.resetExecutorFailure(agent.id);
 		}
-		if (wasElevated !== valueModeState.getConsecutiveFailures(agent.id) >= threshold) selectModelForStep(agent);
+		if (wasElevated !== valueModeState.getConsecutiveFailures(agent.id) >= threshold) selectModelForStep(agent, applied.selected);
 	});
 	ctx.on("agent/request", async (payload, next) => {
 		const resolved = await next();

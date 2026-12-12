@@ -34,10 +34,18 @@ export function visitMemoryTerms(text, singleHan, emit, normalizedInput = false)
             emit(full, start, end);
             if (normalized === full && !normalized.includes('_'))
                 continue;
-            for (const word of normalized.replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
-                .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase().split(/[_ ]/u)) {
-                if (word.length > 1 && word !== full)
-                    emit(word, start, end);
+            // Keep separators in the split so each subword has its own position,
+            // even when an identifier is longer than the entire excerpt.
+            let offset = start;
+            for (const part of normalized.split(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?=[_ ])|(?<=[_ ])/u)) {
+                const word = part.toLowerCase();
+                if (word.length > 1 && word !== full) {
+                    if (normalized.length === token.length)
+                        emit(word, offset, offset + part.length);
+                    else
+                        emit(word, start, end);
+                }
+                offset += part.length;
             }
         }
     }

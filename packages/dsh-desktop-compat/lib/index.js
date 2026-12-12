@@ -15461,6 +15461,23 @@ function createModelCapabilities(ctx) {
 //#region src/context-budget.ts
 const CJK_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/gu;
 const CODE_PUNCT_RE = /[{}[\]()<>:=;,.+\-*/!&|^~?%#@\\]/gu;
+/** A zero-filled trailer is not a replacement for a measured prompt in the same stream. */
+function reportedPromptUsage(usage) {
+	const { inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0 } = usage;
+	if (![
+		inputTokens,
+		cacheReadTokens,
+		cacheWriteTokens
+	].every((count) => Number.isSafeInteger(count) && count >= 0)) return;
+	const total = inputTokens + cacheReadTokens + cacheWriteTokens;
+	if (!Number.isSafeInteger(total) || total === 0) return;
+	return {
+		inputTokens,
+		cacheReadTokens,
+		cacheWriteTokens,
+		total
+	};
+}
 const FAMILY_RATES = {
 	deepseek: {
 		cjkCharsPerToken: 1.55,
@@ -15509,10 +15526,10 @@ function estimateTextTokensForModel(text, modelId) {
 	return Math.max(1, Math.ceil(total));
 }
 function allocateContextBudget(contextWindow, modelId, maxOutputTokens) {
-	const safeWindow = Number.isFinite(contextWindow) && contextWindow >= 8192 ? Math.floor(contextWindow) : 128e3;
+	const safeWindow = Number.isFinite(contextWindow) && contextWindow >= 1 ? Math.floor(contextWindow) : 128e3;
 	const family = classifyModelFamily(modelId);
 	const outputReserve = Math.min(Math.floor(safeWindow * .25), Math.max(2048, Number.isFinite(maxOutputTokens) && (maxOutputTokens ?? 0) > 0 ? Math.floor(maxOutputTokens) : 8192));
-	const usable = Math.max(4096, safeWindow - outputReserve);
+	const usable = safeWindow - outputReserve;
 	const systemBudget = Math.floor(usable * .12);
 	const memoryBudget = Math.min(12e3, Math.floor(usable * .08));
 	const toolsBudget = Math.floor(usable * .15);
@@ -15523,8 +15540,8 @@ function allocateContextBudget(contextWindow, modelId, maxOutputTokens) {
 		systemBudget,
 		memoryBudget,
 		toolsBudget,
-		historyBudget: Math.max(2048, usable - systemBudget - memoryBudget - toolsBudget),
-		compressionThreshold: Math.floor(usable * .82)
+		historyBudget: usable - systemBudget - memoryBudget - toolsBudget,
+		compressionThreshold: Math.max(1, Math.floor(usable * .82))
 	};
 }
 function assessContextPressure(usedTokens, allocation) {
@@ -15581,39 +15598,38 @@ function installContextBudgetService(ctx) {
 		sessionPressures.delete(String(session.id));
 	});
 	const disposeStream = ctx.on("llm/stream", async function* (request, next) {
+		const sessionId = request.sessionId ? String(request.sessionId) : void 0;
+		const slot = {};
+		if (sessionId) {
+			sessionPressures.delete(sessionId);
+			sessionPressures.set(sessionId, slot);
+			if (sessionPressures.size > MAX_TRACKED_CONTEXT_SESSIONS) {
+				const oldest = sessionPressures.keys().next().value;
+				if (oldest !== void 0) sessionPressures.delete(oldest);
+			}
+		}
 		capabilities.resolve(request.provider, request.model);
 		const cooldown = capabilities.waitForRoute(request, request.signal);
 		if (cooldown) await cooldown;
-		let lastUsage;
+		let used = 0;
 		try {
 			for await (const chunk of next()) {
-				if (chunk.type === "usage") lastUsage = chunk.usage;
+				if (chunk.type === "usage") used = reportedPromptUsage(chunk.usage)?.total ?? used;
 				if (chunk.type === "finish" && chunk.reason.kind === "error") capabilities.observeFailure(request, chunk.reason.failure);
 				yield chunk;
 			}
 		} finally {
-			if (lastUsage) {
-				const used = Math.max(0, Number(lastUsage.inputTokens ?? 0) || 0) + Math.max(0, Number(lastUsage.cacheReadTokens ?? 0) || 0) + Math.max(0, Number(lastUsage.cacheWriteTokens ?? 0) || 0);
-				if (used > 0) {
-					const family = classifyModelFamily(request.model);
-					const modelInfo = capabilities.read(request);
-					const pressure = assessContextPressure(used, allocateContextBudget(modelInfo?.context?.contextWindow ?? defaultContextWindowForFamily(family), request.model, request.maxTokens ?? modelInfo?.defaultMaxTokens));
-					counters.monitoredRequests += 1;
-					counters.latestLevel = pressure.level;
-					counters.maxUtilization = Math.max(counters.maxUtilization, Math.round(pressure.utilization * 1e3) / 1e3);
-					if (pressure.level === "elevated") counters.elevatedCount += 1;
-					if (pressure.level === "critical") counters.criticalCount += 1;
-					const sessionId = request.sessionId ? String(request.sessionId) : void 0;
-					if (sessionId) {
-						sessionPressures.delete(sessionId);
-						sessionPressures.set(sessionId, pressure);
-						while (sessionPressures.size > MAX_TRACKED_CONTEXT_SESSIONS) {
-							const oldest = sessionPressures.keys().next().value;
-							if (oldest === void 0) break;
-							sessionPressures.delete(oldest);
-						}
-					}
-				}
+			if (used > 0) {
+				const family = classifyModelFamily(request.model);
+				const modelInfo = capabilities.read(request);
+				const allocation = allocateContextBudget(modelInfo?.context?.contextWindow ?? defaultContextWindowForFamily(family), request.model, request.maxTokens ?? modelInfo?.defaultMaxTokens);
+				const pressure = assessContextPressure(used, allocation);
+				counters.monitoredRequests += 1;
+				counters.latestLevel = pressure.level;
+				counters.maxUtilization = Math.max(counters.maxUtilization, Math.round(pressure.utilization * 1e3) / 1e3);
+				if (pressure.level === "elevated") counters.elevatedCount += 1;
+				if (pressure.level === "critical") counters.criticalCount += 1;
+				slot.pressure = pressure;
 			}
 		}
 	}, { global: true });
@@ -15621,7 +15637,7 @@ function installContextBudgetService(ctx) {
 		...createContextBudgetService(() => ({
 			...counters,
 			capabilities: capabilities.stats()
-		}), (sessionId) => sessionPressures.get(sessionId)),
+		}), (sessionId) => sessionPressures.get(sessionId)?.pressure),
 		resolveModel: capabilities.resolve,
 		readModel: capabilities.read
 	});
@@ -15707,12 +15723,7 @@ function installCacheOptimizer(ctx) {
 		if (!usage) return;
 		const family = classifyModelFamily(model);
 		const bucket = byFamily[family];
-		const { inputTokens: input, cacheReadTokens: cacheRead = 0, cacheWriteTokens: cacheWrite = 0 } = usage;
-		if (![
-			input,
-			cacheRead,
-			cacheWrite
-		].every((value) => Number.isSafeInteger(value) && value >= 0)) return;
+		const { inputTokens: input, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } = usage;
 		bucket.requests += 1;
 		if (cacheRead > 0) bucket.cacheHitRequests += 1;
 		bucket.inputTokens += input;
@@ -15753,14 +15764,15 @@ function installCacheOptimizer(ctx) {
 	});
 	const disposeStream = ctx.on("llm/stream", async function* (request, next) {
 		observePrefixStability(request);
+		const generation = byFamily;
 		let lastUsage;
 		try {
 			for await (const chunk of next()) {
-				if (chunk.type === "usage") lastUsage = chunk.usage;
+				if (chunk.type === "usage") lastUsage = reportedPromptUsage(chunk.usage) ?? lastUsage;
 				yield chunk;
 			}
 		} finally {
-			recordUsage(request.model, lastUsage);
+			if (generation === byFamily) recordUsage(request.model, lastUsage);
 		}
 	}, { global: true });
 	const disposeService = ctx.provide("cacheOptimizer", service);
@@ -15821,6 +15833,56 @@ const JSON_READ_TOOLS = /* @__PURE__ */ new Set([
 	"fast_ast_search",
 	"fast_table"
 ]);
+const VERIFICATION_COMMANDS = /* @__PURE__ */ new Set([
+	"npm test",
+	"npm run test",
+	"pnpm test",
+	"pnpm run test",
+	"yarn test",
+	"bun test",
+	"npm run typecheck",
+	"pnpm typecheck",
+	"pnpm run typecheck",
+	"tsc --noEmit",
+	"node --test",
+	"vitest run",
+	"pnpm exec vitest run",
+	"jest",
+	"pytest",
+	"python -m pytest",
+	"go test",
+	"go test ./...",
+	"cargo test",
+	"cargo check"
+]);
+function isVerification(tool, args) {
+	if (tool !== "bash" && tool !== "pwsh" || !args || typeof args !== "object") return false;
+	const { command, run_in_background } = args;
+	return typeof command === "string" && !run_in_background && VERIFICATION_COMMANDS.has(command.trim());
+}
+function changedSource(change, cwd) {
+	if (!change || typeof change !== "object") return false;
+	const { path, before, after } = change;
+	if (typeof path !== "string" || !/\.(?:[cm]?[jt]sx?|py|go|rs|json|toml|ya?ml)$/iu.test(path)) return false;
+	if (cwd) {
+		const local = relative(cwd, resolve(cwd, path));
+		if (isAbsolute(local) || local === ".." || local.startsWith(".." + sep)) return false;
+	}
+	return before !== after && (typeof before === "string" || before === null) && (typeof after === "string" || after === null);
+}
+/** Trust only committed SDK/nbfast edits, never a shell exit code or a preview. */
+function changedVerificationInput(tool, value, cwd) {
+	if (!value || typeof value !== "object") return false;
+	const row = value;
+	if (row.dryRun || row.error || row.cancelled || row.ok === false) return false;
+	if (tool === "write" || tool === "edit") return changedSource(row, cwd);
+	if (tool === "fast_edit_batch") return row.ok === true && row.dryRun === false && typeof row.revision === "string" && typeof row.previousRevision === "string" && changedSource({
+		path: row.path,
+		before: row.previousRevision,
+		after: row.revision
+	}, cwd);
+	return tool === "apply_patch" && row.phase === "commit" && Array.isArray(row.operations) && row.operations.some((item) => item?.status === "completed" && Array.isArray(item.changes) && item.changes.some((change) => changedSource(change, cwd)));
+}
 /** Only compact an exact nbfast JSON projection. Never rebuild text from a redacted or partial result. */
 function compactProjection(value, text) {
 	if (text.length < 256 || text.length > 131072 || !text.startsWith("{\n  \"")) return;
@@ -15919,6 +15981,13 @@ function extractResultError(result) {
 	}
 	return "tool-error";
 }
+function verificationError(value) {
+	const row = value;
+	if (row?.kind !== "foreground" || !Number.isSafeInteger(row.exitCode) || !row.exitCode || row.aborted || row.timedOut) return;
+	const text = row.stderr?.text || row.stdout?.text || "";
+	if (typeof text !== "string") return;
+	return "exit " + row.exitCode + " / " + stableHash(normalizeErrorSignature(text.slice(0, 2048)));
+}
 function installLoopGuard(ctx) {
 	const sessions = /* @__PURE__ */ new Map();
 	const counters = {
@@ -15934,6 +16003,7 @@ function installLoopGuard(ctx) {
 			state = {
 				readCounts: /* @__PURE__ */ new Map(),
 				failureCounts: /* @__PURE__ */ new Map(),
+				rechecked: /* @__PURE__ */ new Set(),
 				delegationKeys: /* @__PURE__ */ new Set(),
 				inFlightDelegationKeys: /* @__PURE__ */ new Set(),
 				lastCallKeyByCallId: /* @__PURE__ */ new Map()
@@ -15949,13 +16019,19 @@ function installLoopGuard(ctx) {
 		clearSession(String(session.id));
 	});
 	const disposeTurnEvent = ctx.on("session/event", (session, event) => {
-		if (event.type === "turn/end" || String(event.type) === "compaction/summary" || typeof event.surfaceOp === "object" && event.surfaceOp?.op === "replace") clearSession(String(session.id));
+		if (event.type === "turn/end" || event.type === "user/message" && event.data?.source?.kind === "user") clearSession(String(session.id));
+		else if (String(event.type) === "compaction/summary" || typeof event.surfaceOp === "object" && event.surfaceOp?.op === "replace") {
+			const state = sessions.get(String(session.id));
+			state?.readCounts.clear();
+			state?.delegationKeys.clear();
+		}
 	});
 	const disposePre = ctx.on("tools/pre-execute", async (exec, next) => {
 		const sessionId = exec.agent?.session?.id ? String(exec.agent.session.id) : void 0;
 		if (!sessionId) return next();
 		const state = stateFor(sessionId);
 		const toolName = exec.name;
+		const verification = isVerification(toolName, exec.arguments);
 		if (WRITE_OR_MUTATION_TOOLS.has(toolName)) {
 			const mutated = mutatedPathsFromArgs(exec.arguments);
 			if (mutated.length > 0) {
@@ -15975,13 +16051,15 @@ function installLoopGuard(ctx) {
 		}
 		const argsKey = `${toolName}:${stableHash(exec.arguments)}`;
 		const priorFailure = state.failureCounts.get(argsKey);
-		if (priorFailure && priorFailure.count >= 2) {
+		const recheck = verification && priorFailure?.verification?.edited === true && !state.rechecked.has(argsKey);
+		if (priorFailure && priorFailure.count >= 2 && !recheck) {
 			counters.blockedRetries += 1;
 			return {
 				kind: "deny",
 				reason: `Loop Guard: identical ${toolName} call already failed ${priorFailure.count} times (${priorFailure.lastError}). Inspect the error and adjust arguments or approach before retrying.`
 			};
 		}
+		if (recheck) state.rechecked.add(argsKey);
 		let pendingDelegationKey;
 		if (DELEGATION_TOOLS.has(toolName)) {
 			const promptKey = delegationPromptKey(exec.arguments);
@@ -16001,6 +16079,8 @@ function installLoopGuard(ctx) {
 		if (exec.callId) state.lastCallKeyByCallId.set(exec.callId, {
 			toolName,
 			argsKey,
+			verification,
+			recheck,
 			...readTargets.length > 0 ? { readKeys: readTargets.map((target) => target.rangeKey) } : {},
 			...pendingDelegationKey ? { delegationKey: pendingDelegationKey } : {}
 		});
@@ -16011,6 +16091,7 @@ function installLoopGuard(ctx) {
 			return decision;
 		} finally {
 			if (!admitted) {
+				if (recheck) state.rechecked.delete(argsKey);
 				if (pendingDelegationKey) state.inFlightDelegationKeys.delete(pendingDelegationKey);
 				if (exec.callId) state.lastCallKeyByCallId.delete(exec.callId);
 			}
@@ -16026,15 +16107,23 @@ function installLoopGuard(ctx) {
 		state.lastCallKeyByCallId.delete(exec.callId);
 		if (meta.delegationKey) state.inFlightDelegationKeys.delete(meta.delegationKey);
 		if (decision && decision.kind !== "accept") return decision;
-		const errorSig = extractResultError(result);
+		const errorSig = extractResultError(result) ?? (meta.verification ? verificationError(result.value) : void 0);
 		if (errorSig) {
 			const prev = state.failureCounts.get(meta.argsKey);
+			const cwd = result.value?.cwd;
 			state.failureCounts.set(meta.argsKey, {
 				count: prev && prev.lastError === errorSig ? prev.count + 1 : 1,
-				lastError: errorSig
+				lastError: errorSig,
+				...meta.verification ? { verification: {
+					cwd: typeof cwd === "string" ? cwd : void 0,
+					edited: false
+				} } : {}
 			});
 		} else {
 			state.failureCounts.delete(meta.argsKey);
+			if (WRITE_OR_MUTATION_TOOLS.has(meta.toolName) && !exec.signal?.aborted) {
+				for (const { count, verification } of state.failureCounts.values()) if (count >= 2 && verification && !verification.edited && changedVerificationInput(meta.toolName, result.value, verification.cwd)) verification.edited = true;
+			}
 			if (meta.delegationKey) state.delegationKeys.add(meta.delegationKey);
 			const batch = result.value;
 			if (meta.readKeys && !(batch?.error || batch?.spilled || Array.isArray(batch?.items) && batch.items.some((item) => item?.error))) for (const rangeKey of meta.readKeys) state.readCounts.set(rangeKey, (state.readCounts.get(rangeKey) ?? 0) + 1);
@@ -16062,6 +16151,7 @@ function installLoopGuard(ctx) {
 		const state = exec.agent && sessions.get(String(exec.agent.session.id));
 		const meta = state?.lastCallKeyByCallId.get(exec.callId);
 		if (meta?.delegationKey) state?.inFlightDelegationKeys.delete(meta.delegationKey);
+		if (meta?.recheck) state?.rechecked.delete(meta.argsKey);
 		state?.lastCallKeyByCallId.delete(exec.callId);
 	});
 	const service = {

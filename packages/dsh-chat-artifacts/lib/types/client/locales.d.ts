@@ -7,7 +7,7 @@
 export declare const zh: {
     readonly 'private.sidebar': "私人小应用";
     readonly 'private.paste': "粘贴多行";
-    readonly 'private.pasteHint': "在此粘贴电子表格区域，按列名或从左到右匹配。日期用 YYYY-MM-DD，勾选用是或否。仅在本机处理。";
+    readonly 'private.pasteHint': "在此粘贴电子表格区域，按列名或从左到右匹配。文本可含换行，编号建议用文本列。日期用 YYYY-MM-DD，勾选用是或否。仅在本机处理。";
     readonly 'private.header': "首行是列名";
     readonly 'private.headerError': "首行含未知或重复列名。请修改或改用列顺序。";
     readonly 'private.capacity': "内容过大或超过容量，还可添加 {count} 条。";
@@ -52,7 +52,7 @@ export declare const zh: {
     readonly 'private.actions': "操作";
     readonly 'private.prev': "上一页";
     readonly 'private.next': "下一页";
-    readonly 'private.invalid': "请填写有效内容，数字最多 10 位整数、2 位小数。";
+    readonly 'private.invalid': "请填写有效内容，文本最多 250 个字符，数字最多 10 位整数、2 位小数。";
     readonly 'private.full': "存储已满，可先导出备份再清理记录。";
     readonly 'private.stale': "这条记录已变更，请取消后重新编辑。";
     readonly 'private.reviewDraft': "AI 拟了一条记录，核对后再保存到本机。";
@@ -245,7 +245,7 @@ export declare const dictionaries: {
     zh: {
         readonly 'private.sidebar': "私人小应用";
         readonly 'private.paste': "粘贴多行";
-        readonly 'private.pasteHint': "在此粘贴电子表格区域，按列名或从左到右匹配。日期用 YYYY-MM-DD，勾选用是或否。仅在本机处理。";
+        readonly 'private.pasteHint': "在此粘贴电子表格区域，按列名或从左到右匹配。文本可含换行，编号建议用文本列。日期用 YYYY-MM-DD，勾选用是或否。仅在本机处理。";
         readonly 'private.header': "首行是列名";
         readonly 'private.headerError': "首行含未知或重复列名。请修改或改用列顺序。";
         readonly 'private.capacity': "内容过大或超过容量，还可添加 {count} 条。";
@@ -290,7 +290,7 @@ export declare const dictionaries: {
         readonly 'private.actions': "操作";
         readonly 'private.prev': "上一页";
         readonly 'private.next': "下一页";
-        readonly 'private.invalid': "请填写有效内容，数字最多 10 位整数、2 位小数。";
+        readonly 'private.invalid': "请填写有效内容，文本最多 250 个字符，数字最多 10 位整数、2 位小数。";
         readonly 'private.full': "存储已满，可先导出备份再清理记录。";
         readonly 'private.stale': "这条记录已变更，请取消后重新编辑。";
         readonly 'private.reviewDraft': "AI 拟了一条记录，核对后再保存到本机。";

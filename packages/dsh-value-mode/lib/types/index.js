@@ -335,10 +335,14 @@ export function apply(ctx, initialConfig = {}) {
                 params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } });
         }, async (session) => { await budgetCtx.sessions.flush(session); }, configuredTariff);
     });
-    function selectModelForStep(agent) {
+    function selectModelForStep(agent, effortOnlyFor) {
         const applied = appliedModels.get(agent);
         const config = effectiveConfigFor(agent);
         const route = routeFor(agent, config);
+        // A tool outcome may adjust effort on the current route. Defer changes
+        // to the provider or model (including restoration) until the next input.
+        if (effortOnlyFor && !sameModel(route, effortOnlyFor))
+            return;
         if (!route && !applied)
             return;
         const current = agent.model.current();
@@ -429,8 +433,9 @@ export function apply(ctx, initialConfig = {}) {
             failureSessions.delete(agent.session);
             valueModeState.resetExecutorFailure(agent.id);
         }
-        if (wasElevated !== (valueModeState.getConsecutiveFailures(agent.id) >= threshold))
-            selectModelForStep(agent);
+        if (wasElevated !== (valueModeState.getConsecutiveFailures(agent.id) >= threshold)) {
+            selectModelForStep(agent, applied.selected);
+        }
     });
     // The SDK fixes model and effort before this event. Observe the actual route
     // for telemetry without changing the selection that tools and prompts used.

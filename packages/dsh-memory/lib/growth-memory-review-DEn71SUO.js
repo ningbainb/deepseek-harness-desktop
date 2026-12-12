@@ -204,7 +204,13 @@ function visitMemoryTerms(text, singleHan, emit, normalizedInput = false) {
 			const full = normalized.toLowerCase();
 			emit(full, start, end);
 			if (normalized === full && !normalized.includes("_")) continue;
-			for (const word of normalized.replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2").replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[_ ]/u)) if (word.length > 1 && word !== full) emit(word, start, end);
+			let offset = start;
+			for (const part of normalized.split(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?=[_ ])|(?<=[_ ])/u)) {
+				const word = part.toLowerCase();
+				if (word.length > 1 && word !== full) if (normalized.length === token.length) emit(word, offset, offset + part.length);
+				else emit(word, start, end);
+				offset += part.length;
+			}
 		}
 	}
 }
@@ -349,6 +355,7 @@ const MEMORY_PROMPT_SECTION_TEMPLATE = "<user_memory>\nL0 summaries of user-appr
 const MAX_MEMORY_L0_SUMMARY_LENGTH = 96;
 const MAX_MEMORY_L1_SUMMARY_LENGTH = 320;
 const MAX_MEMORY_L0_INJECTION_LENGTH = 1600;
+const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 function matchesRecallScope(item, query) {
 	return memoryScopeMatches(item, query) && (item.expiresAt === void 0 || item.expiresAt > query.now);
 }
@@ -371,39 +378,53 @@ function rankIndexedMemories(items, hits) {
 		}];
 	});
 }
-function passageCenter(text, query) {
+function passageCenter(text, query, segments) {
 	const width = Math.floor(192 / 3);
+	const normalized = text.normalize("NFKC");
 	const hits = [];
 	const frequency = /* @__PURE__ */ new Map();
 	let left = 0;
 	let best = 0;
+	let bestSpan = Infinity;
 	let center = 0;
-	visitMemoryTerms(text, query.singleHan, (term, start, end) => {
+	visitMemoryTerms(normalized, query.singleHan, (term, start, end) => {
 		if (!query.terms.has(term)) return;
 		hits.push({
 			term,
 			start
 		});
 		frequency.set(term, (frequency.get(term) ?? 0) + 1);
-		while (left < hits.length - 1 && end - hits[left].start > width) {
+		while (left < hits.length - 1 && (end - hits[left].start > width || frequency.get(hits[left].term) > 1)) {
 			const old = hits[left++].term;
 			const remaining = frequency.get(old) - 1;
 			if (remaining) frequency.set(old, remaining);
 			else frequency.delete(old);
 		}
-		if (frequency.size > best) {
+		const span = end - hits[left].start;
+		if (frequency.size > best || frequency.size === query.terms.size && span < bestSpan) {
 			best = frequency.size;
+			bestSpan = span;
 			center = Math.floor((hits[left].start + end) / 2);
 		}
-	});
+	}, true);
+	if (center && normalized !== text) {
+		let offset = 0;
+		for (const { index, segment } of segments) {
+			offset += segment.normalize("NFKC").length;
+			if (offset > center) return index;
+		}
+	}
 	return center;
 }
-function summarize(item, tier, text, limit, center) {
+function summarize(item, tier, text, limit, center, segments) {
 	const truncated = text.length > limit;
 	let summary = text;
 	if (truncated) {
-		const start = Math.max(0, Math.min(text.length - limit + 1, center - Math.floor((limit - 2) / 2)));
-		const end = start === text.length - limit + 1 ? text.length : start + limit - (start ? 2 : 1);
+		let start = Math.max(0, Math.min(text.length - limit + 1, center - Math.floor((limit - 2) / 2)));
+		let end = start === text.length - limit + 1 ? text.length : start + limit - (start ? 2 : 1);
+		const first = segments?.containing(start);
+		if (first && first.index < start) start = first.index + first.segment.length;
+		end = segments?.containing(end)?.index ?? end;
 		const excerpt = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, "").trim();
 		summary = (start ? "…" : "") + excerpt + (end < text.length ? "…" : "");
 	}
@@ -423,10 +444,11 @@ function summarizeRecall(items, query, indexed) {
 	let terms;
 	return ranked.map(({ item, reason, reasons, score }) => {
 		const text = item.content.trim().replace(/\s+/gu, " ");
-		const center = text.length > 96 && query.query ? passageCenter(text, terms ??= memoryQueryTerms(query.query)) : 0;
+		const segments = text.length > 96 ? graphemes.segment(text) : void 0;
+		const center = segments && query.query ? passageCenter(text, terms ??= memoryQueryTerms(query.query), segments) : 0;
 		return {
-			l0: summarize(item, "L0", text, 96, center),
-			l1: summarize(item, "L1", text, 320, center),
+			l0: summarize(item, "L0", text, 96, center, segments),
+			l1: summarize(item, "L1", text, 320, center, segments),
 			expiresAt: item.expiresAt,
 			reason: reason ?? "content",
 			reasons,
@@ -434,13 +456,14 @@ function summarizeRecall(items, query, indexed) {
 		};
 	});
 }
-function renderMemoryRecall(matches) {
+function renderMemoryRecall(matches, budget = MAX_MEMORY_L0_INJECTION_LENGTH) {
 	const lines = [];
 	const included = [];
+	const limit = Number.isFinite(budget) ? Math.min(budget, MAX_MEMORY_L0_INJECTION_LENGTH) : MAX_MEMORY_L0_INJECTION_LENGTH;
 	let length = 0;
 	for (const match of matches) {
 		const line = JSON.stringify(match.l0).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
-		if (length + line.length > 1600) break;
+		if (length + line.length > limit) continue;
 		lines.push(line);
 		included.push(match);
 		length += line.length + 1;

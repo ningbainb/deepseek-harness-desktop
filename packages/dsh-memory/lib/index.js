@@ -1,4 +1,4 @@
-import { A as MAX_MEMORY_INJECTION_LENGTH, B as assertMemoryItem, C as memoryScopeMatches, D as MAX_MEMORY_CONTENT_LENGTH, E as visitMemoryTerms, F as MAX_PENDING_MEMORY_SUGGESTIONS, G as isMemoryScope, H as containsSensitiveMemoryContent, I as MEMORY_SCHEMA_VERSION, J as normalizeMemorySnapshot, K as isMemorySource, L as MEMORY_SENSITIVE_MESSAGE, M as MAX_MEMORY_QUERY_LENGTH, N as MAX_MEMORY_TAGS, O as MAX_MEMORY_ID_LENGTH, P as MAX_MEMORY_TAG_LENGTH, R as MEMORY_SETTINGS_NAMESPACE, S as memoryQueryTerms, T as renderMemoryItems, U as createMemoryItem, V as assertMemorySnapshot, W as emptyMemorySnapshot, Y as toPublicMemoryItem, _ as matchesRecallScope, a as growthCaptureRetryDelay, b as summarizeRecall, c as DEFAULT_MEMORY_REVIEW_STATS, d as parseTurnSource, f as memoryIndexGeneration, g as findRecallRecord, h as MAX_MEMORY_L1_SUMMARY_LENGTH, i as DEFAULT_GROWTH_OBSERVATION_STATE, j as MAX_MEMORY_ITEMS, k as MAX_MEMORY_INJECTION_ITEMS, l as isMemoryReviewMode, m as MAX_MEMORY_L0_SUMMARY_LENGTH, n as sameGrowthMemoryReviewCandidate, o as parseGrowthCaptureReference, p as MAX_MEMORY_L0_INJECTION_LENGTH, q as isSafeMemoryId, s as parseGrowthObservationSource, t as DEFAULT_GROWTH_MEMORY_REVIEW_STATE, v as rankIndexedMemories, w as rankMemories, x as MEMORY_PROMPT_SECTION_TEMPLATE, y as renderMemoryRecall, z as MemoryValidationError } from "./growth-memory-review-Bg2--akJ.js";
+import { A as MAX_MEMORY_INJECTION_LENGTH, B as assertMemoryItem, C as memoryScopeMatches, D as MAX_MEMORY_CONTENT_LENGTH, E as visitMemoryTerms, F as MAX_PENDING_MEMORY_SUGGESTIONS, G as isMemoryScope, H as containsSensitiveMemoryContent, I as MEMORY_SCHEMA_VERSION, J as normalizeMemorySnapshot, K as isMemorySource, L as MEMORY_SENSITIVE_MESSAGE, M as MAX_MEMORY_QUERY_LENGTH, N as MAX_MEMORY_TAGS, O as MAX_MEMORY_ID_LENGTH, P as MAX_MEMORY_TAG_LENGTH, R as MEMORY_SETTINGS_NAMESPACE, S as memoryQueryTerms, T as renderMemoryItems, U as createMemoryItem, V as assertMemorySnapshot, W as emptyMemorySnapshot, Y as toPublicMemoryItem, _ as matchesRecallScope, a as growthCaptureRetryDelay, b as summarizeRecall, c as DEFAULT_MEMORY_REVIEW_STATS, d as parseTurnSource, f as memoryIndexGeneration, g as findRecallRecord, h as MAX_MEMORY_L1_SUMMARY_LENGTH, i as DEFAULT_GROWTH_OBSERVATION_STATE, j as MAX_MEMORY_ITEMS, k as MAX_MEMORY_INJECTION_ITEMS, l as isMemoryReviewMode, m as MAX_MEMORY_L0_SUMMARY_LENGTH, n as sameGrowthMemoryReviewCandidate, o as parseGrowthCaptureReference, p as MAX_MEMORY_L0_INJECTION_LENGTH, q as isSafeMemoryId, s as parseGrowthObservationSource, t as DEFAULT_GROWTH_MEMORY_REVIEW_STATE, v as rankIndexedMemories, w as rankMemories, x as MEMORY_PROMPT_SECTION_TEMPLATE, y as renderMemoryRecall, z as MemoryValidationError } from "./growth-memory-review-DEn71SUO.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -975,11 +975,11 @@ var MemoryService = class {
 		await this.loadRecall(context, query);
 	}
 	/** The official prompt provider reads only a bounded, current L0 projection. */
-	prepareRecall(context, query, enabled) {
+	prepareRecall(context, query, enabled, budget) {
 		if (!context.sessionId || !this.authorizedContext(context)) return "";
 		query = query.slice(0, MAX_MEMORY_QUERY_LENGTH);
 		const cached = enabled && query.trim() ? this.cachedRecall(context, this.recallKey(context, query)) : [];
-		const { text, included } = renderMemoryRecall(cached ?? []);
+		const { text, included } = renderMemoryRecall(cached ?? [], budget);
 		const status = !enabled ? "disabled" : !query.trim() ? "empty-query" : cached === void 0 ? "loading" : included.length ? "ready" : "no-match";
 		const activity = included.map(({ l0, reason, score, reasons }) => ({
 			id: l0.id,
@@ -3867,12 +3867,13 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 			const memoryContext = contextForSession(entry.session);
 			if (memoryContext === void 0) return "";
 			const enabled = currentConfig().enabled;
-			let rendered = service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? "", enabled);
-			if (enabled && rendered !== "") try {
+			const query = entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? "";
+			let maxChars;
+			if (enabled && query.trim()) try {
 				const level = ctx.get("contextBudget", false)?.pressureForSession?.(String(entry.session.id))?.level;
-				const maxChars = level === "critical" ? 450 : level === "elevated" ? 900 : void 0;
-				if (maxChars !== void 0 && rendered.length > maxChars) rendered = `${rendered.slice(0, maxChars).trimEnd()}\n…`;
+				maxChars = level === "critical" ? 450 : level === "elevated" ? 900 : void 0;
 			} catch {}
+			const rendered = service.prepareRecall(memoryContext, query, enabled, maxChars);
 			const turnNo = entry.pendingTurn ?? entry.currentTurn;
 			if (enabled && rendered !== "" && turnNo !== void 0) try {
 				const items = service.latestRecallEvidence(memoryContext);

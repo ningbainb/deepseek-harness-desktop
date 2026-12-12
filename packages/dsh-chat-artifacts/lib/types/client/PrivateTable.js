@@ -1,10 +1,20 @@
 import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-runtime";
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { APP_ENTRY_LIMIT } from "../core/private-app.js";
 import { TABLE_FIELD_LIMIT, newRowKey, tableCells, tableFields, tableTotal, tableTypes, } from "../core/private-table.js";
 import { previewTablePaste } from "../core/table-paste.js";
 import css from './artifact.module.css';
 const pageSize = 8;
+// Old records may predate this field. An untouched mixed checkbox is missing,
+// not an explicit "no". The browser clears indeterminate on the first click.
+function CheckCell({ name, value, disabled }) {
+    const box = useRef(null);
+    useLayoutEffect(() => {
+        if (box.current)
+            box.current.indeterminate = value === undefined;
+    }, [value]);
+    return _jsx("input", { ref: box, name: name, type: "checkbox", disabled: disabled, defaultChecked: value === true });
+}
 function FieldEditor({ app, fields, disabled, onFields, t, close }) {
     const [revision, setRevision] = useState(app.revision);
     const [names, setNames] = useState({});
@@ -123,8 +133,21 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
         event.preventDefault();
         if (stale || disabled || full)
             return;
-        const data = new FormData(event.currentTarget);
-        const input = Object.fromEntries(fields.map(({ id, type }) => [id, type === 'check' ? data.has('cell-' + id) : data.get('cell-' + id)]));
+        const input = {};
+        for (const { id, type } of fields) {
+            const cell = event.currentTarget.elements.namedItem('cell-' + id);
+            if (cell instanceof HTMLInputElement && type === 'check') {
+                if (!cell.indeterminate)
+                    input[id] = cell.checked;
+            }
+            else if (cell instanceof HTMLInputElement || cell instanceof HTMLTextAreaElement) {
+                input[id] = cell.value;
+            }
+            else {
+                setInvalid(true);
+                return;
+            }
+        }
         if (!editing && fields.some(field => field.type !== 'check') && !Object.values(input).some(value => value === true || typeof value === 'string' && value.trim())) {
             setInvalid(true);
             return;
@@ -151,8 +174,9 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
             ref.current?.select();
         }
     }
-    return _jsxs("div", { className: css.privateTable, "data-private-table": "", children: [!editing && proposal && _jsx("p", { children: t('private.reviewDraft') }), _jsxs("form", { ref: form, onSubmit: save, onInput: () => setInvalid(false), children: [_jsx("div", { className: css.tableFields, children: fields.map(({ id, label, type }) => _jsxs("label", { children: [_jsx("span", { children: label }), type === 'check' ? _jsx("input", { name: 'cell-' + id, disabled: disabled, type: "checkbox", defaultChecked: source?.value[id] === true })
-                                    : _jsx("input", { name: 'cell-' + id, disabled: disabled, type: type, defaultValue: String(source?.value[id] ?? ''), maxLength: 250, step: type === 'number' ? '0.01' : undefined })] }, id)) }), _jsxs("div", { className: css.privateControls, children: [_jsx("button", { className: css.actionButton, type: "submit", disabled: disabled || stale || full, children: t(editing ? 'private.save' : proposal ? 'private.acceptDraft' : 'private.add') }), source && _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => {
+    return _jsxs("div", { className: css.privateTable, "data-private-table": "", children: [!editing && proposal && _jsx("p", { children: t('private.reviewDraft') }), _jsxs("form", { ref: form, onSubmit: save, onInput: () => setInvalid(false), children: [_jsx("div", { className: css.tableFields, children: fields.map(({ id, label, type }) => _jsxs("label", { children: [_jsx("span", { children: label }), type === 'check' ? _jsx(CheckCell, { name: 'cell-' + id, disabled: disabled, value: source ? source.value[id] : false })
+                                    : type === 'text' ? _jsx("textarea", { name: 'cell-' + id, disabled: disabled, defaultValue: String(source?.value[id] ?? ''), rows: Math.min(4, String(source?.value[id] ?? '').split('\n').length), onPaste: event => event.stopPropagation() })
+                                        : _jsx("input", { name: 'cell-' + id, disabled: disabled, type: type, defaultValue: String(source?.value[id] ?? ''), maxLength: 250, step: type === 'number' ? '0.01' : undefined })] }, id)) }), _jsxs("div", { className: css.privateControls, children: [_jsx("button", { className: css.actionButton, type: "submit", disabled: disabled || stale || full, children: t(editing ? 'private.save' : proposal ? 'private.acceptDraft' : 'private.add') }), source && _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => {
                                     if (editing)
                                         setEditing(undefined);
                                     else
@@ -171,6 +195,6 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
                                             }), _jsxs("td", { children: [_jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => {
                                                             setEditing(row);
                                                             setInvalid(false);
-                                                            requestAnimationFrame(() => form.current?.querySelector('input')?.focus());
+                                                            requestAnimationFrame(() => form.current?.querySelector('input, textarea')?.focus());
                                                         }, children: t('private.edit') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => commit({ key: row.key, expected: row.revision }), children: t('private.remove') })] })] }, row.key)) })] }) }), pages > 1 && _jsxs("div", { className: css.privateControls, children: [_jsx("button", { type: "button", className: css.actionButton, disabled: !current, onClick: () => setPage(current - 1), children: t('private.prev') }), _jsxs("span", { children: [current + 1, " / ", pages] }), _jsx("button", { type: "button", className: css.actionButton, disabled: current + 1 >= pages, onClick: () => setPage(current + 1), children: t('private.next') })] })] }), _jsxs("details", { onToggle: () => setCopied(undefined), children: [_jsx("summary", { children: t('private.customize') }), _jsx("p", { children: t('private.copyHint') }), _jsx("textarea", { ref: ref, readOnly: true, rows: 2, value: design, "aria-label": t('private.design'), onFocus: event => event.currentTarget.select() }), _jsx("button", { className: css.actionButton, type: "button", onClick: () => void copyDesign(), children: t(copied === app.revision ? 'private.copied' : 'private.design') })] })] });
 }

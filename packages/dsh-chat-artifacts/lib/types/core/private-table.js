@@ -1,6 +1,7 @@
 import { asObject, McpAppError } from "./mcp-apps.js";
 export const tableTypes = ['text', 'date', 'number', 'check'];
 export const TABLE_FIELD_LIMIT = 12;
+export const TABLE_CELL_LIMIT = 250;
 function invalid(message) {
     throw new McpAppError(-32602, message);
 }
@@ -45,10 +46,13 @@ export function tableCells(fields, input) {
         }
         if (typeof raw !== 'string' && !(type === 'number' && typeof raw === 'number'))
             invalid('Invalid cell');
-        const text = String(raw).trim();
-        if (!text)
+        const source = String(raw);
+        // Keep cell-internal spreadsheet whitespace, including blank lines, through
+        // paste, editing and .dshapp round trips. Retain the single-line trim policy.
+        const text = type === 'text' && /[\r\n\t]/u.test(source) ? source.replace(/\r\n?/gu, '\n') : source.trim();
+        if (!text.trim())
             continue;
-        if (text.length > 250 || /[\u0000-\u001f\u007f]/u.test(text))
+        if (text.length > TABLE_CELL_LIMIT || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(text))
             invalid('Invalid text');
         if (type === 'date' && (!/^(?!0000)\d{4}-\d{2}-\d{2}$/u.test(text)
             || !Number.isFinite(Date.parse(text)) || new Date(text).toISOString().slice(0, 10) !== text))
