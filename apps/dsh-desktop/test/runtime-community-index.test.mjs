@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 
@@ -229,6 +231,88 @@ test('unknown SDK inventory formats remain readable without rewriting them', asy
   const future = { name: suiteCatalog.name, entries: [], meta: { visible: false } }
   assert.equal(presentWorkbenchBundles([future])[0], future)
   assert.deepEqual(presentWorkbenchBundles([{ name: suiteCatalog.name, rows: [null, { future: true }] }])[0].rows, [null, { future: true }])
+})
+
+test('installed display metadata is ready on the first listing and never applies to user overrides or stale files', async t => {
+  const { bindDesktopDisplayMetadata } = await import(moduleUrl)
+  const { writeDesktopDisplayIndex } = await import('../scripts/desktop-display-index.mjs')
+  const staging = await mkdtemp(join(await realpath(tmpdir()), 'dsh-builtin-display-'))
+  t.after(() => rm(staging, { recursive: true, force: true }))
+  const root = join(staging, 'app.asar.unpacked')
+  const modules = join(root, 'node_modules')
+  const name = '@deepseek-ai/dsh-display-fixture'
+  const dir = join(modules, name)
+  const manifestPath = join(dir, 'package.json')
+  const parent = pathToFileURL(manifestPath).href
+  const manifest = {
+    name, version: '1.0.0', icon: './icon.svg',
+    exports: {
+      './package.json': './package.json', './locale/*.json': './locale/*.json',
+      './assets/*': './lib/assets/*', './tools': './lib/tools.js', './tools/locale/*.json': './locale/tools/*.json',
+    },
+  }
+  const locale = join(dir, 'locale', 'en.json')
+  const secondary = join(dir, 'locale', 'zh.json')
+  const moved = join(dir, 'locale', 'fr.json')
+  const language = JSON.stringify({ meta: { title: 'Built in' } })
+  await mkdir(join(dir, 'locale', 'tools'), { recursive: true })
+  await mkdir(join(root, 'runtime-support'))
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  await writeFile(locale, language)
+  await writeFile(secondary, JSON.stringify({ meta: { title: '内置' } }))
+  await writeFile(join(dir, 'locale', 'tools', 'en.json'), JSON.stringify({ meta: { title: 'Tools' } }))
+  await writeFile(join(dir, 'icon.svg'), '<svg/>')
+  await assert.rejects(writeDesktopDisplayIndex(join(staging, 'node_modules')), /physical unpacked/)
+  const report = await writeDesktopDisplayIndex(modules)
+  assert.equal(report.packages, 1)
+  assert.equal(report.subpaths, 1)
+  const index = join(root, 'runtime-support', 'desktop-display-index.json')
+  assert.equal((await readFile(index, 'utf8')).includes(staging), false)
+  let calls = 0
+  let enabled = false
+  let selected = { name, version: manifest.version, dir, manifestPath, manifest }
+  const service = {
+    resolution: { entries: [{ scope: 'installation', name, packageDir: dir }] },
+    packageOf: () => selected,
+    metaOf: () => ({ title: { en: 'SDK ' + ++calls } }),
+  }
+  const list = async () => ({ enabled, meta: service.metaOf(name, parent) })
+  const binding = bindDesktopDisplayMetadata(service, () => 'constant', Date.now, modules)
+  try {
+    const first = await binding.read(list)
+    assert.equal(first.meta.title.en, 'Built in')
+    assert.match(first.meta.icon, /^data:image\/svg\+xml;base64,/)
+    const tools = await binding.read(() => service.metaOf(name + '/tools', parent))
+    assert.equal(tools.title.en, 'Tools')
+    assert.equal(tools.icon, undefined, 'the subpath must not inherit its parent icon')
+    first.meta.title.en = 'Edited'
+    enabled = true
+    const second = await binding.read(list)
+    assert.equal(second.meta.title.en, 'Built in')
+    assert.equal(second.enabled, true)
+    assert.equal(calls, 0)
+    assert.equal((await list()).meta.title.en, 'SDK 1', 'non-presentation reads retain SDK behavior')
+    const installed = selected
+    selected = { ...installed, dir: join(staging, 'profile') }
+    assert.equal((await binding.read(list)).meta.title.en, 'SDK 2')
+    selected = installed
+    service.resolution = { entries: [{ scope: 'profile', name, packageDir: dir }] }
+    assert.equal((await binding.read(list)).meta.title.en, 'SDK 3')
+    service.resolution = { entries: [{ scope: 'installation', name, packageDir: dir }] }
+    await writeFile(locale, JSON.stringify({ meta: { title: 'Edited translation' } }))
+    assert.equal((await binding.read(list)).meta.title.en, 'SDK 4')
+    await writeFile(locale, language)
+    assert.equal((await binding.read(list)).meta.title.en, 'Built in')
+    await rename(secondary, moved)
+    assert.equal((await binding.read(list)).meta.title.en, 'SDK 5')
+    await rename(moved, secondary)
+    await writeFile(join(dir, 'icon.svg'), '<svg>changed</svg>')
+    assert.equal((await binding.read(list)).meta.title.en, 'SDK 6')
+  } finally { binding.dispose() }
+  await writeFile(index, 'invalid')
+  const broken = bindDesktopDisplayMetadata(service, () => 'constant', Date.now, modules)
+  try { assert.equal((await broken.read(list)).meta.title.en, 'SDK 7') }
+  finally { broken.dispose() }
 })
 
 test('official bundle inventory presents every suite member in both languages and retains its operational identity', async () => {

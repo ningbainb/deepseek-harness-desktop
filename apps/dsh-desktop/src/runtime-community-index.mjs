@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
+import { createDesktopDisplayLookup } from './runtime-community-display.mjs'
 import { presentWorkbenchBundles } from './workbench-bundle-presentation.mjs'
 
 export { DESKTOP_COMMUNITY_INDEX_URL }
@@ -96,10 +97,11 @@ function overrideServiceMethod(service, key, method) {
 // The SDK reads the same translated names and icons for inventory, plugin
 // switches and bundles. Share only these presentation reads during a scan.
 // Loader state, permissions, starts, installs and mutation checks remain live.
-export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now) {
+export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now, nodeModulesRoot) {
   if (typeof packages?.metaOf !== 'function') return
   const context = new AsyncLocalStorage()
   const metaOf = packages.metaOf
+  const packaged = createDesktopDisplayLookup(packages, nodeModulesRoot)
   let recent
   let expiry
   function invalidate() {
@@ -108,15 +110,19 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
     recent = undefined
   }
   const restore = overrideServiceMethod(packages, 'metaOf', function (name, parent, ...rest) {
-    const scan = context.getStore()
+    const request = context.getStore()
+    const scan = request?.scan
     const base = parent instanceof URL ? parent.href : parent
-    if (!scan || scan !== recent || scan.resolution !== packages.resolution || rest.length
+    if (!request?.active || !scan || scan !== recent || scan.resolution !== packages.resolution || rest.length
       || typeof name !== 'string' || typeof base !== 'string') return metaOf.call(this, name, parent, ...rest)
     const key = JSON.stringify([base, name])
-    if (scan.rows.has(key)) return structuredClone(scan.rows.get(key))
-    const value = metaOf.call(this, name, parent)
-    if (scan.rows.size < 512 && value && !value.error && typeof value.then !== 'function') {
-      try { scan.rows.set(key, structuredClone(value)) } catch { /* Unknown SDK metadata stays uncached. */ }
+    // In packaged builds every distinct listing rechecks the selected directory
+    // and resources. Profile plugins and negative lookups are request-local.
+    const rows = packaged ? request.rows : scan.rows
+    if (rows.has(key)) return structuredClone(rows.get(key))
+    const value = packaged?.(name, base, scan.resolution) ?? metaOf.call(this, name, parent)
+    if (rows.size < 512 && ((value && !value.error && typeof value.then !== 'function') || (packaged && value === undefined))) {
+      try { rows.set(key, structuredClone(value)) } catch { /* Unknown SDK metadata stays uncached. */ }
     }
     return value
   })
@@ -127,18 +133,24 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
       invalidate()
       return operation()
     }
-    const age = recent?.completed === undefined ? 0 : now() - recent.completed
+    const age = recent?.pending || recent?.completed === undefined ? 0 : now() - recent.completed
     if (!recent || recent.revision !== revision || recent.resolution !== resolution || age < 0 || age > 5_000) {
       invalidate()
-      recent = { revision, resolution, rows: new Map() }
+      recent = { revision, resolution, rows: new Map(), pending: 0 }
     }
     const scan = recent
+    const request = { scan, active: true, rows: new Map() }
+    clearTimeout(expiry)
+    scan.pending++
     try {
-      return await context.run(scan, operation)
+      return await context.run(request, operation)
     } finally {
-      if (scan === recent && scan.completed === undefined) {
-        scan.completed = now()
-        expiry = setTimeout(invalidate, 5_000)
+      request.active = false
+      request.rows.clear()
+      if (--scan.pending === 0 && scan === recent) {
+        const completed = now()
+        scan.completed ??= completed
+        expiry = setTimeout(invalidate, Math.max(0, 5_000 - (completed - scan.completed)))
         expiry.unref?.()
       }
     }

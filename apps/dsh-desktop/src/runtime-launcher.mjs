@@ -36,6 +36,7 @@ import {
 import { createRuntimeEventStreamDrain } from './runtime-stream-drain.mjs'
 import { consumeRuntimeReviewDeviceGate } from './runtime-review-device-gate.mjs'
 import { createRuntimeStartupTiming } from './runtime-startup-timing.mjs'
+import { installStartupSources } from './runtime-startup-sources.mjs'
 import { createDesktopFrontendFetch } from './runtime-frontend-assets.mjs'
 import {
   captureRelocationSessionCatalog, finalizeRuntimeReadiness, readRelocationCatalogExpectation,
@@ -398,6 +399,10 @@ async function run() {
     await disposeProxy()
   })
 
+  // Only serve verified bytes while the shipped plugin graph is booting.
+  // Runtime reloads and subsequent imports keep using the normal loader.
+  let releaseStartupSources = process.platform === 'win32' && basename(appRoot) === 'app.asar.unpacked'
+    ? installStartupSources(appRoot) : undefined
   try {
     const ready = createReadySignal()
     ctx = await boot(NAME, rootConfig, startupPatches, async hostCtx => {
@@ -431,6 +436,9 @@ async function run() {
         ready: ready.service,
       })
     })
+    const loaded = releaseStartupSources?.()
+    releaseStartupSources = undefined
+    if (loaded) process.stdout.write(`[runtime-sources] modules=${loaded.hits} bytes=${loaded.bytes}\n`)
     markStartup('boot')
 
     if (relocationVerification !== undefined) {
@@ -506,6 +514,7 @@ async function run() {
       throw new Error('desktop Runtime did not reach migration commit readiness')
     }
   } catch (error) {
+    releaseStartupSources?.()
     closeShutdownControl?.()
     await accountCallback?.close()
     await pipeServer?.close()

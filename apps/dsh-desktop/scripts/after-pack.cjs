@@ -1233,6 +1233,13 @@ async function afterPack(context) {
   const report = await prunePackagedRuntime(nodeModulesRoot, target)
   await externalizeBrowserElectron(nodeModulesRoot, report)
   report.sanitizedCredentialFiles = await removeBundledClientKeys(nodeModulesRoot)
+  await mkdir(join(dirname(nodeModulesRoot), 'runtime-support'), { recursive: true })
+  const { writeDesktopDisplayIndex } = await import('./desktop-display-index.mjs')
+  report.desktopDisplayIndex = await writeDesktopDisplayIndex(nodeModulesRoot)
+  if (platform === 'win32') {
+    const { writeStartupSources } = await import('./desktop-startup-sources.mjs')
+    report.startupSources = await writeStartupSources(nodeModulesRoot)
+  }
   await verifyPrivateReleaseFiles(dirname(nodeModulesRoot))
   report.restoredPeers = restoredPeers
   report.restoredOfficialManifest = restoredOfficialManifest
