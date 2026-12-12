@@ -1086,6 +1086,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/src/repair-workspace.mjs | 12 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-browser-component.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-candidate-policy.mjs | 2 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/runtime-community-display.mjs | 4 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-community-index.mjs | 2 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-controller.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-controller.mjs | 1 | DSH_PROFILE |
@@ -1154,6 +1155,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/repair-transaction.test.mjs | 9 | profileDir |
 | profile-home | apps/dsh-desktop/test/repair-workspace.test.mjs | 23 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-candidate-policy.test.mjs | 6 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/runtime-community-index.test.mjs | 6 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-config-editor.test.mjs | 8 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-controller.test.mjs | 4 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/runtime-controller.test.mjs | 1 | DSH_PROFILE |
