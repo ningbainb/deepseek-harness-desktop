@@ -9,6 +9,7 @@ import { Readable } from 'node:stream'
 import { expect, it, vi } from 'vitest'
 import { checkDelivery, checkLocalDelivery, deliveryChanges, reviewPlan, suggestCriteria, unfenceJson } from '../src/core/delivery.ts'
 import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
+import { BACKGROUND_MODEL_BUDGET_WINDOW_MS, BACKGROUND_MODEL_REQUEST_LIMIT, type RoutineModelBudget } from '../src/core/task-scheduler-contract.ts'
 import { readDeliveryEvidence, type DeliveryHistory } from '../src/host/delivery-evidence.ts'
 import { reviewDelivery } from '../src/host/delivery-review.ts'
 import { makeDeliveryRoute } from '../src/host/delivery-route.ts'
@@ -154,6 +155,48 @@ it('stops at the shared allowance, never sends a rejected call and avoids disclo
   expect(report).toMatchObject({ calls: 1, status: 'budget' })
   expect(sent).toHaveLength(1)
   expect(settle).toHaveBeenCalledTimes(1)
+})
+
+it('atomically spends a delivery approval once across roles, budget windows and parallel hosts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-delivery-claim-'))
+  let now = Date.now()
+  const options = { path: join(root, 'tasks-v3.json'), storage: 'sqlite' as const, now: () => now }
+  const first = new HostTaskStoreV3(options)
+  const other = new HostTaskStoreV3(options)
+  const owner = () => 'desktop-owner'
+  const budget = (store: HostTaskStoreV3): RoutineModelBudget => ({
+    admit: request => store.routineModelBudget(owner, { kind: 'admit', request }),
+    settle: result => store.routineModelBudget(owner, { kind: 'settle', result }),
+  })
+  const { runtime, sent } = engine([finding('pass'), finding('revise'), finding('revise'), revision, finding('pass')])
+  // Simulate a provider whose second reviewer reaches dispatch first.
+  const reversed: SkillEvaluationModel = { ...runtime, prepare: async (...args) => {
+    const call = await runtime.prepare(...args)
+    let delay = true
+    const complete: SkillEvaluationCall = async sample => {
+      if (delay) { delay = false; await Promise.resolve() }
+      return call.complete(sample)
+    }
+    return { ...call, complete }
+  } }
+  const run = (store: HostTaskStoreV3, model: SkillEvaluationModel, id = input.id) => reviewDelivery(
+    { ...evidence, errors: 1 }, { ...input, id }, model, budget(store), source, () => true, new AbortController().signal)
+  try {
+    for (let i = 1; i < BACKGROUND_MODEL_REQUEST_LIMIT; i++) {
+      await budget(first).admit({ id: 'prior-' + i, provider: 'provider', model: 'model', sessionId: 'old', executionKey: 'old' })
+    }
+    expect(await run(first, runtime)).toMatchObject({ status: 'budget', calls: 1 })
+    now += BACKGROUND_MODEL_BUDGET_WINDOW_MS + 1
+    expect(await run(other, reversed)).toMatchObject({ status: 'incomplete', calls: 0 })
+    expect(sent).toHaveLength(1)
+    const reports = await Promise.all([run(first, runtime, 'fresh'), run(other, reversed, 'fresh')])
+    expect(reports.map(report => report.calls).sort()).toEqual([0, 4])
+    expect(reports.find(report => report.calls)?.revision).toBe(revision)
+    expect(sent).toHaveLength(5)
+  } finally {
+    await Promise.all([first.close(), other.close()])
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 it('stops on model invalidation or loss of owner access without dispatching a revision', async () => {

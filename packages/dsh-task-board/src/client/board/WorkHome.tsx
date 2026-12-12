@@ -162,14 +162,14 @@ function NoteMatches({ tasks, query, controller, open }: {
   </div>
 }
 
-export function WorkHome({ controller, snapshot, draft, drafts, filter, clearFilter }: {
+export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope, filter, clearFilter }: {
   controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: WorkDrafts
+  scope: string; setScope(scope: string): void
   filter: string; clearFilter(): void
 }) {
   const home = useRef<HTMLElement>(null)
   const jump = useRef<{ id: string; note: JournalEntry }>()
   const query = useDeferredValue(snapshot.boardOpen ? filter.trim() : '')
-  const [scope, setScope] = useState('')
   const [id, setId] = useState('')
   const [stats, setStats] = useState<TaskReviewStats>()
   const [notice, setNotice] = useState<TaskBoardKey>()
@@ -259,7 +259,10 @@ export function WorkHome({ controller, snapshot, draft, drafts, filter, clearFil
         </select>
         <span>{!scope && workspace && controller.workspaceTitle(workspace) + ' · '}{t(`board.status.${task.status}`)} · {formatTime(task.updatedAt)}</span>
         <button type="button" className={css.ghostButton} onClick={() => controller.openTask(task.id)}>{t('work.details')}</button>
-        {session && <button type="button" className={css.ghostButton} onClick={() => { controller.openSession(session); controller.closeBoard() }}>{t('work.continue')}</button>}
+        {session && <button type="button" className={css.ghostButton} onClick={() => {
+          try { controller.openSession(session); setNotice(undefined) }
+          catch { setNotice('work.sessionUnavailable') }
+        }}>{t('work.continue')}</button>}
       </div>
       {snapshot.persistence === 'saved' && task.schedule?.enabled && task.schedule.nextRunAt !== undefined &&
         <span role="status">{t('work.scheduled', { time: formatScheduleTime(task.schedule.nextRunAt, task.schedule.timezone) })}</span>}

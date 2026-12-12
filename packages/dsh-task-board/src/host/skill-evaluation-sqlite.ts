@@ -258,6 +258,9 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync, optimization?: Skil
       const { id, executionKey, sessionId, provider, model } = command.request
       // A recorded attempt stays a replay barrier after it ages out of the budget.
       if (routineAttempt.get(principal, id)) return 'unavailable'
+      // The first role checks every possible sibling receipt under the same
+      // BEGIN IMMEDIATE as its own admission, including pre-upgrade receipts.
+      if (command.request.deliveryClaimIds?.some(key => key !== id && routineAttempt.get(principal, key))) return 'unavailable'
       if (budget(principal, now, running.get(principal)).remaining === 0) return 'exhausted'
       admitRoutine.run(principal, id, executionKey, sessionId, provider, model, now)
       return 'admitted'

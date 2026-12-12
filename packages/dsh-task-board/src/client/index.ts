@@ -311,9 +311,12 @@ export function apply(ctx: ClientContext): void {
           } }),
         }, WorkEntry)))
         const onOpenBoard = (event: Event): void => {
+          const detail = (event as CustomEvent<{ taskId?: unknown; openReview?: unknown; openApprovals?: unknown; home?: unknown }>).detail
+          // A deleted target must not dismiss the inbox and reveal an unrelated task.
+          if (detail?.openApprovals !== true && typeof detail?.taskId === 'string'
+            && !controller.getSnapshot().tasks.some(row => row.id === detail.taskId)) return
           event.preventDefault()
           controller.openBoard()
-          const detail = (event as CustomEvent<{ taskId?: unknown; openReview?: unknown; openApprovals?: unknown; home?: unknown }>).detail
           if (detail?.openApprovals === true) {
             controller.closeTask()
             // Navigate by task only. Approval credentials stay in the fresh Host response.

@@ -41,6 +41,36 @@ async function mount(initialTask?: TaskRecord) {
   return { store, saved: () => saved, container }
 }
 
+it('scopes board cards without blocking explicit navigation or carrying a delete confirmation to another task', async () => {
+  document.documentElement.lang = 'en'
+  vi.stubGlobal('fetch', async () => Response.json({ ok: true, pendingApprovals: [] }))
+  const task = (title: string, pinnedWorkspace?: string) => createTask({ title, pinnedWorkspace, description: '', prompt: '' }, 1, title)
+  const a = task('Invoices', 'finance')
+  const b = task('Leads', 'sales')
+  const { container, store } = await mount(a)
+  store.load = () => [a, b, task('Unassigned')]
+  await act(async () => {
+    await controller!.reloadSavedTasks()
+    controller!.openBoard()
+    window.dispatchEvent(new Event('dsh:task-board:home'))
+  })
+  const cards = () => [...container.querySelectorAll('button[data-status]')].map(card => card.getAttribute('title'))
+  const select = container.querySelector<HTMLSelectElement>('[data-dsh-work-home] select')!
+  await act(async () => { select.value = 'finance'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(cards()).toEqual(['Invoices'])
+  await act(async () => { controller!.openTask(a.id) })
+  await act(async () => { [...container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(item => item.textContent === 'Delete')!.click() })
+  expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('Invoices')
+  await act(async () => { controller!.closeBoard() })
+  await act(async () => { controller!.openBoard(); controller!.openTask(b.id) })
+  expect(container.querySelector('[role="dialog"] h2')?.textContent).toBe('Leads')
+  expect(container.querySelector('[role="alertdialog"]')).toBeNull()
+  expect(cards()).toEqual(['Invoices'])
+  await act(async () => { controller!.closeTask(); container.querySelector<HTMLButtonElement>('[data-dsh-work-toggle]')!.click() })
+  expect(cards()).toEqual(['Invoices', 'Leads', 'Unassigned'])
+  expect(store.save).not.toHaveBeenCalled()
+})
+
 it('retains a note during session creation without exposing it in a different workspace', async () => {
   const task: TaskRecord = { ...createTask({ title: 'Invoices', description: '', prompt: 'Check' }, 1, 'a'),
     status: 'done', executions: [{ id: 'e1', sessionId: 's1', workspaceId: 'work', startedAt: 1, endedAt: 2,

@@ -50,11 +50,13 @@ export async function reviewDelivery(
   const active = AbortSignal.any([signal, prepared.invalidated])
   const current = () => !active.aborted && allowed()
   const attempted = new Set<string>()
+  const requestPrefix = 'delivery:' + approval.id + ':'
+  let firstAdmission: ReturnType<RoutineModelBudget['admit']> | undefined
 
   async function ask(role: keyof typeof roles, input: object): Promise<string | undefined> {
     if (!current() || attempted.size >= limit || attempted.has(role) || report.status === 'budget') return
     attempted.add(role)
-    const id = 'delivery:' + approval.id + ':' + role
+    const id = requestPrefix + role
     const attempt = AbortSignal.any([active, AbortSignal.timeout(35_000)])
     let requested = false
     let admitted = false
@@ -62,7 +64,17 @@ export async function reviewDelivery(
     const canDispatch = async () => {
       if (requested || attempt.aborted || !current() || report.status === 'budget') return false
       requested = true
-      const result = await budget.admit({ id, provider, model, sessionId: source.sessionId, executionKey: 'delivery:' + source.executionId })
+      // Whichever role reaches dispatch first must claim the entire approval.
+      // Siblings wait only for that transaction, not for its model response.
+      if (firstAdmission && await firstAdmission !== 'admitted') return false
+      if (attempt.aborted || !current()) return false
+      const request = {
+        id, provider, model, sessionId: source.sessionId, executionKey: 'delivery:' + source.executionId,
+        ...(!firstAdmission && { deliveryClaimIds: Object.keys(roles).map(name => requestPrefix + name) }),
+      }
+      const admission = budget.admit(request)
+      firstAdmission ??= admission
+      const result = await admission
       if (result === 'exhausted') report.status = 'budget'
       admitted = result === 'admitted'
       if (!admitted || attempt.aborted || !current()) return false

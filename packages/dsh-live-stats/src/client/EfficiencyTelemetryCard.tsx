@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { formatTokens } from './format.ts'
+import { defaultUsageText, en, usageLabels, type UsageTranslator } from './locales.ts'
 import css from './balance.module.css'
 
 export interface EfficiencyStatsPayload {
@@ -43,7 +43,7 @@ function isZh(): boolean {
   return typeof document === 'undefined' || !document.documentElement.lang.toLowerCase().startsWith('en')
 }
 
-export function EfficiencyTelemetryCard({ refreshKey = 0 }: { refreshKey?: number }): ReactElement | null {
+export function EfficiencyTelemetryCard({ refreshKey = 0, t }: { refreshKey?: number; t?: UsageTranslator }): ReactElement | null {
   const [data, setData] = useState<EfficiencyStatsPayload | null>(null)
 
   useEffect(() => {
@@ -61,7 +61,8 @@ export function EfficiencyTelemetryCard({ refreshKey = 0 }: { refreshKey?: numbe
   }, [refreshKey])
 
   if (!data) return null
-  const zh = isZh()
+  const { locale, tokens: formatTokens } = usageLabels(t ?? (isZh() ? defaultUsageText : key => en[key]))
+  const zh = locale === 'zh-CN'
   const hasReqs = data.cache.totalRequests > 0
   const prefixBustCount = data.cache.prefixBustCount ?? 0
   const hitLabel = hasReqs ? `${Math.round(data.cache.hitRatio * 100)}%` : (zh ? '待积累' : 'Idle')

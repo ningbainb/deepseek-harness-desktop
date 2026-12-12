@@ -248,6 +248,17 @@ describe('view state', () => {
     controller.openSession('exec-session')
     expect(sessions.openCalls).toEqual(['exec-session'])
   })
+
+  it('reveals an already selected session only after explicit navigation succeeds', () => {
+    const { controller, sessions } = makeController()
+    sessions.setCurrent('current')
+    controller.openBoard()
+    vi.spyOn(sessions, 'open').mockImplementationOnce(() => { throw Error('missing session') })
+    expect(() => controller.openSession('gone')).toThrow('missing session')
+    expect(controller.getSnapshot().boardOpen).toBe(true)
+    controller.openSession('current')
+    expect(controller.getSnapshot().boardOpen).toBe(false)
+  })
 })
 
 describe('run loop', () => {

@@ -8,6 +8,7 @@ import { WorkHome, type WorkDrafts } from './WorkHome.tsx'
 import type { NewTaskInput } from '../../core/tasks.ts'
 import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
 import { COLUMNS, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
+import { taskWorkspace } from '../../core/work-context.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { NewTaskModal } from './NewTaskModal.tsx'
@@ -72,6 +73,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const [showNew, setShowNew] = useState(false)
   const [draft, setDraft] = useState<NewTaskInput>()
   const [home, setHome] = useState(false)
+  const [scope, setScope] = useState('')
+  const workspace = home ? scope : ''
   // Unfinished notes and template edits stay in this board's memory.
   const drafts = useMemo<WorkDrafts>(() => ({ notes: new Map(), templates: new Map() }), [controller])
   const [approvalError, setApprovalError] = useState(false)
@@ -187,10 +190,11 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const columns = useMemo(() => {
     const result = new Map(COLUMNS.map(column => [column.status, [] as TaskRecord[]]))
     if (snapshot.boardOpen || snapshot.selectedTaskId) for (const task of snapshot.tasks) {
+      if (workspace && taskWorkspace(task) !== workspace) continue
       if (matchesFilter(task, filter)) result.get(task.status)?.push(task)
     }
     return result
-  }, [snapshot.tasks, snapshot.boardOpen, snapshot.selectedTaskId, filter])
+  }, [snapshot.tasks, snapshot.boardOpen, snapshot.selectedTaskId, filter, workspace])
   const openTask = useCallback((id: string): void => { controller.openTask(id) }, [controller])
 
   // Keep editors mounted across navigation. A direct task selection can also precede the board-open notification.
@@ -200,7 +204,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       <header className={css.boardHeader}>
         <h2 className={css.boardTitle}>{t('board.title')}</h2>
         <button type="button" className={css.ghostButton} aria-expanded={home} data-dsh-work-toggle=""
-          onClick={() => setHome(!home)}>{t('work.home')}</button>
+          onClick={() => { setHome(!home); setScope('') }}>{t('work.home')}</button>
         <input
           className={css.search}
           type="search"
@@ -270,7 +274,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         </section>
       )}
 
-      {home && <WorkHome controller={controller} snapshot={snapshot} drafts={drafts} filter={filter} clearFilter={() => setFilter('')}
+      {home && <WorkHome controller={controller} snapshot={snapshot} drafts={drafts} scope={scope} setScope={setScope}
+        filter={filter} clearFilter={() => setFilter('')}
         draft={input => { setDraft(input); setShowNew(true) }}/>}
       {snapshot.tasks.length === 0 && wfState.pendingApprovals.length === 0 && (
         <section className={css.emptyHero} data-dsh-board-empty-hero="" aria-label={t('board.emptyHero.title')}>
@@ -308,6 +313,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
 
       {selected !== undefined && (
         <TaskDetail
+          key={selected.id}
           controller={controller}
           task={selected}
           evidence={controller.getLatestEvidence(selected.id)}
@@ -321,7 +327,14 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         <NewTaskModal
           controller={controller}
           draft={draft}
-          onClose={() => { setDraft(undefined); setShowNew(false) }}
+          onClose={created => {
+            if (created) {
+              if (workspace && taskWorkspace(created) !== workspace) setScope('')
+              if (!matchesFilter(created, filter)) setFilter('')
+            }
+            setDraft(undefined)
+            setShowNew(false)
+          }}
           worktreeAvailable={worktreeAvailability.available}
           worktreeReason={worktreeAvailability.reason}
         />

@@ -1,14 +1,28 @@
 import React, { useState } from 'react'
 import type { DailyUsageRecord } from '../ledger-store.ts'
-import { formatCost, formatTokens } from './format.ts'
+import { formatCost } from './format.ts'
+import { defaultUsageText, usageLabels, type UsageTranslator } from './locales.ts'
 import styles from './balance.module.css'
 
 export interface UsageTrendChartProps {
   records: DailyUsageRecord[]
+  t?: UsageTranslator
 }
 
-export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records }) => {
+/** Keep a single tab stop per chart and let the arrow keys follow dates in DOM order. */
+export function navigateUsageDay(event: React.KeyboardEvent<SVGElement>, dismiss: () => void) {
+  if (event.key === 'Escape') { dismiss(); return }
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const day = event.currentTarget
+  const next = event.key === 'ArrowLeft' ? day.previousElementSibling : day.nextElementSibling
+  if (next instanceof SVGElement && next.hasAttribute('tabindex')) next.focus()
+}
+
+export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records, t = defaultUsageText }) => {
   const [hoveredRec, setHoveredRec] = useState<{ rec: DailyUsageRecord; x: number; y: number } | null>(null)
+  const { tokens, tokenLabel } = usageLabels(t)
+  const reference = (amount: number) => `${t('chart.reference')} ¥${formatCost(amount)}`
 
   const height = 130
   const width = 640
@@ -23,22 +37,23 @@ export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records }) => 
     <div className={styles.chartCard}>
       <div className={styles.sectionHeader}>
         <div className={styles.sectionTitle}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <line x1="18" y1="20" x2="18" y2="10"></line>
             <line x1="12" y1="20" x2="12" y2="4"></line>
             <line x1="6" y1="20" x2="6" y2="14"></line>
           </svg>
-          近 30 天用量走势
+          {t('chart.trend')}
         </div>
         <div className={styles.chartLegend}>
-          <span className={styles.legendItem}><span className={styles.dot} style={{ background: 'var(--dsw-alias-state-business-primary, #3b82f6)' }} />输入</span>
-          <span className={styles.legendItem}><span className={styles.dot} style={{ background: 'var(--dsw-alias-state-warn-primary, #f59e0b)' }} />输出</span>
-          <span className={styles.legendItem}><span className={styles.dot} style={{ background: 'var(--dsw-alias-state-success-primary, #10b981)' }} />缓存</span>
+          <span className={styles.legendItem}><span className={styles.dot} style={{ background: 'var(--dsw-alias-state-business-primary, #3b82f6)' }} />{t('chart.input')}</span>
+          <span className={styles.legendItem}><span className={styles.dot} style={{ background: 'var(--dsw-alias-state-warn-primary, #f59e0b)' }} />{t('chart.output')}</span>
+          <span className={styles.legendItem}><span className={styles.dot} style={{ background: 'var(--dsw-alias-state-success-primary, #10b981)' }} />{t('chart.cache')}</span>
         </div>
       </div>
 
       <div className={styles.chartContainer}>
-        <svg viewBox={`0 0 ${width} ${height}`} className={styles.trendSvg}>
+        <svg viewBox={`0 0 ${width} ${height}`} className={styles.trendSvg}
+          role="group" aria-label={`${t('chart.trend')} · ${t('chart.navigate')}`}>
           {/* Baseline */}
           <line x1="10" y1={chartHeight} x2={width - 10} y2={chartHeight} stroke="var(--dsw-alias-border-l1)" strokeWidth="1" />
 
@@ -50,9 +65,23 @@ export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records }) => 
             const cacheH = ((rec.cacheReadTokens + rec.cacheWriteTokens) / maxTokens) * (chartHeight - 15)
 
             const showDate = i % 5 === 0 || i === records.length - 1
+            const show = (e: React.SyntheticEvent<SVGGElement>) => {
+              const rect = e.currentTarget.getBoundingClientRect()
+              setHoveredRec({ rec, x: rect.left + rect.width / 2, y: rect.top - 8 })
+            }
+            const hide = () => setHoveredRec(null)
 
             return (
-              <g key={rec.date}>
+              <g key={rec.date} role="img" tabIndex={i === records.length - 1 ? 0 : -1}
+                aria-label={[
+                  rec.date, tokenLabel(rec.totalTokens, true),
+                  `${t('chart.input')} ${rec.inputTokens}`, `${t('chart.output')} ${rec.outputTokens}`,
+                  `${t('stats.cacheRead')} ${rec.cacheReadTokens}`, `${t('stats.cacheWrite')} ${rec.cacheWriteTokens}`,
+                  rec.estimatedCost > 0 ? reference(rec.estimatedCost) : '',
+                ].filter(Boolean).join(' · ')}
+                onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}
+                onKeyDown={event => navigateUsageDay(event, hide)}
+              >
                 {/* Background placeholder bar */}
                 <rect
                   x={x}
@@ -61,11 +90,6 @@ export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records }) => 
                   height={chartHeight - 10}
                   fill="transparent"
                   className={styles.barHoverZone}
-                  onMouseEnter={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    setHoveredRec({ rec, x: rect.left + rect.width / 2, y: rect.top - 8 })
-                  }}
-                  onMouseLeave={() => setHoveredRec(null)}
                 />
 
                 {rec.totalTokens === 0 ? (
@@ -130,6 +154,7 @@ export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records }) => 
         {hoveredRec && (
           <div
             className={styles.tooltip}
+            role="tooltip"
             style={{
               position: 'fixed',
               left: `${hoveredRec.x}px`,
@@ -141,19 +166,22 @@ export const UsageTrendChart: React.FC<UsageTrendChartProps> = ({ records }) => 
           >
             <div className={styles.tooltipDate}>{hoveredRec.rec.date}</div>
             <div className={styles.tooltipRow}>
-              <span>总用量</span>
-              <strong title={`${hoveredRec.rec.totalTokens.toLocaleString()} tokens`}>
-                {formatTokens(hoveredRec.rec.totalTokens)}
+              <span>{t('chart.total')}</span>
+              <strong title={tokenLabel(hoveredRec.rec.totalTokens, true)}>
+                {tokens(hoveredRec.rec.totalTokens)}
               </strong>
             </div>
             <div className={styles.tooltipDetail}>
-              <div>输入 {formatTokens(hoveredRec.rec.inputTokens)}</div>
-              <div>输出 {formatTokens(hoveredRec.rec.outputTokens)}</div>
-              <div>缓存 {formatTokens(hoveredRec.rec.cacheReadTokens)}</div>
+              <div>{t('chart.input')} {tokens(hoveredRec.rec.inputTokens)}</div>
+              <div>{t('chart.output')} {tokens(hoveredRec.rec.outputTokens)}</div>
+            </div>
+            <div className={styles.tooltipDetail}>
+              <div>{t('stats.cacheRead')} {tokens(hoveredRec.rec.cacheReadTokens)}</div>
+              <div>{t('stats.cacheWrite')} {tokens(hoveredRec.rec.cacheWriteTokens)}</div>
             </div>
             {hoveredRec.rec.estimatedCost > 0 && (
               <div className={styles.tooltipCost}>
-                约 ¥{formatCost(hoveredRec.rec.estimatedCost)}
+                {reference(hoveredRec.rec.estimatedCost)}
               </div>
             )}
           </div>

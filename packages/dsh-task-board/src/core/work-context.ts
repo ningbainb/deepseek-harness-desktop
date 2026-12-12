@@ -33,11 +33,16 @@ export function searchJournal(tasks: readonly TaskRecord[], query: string) {
 
 function terms(input: string) {
   const tokens = new Set<string>()
-  for (const match of input.slice(0, 1200).normalize('NFKC').toLowerCase().matchAll(/\p{Script=Han}+|[\p{L}\p{N}_-]+/gu)) {
+  // Mixed project names such as Q4预算 should match both Q4 and 预算.
+  for (const match of fold(input.slice(0, 1200)).matchAll(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_-])+/gu)) {
     const word = match[0]
     if (/^\p{Script=Han}/u.test(word)) {
-      for (let i = 0; i < word.length - 1; i++) tokens.add(word.slice(i, i + 2))
-    } else if (word.length > 1) tokens.add(word)
+      let previous = ''
+      for (const character of word) {
+        if (previous) tokens.add(previous + character)
+        previous = character
+      }
+    } else if (word.length > 1 && /[\p{L}\p{N}]/u.test(word)) tokens.add(word)
   }
   return tokens
 }

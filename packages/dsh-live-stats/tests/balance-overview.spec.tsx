@@ -74,6 +74,10 @@ describe('balance overview surface', () => {
     recentDays: [],
     heatmap: [],
   }
+  const day = {
+    date: '2026-11-02', totalTokens: 25, inputTokens: 10, outputTokens: 5, cacheReadTokens: 8, cacheWriteTokens: 2,
+    estimatedCost: 0.0123, cacheSavedCost: 0.001, turns: 1, byModel: {},
+  }
 
   it('renders compact, clearly labeled metric cards from usage stats', () => {
     const view = render(
@@ -110,6 +114,54 @@ describe('balance overview surface', () => {
     expect(text).toContain('预估总花费')
     expect(text).toContain('¥45.60')
     expect(view.queryByTestId('delegated-cost-summary')).toBeNull()
+  })
+
+  it('uses the same English locale for overview controls, counts and cache comparisons', () => {
+    const totals = [{ currency: 'USD', amount: '0.4', cacheDelta: '0.1', pricedTokens: 12 }]
+    const view = render(<BalanceOverviewView t={key => en[key]} controller={stubController({
+      totalBalance: '12.50', toppedUpBalance: '10.00', grantedBalance: '2.50',
+      stats: { ...stubStats, todayTurns: 1, todayTariffTotals: totals, tariffTotals: totals,
+        heatmap: [{ date: day.date, count: day.totalTokens, level: 1, cost: day.estimatedCost, turns: 1 }],
+        recentDays: [day], models: [{ model: 'A', tokens: day.totalTokens, percentage: 100, cost: day.estimatedCost, turns: 1 }],
+      },
+    })} />)
+    expect(view.getByRole('heading', { name: 'Model usage and analytics' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Back to chat' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Refresh usage and balance' }).textContent).toContain('Refresh')
+    expect(view.getByText('Paid credits ¥10.00')).toBeTruthy()
+    expect(view.getByText('1.2M').title).toBe('1,234,567 tokens')
+    expect(view.getByText('42 turns in total')).toBeTruthy()
+    expect(view.getByText('Reference estimate ¥0.0123 · 1 turn')).toBeTruthy()
+    fireEvent.click(view.getByText('How cache costs are estimated'))
+    const today = view.getByRole('region', { name: 'Today' })
+    expect(within(today).getByText('All inputs uncached')).toBeTruthy()
+    expect(within(today).getByText('USD 0.5')).toBeTruthy()
+    expect(view.getByRole('list', { name: 'Usage by model' })).toBeTruthy()
+    const heatmap = view.getByRole('group', { name: /Token activity over the past year/u })
+    expect(within(heatmap).getByRole('img', { name: /1 turn · Reference estimate ¥0\.0123/u })).toBeTruthy()
+    const trend = view.getByRole('group', { name: /Usage over 30 days/u })
+    fireEvent.mouseOver(within(trend).getByRole('img'))
+    expect(within(view.getByRole('tooltip')).getByText('Reference estimate ¥0.0123')).toBeTruthy()
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/u)
+  })
+
+  it('labels the daily reference estimate and exposes adjacent dates with one keyboard stop', () => {
+    const view = render(<BalanceOverviewView controller={stubController({
+      stats: { ...stubStats, recentDays: [{ ...day, date: '2026-11-01', estimatedCost: 0.02 }, day] },
+    })} />)
+    const chart = view.getByRole('group', { name: /近 30 天用量走势/u })
+    const [first, last] = within(chart).getAllByRole('img')
+    expect([first.tabIndex, last.tabIndex]).toEqual([-1, 0])
+    fireEvent.focus(last)
+    const tooltip = within(view.getByRole('tooltip'))
+    expect(tooltip.getByText('参考估算 ¥0.0123')).toBeTruthy()
+    expect(tooltip.getByText('缓存命中 8')).toBeTruthy()
+    expect(tooltip.getByText('缓存写入 2')).toBeTruthy()
+    fireEvent.keyDown(last, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(first)
+    expect(within(view.getByRole('tooltip')).getByText('参考估算 ¥0.02')).toBeTruthy()
+    fireEvent.keyDown(first, { key: 'Escape' })
+    expect(view.queryByRole('tooltip')).toBeNull()
   })
 
   it('reports a charge for expensive cache writes and identifies unpriced history', () => {

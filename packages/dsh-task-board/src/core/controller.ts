@@ -473,12 +473,13 @@ export class BoardController {
   }
 
   /**
-   * Jump to an execution's session transcript. Selecting the session changes
-   * `current`, which closes the board (the conversation view takes over).
+   * Explicit navigation must also uncover a transcript already selected
+   * beneath the board. Keep the board open if the runtime rejects the jump.
    * @param sessionId - the execution session to open.
    */
   openSession(sessionId: string): void {
     this.deps.sessions.open(sessionId)
+    this.closeBoard()
   }
 
   // --- execution ---------------------------------------------------------------

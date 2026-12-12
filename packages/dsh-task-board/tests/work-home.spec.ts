@@ -55,6 +55,10 @@ it('keeps the current project, deduplicates context and drops notes bound to a p
   const tasks = [own, other, previous, task('d','one','预算已定'), { ...previous, pinnedWorkspace: 'one' }]
   expect(selectContext(own, tasks).map(entry => entry.note.text)).toEqual(['预算已定', '待复核预算'])
   expect(selectContext(own, tasks, 5)).toHaveLength(0)
+  const mixed = { ...own, title: 'Ｑ４预算审核', description: '', prompt: '', journal: [] }
+  const related = { ...other, title: '报表' }
+  expect(selectContext(mixed, [mixed, related]).map(item => item.note.text)).toEqual(['待复核预算'])
+  expect(selectContext({ ...mixed, title: '𠀀' }, [{ ...related, title: '𠀀' }])).toHaveLength(0)
   const busy = Array.from({ length: 5 }, (_, index) => {
     const row = task(String(index), 'one', '预算' + index)
     row.journal = Array.from({ length: 32 }, () => ({ ...row.journal![0]!, at: when(10) }))

@@ -5,7 +5,7 @@
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import type { BalanceController, BalanceState } from './balance-controller.ts'
-import { formatBalanceAmount, formatCost, formatTokens } from './format.ts'
+import { formatBalanceAmount, formatCost } from './format.ts'
 import { TokenHeatmap } from './TokenHeatmap.tsx'
 import { UsageTrendChart } from './UsageTrendChart.tsx'
 import { ModelBreakdownChart } from './ModelBreakdownChart.tsx'
@@ -13,12 +13,12 @@ import { DelegatedCostCard } from './DelegatedCostCard.tsx'
 import { CacheCostDetails, cacheCostPeriod } from './CacheCostDetails.tsx'
 import { EfficiencyTelemetryCard } from './EfficiencyTelemetryCard.tsx'
 import css from './balance.module.css'
-import { zh, type SettingsCardKey } from './locales.ts'
+import { defaultUsageText, usageLabels, type UsageTranslator } from './locales.ts'
 
 export interface BalanceOverviewViewProps {
   controller: BalanceController
   onClose?: () => void
-  t?: (key: SettingsCardKey) => string
+  t?: UsageTranslator
 }
 
 interface MetricSub {
@@ -51,7 +51,7 @@ function MetricCard({ label, value, valueTitle, subs }: MetricCardProps): ReactE
   )
 }
 
-export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }: BalanceOverviewViewProps): ReactElement {
+export function BalanceOverviewView({ controller, onClose, t = defaultUsageText }: BalanceOverviewViewProps): ReactElement {
   const [state, setState] = useState<BalanceState>(() => controller.getSnapshot())
 
   useEffect(() => controller.subscribe(setState), [controller])
@@ -68,7 +68,8 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
   const stats = state.stats
   const delegatedCost = state.delegatedCost
   const isOfficialBalanceAvailable = state.totalBalance !== '--' && !state.error
-  const totalDetails: MetricSub[] = [{ text: `共 ${stats?.totalTurns ?? 0} 轮对话` }]
+  const { locale, tokens, tokenLabel, turns } = usageLabels(t)
+  const totalDetails: MetricSub[] = [{ text: t('stats.totalTurns').replace('{turns}', turns(stats?.totalTurns ?? 0)) }]
   const coverage = stats?.usageCoverage
   const hasRates = stats?.todayTariffTotals !== undefined || stats?.tariffTotals !== undefined
   const today = stats && cacheCostPeriod(stats.todayTariffTotals, stats.todayTokens)
@@ -78,10 +79,10 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
     for (const { currency, amount } of today.rows) {
       todayDetails.push({ text: `${t('stats.priced')} ${currency} ${amount}` })
     }
-    if (today.unpriced > 0) todayDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(today.unpriced)} tokens` })
+    if (today.unpriced > 0) todayDetails.push({ text: `${t('stats.unpriced')} ${tokenLabel(today.unpriced)}` })
   }
   todayDetails.push({
-    text: `${t('stats.referencePrice')} ¥${formatCost(stats?.todayCost ?? 0)} · ${stats?.todayTurns ?? 0} ${t('stats.turnUnit')}`,
+    text: `${t('stats.referencePrice')} ¥${formatCost(stats?.todayCost ?? 0)} · ${turns(stats?.todayTurns ?? 0)}`,
   })
   const cacheDetails: MetricSub[] = []
   if (total) {
@@ -92,7 +93,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
       })
       totalDetails.push({ text: `${t('stats.priced')} ${currency} ${amount}` })
     }
-    if (total.unpriced > 0) totalDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(total.unpriced)} tokens` })
+    if (total.unpriced > 0) totalDetails.push({ text: `${t('stats.unpriced')} ${tokenLabel(total.unpriced)}` })
   }
   if (hasRates && !total) cacheDetails.push({ text: t('stats.comparisonUnavailable') })
   else if (!total?.rows.length) cacheDetails.push({
@@ -103,9 +104,9 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
       { label: t('stats.providerTokens'), tokens: coverage.providerTokens },
       { label: t('stats.estimatedTokens'), tokens: coverage.estimatedTokens },
       { label: t('stats.unclassifiedTokens'), tokens: coverage.unclassifiedTokens },
-    ].filter(source => source.tokens > 0).map(source => `${source.label} ${formatTokens(source.tokens)}`)
+    ].filter(source => source.tokens > 0).map(source => `${source.label} ${tokens(source.tokens)}`)
     totalDetails.push({ text: sources.join(' · ') })
-    const reasoning = coverage.reasoningTokens === undefined ? t('balance.unknown') : formatTokens(coverage.reasoningTokens)
+    const reasoning = coverage.reasoningTokens === undefined ? t('balance.unknown') : tokens(coverage.reasoningTokens)
     totalDetails.push({ text: `${t('stats.reportedReasoning')} ${reasoning}` })
   }
 
@@ -118,29 +119,29 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
               type="button"
               className={css.backButton}
               onClick={handleBack}
-              aria-label="返回对话"
+              aria-label={t('balance.back')}
             >
-              ← 返回对话
+              ← {t('balance.back')}
             </button>
-            <h1 className={css.surfaceTitle}>大模型用量与数据分析中心</h1>
+            <h1 className={css.surfaceTitle}>{t('balance.overviewTitle')}</h1>
           </div>
 
           <div className={css.headerRight}>
             <span className={css.lastUpdatedText}>
-              更新于 {new Date(state.lastUpdated).toLocaleTimeString()}
+              {t('balance.updated')} {new Date(state.lastUpdated).toLocaleTimeString(locale)}
             </span>
             <button
               type="button"
               className={css.refreshButton}
               onClick={handleRefresh}
               disabled={state.loading}
-              aria-label="刷新用量与余额"
+              aria-label={t('balance.refreshLabel')}
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                 <polyline points="21 3 21 9 15 9" />
               </svg>
-              {state.loading ? '正在同步…' : '刷新数据'}
+              {t(state.loading ? 'balance.syncing' : 'balance.refresh')}
             </button>
           </div>
         </header>
@@ -149,7 +150,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
         <section className={css.modelCard}>
           <div className={css.modelTitleRow}>
             <h2 className={css.modelName}>{state.modelName}</h2>
-            <span className={css.providerBadge}>当前服务商: {state.provider}</span>
+            <span className={css.providerBadge}>{t('balance.provider')}: {state.provider}</span>
           </div>
 
           <div className={css.metricsGrid}>
@@ -158,46 +159,46 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
                 label={t(state.source === 'relay-quota' || state.source === 'relay-allowance' ? 'balance.quota' : 'balance.available')}
                 value={formatBalanceAmount(state.totalBalance, state.source === 'relay-quota' ? t('balance.quotaUnit') : state.currency)}
                 subs={state.source === 'relay-quota' || state.source === 'relay-allowance' ? [{ text: t('balance.quotaHint') }] : state.source === 'relay-wallet' ? [] : [
-                  { text: `充值 ${formatBalanceAmount(state.toppedUpBalance, state.currency)}` },
-                  { text: `赠送 ${formatBalanceAmount(state.grantedBalance, state.currency)}` },
+                  { text: `${t('balance.toppedUp')} ${formatBalanceAmount(state.toppedUpBalance, state.currency)}` },
+                  { text: `${t('balance.granted')} ${formatBalanceAmount(state.grantedBalance, state.currency)}` },
                 ]}
               />
             ) : null}
             <MetricCard
-              label="今日 Tokens"
-              value={formatTokens(stats?.todayTokens ?? 0)}
-              valueTitle={`${(stats?.todayTokens ?? 0).toLocaleString()} tokens`}
+              label={t('stats.todayTokens')}
+              value={tokens(stats?.todayTokens ?? 0)}
+              valueTitle={tokenLabel(stats?.todayTokens ?? 0, true)}
               subs={todayDetails}
             />
             <MetricCard
-              label="累计 Tokens"
-              value={formatTokens(stats?.totalTokens ?? 0)}
-              valueTitle={`${(stats?.totalTokens ?? 0).toLocaleString()} tokens`}
+              label={t('stats.totalTokens')}
+              value={tokens(stats?.totalTokens ?? 0)}
+              valueTitle={tokenLabel(stats?.totalTokens ?? 0, true)}
               subs={totalDetails}
             />
             <MetricCard
               label={t(hasRates ? 'stats.cacheRead' : 'stats.cacheSavings')}
-              value={formatTokens(stats?.cacheSavedTokens ?? 0)}
-              valueTitle={`${(stats?.cacheSavedTokens ?? 0).toLocaleString()} tokens`}
+              value={tokens(stats?.cacheSavedTokens ?? 0)}
+              valueTitle={tokenLabel(stats?.cacheSavedTokens ?? 0, true)}
               subs={cacheDetails}
             />
             {isOfficialBalanceAvailable ? null : (
               <MetricCard
-                label="预估总花费"
+                label={t('stats.totalCost')}
                 value={`¥${formatCost(stats?.totalCost ?? 0)}`}
                 subs={[{ text: t('stats.reference') }]}
               />
             )}
             <MetricCard
-              label="滚动 1 秒峰值"
-              value={stats?.peakTps ? `${stats.peakTps} tok/s` : '暂无数据'}
-              subs={[{ text: '仅统计有效流式样本' }]}
+              label={t('stats.rollingPeak')}
+              value={stats?.peakTps ? `${stats.peakTps} tok/s` : t('stats.noData')}
+              subs={[{ text: t('stats.peakSamples') }]}
             />
           </div>
 
           {hasRates && <CacheCostDetails today={today} total={total} t={t} />}
           {delegatedCost && <DelegatedCostCard cost={delegatedCost} t={t} />}
-          <EfficiencyTelemetryCard refreshKey={state.lastUpdated} />
+          <EfficiencyTelemetryCard refreshKey={state.lastUpdated} t={t} />
 
           <div className={css.noticeBox}>
             <span className={css.noticeIcon} aria-hidden="true">
@@ -212,23 +213,23 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
 
           {state.error ? (
             <div className={css.errorBanner} role="alert">
-              {t('balance.queryHint')}: {state.error}（{t('balance.statsUnaffected')}）
+              {t('balance.queryHint')}: {state.error} · {t('balance.statsUnaffected')}
             </div>
           ) : null}
         </section>
 
         {/* GitHub-style Activity Heatmap */}
         {stats?.heatmap && stats.heatmap.length > 0 && (
-          <TokenHeatmap data={stats.heatmap} referenceLabel={t('stats.referencePrice')} />
+          <TokenHeatmap data={stats.heatmap} t={t} />
         )}
 
         {/* 30-Day Trends & Model Breakdown Grid */}
         <div className={css.chartsGrid}>
           {stats?.recentDays && stats.recentDays.length > 0 && (
-            <UsageTrendChart records={stats.recentDays} />
+            <UsageTrendChart records={stats.recentDays} t={t} />
           )}
           {stats?.models && stats.models.length > 0 && (
-            <ModelBreakdownChart models={stats.models} referenceLabel={t('stats.referencePrice')} />
+            <ModelBreakdownChart models={stats.models} t={t} />
           )}
         </div>
       </div>

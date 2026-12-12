@@ -1,10 +1,19 @@
 /**
- * The `live-stats` namespace dictionaries: copy for the plugin settings card
- * (the `settings.plugin.item` seat) that edits the token-estimator parameters.
+ * The `live-stats` dictionaries for the usage overview, live metrics and settings.
  */
+import { formatTokens } from './format.ts'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'balance.overviewTitle': '大模型用量与数据分析中心',
+  'balance.back': '返回对话',
+  'balance.updated': '更新于',
+  'balance.refreshLabel': '刷新用量与余额',
+  'balance.refresh': '刷新数据',
+  'balance.syncing': '正在同步…',
+  'balance.provider': '当前服务商',
+  'balance.toppedUp': '充值',
+  'balance.granted': '赠送',
   'balance.available': '可用余额',
   'balance.quota': '站点可用额度',
   'balance.quotaUnit': '额度',
@@ -41,6 +50,29 @@ export const zh = {
   'stats.cacheComparisonNote': '只统计用量和费率完整的请求，按请求时的费率估算。对比时，将相同用量的缓存读写都按普通输入计价，输出和推理费用保持不变。写入溢价可能超过命中节省。各币种单独估算，实际扣费以服务商账单为准。',
   'stats.today': '今日',
   'stats.allTime': '累计',
+  'stats.numberLocale': 'zh-CN',
+  'stats.todayTokens': '今日 Tokens',
+  'stats.totalTokens': '累计 Tokens',
+  'stats.totalTurns': '共 {turns}',
+  'stats.oneTurn': '轮对话',
+  'stats.totalCost': '预估总花费',
+  'stats.rollingPeak': '滚动 1 秒峰值',
+  'stats.peakSamples': '仅统计有效流式样本',
+  'stats.noData': '暂无数据',
+  'chart.trend': '近 30 天用量走势',
+  'chart.heatmap': 'Token 活跃热力图 · 近一年',
+  'chart.models': '模型消耗分布',
+  'chart.less': '少',
+  'chart.more': '多',
+  'chart.monday': '周一',
+  'chart.wednesday': '周三',
+  'chart.friday': '周五',
+  'chart.total': '总用量',
+  'chart.input': '输入',
+  'chart.output': '输出',
+  'chart.cache': '缓存',
+  'chart.reference': '参考估算',
+  'chart.navigate': '使用左右方向键查看相邻日期',
   'stats.pricedCoverage': '已计价',
   'stats.unpricedCoverage': '未计价',
   'stats.allUncached': '全部未命中时',
@@ -87,6 +119,15 @@ export type SettingsCardKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'balance.overviewTitle': 'Model usage and analytics',
+  'balance.back': 'Back to chat',
+  'balance.updated': 'Updated at',
+  'balance.refreshLabel': 'Refresh usage and balance',
+  'balance.refresh': 'Refresh',
+  'balance.syncing': 'Syncing…',
+  'balance.provider': 'Current provider',
+  'balance.toppedUp': 'Paid credits',
+  'balance.granted': 'Bonus credits',
   'balance.available': 'Available balance',
   'balance.quota': 'Available site quota',
   'balance.quotaUnit': 'units',
@@ -123,6 +164,29 @@ export const en = {
   'stats.cacheComparisonNote': 'Estimates use the rates recorded at request time and require complete usage and rates. The comparison prices the same cache reads and writes as uncached input. Output and reasoning costs stay fixed. Cache write premiums can outweigh read savings. Check your provider bill for actual charges in each currency.',
   'stats.today': 'Today',
   'stats.allTime': 'All time',
+  'stats.numberLocale': 'en-US',
+  'stats.todayTokens': 'Tokens today',
+  'stats.totalTokens': 'Total tokens',
+  'stats.totalTurns': '{turns} in total',
+  'stats.oneTurn': 'turn',
+  'stats.totalCost': 'Estimated total cost',
+  'stats.rollingPeak': 'Peak over 1 second',
+  'stats.peakSamples': 'Valid streaming samples only',
+  'stats.noData': 'No data yet',
+  'chart.trend': 'Usage over 30 days',
+  'chart.heatmap': 'Token activity over the past year',
+  'chart.models': 'Usage by model',
+  'chart.less': 'Less',
+  'chart.more': 'More',
+  'chart.monday': 'Mon',
+  'chart.wednesday': 'Wed',
+  'chart.friday': 'Fri',
+  'chart.total': 'Total usage',
+  'chart.input': 'Input',
+  'chart.output': 'Output',
+  'chart.cache': 'Cache',
+  'chart.reference': 'Reference estimate',
+  'chart.navigate': 'Use the left and right arrow keys to review adjacent days',
   'stats.pricedCoverage': 'Priced',
   'stats.unpricedCoverage': 'Unpriced',
   'stats.allUncached': 'All inputs uncached',
@@ -163,3 +227,19 @@ export const en = {
   'settings.saveFailed': 'The deployment did not accept these values; they were left for you to correct.',
   'settings.invalidNumber': 'Enter a number, or leave blank to use the default.',
 } satisfies Record<SettingsCardKey, string>
+
+export type UsageTranslator = (key: SettingsCardKey) => string
+export const defaultUsageText: UsageTranslator = key => zh[key]
+const compactEnglish = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+const exactCount = { 'zh-CN': new Intl.NumberFormat('zh-CN'), 'en-US': new Intl.NumberFormat('en-US') }
+
+/** Match the overview and charts to the selected UI language, including compact counts. */
+export function usageLabels(t: UsageTranslator) {
+  const locale = t('stats.numberLocale') === 'en-US' ? 'en-US' : 'zh-CN'
+  const tokens = (count: number): string => locale === 'en-US' && Number.isFinite(count) && count >= 10_000
+    ? compactEnglish.format(count) : formatTokens(count)
+  const tokenLabel = (count: number, exact = false): string =>
+    `${exact ? exactCount[locale].format(count) : tokens(count)} ${count === 1 ? 'token' : 'tokens'}`
+  const turns = (count: number): string => `${count} ${t(count === 1 ? 'stats.oneTurn' : 'stats.turnUnit')}`
+  return { locale, tokens, tokenLabel, turns }
+}

@@ -150,6 +150,11 @@ try {
   const displayed = await amount.textContent()
   await page.locator('[data-dsh-balance-entry]').click()
   await page.getByTestId('llm-balance-overview').waitFor({ state: 'visible' })
+  const comparison = page.getByTestId('llm-balance-overview').locator('details').filter({ hasText: '缓存费用估算依据' })
+  await comparison.locator('summary').click()
+  await comparison.getByText(/实际扣费以服务商账单为准/u).waitFor({ state: 'visible' })
+  assert.equal(await comparison.locator('section').filter({ hasText: '未计价' }).count(), 2)
+  await comparison.locator('summary').click()
   const reopened = await openDockSetting(app, page, 'usage')
   const restored = reopened.settings.getByRole('checkbox', { name: '启用插件', exact: true })
   // The official SettingsRow renders a disabled default while its settings

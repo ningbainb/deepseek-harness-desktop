@@ -22,7 +22,7 @@ const zh = {
   searchActivity: '查找标题、会话或模型', noActivityMatch: '当前分类已加载的动态中没有匹配项。',
   'state.needsWork': '需改进', approvalGone: '该审批已处理或已失效。', selectedRequest: '当前请求',
   newSuggestions: '可托管的重复工作', newSkills: '可提炼的技能', currentEmpty: '此分类暂无事项',
-  featureUnavailable: '暂时无法打开，请检查插件状态。', reviewWorkflow: '查看并决定',
+  featureUnavailable: '暂时无法打开。任务可能已移除，或相关插件不可用。', reviewWorkflow: '查看并决定',
   ledgerUnavailable: '暂时无法读取任务看板的执行记录', approvalList: '审批列表', reviewInSession: '在会话中查看', activity: '任务动态', activityEmpty: '暂无最近任务', activityOffline: '连接中断，正在重新连接', activityLimit: '显示最近 200 条，待处理请求优先',
   'state.running': '执行中', 'state.approval': '等待审批', 'state.question': '等待回答', 'state.completed': '已完成',
   'state.failed': '失败', 'state.interrupted': '已中断', 'state.blocked': '等待继续',
@@ -44,7 +44,7 @@ const en: typeof zh = {
   searchActivity: 'Find title, session or model', noActivityMatch: 'No matches in the loaded activity for this filter.',
   'state.needsWork': 'Needs work', approvalGone: 'This request was resolved or expired.', selectedRequest: 'Selected request',
   newSuggestions: 'Suggested schedules', newSkills: 'Skill opportunities', currentEmpty: 'Nothing in this filter',
-  featureUnavailable: 'Could not open this feature. Check plugin availability.', reviewWorkflow: 'Review',
+  featureUnavailable: 'The task may have been removed or the plugin is unavailable.', reviewWorkflow: 'Review',
   ledgerUnavailable: 'Task board execution records are unavailable', approvalList: 'Approval list', reviewInSession: 'View in session', activity: 'Task activity', activityEmpty: 'No recent tasks', activityOffline: 'Connection lost. Reconnecting…', activityLimit: 'Showing up to 200 items, with pending requests first.',
   'state.running': 'Running', 'state.approval': 'Needs approval', 'state.question': 'Needs an answer', 'state.completed': 'Completed',
   'state.failed': 'Failed', 'state.interrupted': 'Interrupted', 'state.blocked': 'Waiting to continue',
@@ -334,6 +334,15 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     setOpen(true)
   }
 
+  const showSession = (id: string) => {
+    try { openSession(id) }
+    catch { setFailed(true); return }
+    // A selected transcript can be covered by another surface. Reopening it
+    // does not change the session ID, so notify the surface explicitly.
+    document.dispatchEvent(new CustomEvent('dsh-web-ui:surface-navigation', { detail: { surface: 'conversation' } }))
+    dialog.current?.close()
+  }
+
   useEffect(() => {
     if (!desktopAvailable) return
     const openActivity = (event: Event) => {
@@ -451,7 +460,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
         {open && tab === 'activity' && <ActivityPane key={activityRevision} t={t} sessionTitle={sessionTitle}
           filter={activityFilter} setFilter={setActivityFilter}
           close={() => dialog.current?.close()} packs={() => desktop.openDesktopSurface('extensions', { tab: 'work-packs' })}
-          open={id => { dialog.current?.close(); openSession(id) }} approvals={id => {
+          open={showSession} approvals={id => {
             setFailed(false)
             setApprovalTarget(id)
             setTab('approvals')
@@ -481,7 +490,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
                 </span>
               </div>
               <div className={css.decision}>
-                <button type="button" className={css.ghostBtn} onClick={() => { dialog.current?.close(); openSession(item.sessionId) }}>{t('session')}</button>
+                <button type="button" className={css.ghostBtn} onClick={() => showSession(item.sessionId)}>{t('session')}</button>
                 <div className={css.actions}>
                   {(['rejected', 'allowed-once'] as const).map(value => <button type="button" key={value}
                     aria-describedby={headingId + ' ' + headingId + '-tool'}

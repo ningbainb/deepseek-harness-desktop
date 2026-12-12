@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import { isValidCron } from '../../core/schedule.ts'
-import type { NewTaskInput, WorkflowDefinition } from '../../core/tasks.ts'
+import type { NewTaskInput, TaskRecord, WorkflowDefinition } from '../../core/tasks.ts'
 import { compilePilotWorkflow } from '../../core/workflow-compiler.ts'
 import { t, taskBoardLanguage } from '../locales.ts'
 import {
@@ -17,7 +17,7 @@ import {
 import css from '../board.module.css'
 
 /** New-task form overlay. */
-export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; draft?: NewTaskInput; onClose: () => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
+export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; draft?: NewTaskInput; onClose: (created?: TaskRecord) => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
   const [title, setTitle] = useState(draft?.title ?? '')
   const [description, setDescription] = useState(draft?.description ?? '')
   const [prompt, setPrompt] = useState(draft?.prompt ?? '')
@@ -101,7 +101,7 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
         }),
       }).catch(() => {})
     }
-    onClose()
+    onClose(task)
   }
 
   return (
@@ -202,7 +202,7 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
         {error !== undefined && <p className={css.formError}>{error}</p>}
 
         <footer className={css.modalFooter}>
-          <button type="button" className={css.ghostButton} onClick={onClose}>
+          <button type="button" className={css.ghostButton} onClick={() => onClose()}>
             {t('new.cancel')}
           </button>
           <button type="submit" className={css.primaryButton}>
