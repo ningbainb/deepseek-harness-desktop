@@ -10,6 +10,7 @@ import { TokenHeatmap } from './TokenHeatmap.tsx'
 import { UsageTrendChart } from './UsageTrendChart.tsx'
 import { ModelBreakdownChart } from './ModelBreakdownChart.tsx'
 import { DelegatedCostCard } from './DelegatedCostCard.tsx'
+import { CacheCostDetails, cacheCostPeriod } from './CacheCostDetails.tsx'
 import { EfficiencyTelemetryCard } from './EfficiencyTelemetryCard.tsx'
 import css from './balance.module.css'
 import { zh, type SettingsCardKey } from './locales.ts'
@@ -69,34 +70,32 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
   const isOfficialBalanceAvailable = state.totalBalance !== '--' && !state.error
   const totalDetails: MetricSub[] = [{ text: `共 ${stats?.totalTurns ?? 0} 轮对话` }]
   const coverage = stats?.usageCoverage
-  const tariffTotals = stats?.tariffTotals
+  const hasRates = stats?.todayTariffTotals !== undefined || stats?.tariffTotals !== undefined
+  const today = stats && cacheCostPeriod(stats.todayTariffTotals, stats.todayTokens)
+  const total = stats && cacheCostPeriod(stats.tariffTotals, stats.totalTokens)
   const todayDetails: MetricSub[] = []
-  if (stats?.todayTariffTotals) {
-    let unpriced = stats.todayTokens
-    for (const { currency, amount, pricedTokens } of stats.todayTariffTotals) {
-      unpriced -= pricedTokens
+  if (today) {
+    for (const { currency, amount } of today.rows) {
       todayDetails.push({ text: `${t('stats.priced')} ${currency} ${amount}` })
     }
-    if (unpriced > 0) todayDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(unpriced)} tokens` })
+    if (today.unpriced > 0) todayDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(today.unpriced)} tokens` })
   }
   todayDetails.push({
     text: `${t('stats.referencePrice')} ¥${formatCost(stats?.todayCost ?? 0)} · ${stats?.todayTurns ?? 0} ${t('stats.turnUnit')}`,
   })
   const cacheDetails: MetricSub[] = []
-  if (stats && tariffTotals) {
-    let unpriced = stats.totalTokens
-    for (const { currency, amount, cacheDelta, pricedTokens } of tariffTotals) {
-      unpriced -= pricedTokens
-      const premium = cacheDelta.startsWith('-')
+  if (total) {
+    for (const { currency, amount, difference, impact } of total.rows) {
       cacheDetails.push({
-        text: `${t(premium ? 'stats.netPremium' : 'stats.netSavings')} ${currency} ${premium ? cacheDelta.slice(1) : cacheDelta}`,
-        accent: !premium && cacheDelta !== '0',
+        text: `${t(impact)} ${currency} ${difference}`,
+        accent: impact === 'stats.netSavings',
       })
       totalDetails.push({ text: `${t('stats.priced')} ${currency} ${amount}` })
     }
-    if (unpriced > 0) totalDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(unpriced)} tokens` })
+    if (total.unpriced > 0) totalDetails.push({ text: `${t('stats.unpriced')} ${formatTokens(total.unpriced)} tokens` })
   }
-  if (!tariffTotals?.length) cacheDetails.push({
+  if (hasRates && !total) cacheDetails.push({ text: t('stats.comparisonUnavailable') })
+  else if (!total?.rows.length) cacheDetails.push({
     text: `${t('stats.referenceSavings')} ¥${formatCost(stats?.cacheSavedCost ?? 0)}`,
   })
   if (coverage && stats.totalTokens > 0) {
@@ -177,7 +176,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
               subs={totalDetails}
             />
             <MetricCard
-              label={t(tariffTotals ? 'stats.cacheRead' : 'stats.cacheSavings')}
+              label={t(hasRates ? 'stats.cacheRead' : 'stats.cacheSavings')}
               value={formatTokens(stats?.cacheSavedTokens ?? 0)}
               valueTitle={`${(stats?.cacheSavedTokens ?? 0).toLocaleString()} tokens`}
               subs={cacheDetails}
@@ -196,6 +195,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
             />
           </div>
 
+          {hasRates && <CacheCostDetails today={today} total={total} t={t} />}
           {delegatedCost && <DelegatedCostCard cost={delegatedCost} t={t} />}
           <EfficiencyTelemetryCard refreshKey={state.lastUpdated} />
 

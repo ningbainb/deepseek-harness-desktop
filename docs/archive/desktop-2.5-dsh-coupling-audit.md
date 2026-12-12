@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 508 |
 | public-experimental | 230 |
-| compatibility-patch | 120 |
+| compatibility-patch | 119 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -220,7 +220,6 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-session-title | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/cache-optimizer.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/capability-request.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-config-store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-file-lock.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
@@ -1329,7 +1328,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 4 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-use-cases.spec.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller.spec.ts | 11 | start |
-| runtime-lifecycle | packages/dsh-task-board/tests/work-home.spec.ts | 2 | start |
+| runtime-lifecycle | packages/dsh-task-board/tests/work-home.spec.ts | 3 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 6 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-network-faults.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-skill-invocation.mjs | 1 | start |
@@ -1355,7 +1354,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-desktop-compat/src/conversation-import-route.ts | 1 | create |
 | session | packages/dsh-desktop-compat/src/conversation-import-route.ts | 3 | get |
 | session | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 1 | get |
-| session | packages/dsh-desktop-compat/src/loop-guard.ts | 3 | get |
+| session | packages/dsh-desktop-compat/src/loop-guard.ts | 4 | get |
 | session | packages/dsh-desktop-compat/src/mcp-sync/authorization.ts | 1 | get |
 | session | packages/dsh-desktop-compat/src/routine-model-budget.ts | 3 | get |
 | session | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 2 | get |

@@ -1823,15 +1823,6 @@
       "controlled": true
     },
     {
-      "path": "packages/dsh-desktop-compat/src/cache-optimizer.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-llm",
-      "typeOnly": true,
-      "count": 1,
-      "classification": "compatibility-patch",
-      "controlled": true
-    },
-    {
       "path": "packages/dsh-desktop-compat/src/capability-request.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
@@ -10372,7 +10363,7 @@
       "category": "runtime-lifecycle",
       "path": "packages/dsh-task-board/tests/work-home.spec.ts",
       "operation": "start",
-      "count": 2
+      "count": 3
     },
     {
       "category": "runtime-lifecycle",
@@ -10528,7 +10519,7 @@
       "category": "session",
       "path": "packages/dsh-desktop-compat/src/loop-guard.ts",
       "operation": "get",
-      "count": 3
+      "count": 4
     },
     {
       "category": "session",

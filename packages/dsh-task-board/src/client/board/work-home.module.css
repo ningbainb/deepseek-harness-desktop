@@ -66,6 +66,25 @@
 .templates summary { width: fit-content; cursor: pointer; color: var(--dsw-alias-label-secondary); }
 .templates p { margin-block: 6px; }
 .journal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.journal [data-dsh-note]:focus {
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: 6px;
+}
+.matches { display: grid; gap: 3px; }
+.matches button {
+  display: grid;
+  min-width: 0;
+  padding: 5px 8px;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  text-align: start;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.matches button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.matches strong { font-weight: 500; }
 @container (max-width: 760px) {
   .toolbar .summary { margin-inline-start: 0; }
   .home .row button { max-width: 100%; white-space: normal; }

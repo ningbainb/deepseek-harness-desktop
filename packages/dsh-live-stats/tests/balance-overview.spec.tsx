@@ -1,13 +1,13 @@
 /** @vitest-environment jsdom */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { BalanceOverviewView } from '../src/client/BalanceOverviewView.tsx'
 import { DelegatedCostSettingsEntry } from '../src/client/DelegatedCostCard.tsx'
 import { mountBalanceSidebarEntry, USAGE_FOOTER_SELECTOR } from '../src/client/balance-sidebar.ts'
 import type { BalanceController, BalanceState } from '../src/client/balance-controller.ts'
 import css from '../src/client/balance.module.css'
-import { zh } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 
 afterEach(() => {
   cleanup()
@@ -96,6 +96,7 @@ describe('balance overview surface', () => {
     expect(text).toContain('1.2亿')
     expect(text).toContain('缓存节省')
     expect(text).toContain('约省 ¥0.5')
+    expect(view.queryByText(zh['stats.cacheComparison'])).toBeNull()
     expect(text).toContain('滚动 1 秒峰值')
     expect(text).toContain('45 tok/s')
   })
@@ -137,6 +138,43 @@ describe('balance overview surface', () => {
     expect(view.getAllByText('未匹配费率或用量 2 tokens')).toHaveLength(2)
     expect(view.getByText('参考价约 ¥0.0123 · 3 轮对话')).toBeTruthy()
     expect(view.getByText('缓存命中')).toBeTruthy()
+  })
+
+  it('expands exact per-currency cache comparisons and reports uncovered tokens for both periods', () => {
+    const usd = { currency: 'USD', amount: '123456.123456789012', cacheDelta: '0.000000000001', pricedTokens: 5 }
+    const view = render(<BalanceOverviewView controller={stubController({
+      stats: { ...stubStats, todayTokens: 8, totalTokens: 12, todayTariffTotals: [usd], tariffTotals: [
+        usd, { currency: 'CNY', amount: '1.6', cacheDelta: '-0.04', pricedTokens: 6 },
+      ] },
+    })} />)
+    const summary = view.getByText('缓存费用估算依据')
+    const details = summary.closest('details')!
+    expect(details.open).toBe(false)
+    fireEvent.click(summary)
+    expect(details.open).toBe(true)
+    const today = within(details).getByRole('region', { name: '今日' })
+    expect(today.textContent).toContain('已计价 5 / 8 tokens · 未计价 3 tokens')
+    expect(today.textContent).toContain('按模型费率估算USD 123456.123456789012')
+    expect(today.textContent).toContain('全部未命中时USD 123456.123456789013')
+    expect(today.textContent).not.toContain('CNY')
+    const all = within(details).getByRole('region', { name: '累计' })
+    expect(within(all).getByText('已计价 11 / 12 tokens · 未计价 1 token')).toBeTruthy()
+    expect(all.textContent).toContain('全部未命中时CNY 1.56')
+    expect(all.textContent).toContain('净增加CNY 0.04')
+    expect(all.textContent).toContain('净省USD 0.000000000001')
+    expect(details.textContent).toContain('以服务商账单为准')
+  })
+
+  it('does not invent costs for a negative baseline or coverage exceeding the period total', () => {
+    const row = { currency: 'USD', amount: '0.16', cacheDelta: '-0.17', pricedTokens: 2 }
+    const view = render(<BalanceOverviewView t={key => en[key]} controller={stubController({
+      stats: { ...stubStats, todayTokens: 2, totalTokens: 3, todayTariffTotals: [row],
+        tariffTotals: [{ ...row, cacheDelta: '0.01', pricedTokens: 4 }] },
+    })} />)
+    const details = view.getByText(en['stats.cacheComparison']).closest('details')!
+    expect(within(details).getAllByText(en['stats.comparisonUnavailable'])).toHaveLength(2)
+    expect(view.container.textContent).not.toContain('USD')
+    expect(view.container.textContent).not.toContain('Net savings')
   })
 
   it('displays actual model recovery, pacing and byte counters from the local runtime', async () => {

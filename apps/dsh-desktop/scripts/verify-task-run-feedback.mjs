@@ -1791,6 +1791,12 @@ async function verifyWorkHome(page, board, taskId) {
     const data = await (await fetch('/api/dsh-task-board/v3')).json()
     return data.tasks.find(item => item.id === id)?.journal?.at(-1)?.text === text
   }, { id: taskId, text: note })
+  const filter = board.getByRole('searchbox', { name: '筛选任务…' })
+  await filter.fill('quarter totals')
+  await home.locator('[data-dsh-note-results] button').filter({ hasText: note }).click()
+  await home.locator('[data-dsh-note]:focus').waitFor()
+  assert.equal(await filter.inputValue(), '')
+  if (process.env.DSH_WORK_HOME_CAPTURE) await page.screenshot({ path: join(process.env.DSH_WORK_HOME_CAPTURE, 'handoff.png') })
   await home.getByRole('button', { name: '起草下一步' }).click()
   const draft = board.getByRole('dialog', { name: '新建任务' })
   assert.ok((await draft.getByRole('textbox', { name: '执行 Prompt', exact: true }).inputValue()).includes(note))
@@ -1913,7 +1919,7 @@ async function verifyTaskReview() {
   const requestsBeforePreview = providerRequests
   const delivery = review.locator('[data-dsh-delivery-review]')
   const previewReply = await captureJsonReply(page, '/api/dsh-task-board/v3/delivery',
-    () => delivery.locator('summary').click(), 'GET')
+    () => delivery.locator(':scope > summary').click(), 'GET')
   assert.equal(previewReply.status, 200, 'Expected a private delivery preview for the accepted execution')
   assert.equal(previewReply.sourceVersion, accepted.sourceVersion)
   const { evidence, providers } = previewReply.body
@@ -1930,11 +1936,30 @@ async function verifyTaskReview() {
   assert.ok(await delivery.getByRole('button', { name: '授权并复核' }).isDisabled())
   const verifyChecklist = !withRepeatedReviews && !withRecap && !withTaskModelCost && !withGrowthReport
   if (verifyChecklist) {
+    const file = delivery.locator('[data-dsh-delivery-file]')
+    await file.locator(':scope > summary').click()
+    const picker = file.locator('input[type=file]')
+    const privateMarker = 'local-' + randomUUID()
+    const leaks = []
+    const onRequest = request => {
+      if (request.url().includes(privateMarker) || request.postData()?.includes(privateMarker)) leaks.push(request.method())
+    }
+    page.on('request', onRequest)
+    try {
+      const selectFile = data => picker.setInputFiles({ name: privateMarker + '.json', mimeType: 'application/json', buffer: Buffer.from(data) })
+      await selectFile('{"status":')
+      await file.getByText('文件不是有效的 JSON。', { exact: true }).waitFor()
+      await selectFile(JSON.stringify({ status: 'ready for review', privateMarker }))
+      await file.locator('[data-passed=true]').waitFor()
+      await file.getByRole('button', { name: '清除文件' }).click()
+      await file.locator('[data-passed]').waitFor({ state: 'hidden' })
+      assert.deepEqual(leaks, [])
+    } finally { page.off('request', onRequest) }
     await delivery.getByRole('checkbox', { name: '要求输出纯 JSON' }).uncheck()
     await delivery.getByRole('button', { name: '记住检查项', exact: true }).click()
     await delivery.getByRole('button', { name: '已记住检查项', exact: true }).waitFor()
   }
-  await delivery.locator('summary').click()
+  await delivery.locator(':scope > summary').click()
   assert.equal(providerRequests, requestsBeforePreview)
   assert.deepEqual(await page.evaluate(async path => (await fetch(path, { cache: 'no-store' })).json(), feedbackUrl), accepted)
   assert.deepEqual(await ledger(page), settled)
@@ -1962,12 +1987,12 @@ async function verifyTaskReview() {
   if (verifyChecklist) {
     const beforeRestore = providerRequests
     const reopened = review.locator('[data-dsh-delivery-review]')
-    await reopened.locator('summary').click()
+    await reopened.locator(':scope > summary').click()
     await reopened.getByText('所选本机检查已通过。', { exact: true }).waitFor()
     assert.equal(await reopened.getByRole('textbox', { name: /必含文字/u }).inputValue(), 'ready for review')
     await reopened.getByRole('button', { name: '忘记检查项', exact: true }).click()
     await reopened.getByText('已清除保存的检查项。本次输入仍可使用。', { exact: true }).waitFor()
-    await reopened.locator('summary').click()
+    await reopened.locator(':scope > summary').click()
     assert.equal(providerRequests, beforeRestore)
   }
   if (withTaskModelCost) {

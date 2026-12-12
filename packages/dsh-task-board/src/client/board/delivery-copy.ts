@@ -20,6 +20,12 @@ const zh = {
   temporary: '仅供核对和复制，原答复、文件和验收状态保持不变。',
   manualNote: '手动修改只在本机检查，保留原答和验收状态。关闭任务前请复制副本。',
   copyDraft: '复制待核对草稿',
+  fileTitle: '核对本机文件', chooseFile: '选择文件', changeFile: '重新选择', clearFile: '清除文件',
+  fileHelp: '按上方条件核对 UTF-8 文本、Markdown、JSON 或 CSV，最多 256 KiB。JSON 文件始终检查语法。文件名和内容不上传，结果不改变验收状态。',
+  fileType: '请选择 .txt、.md、.markdown、.json 或 .csv 文本文件。', fileLarge: '文件超过 256 KiB，请选择较小的文件。',
+  fileReading: '正在本机读取文件。', fileError: '无法读取文件，请确认文件可用且为 UTF-8 纯文本。',
+  fileEmpty: '文件没有可核对的内容。', fileInvalid: '文件不是有效的 JSON。',
+  fileCriteria: '请在上方填写必含文字或勾选 JSON 检查。', fileValid: 'JSON 语法正确。尚未设置其他检查条件。',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -42,6 +48,12 @@ const en: Record<keyof typeof zh, string> = {
   temporary: 'Review and copy only. The original reply, files and acceptance decision stay unchanged.',
   manualNote: 'Edits stay local and leave the reply and acceptance decision unchanged. Copy them before closing.',
   copyDraft: 'Copy draft for review',
+  fileTitle: 'Check a local file', chooseFile: 'Choose file', changeFile: 'Choose another file', clearFile: 'Clear file',
+  fileHelp: 'Apply the checks above to UTF-8 text, Markdown, JSON or CSV up to 256 KiB. JSON syntax is always checked for JSON files. Names and contents stay local. Acceptance is unchanged.',
+  fileType: 'Choose a .txt, .md, .markdown, .json or .csv text file.', fileLarge: 'File exceeds 256 KiB. Choose a smaller file.',
+  fileReading: 'Reading locally.', fileError: 'Could not read this file. Check that it is available and contains UTF-8 text.',
+  fileEmpty: 'The file has no content to check.', fileInvalid: 'The file is not valid JSON.',
+  fileCriteria: 'Add required text or enable JSON checks above.', fileValid: 'Valid JSON syntax. No other checks are selected.',
 }
 
 export const deliveryCopy = () => taskBoardLanguage() === 'en' ? en : zh

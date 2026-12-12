@@ -204,7 +204,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         <input
           className={css.search}
           type="search"
-          placeholder={t('board.search')}
+          placeholder={t(home ? 'work.search' : 'board.search')}
           value={filter}
           onChange={event => { setFilter(event.target.value) }}
           aria-label={t('board.search')}
@@ -270,7 +270,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         </section>
       )}
 
-      {home && <WorkHome controller={controller} snapshot={snapshot} drafts={drafts} draft={input => { setDraft(input); setShowNew(true) }}/>}
+      {home && <WorkHome controller={controller} snapshot={snapshot} drafts={drafts} filter={filter} clearFilter={() => setFilter('')}
+        draft={input => { setDraft(input); setShowNew(true) }}/>}
       {snapshot.tasks.length === 0 && wfState.pendingApprovals.length === 0 && (
         <section className={css.emptyHero} data-dsh-board-empty-hero="" aria-label={t('board.emptyHero.title')}>
           <EmptyStateWhaleArt className={css.emptyHeroArt} />

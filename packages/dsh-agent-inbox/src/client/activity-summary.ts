@@ -4,6 +4,23 @@ export type Filter = 'all' | 'attention' | 'deliveries'
 const needsAttention = new Set(['approval', 'question', 'failed', 'interrupted', 'blocked'])
 type FollowUpRun = { taskId: string; eventId: string }
 
+// The session catalog falls back to the internal ID when a title is missing.
+// Neither the shortcuts nor local search should surface that fallback.
+function label(row: ActivityRow, value?: string) {
+  const text = value?.trim()
+  return text && text !== row.taskId && text !== row.sessionId && text !== row.eventId && text !== row.requestId ? text : ''
+}
+
+export function findActivity(rows: ActivityRow[], query: string, sessionTitle: (id: string) => string) {
+  const term = query.trim().toLowerCase()
+  return rows.flatMap(row => {
+    const session = label(row, sessionTitle(row.sessionId))
+    const title = label(row, row.title) || session
+    if (term && ![title, session, row.model].some(text => text?.toLowerCase().includes(term))) return []
+    return [{ row, title, session }]
+  })
+}
+
 /** The host orders executions newest first. Older attempts remain in history. */
 export function groupActivity(rows: ActivityRow[], sources = summarizeSources()) {
   const attention: ActivityRow[] = []
@@ -12,11 +29,13 @@ export function groupActivity(rows: ActivityRow[], sources = summarizeSources())
   const reviewed = new Map(sources.followUpRuns.map(run => [run.taskId, run.eventId]))
   const stale = new Set<string>()
   const needsWork = new Set<ActivityRow>()
+  const followUpTitles = new Map<string, string>()
   for (const row of rows) {
     const status = row.status
     const task = row.eventType === 'task/run' ? row.taskId : undefined
     const historical = task !== undefined && latest.has(task)
     if (task !== undefined) latest.add(task)
+    if (task && !historical && sources.followUps.includes(task)) followUpTitles.set(task, label(row, row.title))
     // A board update can arrive before review hints are refreshed. Drop the old
     // shortcut as soon as the same task has a different, newer execution.
     if (task && !historical && reviewed.has(task) && (status !== 'completed' || reviewed.get(task) !== row.eventId)) stale.add(task)
@@ -29,7 +48,7 @@ export function groupActivity(rows: ActivityRow[], sources = summarizeSources())
   }
   const followUps = sources.followUps.filter(id => !stale.has(id))
   const extraPending = sources.approvals + followUps.length - needsWork.size
-  return { all: rows, attention, deliveries, needsWork, followUps, extraPending }
+  return { all: rows, attention, deliveries, needsWork, followUps, followUpTitles, extraPending }
 }
 
 type Source = Record<string, unknown>

@@ -8,6 +8,29 @@ export function taskWorkspace(task: TaskRecord): string | undefined {
   return !id || id === 'legacy' || id === 'shared' ? undefined : id
 }
 
+const fold = (value: string) => value.normalize('NFKC').toLowerCase()
+
+/** Search the visible tasks' current notes only. The result holds references,
+ * never a separate index that could outlive a deletion or workspace switch. */
+export function searchJournal(tasks: readonly TaskRecord[], query: string) {
+  const words = [...new Set(fold(query).trim().split(/\s+/u).filter(Boolean))]
+  const matches: { task: TaskRecord; note: JournalEntry }[] = []
+  if (!words.length) return matches
+  for (const task of tasks) {
+    if (!task.journal?.length || task.personalRoutineOwner !== undefined) continue
+    const scope = taskWorkspace(task)
+    const title = fold(task.title)
+    for (const note of task.journal) {
+      if (note.workspaceId !== scope) continue
+      const text = fold(note.text)
+      if (words.some(word => text.includes(word)) && words.every(word => text.includes(word) || title.includes(word))) {
+        matches.push({ task, note })
+      }
+    }
+  }
+  return matches.sort((a, b) => b.note.at - a.note.at)
+}
+
 function terms(input: string) {
   const tokens = new Set<string>()
   for (const match of input.slice(0, 1200).normalize('NFKC').toLowerCase().matchAll(/\p{Script=Han}+|[\p{L}\p{N}_-]+/gu)) {

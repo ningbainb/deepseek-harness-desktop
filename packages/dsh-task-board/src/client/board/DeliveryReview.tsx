@@ -16,15 +16,88 @@ interface Preview {
   checklist?: DeliveryChecklist
 }
 
-function Checks({ result, original = false }: { result: ReturnType<typeof checkLocalDelivery>; original?: boolean }) {
+function Checks({ result, invalid }: { result: ReturnType<typeof checkLocalDelivery>; invalid?: string }) {
   const labels = deliveryCopy()
   return <div role="status" className={styles.checks} data-passed={result.passed}>
     {result.passed && t('delivery.localPass')}
     {result.missing.length > 0 && <div>{t('delivery.missing')}{' · '}{result.missing.join(' / ')}</div>}
-    {result.invalidJson && <div>{original ? t('delivery.invalidJson') : labels.invalid}</div>}
+    {result.invalidJson && <div>{invalid ?? labels.invalid}</div>}
     {result.needsObject && <div>{labels.object}</div>}
     {result.missingKeys.length > 0 && <div>{labels.missing}{' · '}{result.missingKeys.join(' / ')}</div>}
   </div>
+}
+
+const FILE_LIMIT = 256 * 1024
+type LocalFile = { name: string; text: string; json: boolean }
+
+/** Only this mounted picker holds the selected document. Nothing goes back to the review request. */
+function FileChecks({ criteria, fields }: { criteria: DeliveryCriteria; fields: string }) {
+  const labels = deliveryCopy()
+  const input = useRef<HTMLInputElement>(null)
+  const reader = useRef<FileReader>()
+  const [file, setFile] = useState<LocalFile | 'fileReading' | 'fileType' | 'fileLarge' | 'fileError' | 'fileEmpty'>()
+  const cancel = () => {
+    const active = reader.current
+    reader.current = undefined
+    if (active) { active.onloadend = null; active.abort() }
+  }
+  useEffect(() => cancel, [])
+  const choose = (selected?: File) => {
+    cancel()
+    if (!selected) return setFile(undefined)
+    const { name, size } = selected
+    if (!/\.(?:txt|md|markdown|json|csv)$/iu.test(name)) return setFile('fileType')
+    if (size > FILE_LIMIT) return setFile('fileLarge')
+    if (!size) return setFile('fileEmpty')
+    setFile('fileReading')
+    const next = reader.current = new FileReader()
+    next.onloadend = () => {
+      if (reader.current !== next) return
+      reader.current = undefined
+      const bytes = next.result
+      if (!bytes || typeof bytes === 'string' || next.error || bytes.byteLength !== size) return setFile('fileError')
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(text)) return setFile('fileError')
+        if (!text.trim()) return setFile('fileEmpty')
+        setFile({ name, text, json: /\.json$/iu.test(name) })
+      } catch { setFile('fileError') }
+    }
+    try { next.readAsArrayBuffer(selected) } catch { cancel(); setFile('fileError') }
+  }
+  const checks = useMemo(() => typeof file === 'object'
+    ? checkLocalDelivery(file.text, { json: file.json || criteria.json, terms: criteria.terms }, criteria.json ? fields : '')
+    : undefined, [file, criteria.json, criteria.terms, fields])
+  return <div className={css.delivery}>
+    <p className={css.scheduleMeta}>{labels.fileHelp}</p>
+    <div className={css.moveRow}>
+      <input ref={input} type="file" hidden accept=".txt,.md,.markdown,.json,.csv" aria-label={labels.chooseFile}
+        onChange={event => {
+          const selected = event.currentTarget.files?.[0]
+          event.currentTarget.value = ''
+          choose(selected)
+        }} />
+      <button type="button" className={css.ghostButton} onClick={() => input.current?.click()}>
+        {file ? labels.changeFile : labels.chooseFile}
+      </button>
+      {file && <button type="button" className={css.ghostButton} onClick={() => choose()}>{labels.clearFile}</button>}
+    </div>
+    {typeof file === 'string' && <p role="status" className={file === 'fileReading' ? css.scheduleMeta : css.executionError}>{labels[file]}</p>}
+    {typeof file === 'object' && checks && <>
+      <bdi className={css.scheduleMeta}>{file.name}</bdi>
+      {criteria.json || criteria.terms.trim() || checks.invalidJson ? <Checks result={checks} invalid={labels.fileInvalid} /> :
+        <p role="status" className={css.scheduleMeta}>{file.json ? labels.fileValid : labels.fileCriteria}</p>}
+    </>}
+  </div>
+}
+
+function LocalFileReview({ criteria, fields }: { criteria: DeliveryCriteria; fields: string }) {
+  const [opened, setOpened] = useState(false)
+  return <details className={css.workflowAccordion} data-dsh-delivery-file=""
+    onToggle={event => { event.stopPropagation(); setOpened(event.currentTarget.open) }}>
+    <summary className={css.workflowSummary}><span>{deliveryCopy().fileTitle}</span></summary>
+    {opened && <FileChecks criteria={criteria} fields={fields} />}
+  </details>
 }
 
 function Changes({ original, text }: { original: string; text: string }) {
@@ -211,7 +284,7 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
         placeholder={labels.fields} spellCheck={false} value={fields} onChange={event => edit({ fields: event.target.value })} />
       <p className={css.scheduleMeta}>{labels.private}</p>
     </>}
-    {criteria.json || criteria.terms.trim() ? <Checks result={local} original /> : <p className={css.scheduleMeta}>{t('delivery.local')}</p>}
+    {criteria.json || criteria.terms.trim() ? <Checks result={local} invalid={t('delivery.invalidJson')} /> : <p className={css.scheduleMeta}>{t('delivery.local')}</p>}
     {conflict ? <div className={css.moveRow}>
       <span role="alert" className={css.executionError}>{labels.conflict}</span>
       <button type="button" className={css.ghostButton} disabled={busy}
@@ -227,6 +300,7 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
       <p className={css.scheduleMeta}>{t('delivery.unfenced')}</p>
       <Revision text={clean} origin="local" context={context} />
     </>}
+    <LocalFileReview criteria={criteria} fields={fields} />
     {providers.length > 0 ? <>
       <div className={css.workflowGrid}>
         <select className={css.input} value={provider} aria-label={t('skillEvaluation.provider')} disabled={busy}

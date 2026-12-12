@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { BoardController, ControllerSnapshot } from '../../core/controller.ts'
 import { digestExecutionPrompt } from '../../core/execution.ts'
 import { taskExecutionPrompt, type TaskRecord, type NewTaskInput, type JournalEntry } from '../../core/tasks.ts'
 import { Templates, type TemplateDrafts } from './WorkTemplates.tsx'
-import { selectContext, taskWorkspace } from '../../core/work-context.ts'
+import { searchJournal, selectContext, taskWorkspace } from '../../core/work-context.ts'
 import { promptDay, rhythmCron, type WorkRhythm } from '../../core/work-rhythm.ts'
 import { TASK_REVIEW_OPPORTUNITIES_PATH, parseTaskReviewStats, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import { formatScheduleTime, formatTime } from './TaskCard.tsx'
@@ -110,7 +110,7 @@ function Journal({ task, controller, snapshot, draft, drafts, identity }: {
       ...(body ? { hasJournalContext: true } : {}),
       ...(workspaceId ? { pinnedWorkspace: workspaceId } : {}) })
   }
-  const renderNote = (note: JournalEntry, i: number) => <div className={styles.row} key={i}>
+  const renderNote = (note: JournalEntry, i: number) => <div className={styles.row} key={i} tabIndex={-1} data-dsh-note={i}>
     <span>{note.workspaceId !== workspaceId && (note.workspaceId ? controller.workspaceTitle(note.workspaceId) : t('work.unbound')) + ' · '}
       {t(`work.${note.kind}`)} · {formatTime(note.at)}</span>
     <span className={styles.note}>{note.text}</span>
@@ -146,9 +146,29 @@ function Journal({ task, controller, snapshot, draft, drafts, identity }: {
   </div>
 }
 
-export function WorkHome({ controller, snapshot, draft, drafts }: {
-  controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: WorkDrafts
+function NoteMatches({ tasks, query, controller, open }: {
+  tasks: TaskRecord[]; query: string; controller: BoardController; open(task: TaskRecord, note: JournalEntry): void
 }) {
+  const [limit, setLimit] = useState(4)
+  const matches = useMemo(() => searchJournal(tasks, query), [tasks, query])
+  return <div className={styles.matches} data-dsh-note-results="">
+    <span role="status">{t('work.matches', { count: String(matches.length) })}</span>
+    {matches.slice(0, limit).map(({ task, note }, index) => <button key={index} type="button"
+      onClick={() => open(task, note)}>
+      <span>{note.workspaceId ? controller.workspaceTitle(note.workspaceId) : t('work.unbound')} · {task.title} · {t(`work.${note.kind}`)} · {formatTime(note.at)}</span>
+      <strong>{note.text}</strong>
+    </button>)}
+    {matches.length > limit && <button type="button" onClick={() => setLimit(limit + 8)}>{t('work.moreNotes')}</button>}
+  </div>
+}
+
+export function WorkHome({ controller, snapshot, draft, drafts, filter, clearFilter }: {
+  controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: WorkDrafts
+  filter: string; clearFilter(): void
+}) {
+  const home = useRef<HTMLElement>(null)
+  const jump = useRef<{ id: string; note: JournalEntry }>()
+  const query = useDeferredValue(snapshot.boardOpen ? filter.trim() : '')
   const [scope, setScope] = useState('')
   const [id, setId] = useState('')
   const [stats, setStats] = useState<TaskReviewStats>()
@@ -163,6 +183,14 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
   const task = visible.find(row => row.id === id) ?? visible[0]
   const workspace = task && taskWorkspace(task)
   const identity = JSON.stringify([task?.id, workspace])
+  useEffect(() => {
+    if (query || !jump.current) return
+    const target = jump.current
+    jump.current = undefined
+    if (!task || target.id !== task.id) return
+    const index = task.journal?.filter(note => note.workspaceId === workspace).reverse().indexOf(target.note)
+    if (index !== undefined && index >= 0) home.current?.querySelector<HTMLElement>(`[data-dsh-work-journal] [data-dsh-note="${index}"]`)?.focus()
+  }, [query, task, workspace])
   // An unrelated completion can move a row to the top while the user is editing this project.
   useEffect(() => { if (task) setId(task.id) }, [task?.id])
   useEffect(() => {
@@ -199,7 +227,7 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
       window.removeEventListener('focus', refresh)
     }
   }, [controller, snapshot.boardOpen])
-  return <section className={styles.home} aria-label={t('work.home')} data-dsh-work-home="">
+  return <section ref={home} className={styles.home} aria-label={t('work.home')} data-dsh-work-home="">
     <div className={`${styles.row} ${styles.toolbar}`}>
       <strong>ningbainb</strong>
       <select aria-label={t('work.project')} value={scope} onChange={e => { setScope(e.target.value); setId('') }}>
@@ -218,6 +246,8 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
         <button type="button" className={css.ghostButton} onClick={() => window.dispatchEvent(new Event('dsh:task-board:open-review'))}>{t('work.manage')}</button>
       </>}
     </div>
+    {query && snapshot.boardOpen && <NoteMatches key={JSON.stringify([scope, query])} tasks={visible} query={query} controller={controller}
+      open={(row, note) => { jump.current = { id: row.id, note }; setId(row.id); clearFilter() }}/>}
     {stats?.rhythms?.map(item => {
       const row = visible.find(candidate => candidate.id === item.taskId)
       return row && snapshot.boardOpen && <Suggestion key={row.id + ':' + row.updatedAt} item={item} task={row} controller={controller} onConfirm={setId}/>

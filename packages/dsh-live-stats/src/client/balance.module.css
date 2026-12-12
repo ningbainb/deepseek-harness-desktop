@@ -311,6 +311,67 @@ html[data-dsh-balance-active]:not([data-dsh-taskboard-active]):not([data-dsh-ssh
   color: var(--dsw-alias-state-success-primary, #10b981);
 }
 
+.cacheComparison {
+  container-type: inline-size;
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.cacheComparison > summary {
+  width: fit-content;
+  padding: 3px 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cacheComparison > summary:is(:hover, :focus-visible) {
+  color: var(--dsw-alias-brand-primary);
+}
+
+.cacheComparison > p {
+  margin: 6px 0;
+}
+
+.costPeriod {
+  margin-top: 10px;
+  padding: 10px 14px;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+
+.costHeading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.costHeading h3,
+.costRow dd {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.costRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 620px) {
+  .costRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .delegatedCostCard {
   margin-top: 12px;
   margin-bottom: 14px;

@@ -3,13 +3,26 @@ import { createHash } from 'node:crypto'
 import { discoverWorkRhythms } from '../src/host/task-review-stats-sqlite.ts'
 import { promptDay, renderRunDate } from '../src/core/work-rhythm.ts'
 import { inferRhythm, parseRhythm, rhythmCron } from '../src/core/work-rhythm.ts'
-import { portableDraft, readPortableDraft, selectContext } from '../src/core/work-context.ts'
+import { portableDraft, readPortableDraft, searchJournal, selectContext } from '../src/core/work-context.ts'
 import { InMemoryTaskStore, normalizeTaskRecord } from '../src/core/store.ts'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import { BoardController } from '../src/core/controller.ts'
 import type { ExecutionService } from '../src/core/execution.ts'
 
 const when = (day: number, hour = 9, minute = 0) => new Date(2026, 10, day, hour, minute).getTime()
+
+it('finds original handoff notes by title and text without bringing back a previous workspace', () => {
+  const task: TaskRecord = { ...createTask({ title: 'Invoice', prompt: '', description: '', pinnedWorkspace: 'finance' }, 1, 'one'),
+    journal: [
+      { kind: 'next', text: 'Check Q2', workspaceId: 'other', at: 3 },
+      { kind: 'decision', text: '保留 Ｑ２', workspaceId: 'finance', at: 2 },
+      { kind: 'reference', text: 'Q2 workbook', workspaceId: 'finance', at: 1 },
+    ] }
+  expect(searchJournal([task], 'invoice q2').map(item => item.note.text)).toEqual(['保留 Ｑ２', 'Q2 workbook'])
+  expect(searchJournal([task], 'invoice')).toEqual([])
+  expect(searchJournal([task], '  ')).toEqual([])
+  expect(searchJournal([{ ...task, journal: [] }], 'Q2')).toEqual([])
+})
 
 it('rejects sparse dates, same-day bursts, unstable or stale patterns and accepts weekly recurrence', () => {
   const now = when(16, 12)

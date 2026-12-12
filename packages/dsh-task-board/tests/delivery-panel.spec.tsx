@@ -20,6 +20,75 @@ async function fill(field: HTMLTextAreaElement, text: string) {
   })
 }
 
+it('keeps file checks local, checks JSON even without criteria and discards replaced or closed files', async () => {
+  document.documentElement.lang = 'en'
+  const evidence = { prompt: 'Summarize', answer: 'Original reply', proof: 'run', tools: 0, errors: 0 }
+  const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ evidence, providers: [] }) }))
+  vi.stubGlobal('fetch', fetch)
+  const read = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+  const lastReader = () => read.mock.contexts.at(-1) as FileReader
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<DeliveryReview taskId="task" executionId="run" sourceVersion="version" />))
+    const toggle = (details: HTMLDetailsElement, open: boolean) => act(async () => {
+      details.open = open
+      details.dispatchEvent(new Event('toggle'))
+    })
+    await toggle(host.querySelector('details')!, true)
+    const panel = host.querySelector<HTMLDetailsElement>('[data-dsh-delivery-file]')!
+    await toggle(panel, true)
+    const select = (file: File) => {
+      const field = panel.querySelector<HTMLInputElement>('input[type=file]')!
+      Object.defineProperty(field, 'files', { configurable: true, value: [file] })
+      field.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    const upload = (file: File) => act(async () => {
+      const before = read.mock.calls.length
+      select(file)
+      if (read.mock.calls.length !== before) await new Promise<void>(resolve => {
+        lastReader().addEventListener('loadend', () => resolve(), { once: true })
+      })
+    })
+    await upload(new File(['x'.repeat(256 * 1024 + 1)], 'large.txt'))
+    expect(panel.textContent).toContain('exceeds 256 KiB')
+    await upload(new File(['binary'], 'private.docx'))
+    expect(read).not.toHaveBeenCalled()
+    for (const bytes of [[65, 0, 66], [0xc3, 0x28]]) {
+      await upload(new File([new Uint8Array(bytes)], 'invalid.csv'))
+      expect(panel.textContent).toContain('Could not read')
+    }
+    await upload(new File(['x'.repeat(256 * 1024)], 'summary.md'))
+    expect(panel.textContent).toContain('Add required text')
+    expect(panel.querySelector('[data-passed]')).toBeNull()
+    await upload(new File(['{bad}'], 'broken.JSON'))
+    expect(panel.textContent).toContain('The file is not valid JSON')
+    const local = new File(['\uFEFF{"id":42,"memo":"private content"}'], 'private.json')
+    await upload(local)
+    expect(panel.textContent).toContain('Valid JSON syntax')
+    expect(panel.querySelector('[data-passed]')).toBeNull()
+    await fill(host.querySelector('textarea')!, 'memo')
+    await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    const keys = host.querySelector<HTMLTextAreaElement>('textarea[aria-label*="top-level"]')!
+    await fill(keys, 'id\ntotal')
+    expect(panel.textContent).toContain('Missing top-level fields · total')
+    await fill(keys, 'id')
+    expect(panel.querySelector('[data-passed=true]')).not.toBeNull()
+    expect(host.textContent).toContain('The original reply is not valid JSON')
+    expect(host.textContent).not.toContain('private content')
+    await act(async () => { select(local); panel.querySelectorAll('button')[1]!.click() })
+    expect(lastReader().readyState).toBe(FileReader.DONE)
+    expect(panel.textContent).not.toContain('private.json')
+    await upload(local)
+    await toggle(panel, false)
+    await toggle(panel, true)
+    expect(panel.textContent).not.toContain('private.json')
+    expect(panel.querySelector('[data-passed]')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+  } finally { read.mockRestore(); await act(async () => root.unmount()) }
+})
+
 it('refreshes checks on reopen, keeps unsaved edits and can forget without a readable answer', async () => {
   document.documentElement.lang = 'en'
   const evidence = { prompt: 'Return JSON only', answer: '{}', proof: 'run', tools: 0, errors: 0 }

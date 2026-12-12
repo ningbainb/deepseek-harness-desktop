@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { groupActivity, observeActivityHints, summarizeSources } from '../src/client/activity-summary.ts'
+import { findActivity, groupActivity, observeActivityHints, summarizeSources } from '../src/client/activity-summary.ts'
 import type { ActivityStatus } from '../src/workbench/types.ts'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -31,6 +31,32 @@ it('links a single task workflow directly and routes other approval sets to the 
   expect(hints('pilot:a').approvalTarget).toEqual({ openApprovals: true })
   expect(summarizeSources(undefined, { mode: 'off', rhythms: [{}], repeatedTasks: [{ skillOpportunity: true }] }))
     .toMatchObject({ schedules: 0, skills: 0, approvals: 0 })
+})
+
+it('finds only loaded titles, session names and models without matching internal identifiers', () => {
+  const row = { hostId: 'host', sessionId: 'private-session', taskId: 'private-task', eventId: 'private-event',
+    eventType: 'task/run', status: 'completed' as const, timestamp: 1, detailRef: 'private-detail' }
+  const rows = [{ ...row, title: '月报', model: 'Local-XL' }, { ...row, sessionId: 's', eventId: 'b' }]
+  const session = (id: string) => id === 's' ? 'Research notes' : id
+  const search = (text: string) => findActivity(rows, text, session).map(item => item.row)
+  expect(search('  ')).toEqual(rows)
+  expect(search('月报')).toEqual([rows[0]])
+  expect(search(' local-xl ')).toEqual([rows[0]])
+  expect(search('NOTES')).toEqual([rows[1]])
+  expect(search('private')).toEqual([])
+  expect(findActivity(rows, '', session)[0].session).toBe('')
+})
+
+it('keeps each follow-up target in review order and labels only the latest loaded task run', () => {
+  const run = { hostId: 'h', sessionId: 's', eventType: 'task/run', status: 'completed' as const, timestamp: 1 }
+  const hints = summarizeSources(undefined, { mode: 'active', followUpTasks: ['b', 'unloaded', 'a', 'b'] })
+  const groups = groupActivity([
+    { ...run, eventId: '1', taskId: 'a', title: 'Current' },
+    { ...run, eventId: '2', taskId: 'b', title: 'b' },
+    { ...run, eventId: '3', taskId: 'a', title: 'Historical' },
+  ], hints)
+  expect(groups.followUps).toEqual(['b', 'unloaded', 'a'])
+  expect(groups.followUps.map(id => groups.followUpTitles.get(id) || '')).toEqual(['', '', 'Current'])
 })
 
 it('keeps history but counts only outstanding task runs and exact reviewed deliveries', () => {

@@ -199,6 +199,7 @@
       "features": [
         "scoped-agent-activity-cursor-and-single-use-reviewed-mobile-decisions",
         "work-inbox-filters-deliveries-and-pending-actions-with-task-workflow-skill-and-pack-navigation",
+        "work-inbox-searches-loaded-activity-locally-opens-each-review-and-suspends-hidden-subscriptions",
         "work-inbox-matches-current-execution-verdicts-and-focuses-selected-approvals",
         "current-run-feedback-follow-up-requires-active-local-review-and-exact-source",
         "local-owner-approval-decisions",
@@ -545,6 +546,7 @@
       "features": [
         "work-home-project-handoffs-workspace-scoped-bounded-context-and-inactive-workflow-template-preview",
         "workspace-drafts-remain-isolated-during-session-start-and-delivery-revisions-survive-unrelated-saves",
+        "board-search-jumps-to-scoped-handoff-notes-without-persisting-a-search-index-or-switching-projects",
         "workflow-template-local-file-import-plain-language-editor-validated-download-and-clipboard",
         "workflow-templates-retain-inactive-time-hints-and-request-review-before-sharing-private-text",
         "owner-and-workspace-scoped-task-checklists-survive-restarts-with-revision-safe-removal-and-no-model-authority",
@@ -558,6 +560,7 @@
         "dated-work-suggestions-require-day-matched-reviewed-runs-and-only-substitute-on-authorized-automatic-runs",
         "delivery-review-checks-committed-turn-before-budgeted-text-repair-and-independent-verification",
         "local-json-field-validation-and-bounded-diff-for-editable-delivery-copies",
+        "user-selected-local-text-deliverables-are-checked-without-sending-file-content-to-the-host-or-a-model",
         "closed-task-board-suspends-pilot-refresh",
         "one-use-trigger-approval-bound-to-pending-event-and-current-workflow-revision",
         "read-only-run-summaries-through-cordis",
@@ -758,6 +761,7 @@
         "bounded-balance-query-and-retry",
         "request-time-cache-tariff-deltas-separated-by-currency-and-unpriced-coverage",
         "independent-reasoning-rates-require-provider-split-and-are-preserved-in-uncached-comparisons",
+        "expandable-cache-comparisons-use-recorded-prices-and-show-unpriced-tokens-by-period",
         "per-attempt-routing-and-provider-usage-preserve-report-day-and-ignore-empty-stream-trailers",
         "reported-attempts-survive-retries-and-provisional-usage-is-retracted-on-an-aborted-turn",
         "model-capability-observations-bounded-recovery-and-tool-context-reuse",

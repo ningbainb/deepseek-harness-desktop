@@ -413,6 +413,24 @@
 .workFilters .ghostBtn, .workSuggestions .ghostBtn { min-height: 28px; padding: 3px 7px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
 .workFilters .ghostBtn[aria-pressed='true'] { background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-state-business-primary); }
 .workSuggestions .ghostBtn { color: var(--dsw-alias-state-business-primary); }
+.activitySearch {
+  flex: 1 1 176px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+.activitySearch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.followUps { min-width: 0; font-size: 12px; }
+.followUps[open] { flex-basis: 100%; }
+.followUps summary { cursor: pointer; color: var(--dsw-alias-state-business-primary); padding: 6px 7px; border-radius: 8px; }
+.followUps summary:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.workSuggestions .followUps .ghostBtn { display: block; max-width: 100%; text-align: start; }
 .dialog .activityMessage { align-self: center; margin-block: auto; }
 
 @media (max-width: 620px) {

@@ -4,11 +4,13 @@
 
 ### 本次亮点
 
-在新会话选择「工作首页」，或从任务看板打开。选择工作区，记下关键决策、参考资料和下一步，就能生成一份可编辑的续办草稿。只有你确认后才会执行。工作流模板包含标题、指令和可选的时间规则，分享前请检查指令中的隐私信息。
+在新会话选择「工作首页」，或从任务看板打开。选择工作区，记下关键决策、参考资料和下一步，就能生成一份可编辑的续办草稿。也可以用看板搜索框查找交接记录，直接回到原文。只有你确认后才会执行。
 
 如果几次相同的工作只改了当天日期，托管预览会标出「执行当天」。确认后仅定时执行替换日期。分享工作流前可直接编辑标题和指令，保存为本机 JSON 文件。
 
-从电子表格复制多行到私人表格，可以先核对列名和错误行，再整批保存或撤销。已有表格可改列名和加列。成果验收支持在本机核对 JSON 必填字段，对照原答和修订副本。模型设置里的「检查模型配置」会读取最新目录，允许手动改用同一供应商的可选模型，并支持撤销。检查不会发送对话，目录结果不代表实际推理成功。
+从电子表格复制多行到私人表格，可以先核对列名和错误行，再整批保存或撤销。已有表格可改列名和加列。任务详情的「核对本机文件」可检查 256 KiB 以内的 UTF-8 文本、Markdown、JSON 或 CSV 文件。文件内容留在本机，核对范围限于指定文字、JSON 语法和要求的顶层字段。
+
+模型设置里的「检查模型配置」会读取最新目录，允许手动改用同一供应商的可选模型，并支持撤销。检查不会发送对话，目录结果不代表实际推理成功。
 
 #### 8.0 个人 AI 工作系统
 
@@ -158,11 +160,13 @@ Windows 本机验收使用隔离的 Electron 测试资料和本地模型夹具�
 
 ### Highlights
 
-Open Work home from a blank conversation or Task Board. Choose a workspace, save project decisions and references, and review an editable draft for the next session. Saving a draft never runs it. Workflow templates include a title, a prompt and an optional schedule. Check prompt text for private information before sharing.
+Open Work home from a blank conversation or Task Board. Choose a workspace, save project decisions and references, and review an editable draft for the next session. Use the board search to jump to a handoff note. Saving a draft never runs it.
 
 For recurring work where only the date changes, the preview highlights the run date. Once approved, only scheduled runs replace it. You can edit a workflow title and instructions before saving a local JSON file to share.
 
-Paste rows from a spreadsheet, review mapped columns and errors, then save or undo the batch. Rename or add columns without changing existing records. Check required JSON fields locally and compare the original answer with a revised copy. In model settings, refresh the catalog to select a replacement from the same provider or undo that change. Catalog checks send no conversation content and cannot confirm inference availability.
+Paste rows from a spreadsheet, review mapped columns and errors, then save or undo the batch. Rename or add columns without changing existing records. In task details, use Check a local file for UTF-8 text, Markdown, JSON or CSV files up to 256 KiB. The file stays on the device. Checks cover required text, JSON syntax and specified top-level fields.
+
+In model settings, refresh the catalog to select a replacement from the same provider or undo that change. Catalog checks send no conversation content and cannot confirm inference availability.
 
 #### 8.0 Personal AI workspace
 
