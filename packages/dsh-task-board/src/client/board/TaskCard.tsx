@@ -38,6 +38,10 @@ function workflowBadgeInfo(kind: NonNullable<TaskRecord['workflow']>['trigger'][
   }
 }
 
+export function taskCardId(id: string) {
+  return 'dsh-task-card-' + id
+}
+
 /** One card in a column. */
 function TaskCardInner({ task, onClick }: { task: TaskRecord; onClick: () => void }) {
   const latest = task.executions[task.executions.length - 1]
@@ -51,6 +55,8 @@ function TaskCardInner({ task, onClick }: { task: TaskRecord; onClick: () => voi
       type="button"
       className={css.card}
       data-status={task.status}
+      id={taskCardId(task.id)}
+      aria-haspopup="dialog"
       onClick={onClick}
       title={task.description !== '' ? task.description : task.title}
     >
@@ -75,11 +81,15 @@ function TaskCardInner({ task, onClick }: { task: TaskRecord; onClick: () => voi
         )}
         {latest !== undefined && (
           <span className={css.cardRun} data-result={latest.result}>
-            {runs} {t('board.runs')}
+            {runs} {t(runs === 1 ? 'board.run' : 'board.runs')}
           </span>
         )}
         {latest?.sessionId !== undefined && (
-          <span className={css.cardSession} title={latest.sessionId}>⌁</span>
+          <span className={css.cardSession} title={latest.sessionId}>
+            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+              <path d="M4 2.5h8A2 2 0 0 1 14 4.5v5a2 2 0 0 1-2 2H7L3 14v-2.75a2 2 0 0 1-1-1.75v-5a2 2 0 0 1 2-2Z"/>
+            </svg>
+          </span>
         )}
         {task.status === 'running' && <span className={css.cardSpinner} aria-hidden="true" />}
       </span>

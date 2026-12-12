@@ -101,6 +101,40 @@ it('retains a note during session creation without exposing it in a different wo
   expect(store.save).not.toHaveBeenCalled()
 })
 
+it('keeps the next note while editing and refuses to replace a handoff changed during editing', async () => {
+  document.documentElement.lang = 'en'
+  const row = { kind: 'decision' as const, at: 42, text: 'Call on Friday', workspaceId: 'work' }
+  const task = { ...createTask({ title: 'Plan', description: '', prompt: '', pinnedWorkspace: 'work' }, 1, 'plan'), journal: [row] }
+  const { container, store, saved } = await mount(task)
+  await act(async () => { controller!.openBoard(); window.dispatchEvent(new Event('dsh:task-board:home')) })
+  const journal = container.querySelector<HTMLElement>('[data-dsh-work-journal]')!
+  const field = journal.querySelector('input')!
+  const edit = () => [...journal.querySelectorAll('button')].find(button => button.textContent === 'Edit')!
+  const fill = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await fill('Prepare outline')
+  await act(async () => { edit().click() })
+  expect(document.activeElement).toBe(field)
+  expect(field.value).toBe(row.text)
+  await fill('Call on Tuesday')
+  await act(async () => { await controller!.reloadSavedTasks() })
+  await act(async () => { journal.querySelector('form')!.requestSubmit() })
+  expect(saved()[0]!.journal).toEqual([{ ...row, text: 'Call on Tuesday' }])
+  expect(field.value).toBe('Prepare outline')
+  await act(async () => { edit().click() })
+  await fill('Call on Monday')
+  store.load = () => [{ ...task, journal: [{ ...row, text: 'Completed elsewhere' }] }]
+  await act(async () => { await controller!.reloadSavedTasks() })
+  expect(journal.querySelector('[role="alert"]')?.textContent).toContain('original note changed')
+  expect(journal.querySelector<HTMLButtonElement>('[type="submit"]')!.disabled).toBe(true)
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(field.value).toBe('Prepare outline')
+  expect(journal.textContent).toContain('Completed elsewhere')
+  expect(store.save).toHaveBeenCalledTimes(1)
+})
+
 it('only arms the reviewed workspace after explicit confirmation and a fresh consent check', async () => {
   vi.stubGlobal('crypto', webcrypto)
   document.documentElement.lang = 'en'
@@ -282,6 +316,45 @@ it.each(['blur', 'preset'])('preserves a due personal routine when confirming it
     await controller!.waitForPersistence()
   })
   expect(saved()[0].schedule).toEqual(schedule)
+})
+
+it('keeps an independent schedule, waits for the ledger and retries only a missing workflow acknowledgement', async () => {
+  document.documentElement.lang = 'en'
+  const task = createTask({
+    title: 'Watch reports', description: '', prompt: 'Summarize changes',
+    workflow: {
+      trigger: { kind: 'folder-change', folderPath: 'reports' }, budget: { maxRequests: 4 },
+      approval: { mode: 'before-run' }, recovery: { maxRetries: 1, backoffSeconds: 30, onFailure: 'notify' },
+    },
+  }, 1, 'reports')
+  const schedule = { cron: '0 9 * * *', enabled: true, nextRunAt: Date.now() + 86_400_000, lastTriggeredAt: undefined }
+  const sync = vi.fn().mockResolvedValueOnce(Response.json({ ok: true, synced: true, id: 'task:other' }))
+    .mockResolvedValueOnce(Response.json({ ok: true, synced: true, id: 'task:reports' }))
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => url.endsWith('/sync') ? sync(JSON.parse(String(options?.body)))
+    : Response.json({ ok: true, workflows: [{ id: 'task:reports', enabled: true, monitorState: 'watching' }] }))
+  const { store, saved, container } = await mount({ ...task, schedule })
+  await act(async () => { controller!.openBoard() })
+  const panel = container.querySelector<HTMLElement>('[data-dsh-task-workflow]')!
+  const button = (text: string) => [...panel.querySelectorAll('button')].find(item => item.textContent === text)!
+  expect(panel.textContent).toContain('Monitoring')
+  await act(async () => { button('Edit rule').click() })
+  let finish!: () => void
+  const save = vi.mocked(store.save).getMockImplementation()!
+  vi.mocked(store.save).mockImplementationOnce(async tasks => {
+    await new Promise<void>(resolve => { finish = resolve })
+    await save(tasks)
+  })
+  await act(async () => { button('Save rule').click() })
+  expect(sync).not.toHaveBeenCalled()
+  await act(async () => { finish(); await controller!.waitForPersistence() })
+  expect(saved()[0]!.schedule).toEqual(schedule)
+  expect(panel.querySelector('[role="alert"]')?.textContent).toContain('unconfirmed')
+  expect(sync).toHaveBeenCalledTimes(1)
+  await act(async () => { button('Retry sync').click() })
+  expect(sync).toHaveBeenCalledTimes(2)
+  expect(sync.mock.calls[1]).toEqual(sync.mock.calls[0])
+  expect(panel.querySelector('[role="alert"]')).toBeNull()
+  expect(store.save).toHaveBeenCalledTimes(1)
 })
 
 it('warns that a failed schedule change is an unsaved draft and retries it from the detail', async () => {

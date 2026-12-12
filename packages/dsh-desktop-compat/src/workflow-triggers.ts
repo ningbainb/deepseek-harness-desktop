@@ -8,10 +8,11 @@
  *    bounded retry/recovery rules.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type AgentRegistry } from '@deepseek-ai/dsh-agent'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
@@ -225,7 +226,7 @@ export function createWorkflowTriggerCoordinator(onTriggered?: (receipt: Workflo
     for (const spec of workflows.values()) {
       if (!spec.enabled || spec.trigger.kind !== event.kind) continue
       if (event.kind === 'folder-change') {
-        if (!spec.trigger.folderPath || !event.path) continue
+        if (typeof spec.trigger.folderPath !== 'string' || !spec.trigger.folderPath || !event.path) continue
         const normRule = spec.trigger.folderPath.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '')
         const normPath = event.path.replace(/\\/gu, '/').replace(/^\/+/gu, '')
         if (normPath === normRule || normPath.startsWith(`${normRule}/`)) matched.push(structuredClone(spec))
@@ -339,31 +340,42 @@ function resolveWorkflowStorePath(): string {
   return join(base, 'pilot-workflows.json')
 }
 
-function loadPersistedWorkflows(filePath: string): PilotWorkflowSpec[] {
+const MAX_WORKFLOWS = 64
+type SaveError = 'workflow-limit' | 'workflow-save-failed'
+class WorkflowStoreError extends Error {
+  constructor(readonly code: SaveError) { super(code) }
+}
+
+function loadPersistedWorkflows(filePath: string): { specs: PilotWorkflowSpec[]; blocked?: SaveError } {
   try {
     const raw = readFileSync(filePath, 'utf8')
     const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((item): item is PilotWorkflowSpec => (
+    if (!Array.isArray(parsed)) return { specs: [], blocked: 'workflow-save-failed' }
+    const specs = parsed.filter((item): item is PilotWorkflowSpec => (
       typeof item === 'object' && item !== null
       && typeof (item as PilotWorkflowSpec).id === 'string'
       && typeof (item as PilotWorkflowSpec).title === 'string'
       && typeof (item as PilotWorkflowSpec).trigger === 'object'
       && (item as PilotWorkflowSpec).trigger !== null
-    )).slice(0, 64)
-  } catch {
-    return []
+    ))
+    // Keep readable legacy rules, but never overwrite a partially loaded file.
+    if (parsed.length > MAX_WORKFLOWS) return { specs: specs.slice(0, MAX_WORKFLOWS), blocked: 'workflow-limit' }
+    return specs.length === parsed.length ? { specs } : { specs, blocked: 'workflow-save-failed' }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { specs: [] } : { specs: [], blocked: 'workflow-save-failed' }
   }
 }
 
-function savePersistedWorkflows(filePath: string, specs: readonly PilotWorkflowSpec[]): void {
+function savePersistedWorkflows(filePath: string, specs: readonly PilotWorkflowSpec[]): SaveError | undefined {
+  if (specs.length > MAX_WORKFLOWS) return 'workflow-limit'
+  const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
   try {
     mkdirSync(dirname(filePath), { recursive: true })
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(tmp, JSON.stringify(specs.slice(0, 64), null, 2), 'utf8')
+    writeFileSync(tmp, JSON.stringify(specs, null, 2), { encoding: 'utf8', flag: 'wx' })
     renameSync(tmp, filePath)
   } catch {
-    // Non-fatal: in-memory coordinator remains active even if disk write fails.
+    try { unlinkSync(tmp) } catch {}
+    return 'workflow-save-failed'
   }
 }
 
@@ -396,6 +408,11 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
 const MAX_ACTIVE_FOLDER_WATCHERS = 16
 const MAX_ACTIVE_WEB_POLLERS = 16
 const FOLDER_WATCH_DEBOUNCE_MS = 1_200
+type WebPoller = {
+  url: string; intervalMs: number; timer: ReturnType<typeof setInterval>; abort: AbortController
+  state: 'checking' | 'watching' | 'unavailable'
+  lastHash?: string
+}
 const WORKFLOW_RESTRICTED_PROVIDERS = new Set(['antigravity-cli'])
 const WORKFLOW_WRITE_TOOLS = new Set([
   'edit', 'write', 'multi_edit', 'edit_file', 'write_file', 'fs_edit', 'fs_write',
@@ -453,11 +470,24 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
   let disposed = false
   const webTransport = createWebChangeTransport()
   const folderWatchers = new Map<string, { path: string; watcher: FSWatcher; debounce?: ReturnType<typeof setTimeout> }>()
-  const webPollers = new Map<string, { url: string; intervalMs: number; timer: ReturnType<typeof setInterval>; abort: AbortController; lastHash?: string }>()
+  const webPollers = new Map<string, WebPoller>()
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const inFlightWorkflows = new Map<string, { revoked: boolean }>()
   const pendingApprovals = new Map<string, WorkflowTriggerReceipt & { approvalId: string }>()
   const activeRunBudgets = new Map<string, { requests: number; maxRequests: number }>()
+
+  // This is a live view of this process. Never persist watcher state or publish
+  // the local resolved path, network failure or page fingerprint.
+  const monitorState = (spec: PilotWorkflowSpec) => {
+    if (spec.trigger.kind === 'cron') return 'board'
+    if (!spec.enabled) return 'paused'
+    switch (spec.trigger.kind) {
+      case 'folder-change': return folderWatchers.has(spec.id) ? 'watching' : 'unavailable'
+      case 'web-change': return webPollers.get(spec.id)?.state ?? 'unavailable'
+      case 'task-state': return 'listening'
+      default: return 'unavailable'
+    }
+  }
 
   const getWorkspaces = (): ReadonlyArray<{ path: string }> => {
     try {
@@ -482,6 +512,11 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     webPollers.delete(id)
     clearInterval(entry.timer)
     entry.abort.abort()
+  }
+
+  const stopMonitoring = (id: string): void => {
+    stopFolderWatcher(id)
+    stopWebPoller(id)
   }
 
   const clearRetryTimer = (id: string): void => {
@@ -653,7 +688,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
 
     for (const spec of specs) {
       if (!spec.enabled) continue
-      if (spec.trigger.kind === 'folder-change' && spec.trigger.folderPath) {
+      if (spec.trigger.kind === 'folder-change' && typeof spec.trigger.folderPath === 'string' && spec.trigger.folderPath) {
         desiredFolders.add(spec.id)
         const resolved = resolveContainedFolder(spec.trigger.folderPath, workspaces)
         const existing = folderWatchers.get(spec.id)
@@ -671,7 +706,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
             const name = Buffer.isBuffer(filename) ? filename.toString('utf8') : filename
             if (isIgnoredWatchFilename(name)) return
             const entry = folderWatchers.get(wfId)
-            if (!entry) return
+            if (entry?.watcher !== watcher) return
             if (entry.debounce) clearTimeout(entry.debounce)
             entry.debounce = setTimeout(() => {
               entry.debounce = undefined
@@ -685,7 +720,11 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
             }, FOLDER_WATCH_DEBOUNCE_MS)
             entry.debounce.unref()
           })
-          watcher.on('error', () => { stopFolderWatcher(wfId) })
+          const stopped = () => {
+            if (folderWatchers.get(wfId)?.watcher === watcher) stopFolderWatcher(wfId)
+          }
+          watcher.on('error', stopped)
+          watcher.on('close', stopped)
           folderWatchers.set(spec.id, { path: resolved.dir, watcher })
         } catch {
           // Directory unreadable or platform watcher unavailable; leave manual/external dispatch intact.
@@ -707,18 +746,21 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
         const abort = new AbortController()
         const wfId = spec.id
         const ruleUrl = spec.trigger.url
-        const pollerState: { url: string; intervalMs: number; timer: ReturnType<typeof setInterval>; abort: AbortController; lastHash?: string } = {
+        const pollerState: WebPoller = {
           url: safeUrl,
           intervalMs,
           abort,
+          state: 'checking',
           timer: undefined as unknown as ReturnType<typeof setInterval>,
         }
         const pollOnce = async () => {
           if (disposed || abort.signal.aborted) return
           try {
             const fetched = await webTransport.fetch(safeUrl, abort.signal)
+            if (disposed || abort.signal.aborted) return
             const normalized = normalizeWatchPage(fetched.html)
             const hash = watchContentHash(normalized)
+            pollerState.state = 'watching'
             if (pollerState.lastHash === undefined) {
               pollerState.lastHash = hash
               return
@@ -732,7 +774,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
               })
             }
           } catch {
-            // Network/SSRF/parse transient errors do not crash the poller.
+            pollerState.state = 'unavailable'
           }
         }
         pollerState.timer = setInterval(() => { void pollOnce() }, intervalMs)
@@ -755,23 +797,48 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     ;(ctx as unknown as { emit?: (event: string, payload: unknown) => void }).emit?.('pilot/workflow-triggered', receipt)
     void executeWorkflow(receipt.workflowId, receipt)
   })
-  for (const saved of loadPersistedWorkflows(storePath)) {
+  const { specs: initial, blocked } = loadPersistedWorkflows(storePath)
+  for (const saved of initial) {
     baseCoordinator.register(saved)
   }
-  const persist = (): void => { savePersistedWorkflows(storePath, baseCoordinator.list()) }
+  const save = (specs: readonly PilotWorkflowSpec[]) => blocked ?? savePersistedWorkflows(storePath, specs)
+  let unsaved = blocked
+  const persist = (): void => { unsaved = save(baseCoordinator.list()) }
   coordinator = {
     register(spec) {
-      baseCoordinator.register(spec)
-      revokeWorkflow(spec.id)
-      persist()
+      const specs = [...baseCoordinator.list()]
+      const index = specs.findIndex(item => item.id === spec.id)
+      const previous = specs[index]
+      if (previous) specs[index] = spec
+      else specs.push(spec)
+      const error = save(specs)
+      if (error) {
+        // A failed save must never arm a new rule. A requested pause still
+        // revokes the live rule, even when the disk copy could not be updated.
+        if (previous?.enabled && !spec.enabled) {
+          baseCoordinator.register({ ...previous, enabled: false })
+          revokeWorkflow(spec.id)
+          stopMonitoring(spec.id)
+          unsaved = error
+        }
+        throw new WorkflowStoreError(error)
+      }
+      unsaved = undefined
+      // A retried POST after a lost response must not cancel pending approval.
+      if (!isDeepStrictEqual(previous, spec)) {
+        baseCoordinator.register(spec)
+        revokeWorkflow(spec.id)
+        // Callbacks dispatch the original rule text, even if two spellings
+        // resolve to the same folder or public URL.
+        if (previous && !isDeepStrictEqual(previous.trigger, spec.trigger)) stopMonitoring(spec.id)
+      }
       syncWatchers()
     },
     remove(id) {
       const removed = baseCoordinator.remove(id)
-      stopFolderWatcher(id)
-      stopWebPoller(id)
+      stopMonitoring(id)
       revokeWorkflow(id)
-      if (removed) persist()
+      if (removed || unsaved) persist()
       return removed
     },
     list: () => baseCoordinator.list(),
@@ -825,7 +892,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
         if (request.method !== 'GET') { sendJson(response, 405, { ok: false }); return }
         sendJson(response, 200, {
           ok: true,
-          workflows: coordinator.list(),
+          workflows: coordinator.list().map(spec => ({ ...spec, monitorState: monitorState(spec) })),
           recentTriggers: coordinator.recentTriggers(),
           pendingApprovals: [...pendingApprovals.values()],
         })
@@ -874,15 +941,12 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
           const body = await readJsonBody(request) as Record<string, unknown>
           const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim().slice(0, 80) : undefined
           if (!id) { sendJson(response, 400, { ok: false, error: 'missing-id' }); return }
-          if (body.remove === true) {
-            sendJson(response, 200, { ok: true, removed: coordinator.remove(id) })
-            return
-          }
           const workflow = body.workflow as Record<string, unknown> | undefined
           const trigger = workflow?.trigger as PilotWorkflowSpec['trigger'] | undefined
-          if (!workflow || !trigger || typeof trigger.kind !== 'string' || trigger.kind === 'manual') {
-            coordinator.remove(id)
-            sendJson(response, 200, { ok: true, synced: false })
+          if (body.remove === true || !workflow || !trigger || typeof trigger.kind !== 'string' || trigger.kind === 'manual') {
+            const removed = coordinator.remove(id)
+            if (unsaved) throw new WorkflowStoreError(unsaved)
+            sendJson(response, 200, body.remove === true ? { ok: true, removed } : { ok: true, synced: false })
             return
           }
           const budget = (workflow.budget as PilotWorkflowSpec['budget'] | undefined) ?? {}
@@ -909,7 +973,11 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
           }
           coordinator.register(spec)
           sendJson(response, 200, { ok: true, synced: true, id: spec.id })
-        } catch {
+        } catch (error) {
+          if (error instanceof WorkflowStoreError) {
+            sendJson(response, error.code === 'workflow-limit' ? 409 : 500, { ok: false, error: error.code })
+            return
+          }
           sendJson(response, 400, { ok: false, error: 'invalid-payload' })
         }
       },

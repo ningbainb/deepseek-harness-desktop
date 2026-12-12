@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { NewTaskInput, TaskRecord } from '../../core/tasks.ts'
 import { parseCron } from '../../core/schedule.ts'
 import { portableDraft, readPortableDraft } from '../../core/work-context.ts'
@@ -15,6 +15,7 @@ const zh = {
   load: '导入模板文件', download: '保存模板文件', raw: '编辑 JSON', hide: '收起 JSON',
   paste: '也可以在这里粘贴 JSON 模板', clear: '清空', edit: '编辑内容', apply: '更新模板', cancel: '取消',
   title: '任务标题', prompt: '执行指令', empty: '未填写指令，执行时将使用任务标题。', time: '保留时间建议',
+  titleRequired: '请填写任务标题。', keys: 'Ctrl+Enter 更新预览，Esc 取消',
   scope: '仅分享标题、指令和可选的时间建议。工作区、权限、历史和触发器不会随模板导出。',
   caution: '分享前请移除密钥、私人路径和敏感信息。使用他人的模板前请核对指令。预览不会执行任务或启用定时。',
   readFailed: '无法读取文件。请选择 100 KB 以内的 UTF-8 JSON 模板。',
@@ -29,6 +30,7 @@ const en: Record<keyof typeof zh, string> = {
   load: 'Import template file', download: 'Save template file', raw: 'Edit JSON', hide: 'Hide JSON',
   paste: 'Or paste a JSON template here', clear: 'Clear', edit: 'Edit content', apply: 'Update template', cancel: 'Cancel',
   title: 'Task title', prompt: 'Instructions', empty: 'No instructions. The task title will be used when you run it.', time: 'Keep time suggestion',
+  titleRequired: 'Enter a task title.', keys: 'Ctrl+Enter to preview, Esc to cancel',
   scope: 'Shares only the title, instructions and optional time suggestion. Workspaces, permissions, history and triggers stay private.',
   caution: 'Remove secrets, private paths and sensitive details before sharing. Check imported instructions before use. Previewing never runs or schedules a task.',
   readFailed: 'Choose a readable UTF-8 JSON template of up to 100 KB.',
@@ -83,6 +85,13 @@ export function Templates({ task, draft, drafts, identity }: {
 }) {
   const labels = taskBoardLanguage() === 'en' ? en : zh
   const filePicker = useRef<HTMLInputElement>(null)
+  const titleField = useRef<HTMLInputElement>(null)
+  const rawField = useRef<HTMLTextAreaElement>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const resumeButton = useRef<HTMLButtonElement>(null)
+  const rawId = useId()
+  const warningId = useId()
+  const focusNext = useRef<'title' | 'edit' | 'raw' | 'copy' | 'resume' | null>(null)
   const generation = useRef(0)
   const retained = identity && drafts ? drafts.get(identity) : undefined
   const [value, setValue] = useState(retained?.value ?? '')
@@ -91,12 +100,23 @@ export function Templates({ task, draft, drafts, identity }: {
   const [incoming, setIncoming] = useState<'reading' | 'rejected' | { text: string }>()
   const [reviewed, setReviewed] = useState(false)
   const [notice, setNotice] = useState<'copied' | 'requested'>()
-  const [error, setError] = useState<'invalid' | 'readFailed' | 'saveFailed' | 'manual'>()
+  const [error, setError] = useState<'invalid' | 'titleRequired' | 'readFailed' | 'saveFailed' | 'manual'>()
   const input = useMemo(() => readPortableDraft(value), [value])
   const journal = input && ((task?.hasJournalContext && input.prompt === task.prompt.trim())
     || input.prompt.includes(workZh['work.context']) || input.prompt.includes(workEn['work.context']))
   const sensitive = input && needsPrivateReview(input)
   const needsReview = !!(journal || sensitive)
+  // Only user actions move focus. Reopening a workspace with a saved draft
+  // must leave the user's keyboard focus where they put it.
+  useLayoutEffect(() => {
+    const next = focusNext.current
+    if (!next) return
+    focusNext.current = null
+    const target = next === 'title' ? titleField.current : next === 'edit' ? editButton.current
+      : next === 'resume' ? resumeButton.current : rawField.current
+    target?.focus()
+    if (next === 'copy') rawField.current?.select()
+  })
   useEffect(() => () => { generation.current++ }, [])
   // Preserve text across workspace switches in this board only. Import
   // requests, clipboard consent and download state never follow a draft.
@@ -120,10 +140,34 @@ export function Templates({ task, draft, drafts, identity }: {
     setEditor(undefined)
     if (!raw && text && !readPortableDraft(text)) setError('invalid')
   }
+  const startEdit = (content: Template) => {
+    resetMessages()
+    focusNext.current = 'title'
+    setEditor(content)
+  }
+  const applyEdit = () => {
+    if (!editor) return
+    if (!editor.title.trim()) {
+      titleField.current?.focus()
+      setError('titleRequired')
+      return
+    }
+    const text = serialize(editor)
+    if (!readPortableDraft(text)) { setError('invalid'); return }
+    focusNext.current = 'edit'
+    replace(text)
+  }
+  const cancel = () => {
+    focusNext.current = value && !input ? 'raw' : 'edit'
+    resetMessages()
+    setIncoming(undefined)
+    setEditor(undefined)
+  }
   const propose = (text: string) => {
-    if (!value.trim() || text === value) { replace(text); return }
+    if (!value.trim() || text === value) { focusNext.current = 'edit'; replace(text); return }
     resetMessages()
     setReviewed(false)
+    focusNext.current = 'resume'
     setIncoming({ text })
   }
   const load = async (file: File) => {
@@ -134,6 +178,7 @@ export function Templates({ task, draft, drafts, identity }: {
     setIncoming('reading')
     const reject = (reason: 'readFailed' | 'invalid') => {
       if (ticket !== generation.current) return
+      focusNext.current = value.trim() ? 'resume' : 'raw'
       setIncoming(value.trim() ? 'rejected' : undefined)
       setError(reason)
     }
@@ -156,47 +201,58 @@ export function Templates({ task, draft, drafts, identity }: {
       if (ticket === generation.current) setNotice(save ? 'requested' : 'copied')
     } catch {
       if (ticket !== generation.current) return
-      if (!save) replace(text, true)
+      if (!save) { focusNext.current = 'copy'; replace(text, true) }
       setError(save ? 'saveFailed' : 'manual')
     }
   }
 
   return <details className={styles.templates} data-dsh-work-templates="">
     <summary>{t('work.share')}</summary>
-    <div className={styles.body}>
+    <div className={styles.body} onKeyDown={event => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (event.key === 'Escape' && (editor || incoming)) {
+        event.preventDefault()
+        event.stopPropagation()
+        cancel()
+      } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && editor) {
+        event.preventDefault()
+        event.stopPropagation()
+        applyEdit()
+      }
+    }}>
       <p>{labels.scope}</p>
       {incoming ? <div className={styles.row}>
         {typeof incoming === 'object' ? <>
           <span>{labels.replacing}</span>
           {incoming.text && <strong dir="auto">{readPortableDraft(incoming.text)?.title}</strong>}
-          <button type="button" className={css.ghostButton} onClick={() => replace(incoming.text)}>
+          <button type="button" className={css.ghostButton} onClick={() => { focusNext.current = 'edit'; replace(incoming.text) }}>
             {incoming.text ? labels.replace : labels.clearConfirm}
           </button>
         </> : <span role="status">{incoming === 'reading' ? labels.reading : labels.retained}</span>}
-        <button type="button" className={css.ghostButton} onClick={() => { resetMessages(); setIncoming(undefined) }}>
+        <button ref={resumeButton} type="button" className={css.ghostButton} onClick={cancel}>
           {incoming === 'rejected' ? labels.resume : labels.cancel}
         </button>
       </div> : editor ? <>
-        <label>{labels.title}<input value={editor.title} maxLength={240}
+        <label>{labels.title}<input ref={titleField} dir="auto" value={editor.title} maxLength={240}
+          aria-invalid={error === 'titleRequired' || undefined} aria-describedby={error === 'titleRequired' ? warningId : undefined}
           onChange={event => { resetMessages(); setEditor({ ...editor, title: event.target.value }) }} /></label>
-        <label>{labels.prompt}<textarea rows={4} value={editor.prompt} maxLength={16000} spellCheck={false}
+        <label>{labels.prompt}<textarea dir="auto" rows={4} value={editor.prompt} maxLength={16000} spellCheck={false}
           onChange={event => { resetMessages(); setEditor({ ...editor, prompt: event.target.value }) }} /></label>
         {input?.cron && <label className={styles.time}><input type="checkbox" checked={!!editor.cron}
           onChange={event => setEditor({ ...editor, cron: event.target.checked ? input.cron : undefined })} />
           {labels.time} · {timeSuggestion(input.cron)}</label>}
         <div className={styles.row}>
-          <button type="button" className={css.primaryButton} onClick={() => {
-            const text = serialize(editor)
-            if (readPortableDraft(text)) replace(text)
-            else setError('invalid')
-          }}>{value ? labels.apply : labels.preview}</button>
-          <button type="button" className={css.ghostButton} onClick={() => replace(value)}>{labels.cancel}</button>
+          <button type="button" className={css.primaryButton} aria-keyshortcuts="Control+Enter Meta+Enter" onClick={applyEdit}>
+            {value ? labels.apply : labels.preview}
+          </button>
+          <button type="button" className={css.ghostButton} onClick={cancel}>{labels.cancel}</button>
+          <span>{/Mac/.test(navigator.platform) ? labels.keys.replace('Ctrl', 'Command') : labels.keys}</span>
         </div>
       </> : <>
         <div className={styles.row}>
           {task && <button type="button" className={css.ghostButton} onClick={() => propose(portableDraft(task))}>{t('work.export')}</button>}
-          {!value && <button type="button" className={css.ghostButton}
-            onClick={() => { resetMessages(); setEditor({ title: '', prompt: '' }) }}>{labels.create}</button>}
+          {!value && <button type="button" ref={editButton} className={css.ghostButton}
+            onClick={() => startEdit({ title: '', prompt: '' })}>{labels.create}</button>}
           <input type="file" accept=".json,application/json" hidden ref={filePicker} aria-label={labels.load}
             onChange={event => {
               const file = event.target.files?.[0]
@@ -204,17 +260,18 @@ export function Templates({ task, draft, drafts, identity }: {
               if (file) void load(file)
             }} />
           <button type="button" className={css.ghostButton} onClick={() => filePicker.current?.click()}>{labels.load}</button>
-          {input && <button type="button" className={css.ghostButton} aria-expanded={showJson}
-            onClick={() => setShowJson(!showJson)}>{showJson ? labels.hide : labels.raw}</button>}
+          {input && <button type="button" className={css.ghostButton} aria-expanded={showJson} aria-controls={rawId}
+            onClick={() => { if (!showJson) focusNext.current = 'raw'; setShowJson(!showJson) }}>{showJson ? labels.hide : labels.raw}</button>}
           {value && <button type="button" className={css.ghostButton} onClick={() => propose('')}>{labels.clear}</button>}
         </div>
-        <textarea value={value} hidden={!!input && !showJson} rows={3} maxLength={32768} spellCheck={false}
+        <textarea id={rawId} ref={rawField} value={value} hidden={!!input && !showJson} rows={3} maxLength={32768} spellCheck={false}
+          aria-invalid={!input && error === 'invalid' || undefined} aria-describedby={error === 'invalid' || error === 'manual' ? warningId : undefined}
           aria-label={t('work.share')} placeholder={labels.paste} onChange={event => replace(event.target.value, true)} />
         {input && <div className={styles.preview}>
           <div className={styles.row}>
             <strong dir="auto">{input.title}</strong>
             {input.cron && <span>{t('work.cron', { cron: timeSuggestion(input.cron) })}</span>}
-            <button type="button" className={css.ghostButton} onClick={() => { resetMessages(); setEditor(input) }}>{labels.edit}</button>
+            <button type="button" ref={editButton} className={css.ghostButton} onClick={() => startEdit(input)}>{labels.edit}</button>
           </div>
           <pre dir="auto" tabIndex={0}>{input.prompt || labels.empty}</pre>
         </div>}
@@ -228,7 +285,7 @@ export function Templates({ task, draft, drafts, identity }: {
         </div>}
         <div className={styles.row}>
           <button type="button" disabled={!value.trim()} className={css.primaryButton} onClick={() => {
-            if (!input) { setError('invalid'); return }
+            if (!input) { rawField.current?.focus(); setError('invalid'); return }
             draft({ title: input.title, prompt: input.prompt,
               description: input.cron ? t('work.cron', { cron: timeSuggestion(input.cron) }) : '',
               ...(input.cron ? { suggestedCron: input.cron } : {}),
@@ -241,7 +298,7 @@ export function Templates({ task, draft, drafts, identity }: {
           {notice && <span role="status">{notice === 'copied' ? t('work.copied') : labels.requested}</span>}
         </div>
       </>}
-      {error && <p role="alert">{error === 'invalid' ? t('work.invalid') : error === 'manual' ? t('work.manual') : labels[error]}</p>}
+      {error && <p id={warningId} role="alert">{error === 'invalid' ? t('work.invalid') : error === 'manual' ? t('work.manual') : labels[error]}</p>}
     </div>
   </details>
 }

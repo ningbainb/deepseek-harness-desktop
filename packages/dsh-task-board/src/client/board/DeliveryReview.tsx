@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   checkLocalDelivery, deliveryChanges, DELIVERY_MAX_TOKENS, DELIVERY_PATH, DELIVERY_TERMS_LIMIT, reviewPlan, suggestCriteria, unfenceJson,
   parseDeliveryChecklist, type DeliveryChecklist, type DeliveryCriteria, type DeliveryEvidence, type DeliveryReport,
@@ -9,6 +9,8 @@ import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { deliveryCopy } from './delivery-copy.ts'
 import styles from './DeliveryReview.module.css'
+
+const copy = (zh: string, en: string) => taskBoardLanguage() === 'en' ? en : zh
 
 interface Preview {
   evidence: DeliveryEvidence
@@ -95,7 +97,7 @@ function FileChecks({ criteria, fields }: { criteria: DeliveryCriteria; fields: 
 
 function LocalFileReview({ criteria, fields }: { criteria: DeliveryCriteria; fields: string }) {
   const [opened, setOpened] = useState(false)
-  return <details className={css.workflowAccordion} data-dsh-delivery-file=""
+  return <details className={`${css.workflowAccordion} ${styles.file}`} data-dsh-delivery-file=""
     onToggle={event => { event.stopPropagation(); setOpened(event.currentTarget.open) }}>
     <summary className={css.workflowSummary}><span>{deliveryCopy().fileTitle}</span></summary>
     {opened && <FileChecks criteria={criteria} fields={fields} />}
@@ -107,7 +109,11 @@ function Changes({ original, text }: { original: string; text: string }) {
   const diff = useMemo(() => deliveryChanges(original, text), [original, text])
   if (!diff.changes.length) return <span className={css.scheduleMeta}>{original === text ? labels.unchanged : labels.endings}</span>
   return <>
-    <strong className={css.fieldLabel}>{labels.diff} · {labels.removed} {diff.removed} · {labels.added} {diff.added}</strong>
+    <div className={styles.diffHeading}>
+      <strong>{labels.diff}</strong>
+      <span>{labels.removed} {diff.removed}</span>
+      <span>{labels.added} {diff.added}</span>
+    </div>
     {diff.block && <span className={css.scheduleMeta}>{labels.block}</span>}
     <div className={styles.changes} tabIndex={0} role="region" aria-label={labels.diff}>
       {diff.changes.map(row => <div key={row.kind + row.line} className={styles.line} data-kind={row.kind}>
@@ -129,24 +135,36 @@ interface RevisionContext {
 
 function Revision({ text, origin, context }: { text: string; origin: 'local' | 'model' | 'manual'; context: RevisionContext }) {
   const { criteria, original, fields, edit, editing } = context
+  const body = useRef<HTMLDivElement>(null)
   const [copied, setCopied] = useState<{ text: string; ok: boolean }>()
   const labels = deliveryCopy()
   const checked = checkLocalDelivery(text, criteria, fields)
   const manual = origin === 'manual'
-  return <div className={styles.revision} data-delivery-revision={origin}>
-    <strong className={css.fieldLabel}>{labels[origin]}</strong>
+  async function copyRevision() {
+    try { await navigator.clipboard.writeText(text); setCopied({ text, ok: true }) }
+    catch {
+      setCopied({ text, ok: false })
+      // A clipboard rejection should leave just the requested draft selected.
+      const content = body.current?.querySelector('textarea, pre')
+      if (content instanceof HTMLTextAreaElement && content.value === text) content.select()
+      else if (content instanceof HTMLPreElement && content.textContent === text) {
+        content.focus()
+        content.ownerDocument.getSelection()?.selectAllChildren(content)
+      }
+    }
+  }
+  return <div ref={body} className={styles.revision} data-delivery-revision={origin}>
+    <strong className={styles.heading}>{labels[origin]}</strong>
     {manual ? <textarea className={css.input} value={text} autoFocus rows={5} maxLength={8192}
       aria-label={labels.manual} spellCheck={false} onChange={event => edit(event.target.value)} />
       : <pre className={css.promptBlock} tabIndex={0} aria-label={labels[origin]}>{text}</pre>}
     {(criteria.json || criteria.terms.trim()) && <Checks result={checked} />}
     <Changes original={original} text={text} />
     <span className={css.scheduleMeta}>{manual ? labels.manualNote : labels.temporary}</span>
-    <div className={css.moveRow}>
-      <button type="button" className={css.ghostButton} disabled={!text.trim()} onClick={async () => {
-        try { await navigator.clipboard.writeText(text); setCopied({ text, ok: true }) }
-        catch { setCopied({ text, ok: false }) }
-      }}>{checked.passed ? t('delivery.copy') : labels.copyDraft}</button>
-      {manual ? <button type="button" className={css.ghostButton} onClick={() => edit()}>{labels.cancel}</button>
+    <div className={styles.actions}>
+      <button type="button" className={checked.passed && (manual || !editing) ? css.primaryButton : css.ghostButton}
+        disabled={!text.trim()} onClick={() => void copyRevision()}>{checked.passed ? t('delivery.copy') : labels.copyDraft}</button>
+      {manual ? <button type="button" className={css.linkButton} onClick={() => edit()}>{labels.cancel}</button>
         : !editing && <button type="button" className={css.ghostButton} onClick={() => edit(text)}>{labels.edit}</button>}
       {copied?.text === text && <span role="status" className={css.scheduleMeta}>{t(copied.ok ? 'delivery.copied' : 'delivery.copyManually')}</span>}
     </div>
@@ -155,14 +173,17 @@ function Revision({ text, origin, context }: { text: string; origin: 'local' | '
 
 function ReviewResults({ report, context }: { report: DeliveryReport; context: RevisionContext }) {
   const passed = checkLocalDelivery(report.revision ?? context.original, context.criteria, context.fields).passed
-  return <div className={css.detailSection} data-delivery-status={report.status}>
-    <p className={css.detailText} role="status">{!passed && (report.status === 'pass' || report.status === 'revised')
+  return <div className={styles.results} data-delivery-status={report.status}>
+    <p className={styles.verdict} data-passed={passed && (report.status === 'pass' || report.status === 'revised')} role="status">{!passed && (report.status === 'pass' || report.status === 'revised')
       ? deliveryCopy().check : t('delivery.' + report.status as TaskBoardKey)}</p>
-    {report.findings.map(item => <p className={css.detailText} key={item.role}>
-      <strong>{t('delivery.' + item.role as TaskBoardKey)}</strong>
-      {' · '}{t('delivery.verdict.' + item.verdict as TaskBoardKey)}{' · '}{item.note}
-      <br /><q className={css.scheduleMeta}>{item.quote}</q>
-    </p>)}
+    {report.findings.map(item => <div className={styles.finding} key={item.role}>
+      <div className={styles.findingHeader}>
+        <strong>{t('delivery.' + item.role as TaskBoardKey)}</strong>
+        <span data-verdict={item.verdict}>{t('delivery.verdict.' + item.verdict as TaskBoardKey)}</span>
+      </div>
+      <p className={css.detailText} dir="auto">{item.note}</p>
+      <q className={css.scheduleMeta} dir="auto">{item.quote}</q>
+    </div>)}
     {report.revision && <Revision text={report.revision} origin="model" context={context} />}
     <p className={css.scheduleMeta}>
       {t('delivery.calls', { count: String(report.calls) })}
@@ -175,6 +196,7 @@ function ReviewResults({ report, context }: { report: DeliveryReport; context: R
 function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }: Preview & {
   url: string; visible: boolean; onSaved: (next: DeliveryChecklist) => void
 }) {
+  const consentId = useId()
   const saved = parseDeliveryChecklist(checklist)
   const [forgotten, setForgotten] = useState(false)
   const [draft, setDraft] = useState<{ base?: number; rules: NonNullable<DeliveryChecklist['rules']> }>()
@@ -183,7 +205,8 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
   const conflict = !!draft && draft.base !== saved?.revision
   const [manual, setManual] = useState<string>()
   const [provider, setProvider] = useState('')
-  const [models, setModels] = useState<string[]>()
+  const [models, setModels] = useState<string[] | null>()
+  const [modelAttempt, setModelAttempt] = useState(0)
   const [model, setModel] = useState('')
   const [repair, setRepair] = useState(false)
   const [reviewed, setReviewed] = useState<DeliveryCriteria & { result: DeliveryReport }>()
@@ -193,24 +216,30 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
   const [error, setError] = useState<TaskBoardKey>()
   const [operation, setOperation] = useState<'review' | 'save'>()
   const busy = operation !== undefined
+  const providerReady = !!provider && providers.includes(provider)
   const pending = useRef<AbortController>()
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
     if (!visible && forgotten) { setDraft(undefined); setForgotten(false) }
   }, [visible, forgotten])
   useEffect(() => {
-    if (!provider) return
+    if (!providerReady) return
     const controller = new AbortController()
     void fetch(TASK_SKILL_EVALUATIONS_PATH + '?' + new URLSearchParams({ provider }), { signal: controller.signal, cache: 'no-store' })
-      .then(async response => response.ok ? (await response.json()).models : [])
-      .then(list => { if (!controller.signal.aborted) setModels(Array.isArray(list) ? list : []) })
-      .catch(() => { if (!controller.signal.aborted) setModels([]) })
+      .then(async response => response.ok ? (await response.json()).models : null)
+      .then(list => {
+        if (!controller.signal.aborted) setModels(Array.isArray(list)
+          ? list.filter(item => typeof item === 'string' && item.trim()) : null)
+      })
+      .catch(() => { if (!controller.signal.aborted) setModels(null) })
     return () => controller.abort()
-  }, [provider])
+  }, [provider, providerReady, modelAttempt])
 
   const plan = reviewPlan(evidence)
   const labels = deliveryCopy()
   const retryable = report?.status === 'incomplete' || report?.status === 'budget'
+  const canReview = providerReady && !!model && !!models?.includes(model) && !busy && (!report || retryable)
+  const checkError = error === 'delivery.checksError' || error === 'delivery.checksConflict'
   const missing = retryable ? plan.filter(role => !report.findings.some(item => item.role === role)) : []
   const local = checkLocalDelivery(evidence.answer, criteria, fields)
   const clean = local.invalidJson ? unfenceJson(evidence.answer) : undefined
@@ -244,10 +273,11 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
     finally { if (pending.current === request) { pending.current = undefined; setOperation(undefined) } }
   }
   const run = async () => {
-    if (pending.current || !provider || !models?.includes(model)) return
+    if (pending.current || !canReview) return
     const request = new AbortController()
     pending.current = request
-    cleared()
+    // Keep a partial report available until its explicitly authorized retry succeeds.
+    setError(undefined)
     setOperation('review')
     try {
       const response = await fetch(url, {
@@ -267,84 +297,105 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
   }
 
   if (!visible) return null
-  return <div className={css.delivery}>
-    <p className={css.scheduleMeta}>{t('delivery.source', { count: String(evidence.tools), errors: String(evidence.errors) })}</p>
-    <p className={css.fieldLabel}>{t('delivery.prompt')}</p>
-    <pre className={css.promptBlock} tabIndex={0} aria-label={t('delivery.prompt')}>{evidence.prompt}</pre>
-    <p className={css.fieldLabel}>{t('delivery.answer')}</p>
-    <pre className={css.promptBlock} tabIndex={0} aria-label={t('delivery.answer')}>{evidence.answer}</pre>
-    <label className={styles.rule}>
-      <span className={css.fieldLabel}>{t('delivery.terms')}</span>
-      <textarea className={css.input} disabled={busy} rows={2} aria-label={t('delivery.terms')}
-        maxLength={DELIVERY_TERMS_LIMIT} value={criteria.terms}
-        onChange={event => { cleared(); edit({ terms: event.target.value }) }} />
-    </label>
-    <label className={css.scheduleToggle}>
-      <input type="checkbox" disabled={busy} checked={criteria.json}
-        onChange={event => { cleared(); edit({ json: event.target.checked }) }} />
-      {t('delivery.json')}
-    </label>
-    {criteria.json && <>
+  return <div className={`${css.delivery} ${styles.editor}`}>
+    <div className={styles.source}>
+      <p className={css.scheduleMeta}>{t('delivery.source', { count: String(evidence.tools), errors: String(evidence.errors) })}</p>
+      <p className={css.fieldLabel}>{t('delivery.prompt')}</p>
+      <pre className={css.promptBlock} tabIndex={0} aria-label={t('delivery.prompt')}>{evidence.prompt}</pre>
+      <p className={css.fieldLabel}>{t('delivery.answer')}</p>
+      <pre className={css.promptBlock} tabIndex={0} aria-label={t('delivery.answer')}>{evidence.answer}</pre>
+    </div>
+    <div className={styles.group}>
+      <h5 className={styles.heading}>{copy('本机核对', 'Local checks')}</h5>
       <label className={styles.rule}>
-        <span className={css.fieldLabel}>{labels.fields}</span>
-        <textarea className={css.input} rows={2} disabled={busy} maxLength={DELIVERY_TERMS_LIMIT} aria-label={labels.fields}
-          spellCheck={false} value={fields} onChange={event => edit({ fields: event.target.value })} />
+        <span className={css.fieldLabel}>{t('delivery.terms')}</span>
+        <textarea className={css.input} disabled={busy} rows={2} aria-label={t('delivery.terms')}
+          maxLength={DELIVERY_TERMS_LIMIT} value={criteria.terms}
+          onChange={event => { cleared(); edit({ terms: event.target.value }) }} />
       </label>
-      <p className={css.scheduleMeta}>{labels.private}</p>
-    </>}
-    {criteria.json || criteria.terms.trim() ? <Checks result={local} invalid={t('delivery.invalidJson')} /> : <p className={css.scheduleMeta}>{t('delivery.local')}</p>}
-    {conflict ? <div className={css.moveRow}>
-      <span role="alert" className={css.executionError}>{labels.conflict}</span>
-      <button type="button" className={css.ghostButton} disabled={busy}
-        onClick={() => { setDraft(undefined); cleared() }}>{labels.discard}</button>
-    </div> : saved && (saved.rules || rules.json || rules.terms.trim()) && <div className={css.moveRow} data-dsh-delivery-checklist="">
-      <button type="button" className={css.ghostButton} disabled={busy || unchanged || (!rules.json && !rules.terms.trim())}
-        onClick={() => void remember(false)}>{unchanged ? labels.remembered : saved.rules ? labels.update : labels.remember}</button>
-      {saved.rules && <button type="button" className={css.ghostButton} disabled={busy}
-        onClick={() => void remember(true)}>{labels.forget}</button>}
-      <span className={css.scheduleMeta} role="status">{forgotten ? labels.forgotten : labels.reuse}</span>
-    </div>}
-    {clean && <>
-      <p className={css.scheduleMeta}>{t('delivery.unfenced')}</p>
-      <Revision text={clean} origin="local" context={context} />
-    </>}
-    <LocalFileReview criteria={criteria} fields={fields} />
-    {providers.length > 0 ? <>
-      <div className={css.workflowGrid}>
-        <select className={css.input} value={provider} aria-label={t('skillEvaluation.provider')} disabled={busy}
-          onChange={event => { cleared(); setProvider(event.target.value); setModel(''); setModels(undefined) }}>
-          <option value="">{t('skillEvaluation.provider')}</option>
-          {providers.map(item => <option key={item} value={item}>{item}</option>)}
-        </select>
-        <select className={css.input} value={model} aria-label={t('skillEvaluation.model')} disabled={busy || !models?.length}
-          onChange={event => { cleared(); setModel(event.target.value) }}>
-          <option value="">{t(models?.length === 0 ? 'skillEvaluation.noModels' : 'skillEvaluation.model')}</option>
-          {models?.map(item => <option key={item} value={item}>{item}</option>)}
-        </select>
-      </div>
       <label className={css.scheduleToggle}>
-        <input type="checkbox" disabled={busy} checked={repair} onChange={event => { cleared(); setRepair(event.target.checked) }} />
-        {t('delivery.repair')}
+        <input type="checkbox" disabled={busy} checked={criteria.json}
+          onChange={event => { cleared(); edit({ json: event.target.checked }) }} />
+        {t('delivery.json')}
       </label>
-      <p className={css.scheduleMeta}>
-        {plan.map(role => t('delivery.' + role as TaskBoardKey)).join(' + ')}{' · '}
-        {t('delivery.consent', { count: String(plan.length + (repair ? 2 : 0)), tokens: String(DELIVERY_MAX_TOKENS) })}
-      </p>
-      <div className={css.moveRow}>
-        <button type="button" data-dsh-delivery-authorize="" className={css.ghostButton} disabled={!model || busy || (!!report && !retryable)} onClick={() => { void run() }}>
-          {operation === 'review' ? t('delivery.running') : retryable
-            ? (taskBoardLanguage() === 'en' ? 'Authorize a new review' : '重新授权完整复核')
-            : t('delivery.start')}
-        </button>
-        {operation === 'review' && <button type="button" className={css.ghostButton}
-          onClick={() => { pending.current?.abort(); setError('delivery.cancelled') }}>{t('delivery.stop')}</button>}
-      </div>
-    </> : <p className={css.scheduleMeta}>{t('skillEvaluation.noProviders')}</p>}
-    {error && <p role="alert" className={css.executionError}>{t(error)}</p>}
-    {report && <ReviewResults report={report} context={context} />}
-    {missing.length > 0 && <p className={css.scheduleMeta}>
-      {taskBoardLanguage() === 'en' ? 'Missing reviews' : '未取得结论的角色'} · {missing.map(role => t('delivery.' + role as TaskBoardKey)).join(' / ')}
-    </p>}
+      {criteria.json && <>
+        <label className={styles.rule}>
+          <span className={css.fieldLabel}>{labels.fields}</span>
+          <textarea className={css.input} rows={2} disabled={busy} maxLength={DELIVERY_TERMS_LIMIT} aria-label={labels.fields}
+            spellCheck={false} value={fields} onChange={event => edit({ fields: event.target.value })} />
+        </label>
+        <p className={css.scheduleMeta}>{labels.private}</p>
+      </>}
+      {criteria.json || criteria.terms.trim() ? <Checks result={local} invalid={t('delivery.invalidJson')} /> : <p className={css.scheduleMeta}>{t('delivery.local')}</p>}
+      {conflict ? <div className={styles.actions}>
+        <span role="alert" className={css.executionError}>{labels.conflict}</span>
+        <button type="button" className={css.ghostButton} disabled={busy}
+          onClick={() => { setDraft(undefined); cleared() }}>{labels.discard}</button>
+      </div> : saved && (saved.rules || rules.json || rules.terms.trim()) && <div className={styles.actions} data-dsh-delivery-checklist="">
+        <button type="button" className={css.ghostButton} disabled={busy || unchanged || (!rules.json && !rules.terms.trim())}
+          onClick={() => void remember(false)}>{unchanged ? labels.remembered : saved.rules ? labels.update : labels.remember}</button>
+        {saved.rules && <button type="button" className={css.linkButton} disabled={busy}
+          onClick={() => void remember(true)}>{labels.forget}</button>}
+        <span className={css.scheduleMeta} role="status">{operation === 'save' ? copy('正在保存…', 'Saving…') : forgotten ? labels.forgotten : labels.reuse}</span>
+      </div>}
+      {error && checkError && <p role="alert" className={css.executionError}>{t(error)}</p>}
+      {clean && <>
+        <p className={css.scheduleMeta}>{t('delivery.unfenced')}</p>
+        <Revision text={clean} origin="local" context={context} />
+      </>}
+      <LocalFileReview criteria={criteria} fields={fields} />
+    </div>
+    <div className={styles.group}>
+      <h5 className={styles.heading}>{copy('模型复核（可选）', 'Model review (optional)')}</h5>
+      {providers.length > 0 ? <>
+        <div className={styles.selectors}>
+          <select className={css.input} value={provider} aria-label={t('skillEvaluation.provider')} disabled={busy}
+            onChange={event => { cleared(); setProvider(event.target.value); setModel(''); setModels(undefined) }}>
+            <option value="">{t('skillEvaluation.provider')}</option>
+            {providers.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+          <select className={css.input} value={providerReady ? model : ''} aria-label={t('skillEvaluation.model')} disabled={busy || !providerReady || !models?.length}
+            onChange={event => { cleared(); setModel(event.target.value) }}>
+            <option value="">{providerReady && models === undefined ? copy('正在读取模型…', 'Loading models…')
+              : t(models?.length === 0 ? 'skillEvaluation.noModels' : 'skillEvaluation.model')}</option>
+            {models?.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+        {providerReady && models !== undefined && !models?.length && <div className={styles.actions}>
+          {models === null && <span role="alert" className={css.executionError}>{copy('暂时无法读取模型列表。', 'Could not load models.')}</span>}
+          <button type="button" className={css.linkButton} disabled={busy}
+            onClick={() => { setModels(undefined); setModel(''); setModelAttempt(value => value + 1) }}>
+            {copy('重新读取模型', 'Reload models')}
+          </button>
+        </div>}
+        <label className={css.scheduleToggle}>
+          <input type="checkbox" disabled={busy} checked={repair} onChange={event => { cleared(); setRepair(event.target.checked) }} />
+          {t('delivery.repair')}
+        </label>
+        <p className={css.scheduleMeta} id={consentId}>
+          {plan.map(role => t('delivery.' + role as TaskBoardKey)).join(' + ')}{' · '}
+          {t('delivery.consent', { count: String(plan.length + (repair ? 2 : 0)), tokens: String(DELIVERY_MAX_TOKENS) })}
+        </p>
+        <div className={styles.actions}>
+          <button type="button" data-dsh-delivery-authorize="" aria-describedby={consentId}
+            className={canReview ? css.primaryButton : css.ghostButton} disabled={!canReview} onClick={() => { void run() }}>
+            {operation === 'review' ? t('delivery.running') : retryable
+              ? copy('重新授权完整复核', 'Authorize a new review')
+              : t('delivery.start')}
+          </button>
+          {operation === 'review' && <button type="button" className={css.ghostButton}
+            onClick={() => { pending.current?.abort(); setError('delivery.cancelled') }}>{t('delivery.stop')}</button>}
+        </div>
+      </> : <p className={css.scheduleMeta}>{t('skillEvaluation.noProviders')}</p>}
+      {error && !checkError && <p role="alert" className={css.executionError}>{t(error)}</p>}
+      {report && retryable && (operation === 'review' || error && !checkError) && <strong className={css.fieldLabel}>
+        {copy('上次复核结果', 'Previous review')}
+      </strong>}
+      {report && <ReviewResults report={report} context={context} />}
+      {missing.length > 0 && <p className={css.scheduleMeta}>
+        {copy('未取得结论的角色', 'Missing reviews')} · {missing.map(role => t('delivery.' + role as TaskBoardKey)).join(' / ')}
+      </p>}
+    </div>
     {manual !== undefined ? <Revision text={manual} origin="manual" context={context} /> :
       <div className={css.moveRow}>
         <button type="button" className={css.ghostButton} onClick={() => setManual(evidence.answer)}>{labels.editOriginal}</button>
@@ -415,7 +466,7 @@ function DeliveryPanel({ url, taskId }: { url: string; taskId: string }) {
       .catch(() => { if (!request.signal.aborted) setStatus('unavailable') })
     return () => request.abort()
   }, [url, opened, retry])
-  return <details className={css.workflowAccordion} data-dsh-delivery-review=""
+  return <details className={`${css.workflowAccordion} ${styles.panel}`} data-dsh-delivery-review=""
     onToggle={event => {
       const open = event.currentTarget.open
       if (!open) setStatus('loading')
@@ -428,7 +479,7 @@ function DeliveryPanel({ url, taskId }: { url: string; taskId: string }) {
     {status !== 'ready' && <p className={css.scheduleMeta} role="status">{t(status === 'unavailable' ? 'delivery.unavailable' : 'delivery.loading')}</p>}
     {status === 'unavailable' && <button type="button" className={css.ghostButton}
       onClick={() => { setStatus('loading'); setRetry(value => value + 1) }}>
-      {taskBoardLanguage() === 'en' ? 'Reload local reply' : '重新读取本机答复'}
+      {copy('重新读取本机答复', 'Reload local reply')}
     </button>}
     {status === 'unavailable' && <ForgetDeliveryChecks taskId={taskId} />}
   </details>

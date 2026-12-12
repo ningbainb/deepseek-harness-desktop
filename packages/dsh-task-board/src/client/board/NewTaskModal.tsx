@@ -2,14 +2,17 @@
  * New-task modal: title + description + the prompt that execution will send,
  * plus an optional progressive-disclosure Pilot workflow rule section.
  */
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
-import { isValidCron } from '../../core/schedule.ts'
 import type { NewTaskInput, TaskRecord, WorkflowDefinition } from '../../core/tasks.ts'
 import { compilePilotWorkflow } from '../../core/workflow-compiler.ts'
 import { t, taskBoardLanguage } from '../locales.ts'
+import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { useDialogFocus } from './dialog-focus.ts'
 import {
   buildWorkflowFromDraft,
+  validateWorkflowDraft,
+  type WorkflowDraftError,
   workflowDraftFromDefinition,
   WorkflowRuleFields,
   type WorkflowDraftState,
@@ -17,7 +20,11 @@ import {
 import css from '../board.module.css'
 
 /** New-task form overlay. */
-export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; draft?: NewTaskInput; onClose: (created?: TaskRecord) => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
+export function NewTaskModal({ controller, active = true, draft, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; active?: boolean; draft?: NewTaskInput; onClose: (created?: TaskRecord) => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
+  const { ref, tabIndex, onKeyDown } = useDialogFocus(active)
+  const titleInput = useRef<HTMLInputElement>(null)
+  const titleError = useId()
+  const [discard, setDiscard] = useState(false)
   const [title, setTitle] = useState(draft?.title ?? '')
   const [description, setDescription] = useState(draft?.description ?? '')
   const [prompt, setPrompt] = useState(draft?.prompt ?? '')
@@ -25,15 +32,30 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
   const [workflowEnabled, setWorkflowEnabled] = useState(false)
   const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition())
   const [workflowNotice, setWorkflowNotice] = useState<string | undefined>(undefined)
+  const [ruleError, setRuleError] = useState<WorkflowDraftError>()
+  const scheduled = wfDraft.triggerKind === 'cron'
+  const pauseForApproval = scheduled && wfDraft.approvalMode !== 'auto'
   const [error, setError] = useState<string | undefined>(undefined)
 
+  const cancel = () => {
+    const changed = title !== (draft?.title ?? '') || description !== (draft?.description ?? '') ||
+      prompt !== (draft?.prompt ?? '') || isolationMode !== 'shared-workspace' ||
+      JSON.stringify(wfDraft) !== JSON.stringify(workflowDraftFromDefinition())
+    if (changed) setDiscard(true)
+    else onClose()
+  }
+
   const patchWorkflowDraft = (patch: Partial<WorkflowDraftState>): void => {
+    setRuleError(undefined)
+    setWorkflowNotice(undefined)
     setWfDraft(prev => ({ ...prev, ...patch }))
   }
 
   const detectWorkflow = (): void => {
     const source = prompt.trim() || title.trim() || description.trim()
     if (!source) return
+    setError(undefined)
+    setRuleError(undefined)
     const compiled = compilePilotWorkflow(source, { locale: taskBoardLanguage() })
     setWorkflowEnabled(true)
     if (!title.trim()) setTitle(compiled.title)
@@ -57,6 +79,7 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
   }
 
   const applyQuickPreset = (kind: 'daily' | 'folder' | 'web'): void => {
+    setError(undefined)
     setWorkflowEnabled(true)
     if (kind === 'daily') {
       if (!title.trim()) setTitle(taskBoardLanguage() === 'en' ? 'Daily morning brief' : '每日早报汇总')
@@ -77,53 +100,88 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
   }
 
   const submit = (): void => {
+    if (!title.trim()) {
+      setError(t('new.required'))
+      titleInput.current?.focus()
+      return
+    }
+    if (workflowEnabled || wfDraft.triggerKind !== 'manual') {
+      const invalid = validateWorkflowDraft(wfDraft)
+      if (invalid) {
+        setWorkflowEnabled(true)
+        setRuleError(invalid)
+        return
+      }
+    }
     const workflow = buildWorkflow()
     const task = controller.createTask({ title, description, prompt, isolationMode, workflow,
       suggestedCron: draft?.suggestedCron, hasJournalContext: draft?.hasJournalContext,
-      ...(draft?.pinnedWorkspace ? { pinnedWorkspace: draft.pinnedWorkspace } : {}) })
+      ...(draft?.pinnedWorkspace ? { pinnedWorkspace: draft.pinnedWorkspace } : {}) }, scheduled ? !pauseForApproval : undefined)
     if (task === undefined) {
+      if (scheduled) {
+        setWorkflowEnabled(true)
+        setRuleError({ field: 'cron', message: t('detail.schedule.invalid') })
+        return
+      }
       setError(t('new.required'))
+      titleInput.current?.focus()
       return
-    }
-    if (workflow?.trigger.kind === 'cron' && workflow.trigger.cron && isValidCron(workflow.trigger.cron)) {
-      controller.setSchedule(task.id, { cron: workflow.trigger.cron, enabled: true })
-    }
-    if (workflow && workflow.trigger.kind !== 'manual' && typeof fetch === 'function') {
-      void fetch('/api/dsh-desktop-compat/workflows/sync', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          id: `task:${task.id}`,
-          title: task.title,
-          prompt: task.prompt || task.title,
-          workflow,
-          enabled: true,
-        }),
-      }).catch(() => {})
     }
     onClose(task)
   }
 
   return (
-    <div className={css.modalBackdrop} onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+    <div ref={ref} tabIndex={tabIndex} className={css.modalBackdrop}
+      onMouseDown={event => { if (event.target === event.currentTarget) cancel() }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.stopPropagation()
+          event.preventDefault()
+          if (discard) setDiscard(false)
+          else cancel()
+        } else onKeyDown(event)
+      }}>
       <form
-        className={css.modal}
+        className={`${css.modal} ${css.newTaskForm}`}
         role="dialog"
+        aria-modal="true"
         aria-label={t('board.new')}
+        noValidate
         onSubmit={event => { event.preventDefault(); submit() }}
       >
-        <h2 className={css.modalTitle}>{t('board.new')}</h2>
+        <header className={css.newTaskHead}>
+          <h2 className={css.modalTitle}>{t('board.new')}</h2>
+          <button type="button" className={css.iconButton} aria-label={t('detail.close')}
+            title={t('detail.close') + ' (Esc)'} onClick={cancel}>×</button>
+        </header>
         {draft && <span className={css.fieldHint}>{t('work.draftHint')} {draft.pinnedWorkspace &&
           t('work.origin', { workspace: controller.workspaceTitle(draft.pinnedWorkspace) })}</span>}
 
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('new.title')}</span>
           <input
+            ref={titleInput}
+            data-dialog-start=""
             className={css.input}
             value={title}
-            autoFocus
+            aria-required="true"
+            aria-invalid={!!error}
+            aria-describedby={error ? titleError : undefined}
             placeholder={t('new.titlePlaceholder')}
             onChange={event => { setTitle(event.target.value); setError(undefined) }}
+          />
+        </label>
+        {error && <p className={css.formError} id={titleError} role="alert">{error}</p>}
+
+        <label className={css.field}>
+          <span className={css.fieldLabel}>{t('new.prompt')}</span>
+          <textarea
+            className={css.input}
+            rows={4}
+            dir="auto"
+            value={prompt}
+            placeholder={t('new.promptPlaceholder')}
+            onChange={event => { setPrompt(event.target.value) }}
           />
         </label>
 
@@ -132,20 +190,10 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
           <textarea
             className={css.input}
             rows={2}
+            dir="auto"
             value={description}
             placeholder={t('new.descriptionPlaceholder')}
             onChange={event => { setDescription(event.target.value) }}
-          />
-        </label>
-
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{t('new.prompt')}</span>
-          <textarea
-            className={css.input}
-            rows={4}
-            value={prompt}
-            placeholder={t('new.promptPlaceholder')}
-            onChange={event => { setPrompt(event.target.value) }}
           />
         </label>
 
@@ -157,7 +205,7 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
           </select>
           {!worktreeAvailable && (
             <span className={css.fieldHint}>
-              {taskBoardLanguage() === 'zh' && (!worktreeReason || /not wired|shared workspace/iu.test(worktreeReason))
+              {!worktreeReason || /not wired|shared workspace/iu.test(worktreeReason)
                 ? t('new.isolation.reason')
                 : (worktreeReason ?? t('new.isolation.reason'))}
             </span>
@@ -174,6 +222,7 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
             <button
               type="button"
               className={css.ghostButton}
+              disabled={!prompt.trim() && !title.trim() && !description.trim()}
               onClick={event => { event.preventDefault(); detectWorkflow() }}
             >
               {t('workflow.compile')}
@@ -195,21 +244,25 @@ export function NewTaskModal({ controller, draft, onClose, worktreeAvailable = f
             </div>
           </div>
 
-          <WorkflowRuleFields draft={wfDraft} onChange={patchWorkflowDraft} />
+          <WorkflowRuleFields draft={wfDraft} onChange={patchWorkflowDraft} error={ruleError} />
           {workflowNotice && <p className={css.fieldHint}>{workflowNotice}</p>}
         </details>}
 
-        {error !== undefined && <p className={css.formError}>{error}</p>}
-
         <footer className={css.modalFooter}>
-          <button type="button" className={css.ghostButton} onClick={() => onClose()}>
+          {wfDraft.triggerKind !== 'manual' && <span className={css.newTrigger} role="status">
+            {pauseForApproval ? t('workflow.schedulePaused') : scheduled ? t('workflow.localSchedule')
+              : t('board.triggerOnCreate', { trigger: t(`workflow.trigger.${wfDraft.triggerKind}`) })}
+          </span>}
+          <button type="button" className={css.ghostButton} onClick={cancel}>
             {t('new.cancel')}
           </button>
           <button type="submit" className={css.primaryButton}>
-            {t('new.submit')}
+            {t(pauseForApproval ? 'new.savePaused' : scheduled ? 'new.schedule' : 'new.submit')}
           </button>
         </footer>
       </form>
+      {discard && <ConfirmDialog active={active} title={t('board.discardTitle')} message={t('board.discardHint')}
+        confirmLabel={t('board.discard')} danger onCancel={() => setDiscard(false)} onConfirm={() => onClose()} />}
     </div>
   )
 }

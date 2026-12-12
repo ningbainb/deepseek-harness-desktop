@@ -14,13 +14,20 @@
 
 - **侧边栏入口**：侧边栏列（旧版 `[data-pane="sidebar"]`，DSH 0.1.0-rc.6 AppFrame 布局为 `[class*="sidebarCol"]`）内、新会话按钮下方注入「任务看板」入口行（宽栏显示图标+文字，折叠 rail 显示纯图标，随 DSH 皮肤 token 自适应）。
 - **多列看板**：待规划 / 待办 / 进行中 / 已完成 / 已失败 五列；卡片显示标题、描述、状态、更新时间、执行次数；顶部支持搜索过滤、新建任务、返回对话。
-- **任务详情**：点卡片打开详情（标题/描述/执行 Prompt/执行记录），**不会**一点就执行；详情内提供「执行 / 重新执行」「删除（带确认）」「查看会话（跳转到执行 transcript）」以及手动移到待规划/待办。
+- **任务详情**提供执行指令、描述和执行记录。点击卡片只打开详情，可在其中执行或重新执行、查看会话、移到待规划或待办，删除前需要确认。
 - **真实执行**：点「执行」后，插件通过客户端 runtime 连接工作区会话（`workspaces.connectWorkspace`，空白会话复用或 host 新建），把任务标题设为会话名，以任务 Prompt 调用 `session.prompt([{ type: 'text', text }], 'queue')` 驱动真实 agent；随后订阅该会话快照，轮次真实结束后把卡片置为 已完成/已失败 并记录执行结果。执行会话会出现在会话列表，可点进对话查看真实 transcript。
 - **状态回写**：卡片状态（进行中 → 完成/失败）由真实会话状态驱动；刷新页面/重启后，遗留的 running 任务会按会话现状自动对账（reconcile）。
 - **定时任务**：详情面板可为任务配置定时执行——启用开关 + 5 段 cron 表达式（分 时 日 月 周，支持 `*` / `*/n` / `a-b` / 逗号列表）+ 常用预设（每天 09:00、每小时、每 10 分钟、每周一 09:00）；启用即计算并持久化「下次运行时间」，卡片显示定时标识。用户明确启用后台自动化后，Desktop Runtime Provider 的 host-job adapter 可在 Host 端认领到期槽位；其他环境继续由原有浏览器链路按手动执行的真实路径运行。
 - **Host 文件持久化**：Host-owned v3 台账把 Project、紧凑 Task Run、派生 Evidence 和可选的持久调度状态保存到 `state/task-board/tasks-v3.json`；写入串行并原子发布，损坏文件会保留，v2 会在迁移前复制备份。持久状态包含 IANA 时区、有界 misfire/running 策略、确定性 run key、provider evidence 与会过期的租约。旧 Host 继续使用 v2/localStorage 回退。
 - **Worktree 审核**：Desktop 2.6 任务可选择 shared-workspace 或 Git Worktree；Typed Runtime Provider 提供 workspace/session 观察能力时，Host 创建受控 Worktree，详情展示有界 Evidence 并提供 Commit、Merge、Keep、二次确认 Discard；缺少能力时明确回退到 shared-workspace。
 - **系统提示词注入**：host 半边（`src/index.ts`）通过 `SystemPrompt.section` 注册 `plugin:task-board` 段（order 200），向每个 agent 声明本插件存在、能力与限制——插件在组合中（mount 后重启 DSH）即注入，移出组合（unmount 后重启）即消失，agent 无需任何外部文档就能知道如何与本看板协作。
+
+## 从交接到执行
+
+- 工作首页中，按 Enter 保存交接记录，编辑时按 Esc 取消。正在写的新记录会留在原任务和工作区，关闭窗口后不保留。起草下一步只引用已保存的内容。
+- 看板支持方向键切换任务，Esc 清除搜索。工作流模板编辑器中可按 Ctrl+Enter 更新预览，macOS 使用 Command+Enter。预览不会创建任务或启动定时。
+- 简单定时可直接选重复频率和时间，复杂排程保留五段 Cron。看板定时直接运行，不套用事件规则的审批、预算和失败处理。新建或编辑时选择了需要审批的定时规则，会先保存为暂停状态。
+- 目录和网页规则会显示当前监测状态。规则写盘或同步失败后，先处理提示再重试同步。暂停或删除没有写入磁盘时，重启可能恢复旧规则。
 
 ## 目录结构
 

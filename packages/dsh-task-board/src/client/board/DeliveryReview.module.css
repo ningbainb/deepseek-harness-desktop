@@ -1,26 +1,115 @@
-.rule {
+/* Keep the saved run and its optional checks on the same surface as task details. */
+.detail section:has(> .panel) {
+  flex: none;
+  min-width: 0;
+  padding: 0 0 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--dsw-alias-separator-primary);
+  border-radius: 0;
+}
+.detail section:has(> .panel) h4 {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+}
+.detail .deleteTask {
+  border-color: transparent;
+  color: var(--dsw-alias-state-error-primary);
+}
+.detail .deleteTask:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+}
+.detail .panel, .panel .file {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.panel summary {
+  min-height: 30px;
+  padding-inline-start: 2px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.panel > summary { color: var(--dsw-alias-state-business-primary); }
+.panel summary:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.panel .editor, .source, .group, .rule, .results, .finding, .revision, .selectors {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  min-width: 0;
+  gap: 8px;
   overflow-wrap: anywhere;
+}
+.panel .editor { gap: 14px; }
+.panel p { margin: 0; line-height: 1.5; }
+.group, .editor > .revision {
+  border-top: 1px solid var(--dsw-alias-separator-primary);
+  padding-top: 12px;
+}
+.heading, .verdict {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.source pre, .revision pre {
+  max-height: min(26vh, 14rem);
+  user-select: text;
+}
+.rule, .finding { gap: 4px; }
+.selectors { grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
+.editor select, .editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  line-height: 1.5;
+}
+.editor input[type="checkbox"] { flex: none; margin-inline: 0; }
+.actions, .findingHeader, .diffHeading {
+  display: flex;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+}
+.panel button {
+  max-width: 100%;
+  min-height: 30px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.checks {
+  position: relative;
+  padding-inline-start: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.checks::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.5em;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.checks[data-passed="true"], .verdict[data-passed="true"], .findingHeader [data-verdict="pass"],
+.diffHeading span:last-child { --review-tone: var(--dsw-alias-state-success-primary); }
+.checks[data-passed="false"], .findingHeader [data-verdict="revise"],
+.diffHeading span:first-of-type { --review-tone: var(--dsw-alias-state-error-primary); }
+.findingHeader [data-verdict="uncertain"] { --review-tone: var(--dsw-alias-state-warn-primary); }
+.checks, .verdict[data-passed="true"], .findingHeader [data-verdict], .diffHeading span {
+  color: color-mix(in srgb, var(--review-tone) 50%, var(--dsw-alias-label-primary));
+}
+.finding q {
+  border-inline-start: 2px solid var(--dsw-alias-border-l2);
+  padding-inline-start: 8px;
+  user-select: text;
 }
 .changes:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
-.revision {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
-  border-inline-start: 2px solid var(--dsw-alias-state-business-primary);
-  padding-inline-start: 10px;
-  overflow-wrap: anywhere;
-}
-.checks { overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
-.checks[data-passed="false"] { color: var(--dsw-alias-state-error-primary); }
 .revision textarea {
-  width: 100%;
-  box-sizing: border-box;
   font: 12px/1.6 ui-monospace, Consolas, monospace;
   resize: vertical;
 }
@@ -41,5 +130,9 @@
 }
 .line[data-kind="added"] { --change-color: var(--dsw-alias-state-success-primary); }
 .line[data-kind="removed"] { --change-color: var(--dsw-alias-state-error-primary); }
-.line > span:first-child { color: var(--change-color); text-align: end; user-select: none; }
+.line > span:first-child {
+  color: color-mix(in srgb, var(--change-color) 42%, var(--dsw-alias-label-primary));
+  text-align: end;
+  user-select: none;
+}
 .line > span:last-child { white-space: pre-wrap; overflow-wrap: anywhere; }

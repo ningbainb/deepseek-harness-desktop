@@ -9,7 +9,7 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { FileLockError, withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
@@ -14465,7 +14465,7 @@ function createWorkflowTriggerCoordinator(onTriggered) {
 		for (const spec of workflows.values()) {
 			if (!spec.enabled || spec.trigger.kind !== event.kind) continue;
 			if (event.kind === "folder-change") {
-				if (!spec.trigger.folderPath || !event.path) continue;
+				if (typeof spec.trigger.folderPath !== "string" || !spec.trigger.folderPath || !event.path) continue;
 				const normRule = spec.trigger.folderPath.replace(/\\/gu, "/").replace(/^\/+|\/+$/gu, "");
 				const normPath = event.path.replace(/\\/gu, "/").replace(/^\/+/gu, "");
 				if (normPath === normRule || normPath.startsWith(`${normRule}/`)) matched.push(structuredClone(spec));
@@ -14582,23 +14582,54 @@ const APPROVAL_ZH_LABELS = {
 function resolveWorkflowStorePath() {
 	return join(process.env.DSH_HOME?.trim() || join(homedir(), ".dsh"), "pilot-workflows.json");
 }
+const MAX_WORKFLOWS = 64;
+var WorkflowStoreError = class extends Error {
+	code;
+	constructor(code) {
+		super(code);
+		this.code = code;
+	}
+};
 function loadPersistedWorkflows(filePath) {
 	try {
 		const raw = readFileSync(filePath, "utf8");
 		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		return parsed.filter((item) => typeof item === "object" && item !== null && typeof item.id === "string" && typeof item.title === "string" && typeof item.trigger === "object" && item.trigger !== null).slice(0, 64);
-	} catch {
-		return [];
+		if (!Array.isArray(parsed)) return {
+			specs: [],
+			blocked: "workflow-save-failed"
+		};
+		const specs = parsed.filter((item) => typeof item === "object" && item !== null && typeof item.id === "string" && typeof item.title === "string" && typeof item.trigger === "object" && item.trigger !== null);
+		if (parsed.length > MAX_WORKFLOWS) return {
+			specs: specs.slice(0, MAX_WORKFLOWS),
+			blocked: "workflow-limit"
+		};
+		return specs.length === parsed.length ? { specs } : {
+			specs,
+			blocked: "workflow-save-failed"
+		};
+	} catch (error) {
+		return error.code === "ENOENT" ? { specs: [] } : {
+			specs: [],
+			blocked: "workflow-save-failed"
+		};
 	}
 }
 function savePersistedWorkflows(filePath, specs) {
+	if (specs.length > MAX_WORKFLOWS) return "workflow-limit";
+	const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
 	try {
 		mkdirSync(dirname(filePath), { recursive: true });
-		const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-		writeFileSync(tmp, JSON.stringify(specs.slice(0, 64), null, 2), "utf8");
+		writeFileSync(tmp, JSON.stringify(specs, null, 2), {
+			encoding: "utf8",
+			flag: "wx"
+		});
 		renameSync(tmp, filePath);
-	} catch {}
+	} catch {
+		try {
+			unlinkSync(tmp);
+		} catch {}
+		return "workflow-save-failed";
+	}
 }
 function isLoopback(address) {
 	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
@@ -14690,6 +14721,16 @@ function registerPilotWorkflowRuntime(ctx) {
 	const inFlightWorkflows = /* @__PURE__ */ new Map();
 	const pendingApprovals = /* @__PURE__ */ new Map();
 	const activeRunBudgets = /* @__PURE__ */ new Map();
+	const monitorState = (spec) => {
+		if (spec.trigger.kind === "cron") return "board";
+		if (!spec.enabled) return "paused";
+		switch (spec.trigger.kind) {
+			case "folder-change": return folderWatchers.has(spec.id) ? "watching" : "unavailable";
+			case "web-change": return webPollers.get(spec.id)?.state ?? "unavailable";
+			case "task-state": return "listening";
+			default: return "unavailable";
+		}
+	};
 	const getWorkspaces = () => {
 		try {
 			const registry = ctx.get("workspaceRegistry", false);
@@ -14713,6 +14754,10 @@ function registerPilotWorkflowRuntime(ctx) {
 		webPollers.delete(id);
 		clearInterval(entry.timer);
 		entry.abort.abort();
+	};
+	const stopMonitoring = (id) => {
+		stopFolderWatcher(id);
+		stopWebPoller(id);
 	};
 	const clearRetryTimer = (id) => {
 		const timer = retryTimers.get(id);
@@ -14874,7 +14919,7 @@ function registerPilotWorkflowRuntime(ctx) {
 		const workspaces = getWorkspaces();
 		for (const spec of specs) {
 			if (!spec.enabled) continue;
-			if (spec.trigger.kind === "folder-change" && spec.trigger.folderPath) {
+			if (spec.trigger.kind === "folder-change" && typeof spec.trigger.folderPath === "string" && spec.trigger.folderPath) {
 				desiredFolders.add(spec.id);
 				const resolved = resolveContainedFolder(spec.trigger.folderPath, workspaces);
 				const existing = folderWatchers.get(spec.id);
@@ -14895,7 +14940,7 @@ function registerPilotWorkflowRuntime(ctx) {
 						const name = Buffer.isBuffer(filename) ? filename.toString("utf8") : filename;
 						if (isIgnoredWatchFilename(name)) return;
 						const entry = folderWatchers.get(wfId);
-						if (!entry) return;
+						if (entry?.watcher !== watcher) return;
 						if (entry.debounce) clearTimeout(entry.debounce);
 						entry.debounce = setTimeout(() => {
 							entry.debounce = void 0;
@@ -14909,9 +14954,11 @@ function registerPilotWorkflowRuntime(ctx) {
 						}, FOLDER_WATCH_DEBOUNCE_MS);
 						entry.debounce.unref();
 					});
-					watcher.on("error", () => {
-						stopFolderWatcher(wfId);
-					});
+					const stopped = () => {
+						if (folderWatchers.get(wfId)?.watcher === watcher) stopFolderWatcher(wfId);
+					};
+					watcher.on("error", stopped);
+					watcher.on("close", stopped);
 					folderWatchers.set(spec.id, {
 						path: resolved.dir,
 						watcher
@@ -14938,12 +14985,16 @@ function registerPilotWorkflowRuntime(ctx) {
 					url: safeUrl,
 					intervalMs,
 					abort,
+					state: "checking",
 					timer: void 0
 				};
 				const pollOnce = async () => {
 					if (disposed || abort.signal.aborted) return;
 					try {
-						const hash = watchContentHash(normalizeWatchPage((await webTransport.fetch(safeUrl, abort.signal)).html));
+						const fetched = await webTransport.fetch(safeUrl, abort.signal);
+						if (disposed || abort.signal.aborted) return;
+						const hash = watchContentHash(normalizeWatchPage(fetched.html));
+						pollerState.state = "watching";
 						if (pollerState.lastHash === void 0) {
 							pollerState.lastHash = hash;
 							return;
@@ -14956,7 +15007,9 @@ function registerPilotWorkflowRuntime(ctx) {
 								detail: `Webpage updated (${safeUrl})`
 							});
 						}
-					} catch {}
+					} catch {
+						pollerState.state = "unavailable";
+					}
 				};
 				pollerState.timer = setInterval(() => {
 					pollOnce();
@@ -14973,23 +15026,46 @@ function registerPilotWorkflowRuntime(ctx) {
 		ctx.emit?.("pilot/workflow-triggered", receipt);
 		executeWorkflow(receipt.workflowId, receipt);
 	});
-	for (const saved of loadPersistedWorkflows(storePath)) baseCoordinator.register(saved);
+	const { specs: initial, blocked } = loadPersistedWorkflows(storePath);
+	for (const saved of initial) baseCoordinator.register(saved);
+	const save = (specs) => blocked ?? savePersistedWorkflows(storePath, specs);
+	let unsaved = blocked;
 	const persist = () => {
-		savePersistedWorkflows(storePath, baseCoordinator.list());
+		unsaved = save(baseCoordinator.list());
 	};
 	coordinator = {
 		register(spec) {
-			baseCoordinator.register(spec);
-			revokeWorkflow(spec.id);
-			persist();
+			const specs = [...baseCoordinator.list()];
+			const index = specs.findIndex((item) => item.id === spec.id);
+			const previous = specs[index];
+			if (previous) specs[index] = spec;
+			else specs.push(spec);
+			const error = save(specs);
+			if (error) {
+				if (previous?.enabled && !spec.enabled) {
+					baseCoordinator.register({
+						...previous,
+						enabled: false
+					});
+					revokeWorkflow(spec.id);
+					stopMonitoring(spec.id);
+					unsaved = error;
+				}
+				throw new WorkflowStoreError(error);
+			}
+			unsaved = void 0;
+			if (!isDeepStrictEqual(previous, spec)) {
+				baseCoordinator.register(spec);
+				revokeWorkflow(spec.id);
+				if (previous && !isDeepStrictEqual(previous.trigger, spec.trigger)) stopMonitoring(spec.id);
+			}
 			syncWatchers();
 		},
 		remove(id) {
 			const removed = baseCoordinator.remove(id);
-			stopFolderWatcher(id);
-			stopWebPoller(id);
+			stopMonitoring(id);
 			revokeWorkflow(id);
-			if (removed) persist();
+			if (removed || unsaved) persist();
 			return removed;
 		},
 		list: () => baseCoordinator.list(),
@@ -15044,7 +15120,10 @@ function registerPilotWorkflowRuntime(ctx) {
 				}
 				sendJson(response, 200, {
 					ok: true,
-					workflows: coordinator.list(),
+					workflows: coordinator.list().map((spec) => ({
+						...spec,
+						monitorState: monitorState(spec)
+					})),
 					recentTriggers: coordinator.recentTriggers(),
 					pendingApprovals: [...pendingApprovals.values()]
 				});
@@ -15139,18 +15218,15 @@ function registerPilotWorkflowRuntime(ctx) {
 						});
 						return;
 					}
-					if (body.remove === true) {
-						sendJson(response, 200, {
-							ok: true,
-							removed: coordinator.remove(id)
-						});
-						return;
-					}
 					const workflow = body.workflow;
 					const trigger = workflow?.trigger;
-					if (!workflow || !trigger || typeof trigger.kind !== "string" || trigger.kind === "manual") {
-						coordinator.remove(id);
-						sendJson(response, 200, {
+					if (body.remove === true || !workflow || !trigger || typeof trigger.kind !== "string" || trigger.kind === "manual") {
+						const removed = coordinator.remove(id);
+						if (unsaved) throw new WorkflowStoreError(unsaved);
+						sendJson(response, 200, body.remove === true ? {
+							ok: true,
+							removed
+						} : {
 							ok: true,
 							synced: false
 						});
@@ -15188,7 +15264,14 @@ function registerPilotWorkflowRuntime(ctx) {
 						synced: true,
 						id: spec.id
 					});
-				} catch {
+				} catch (error) {
+					if (error instanceof WorkflowStoreError) {
+						sendJson(response, error.code === "workflow-limit" ? 409 : 500, {
+							ok: false,
+							error: error.code
+						});
+						return;
+					}
 					sendJson(response, 400, {
 						ok: false,
 						error: "invalid-payload"

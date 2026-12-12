@@ -4,10 +4,11 @@
  * delete (with confirmation), manual status moves, and a jump to the
  * execution's session transcript.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import type { Evidence } from '../../core/runs.ts'
-import { isValidCron } from '../../core/schedule.ts'
+import { nextRunAtMs } from '../../core/schedule.ts'
+import { ScheduleTiming } from './ScheduleTiming.tsx'
 import { reviewableExecution } from '../../core/run-feedback.ts'
 import { PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED, PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE } from '../../core/task-scheduler-contract.ts'
 import { MANUAL_STATUSES, type ExecutionRecord, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
@@ -22,8 +23,12 @@ import { PersistenceNotice } from './PersistenceNotice.tsx'
 import { RunFeedback } from './RunFeedback.tsx'
 import { BROWSER_START_INTERRUPTED } from '../../core/execution.ts'
 import { ForgetDeliveryChecks } from './DeliveryReview.tsx'
+import { effectiveWorkflow, type useWorkflowSync } from './workflow-sync.tsx'
+import reviewStyles from './DeliveryReview.module.css'
 import {
   buildWorkflowFromDraft,
+  validateWorkflowDraft,
+  type WorkflowDraftError,
   workflowDraftFromDefinition,
   WorkflowRuleFields,
   type WorkflowDraftState,
@@ -33,6 +38,7 @@ import type { PersistenceStatus } from '../../core/persistence.ts'
 export interface WorkflowRuntimeInfo {
   id: string
   enabled: boolean
+  monitorState?: 'watching' | 'listening' | 'unavailable' | 'checking' | 'paused' | 'board'
   runsCount: number
   lastTriggeredAt?: number
   lastSessionId?: string
@@ -127,45 +133,28 @@ const SCHEDULE_PRESETS: ReadonlyArray<{ cron: string; label: TaskBoardKey }> = [
 /** The scheduled-runs editor: enable toggle, cron input + presets, next-run info. */
 function ScheduleSection({ controller, task }: { controller: BoardController; task: TaskRecord }) {
   const schedule = task.schedule
-  const [cron, setCron] = useState(schedule?.cron ?? task.suggestedCron ?? '0 9 * * *')
-  const [enabled, setEnabled] = useState(schedule?.enabled ?? false)
-  const [nextRunAt, setNextRunAt] = useState<number | undefined>(schedule?.nextRunAt)
-  const [lastTriggeredAt, setLastTriggeredAt] = useState<number | undefined>(schedule?.lastTriggeredAt)
-  const [error, setError] = useState<string | undefined>(undefined)
+  const savedCron = schedule?.cron ?? task.suggestedCron ?? task.workflow?.trigger.cron ?? '0 9 * * *'
+  const [cron, setCron] = useState(savedCron)
+  const [error, setError] = useState<string>()
+  const errorId = useId()
+  const { enabled, nextRunAt, lastTriggeredAt } = schedule ?? {}
+  // A background run advancing the next occurrence must not reset text being edited.
+  useEffect(() => { setCron(savedCron); setError(undefined) }, [task.id, savedCron])
 
-  // Keep the editor in sync when the task record changes underneath (the
-  // schedule rolls forward as runs trigger).
-  useEffect(() => {
-    setCron(schedule?.cron ?? task.suggestedCron ?? '0 9 * * *')
-    setEnabled(schedule?.enabled ?? false)
-    setNextRunAt(schedule?.nextRunAt)
-    setLastTriggeredAt(schedule?.lastTriggeredAt)
-    setError(undefined)
-  }, [task.id, task.suggestedCron, schedule?.enabled, schedule?.cron, schedule?.nextRunAt, schedule?.lastTriggeredAt])
-
-  /** Validate + persist the current cron text (Enter or blur). */
-  const saveCron = (value: string): void => {
+  const apply = (value: string, next?: boolean) => {
     const trimmed = value.trim()
     setCron(trimmed)
-    if (trimmed === '' || !isValidCron(trimmed)) {
+    if (next === undefined && trimmed === savedCron) { setError(undefined); return }
+    if (next !== false && nextRunAtMs(trimmed, Date.now()) === undefined) {
       setError(t('detail.schedule.invalid'))
       return
     }
-    setError(undefined)
-    if (trimmed !== (schedule?.cron ?? task.suggestedCron)) controller.setSchedule(task.id, { cron: trimmed })
+    const ok = controller.setSchedule(task.id, {
+      ...(next === undefined ? {} : { enabled: next }), ...(next === false ? {} : { cron: trimmed }),
+    })
+    setError(ok ? undefined : t('detail.schedule.invalid'))
   }
-
-  /** Arm/disarm the schedule (arming first persists the edited cron). */
-  const toggleEnabled = (next: boolean): void => {
-    const trimmed = cron.trim()
-    if (next && (trimmed === '' || !isValidCron(trimmed))) {
-      setError(t('detail.schedule.invalid'))
-      return
-    }
-    setError(undefined)
-    if (controller.setSchedule(task.id, { enabled: next, ...(next ? { cron: trimmed } : {}) })) setEnabled(next)
-  }
-
+  const saveCron = (value: string) => apply(value)
   const applyPreset = (preset: string): void => {
     if (preset !== '') saveCron(preset)
   }
@@ -185,35 +174,49 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
       <label className={css.scheduleToggle}>
         <input
           type="checkbox"
-          checked={enabled}
-          onChange={event => { toggleEnabled(event.target.checked) }}
+          checked={!!enabled}
+          onChange={event => { apply(cron, event.target.checked) }}
         />
         <span>{t('detail.schedule.enable')}</span>
       </label>
-      <div className={css.scheduleRow}>
-        <input
-          className={`${css.input} ${css.scheduleInput}${error !== undefined ? ` ${css.scheduleInputInvalid}` : ''}`}
-          value={cron}
-          placeholder="0 9 * * *"
-          spellCheck={false}
-          aria-label={t('detail.schedule.cron')}
-          onChange={event => { setCron(event.target.value); setError(undefined) }}
-          onBlur={() => { saveCron(cron) }}
-          onKeyDown={event => { if (event.key === 'Enter') saveCron(cron) }}
-        />
-        <select
-          className={css.schedulePreset}
-          value=""
-          aria-label={t('detail.schedule.presets')}
-          onChange={event => { applyPreset(event.target.value) }}
-        >
-          <option value="">{t('detail.schedule.presets')}…</option>
-          {SCHEDULE_PRESETS.map(preset => (
-            <option key={preset.cron} value={preset.cron}>{t(preset.label)}</option>
-          ))}
-        </select>
+      <div className={css.scheduleEditor}>
+        <div className={css.scheduleRow}>
+          <input
+            className={`${css.input} ${css.scheduleInput}${error !== undefined ? ` ${css.scheduleInputInvalid}` : ''}`}
+            value={cron}
+            placeholder="0 9 * * *"
+            spellCheck={false}
+            aria-label={t('detail.schedule.cron')}
+            aria-invalid={!!error}
+            aria-describedby={error ? errorId : undefined}
+            onChange={event => { setCron(event.target.value); setError(undefined) }}
+            onBlur={() => { saveCron(cron) }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Enter') saveCron(cron)
+              if (event.key === 'Escape' && (cron !== savedCron || error)) {
+                event.preventDefault()
+                event.stopPropagation()
+                setCron(savedCron)
+                setError(undefined)
+              }
+            }}
+          />
+          <select
+            className={css.schedulePreset}
+            value=""
+            aria-label={t('detail.schedule.presets')}
+            onChange={event => { applyPreset(event.target.value) }}
+          >
+            <option value="">{t('detail.schedule.presets')}…</option>
+            {SCHEDULE_PRESETS.map(preset => (
+              <option key={preset.cron} value={preset.cron}>{t(preset.label)}</option>
+            ))}
+          </select>
+        </div>
+        <ScheduleTiming cron={cron} onChange={saveCron} />
       </div>
-      {error !== undefined && <p className={css.formError}>{error}</p>}
+      {error !== undefined && <p id={errorId} role="alert" className={css.formError}>{error}</p>}
       <p className={css.scheduleMeta}>
         {t('detail.schedule.nextRun')} {nextLabel}
         {' · '}{t('detail.schedule.lastTriggered')} {lastLabel}
@@ -237,7 +240,8 @@ export function TaskDetail({
   persistence = 'saved',
   workflowRuntime,
   workflowTriggers = [],
-  onRefreshWorkflows,
+  workflowSync,
+  workflowsLoaded,
 }: {
   controller: BoardController
   task: TaskRecord
@@ -246,72 +250,68 @@ export function TaskDetail({
   persistence?: PersistenceStatus
   workflowRuntime?: WorkflowRuntimeInfo
   workflowTriggers?: readonly WorkflowTriggerReceiptItem[]
-  onRefreshWorkflows?: () => void
+  workflowSync: ReturnType<typeof useWorkflowSync>
+  workflowsLoaded: boolean
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const focus = useDialogFocus(active)
-  const [editingWorkflow, setEditingWorkflow] = useState(false)
-  const [wfBusy, setWfBusy] = useState(false)
-  const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition(task.workflow))
+  const [editingRule, setEditingRule] = useState<string>()
+  const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition(effectiveWorkflow(task)))
+  const [ruleError, setRuleError] = useState<WorkflowDraftError>()
+  const [saveError, setSaveError] = useState(false)
   const running = task.status === 'running'
-
-  // Keep the overlay in sync if the task record changes underneath.
-  const [latest, setLatest] = useState(task)
-  useEffect(() => {
-    setLatest(task)
-    setWfDraft(workflowDraftFromDefinition(task.workflow))
-    setEditingWorkflow(false)
-  }, [task])
-  const current = latest
-  const workflowEnabled = workflowRuntime?.enabled ?? true
-
-  const syncTaskWorkflow = async (workflow: NonNullable<TaskRecord['workflow']>, enabled: boolean): Promise<void> => {
-    if (typeof fetch !== 'function') return
-    await fetch('/api/dsh-desktop-compat/workflows/sync', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        id: `task:${current.id}`,
-        title: current.title,
-        prompt: current.prompt || current.title,
-        workflow,
-        enabled,
-      }),
-    }).catch(() => {})
-    onRefreshWorkflows?.()
+  const current = task
+  const rule = effectiveWorkflow(current)
+  const manual = rule?.trigger.kind === 'manual'
+  const local = rule?.trigger.kind === 'cron'
+  const sync = workflowSync.jobs.get(task.id)
+  const wfBusy = sync?.phase === 'pending'
+  const workflowEnabled = local ? !!current.schedule?.enabled : !manual && !!workflowRuntime?.enabled
+  const unknown = !local && !manual && (!workflowsLoaded || !!sync)
+  const monitor = workflowRuntime?.monitorState
+  const status = unknown ? t('workflow.unconfirmed') : manual ? t('workflow.trigger.manual')
+    : !local && !workflowRuntime ? t('workflow.unregistered') : !workflowEnabled ? t('detail.workflow.statusPaused')
+    : local ? t('detail.workflow.statusActive')
+    : monitor === 'watching' || monitor === 'listening' || monitor === 'unavailable' || monitor === 'checking'
+      ? t(`workflow.${monitor}`) : t('workflow.registered')
+  // Session progress can replace a task while a user is typing. Only changes
+  // to the actual rule or its inputs invalidate the current editing session.
+  const editingWorkflow = editingRule !== undefined
+  const ruleVersion = () => JSON.stringify([rule, current.title, current.prompt, workflowEnabled])
+  const changed = editingWorkflow && editingRule !== ruleVersion()
+  const editRule = () => {
+    setWfDraft(workflowDraftFromDefinition(rule))
+    setRuleError(undefined)
+    setSaveError(false)
+    setEditingRule(ruleVersion())
   }
-
-  const toggleWorkflowEnabled = async (): Promise<void> => {
-    if (!current.workflow || wfBusy) return
-    setWfBusy(true)
-    try {
-      const nextEnabled = !workflowEnabled
-      if (current.workflow.trigger.kind === 'cron') {
-        controller.setSchedule(current.id, { enabled: nextEnabled })
-      }
-      await syncTaskWorkflow(current.workflow, nextEnabled)
-    } finally {
-      setWfBusy(false)
+  const toggleWorkflowEnabled = () => {
+    if (!rule || wfBusy) return
+    if (manual) { editRule(); return }
+    if (!local && !workflowsLoaded) { workflowSync.refresh(); return }
+    const enabled = !workflowEnabled
+    if (local && !controller.setSchedule(current.id, { enabled, ...(enabled ? { cron: rule.trigger.cron } : {}) })) {
+      setSaveError(true)
+      return
     }
+    setSaveError(false)
+    workflowSync.sync(current, enabled)
   }
 
-  const saveWorkflowRule = async (): Promise<void> => {
-    if (wfBusy) return
+  const saveWorkflowRule = () => {
+    if (wfBusy || changed) return
+    const invalid = validateWorkflowDraft(wfDraft)
+    if (invalid) { setRuleError(invalid); return }
     const next = buildWorkflowFromDraft(wfDraft, { intentSummary: current.prompt || current.title })
     if (!next) return
-    setWfBusy(true)
-    try {
-      controller.updateTask(current.id, { workflow: next })
-      if (next.trigger.kind === 'cron' && next.trigger.cron && isValidCron(next.trigger.cron)) {
-        controller.setSchedule(current.id, { cron: next.trigger.cron, enabled: workflowEnabled })
-      } else if (current.schedule?.enabled && next.trigger.kind !== 'cron') {
-        controller.setSchedule(current.id, { enabled: false })
-      }
-      await syncTaskWorkflow(next, workflowEnabled)
-      setEditingWorkflow(false)
-    } finally {
-      setWfBusy(false)
-    }
+    const schedule = next.trigger.kind === 'cron'
+    const enabled = schedule && next.approval.mode !== 'auto' ? false
+      : manual ? next.trigger.kind !== 'manual' : workflowEnabled
+    const updated = controller.saveWorkflow(current, next, enabled)
+    if (!updated) { setSaveError(true); return }
+    workflowSync.sync(updated, enabled)
+    setSaveError(false)
+    setEditingRule(undefined)
   }
   const personalRoutine = current.personalRoutineOwner !== undefined
   const fallbackReason = current.runs?.at(-1)?.fallbackReason
@@ -319,10 +319,11 @@ export function TaskDetail({
   const isolationFallback = routineAllowanceNotice(fallbackReason, personalRoutine) === undefined ? fallbackReason : undefined
   const lastExecution = controller.getCommittedExecution(current.id)
   const reviewable = lastExecution === undefined ? undefined : reviewableExecution(lastExecution)
+  const feedback = lastExecution !== undefined && reviewable !== undefined && current.executions.at(-1)?.id === lastExecution.id
 
   return (
     <div className={css.modalBackdrop} onMouseDown={event => { if (event.target === event.currentTarget) controller.closeTask() }}>
-      <div {...focus} className={css.detail} role="dialog" aria-label={t('detail.title')}>
+      <div {...focus} className={`${css.detail} ${reviewStyles.detail}`} role="dialog" aria-label={t('detail.title')}>
         <header className={css.detailHeader}>
           <h2 className={css.detailTitle}>{current.title}</h2>
           <span className={css.statusBadge} data-status={current.status}>{t(STATUS_KEY[current.status])}</span>
@@ -339,6 +340,13 @@ export function TaskDetail({
 
         <div className={css.detailBody}>
           <PersistenceNotice controller={controller} status={persistence} />
+          {/* Keep the decision for the saved run above settings and older executions. */}
+          {feedback && <RunFeedback
+            key={JSON.stringify([current.id, lastExecution.id, reviewable])}
+            taskId={current.id}
+            executionId={lastExecution.id}
+            {...reviewable}
+          />}
           <section className={css.detailSection}>
             <h4>{t('detail.description')}</h4>
             <p className={css.detailText}>{current.description !== '' ? current.description : '—'}</p>
@@ -365,54 +373,67 @@ export function TaskDetail({
             <ScheduleSection controller={controller} task={current} />
           )}
 
-          {current.workflow !== undefined && (
+          {rule !== undefined && (
             <section className={css.detailSection} data-dsh-task-workflow="">
               <div className={css.workflowDetailHead}>
                 <h4>{t('detail.workflow')}</h4>
                 <div className={css.workflowDetailActions}>
-                  <span className={css.workflowStatusPill} data-enabled={workflowEnabled}>
-                    {t(workflowEnabled ? 'detail.workflow.statusActive' : 'detail.workflow.statusPaused')}
+                  <span className={css.workflowStatusPill} role="status"
+                    data-enabled={workflowEnabled && !unknown && monitor !== 'unavailable' && monitor !== 'checking'}>
+                    {status}
                   </span>
                   <button
                     type="button"
                     className={css.ghostButton}
-                    disabled={wfBusy}
-                    onClick={() => { void toggleWorkflowEnabled() }}
+                    disabled={wfBusy || editingWorkflow}
+                    onClick={toggleWorkflowEnabled}
                   >
-                    {t(workflowEnabled ? 'detail.workflow.pause' : 'detail.workflow.resume')}
+                    {manual ? t('workflow.chooseTrigger') : !local && !workflowsLoaded ? t('workflow.refresh')
+                      : t(workflowEnabled ? 'detail.workflow.pause' : 'detail.workflow.resume')}
                   </button>
                   {!editingWorkflow && (
                     <button
                       type="button"
                       className={css.ghostButton}
                       disabled={wfBusy}
-                      onClick={() => {
-                        setWfDraft(workflowDraftFromDefinition(current.workflow))
-                        setEditingWorkflow(true)
-                      }}
+                      onClick={editRule}
                     >
                       {t('detail.workflow.edit')}
                     </button>
                   )}
                 </div>
               </div>
+              {sync && workflowSync.notice(sync)}
+              {!unknown && !local && workflowEnabled && monitor === 'unavailable' && <p className={css.fieldHint}>
+                {t(rule.trigger.kind === 'web-change' ? 'workflow.checkPage' : 'workflow.checkFolder')}
+              </p>}
+              {saveError && <p role="alert" className={css.formError}>{t('detail.schedule.invalid')}</p>}
+              {local && !editingWorkflow && <p className={css.fieldHint}>{t('workflow.localSchedule')}</p>}
               {editingWorkflow ? (
                 <div className={css.workflowEditBox} data-dsh-task-workflow-editor="">
-                  <WorkflowRuleFields draft={wfDraft} onChange={patch => { setWfDraft(prev => ({ ...prev, ...patch })) }} />
+                  <WorkflowRuleFields draft={wfDraft} error={ruleError} onChange={patch => {
+                    setRuleError(undefined)
+                    setSaveError(false)
+                    setWfDraft(prev => ({ ...prev, ...patch }))
+                  }} />
+                  {wfDraft.triggerKind === 'cron' && <p className={css.fieldHint}>
+                    {t(wfDraft.approvalMode === 'auto' ? 'workflow.localSchedule' : 'workflow.schedulePaused')}
+                  </p>}
+                  {changed && <p role="alert" className={css.formError}>{t('workflow.changed')}</p>}
                   <div className={css.workflowEditFooter}>
                     <button
                       type="button"
                       className={css.ghostButton}
                       disabled={wfBusy}
-                      onClick={() => { setEditingWorkflow(false) }}
+                      onClick={() => { setEditingRule(undefined); setSaveError(false) }}
                     >
                       {t('detail.workflow.cancel')}
                     </button>
                     <button
                       type="button"
                       className={css.primaryButton}
-                      disabled={wfBusy}
-                      onClick={() => { void saveWorkflowRule() }}
+                      disabled={wfBusy || changed}
+                      onClick={saveWorkflowRule}
                     >
                       {t('detail.workflow.save')}
                     </button>
@@ -420,7 +441,7 @@ export function TaskDetail({
                 </div>
               ) : (
                 <ul className={css.workflowRuleList}>
-                  {describeWorkflow(current.workflow, taskBoardLanguage()).map((line, index) => (
+                  {describeWorkflow(rule, taskBoardLanguage()).map((line, index) => (
                     <li key={index}>{line}</li>
                   ))}
                 </ul>
@@ -498,15 +519,7 @@ export function TaskDetail({
             )}
           </section>
 
-          {/* A saved execution can still be reviewed while its task has an unsaved edit. */}
-          {lastExecution !== undefined && reviewable !== undefined && current.executions.at(-1)?.id === lastExecution.id ? (
-            <RunFeedback
-              key={JSON.stringify([current.id, lastExecution.id, reviewable])}
-              taskId={current.id}
-              executionId={lastExecution.id}
-              {...reviewable}
-            />
-          ) : !personalRoutine && !running && current.executions.length > 0 && <ForgetDeliveryChecks key={current.id} taskId={current.id} />}
+          {!feedback && !personalRoutine && !running && current.executions.length > 0 && <ForgetDeliveryChecks key={current.id} taskId={current.id} />}
 
           <section className={css.detailSection}>
             <h4>{t('board.status')}</h4>
@@ -530,7 +543,7 @@ export function TaskDetail({
           {personalRoutine && <span className={css.detailMeta}>{t('detail.personalRoutine')}</span>}
           <button
             type="button"
-            className={css.primaryButton}
+            className={feedback ? css.ghostButton : css.primaryButton}
             disabled={personalRoutine || running || persistence !== 'saved'}
             onClick={() => {
               // Running kicks off a real agent session; close the detail so
@@ -543,7 +556,7 @@ export function TaskDetail({
           </button>
           <button
             type="button"
-            className={css.dangerButton}
+            className={`${css.ghostButton} ${reviewStyles.deleteTask}`}
             onClick={() => { setConfirmDelete(true) }}
           >
             {t('detail.delete')}
@@ -564,14 +577,8 @@ export function TaskDetail({
           onCancel={() => { setConfirmDelete(false) }}
           onConfirm={() => {
             setConfirmDelete(false)
-            if (typeof fetch === 'function') {
-              void fetch('/api/dsh-desktop-compat/workflows/sync', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ id: `task:${current.id}`, remove: true }),
-              }).catch(() => {})
-            }
             controller.deleteTask(current.id)
+            if (rule || sync || workflowRuntime) workflowSync.sync(current)
             controller.closeTask()
           }}
         />

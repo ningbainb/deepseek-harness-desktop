@@ -3,7 +3,7 @@
  * active. Cards open the task detail (never execute directly); the header
  * offers filter, new-task, and a back-to-chat escape.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { WorkHome, type WorkDrafts } from './WorkHome.tsx'
 import type { NewTaskInput } from '../../core/tasks.ts'
 import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
@@ -12,7 +12,8 @@ import { taskWorkspace } from '../../core/work-context.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { NewTaskModal } from './NewTaskModal.tsx'
-import { formatTime, TaskCard } from './TaskCard.tsx'
+import { useWorkflowSync } from './workflow-sync.tsx'
+import { formatTime, TaskCard, taskCardId } from './TaskCard.tsx'
 import {
   TaskDetail,
   type WorkflowPendingApproval,
@@ -27,6 +28,7 @@ const PILOT_WORKFLOWS_PATH = '/api/dsh-desktop-compat/workflows'
 const PILOT_WORKFLOWS_APPROVE_PATH = '/api/dsh-desktop-compat/workflows/approve'
 
 interface WorkflowsState {
+  loaded?: boolean
   workflows: readonly WorkflowRuntimeInfo[]
   recentTriggers: readonly WorkflowTriggerReceiptItem[]
   pendingApprovals: readonly WorkflowPendingApproval[]
@@ -48,6 +50,30 @@ const STATUS_KEY: Record<TaskStatus, TaskBoardKey> = {
 function matchesFilter(task: TaskRecord, needle: string): boolean {
   if (!needle) return true
   return task.title.toLowerCase().includes(needle) || task.description.toLowerCase().includes(needle)
+}
+
+/** Leave Tab and Enter native. Arrows move between cards without opening them. */
+function focusAdjacentTask(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
+  const card = event.target
+  if (!(card instanceof HTMLButtonElement) || !card.hasAttribute('data-status') || !card.parentElement) return
+  let target: Element | null = null
+  if (event.key === 'ArrowUp') target = card.previousElementSibling
+  if (event.key === 'ArrowDown') target = card.nextElementSibling
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const row = Array.prototype.indexOf.call(card.parentElement.children, card)
+    const next = event.key === 'ArrowRight' ? 'nextElementSibling' : 'previousElementSibling'
+    let column = card.closest('section')?.[next]
+    while (column) {
+      const cards = column.querySelectorAll('button[data-status]')
+      if (cards.length) { target = cards[Math.min(row, cards.length - 1)]; break }
+      column = column[next]
+    }
+  }
+  if (target instanceof HTMLButtonElement) {
+    event.preventDefault()
+    target.focus()
+  }
 }
 
 /**
@@ -83,6 +109,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
     return unsubscribe
   }, [controller])
   const [filter, setFilter] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const createdId = useRef<string>()
   const needle = filter.trim().toLowerCase()
   const [showNew, setShowNew] = useState(false)
   const [draft, setDraft] = useState<NewTaskInput>()
@@ -103,6 +131,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const approvalTarget = useRef<string | undefined>(undefined)
   const approvalBanner = useRef<HTMLElement>(null)
   const refreshWorkflows = useCallback((): void => { setWfRefresh(value => value + 1) }, [])
+  const workflowSync = useWorkflowSync(controller, refreshWorkflows)
   useEffect(() => {
     function openApprovals(event: Event) {
       const id = (event as CustomEvent<{ taskId?: unknown }>).detail?.taskId
@@ -124,8 +153,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   useEffect(() => {
     if (!snapshot.boardOpen) {
       approvalTarget.current = undefined
-      setWfState(state => state.pendingApprovals.length || state.focusWorkflow !== undefined
-        ? { ...state, pendingApprovals: [], focusWorkflow: undefined } : state)
+      setWfState(state => state.loaded || state.pendingApprovals.length || state.focusWorkflow !== undefined
+        ? { ...state, loaded: false, pendingApprovals: [], focusWorkflow: undefined } : state)
       setApprovalError(false)
       return
     }
@@ -146,6 +175,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         if (body?.ok !== true) throw new Error('Invalid workflow response')
         if (approvalTarget.current !== undefined) setApprovalError(false)
         setWfState({
+          loaded: Array.isArray(body.workflows),
           workflows: Array.isArray(body.workflows) ? body.workflows : [],
           recentTriggers: Array.isArray(body.recentTriggers) ? body.recentTriggers : [],
           pendingApprovals: Array.isArray(body.pendingApprovals) ? body.pendingApprovals : [],
@@ -154,7 +184,10 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         approvalTarget.current = undefined
       } catch {
         // The companion service is optional until a user explicitly navigates to it.
-        if (!disposed && !abort.signal.aborted && approvalTarget.current !== undefined) setApprovalError(true)
+        if (!disposed && !abort.signal.aborted) {
+          setWfState(state => state.loaded ? { ...state, loaded: false } : state)
+          if (approvalTarget.current !== undefined) setApprovalError(true)
+        }
       } finally {
         if (activeController === abort) activeController = undefined
       }
@@ -225,43 +258,67 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
     }
     return result
   }, [snapshot.tasks, showCards, needle, workspace, openTask])
+  const matches = needle ? [...columns.values()].reduce((sum, cards) => sum + cards.length, 0) : 0
+  useEffect(() => {
+    if (showNew || !snapshot.boardOpen || !createdId.current) return
+    const id = createdId.current
+    createdId.current = undefined
+    document.getElementById(taskCardId(id))?.focus()
+  }, [columns, showNew, snapshot.boardOpen])
 
   // Keep editors mounted across navigation. A direct task selection can also precede the board-open notification.
   if (!snapshot.boardOpen && !selected && !showNew && !home) return null
   return (
     <div className={css.board} data-dsh-taskboard-board="">
       <header className={css.boardHeader}>
-        <h2 className={css.boardTitle}>{t('board.title')}</h2>
-        <button type="button" className={css.ghostButton} aria-expanded={home} data-dsh-work-toggle=""
-          onClick={() => { setHome(!home); setScope('') }}>{t('work.home')}</button>
-        <input
-          className={css.search}
-          type="search"
-          placeholder={t(home ? 'work.search' : 'board.search')}
-          value={filter}
-          onChange={event => { setFilter(event.target.value) }}
-          aria-label={t('board.search')}
-          aria-description={home ? t('work.search') : undefined}
-          title={home ? t('work.search') : undefined}
-        />
-        <button
-          type="button"
-          className={css.primaryButton}
-          onClick={() => { setShowNew(true) }}
-        >
-          + {t('board.new')}
-        </button>
-        {controller.hasReviewService() && <TaskReviewSettings tasks={snapshot.tasks} onOpenTask={openTask} />}
-        <button
-          type="button"
-          className={css.ghostButton}
-          onClick={() => { controller.closeBoard() }}
-        >
-          {t('board.close')}
-        </button>
+        <div className={css.boardViews}>
+          <h2 className={css.boardTitle}>{t('board.title')}</h2>
+          <button type="button" className={css.ghostButton} aria-expanded={home} data-dsh-work-toggle=""
+            onClick={() => { setHome(!home); setScope('') }}>
+            {t('work.home')}
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <path d={home ? 'M2 8l4-4 4 4' : 'M2 4l4 4 4-4'} />
+            </svg>
+          </button>
+        </div>
+        <div className={css.searchField}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <circle cx="6.75" cy="6.75" r="4.75"/><path d="M10.3 10.3L14 14" strokeLinecap="round"/>
+          </svg>
+          <input
+            ref={search}
+            className={css.search}
+            type="search"
+            placeholder={t(home ? 'work.search' : 'board.search')}
+            value={filter}
+            onChange={event => { setFilter(event.target.value) }}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && filter && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.stopPropagation()
+                setFilter('')
+              }
+            }}
+            aria-label={t('board.search')}
+            aria-description={home ? t('work.search') : undefined}
+            title={home ? t('work.search') : undefined}
+          />
+          {filter && <button type="button" className={css.iconButton} aria-label={t('board.clearSearch')}
+            title={t('board.clearSearch')} onClick={() => { setFilter(''); search.current?.focus() }}>×</button>}
+        </div>
+        <div className={css.boardActions}>
+          <button type="button" className={css.primaryButton} onClick={() => { setShowNew(true) }}>
+            + {t('board.new')}
+          </button>
+          {controller.hasReviewService() && <TaskReviewSettings tasks={snapshot.tasks} onOpenTask={openTask} />}
+          <button type="button" className={css.ghostButton} onClick={() => { controller.closeBoard() }}>
+            {t('board.close')}
+          </button>
+        </div>
       </header>
 
       <PersistenceNotice controller={controller} status={snapshot.persistence} />
+      {[...workflowSync.jobs.values()].map(job => job.task.id !== selected?.id && workflowSync.notice(job))}
       {approvalError && <span role="alert">{t('work.failed')}</span>}
       {wfState.focusWorkflow !== undefined && (!wfState.pendingApprovals.length || (wfState.focusWorkflow && focusIndex < 0))
         && <span role="status">{t('work.approvalGone')}</span>}
@@ -321,11 +378,14 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         </section>
       )}
 
-      <div className={css.columns}>
+      {needle && <div className={css.matchCount} role="status">
+        {matches ? t('board.matchCount', { count: String(matches) }) : t('board.noMatches')}
+      </div>}
+      <div className={css.columns} onKeyDown={focusAdjacentTask}>
         {COLUMNS.map(column => {
           const cards = columns.get(column.status)!
           return (
-            <section key={column.status} className={css.column} data-status={column.status}>
+            <section key={column.status} className={css.column} data-status={column.status} aria-label={t(STATUS_KEY[column.status])}>
               <header className={css.columnHeader}>
                 <span className={css.statusDot} data-status={column.status} aria-hidden="true" />
                 <h3 className={css.columnTitle}>{t(STATUS_KEY[column.status])}</h3>
@@ -333,7 +393,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
               </header>
               <div className={css.cards}>
                 {cards}
-                {cards.length === 0 && <div className={css.columnEmpty}>{t('board.empty')}</div>}
+                {!needle && snapshot.tasks.length > 0 && !cards.length && <div className={css.columnEmpty}>{t('board.empty')}</div>}
               </div>
             </section>
           )
@@ -350,15 +410,21 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
           persistence={snapshot.persistence}
           workflowRuntime={selectedWorkflowRuntime}
           workflowTriggers={selectedWorkflowTriggers}
-          onRefreshWorkflows={refreshWorkflows}
+          workflowSync={workflowSync}
+          workflowsLoaded={!!wfState.loaded}
         />
       )}
       {showNew && (
         <NewTaskModal
+          active={snapshot.boardOpen}
           controller={controller}
           draft={draft}
           onClose={created => {
             if (created) {
+              createdId.current = created.id
+              if (created.workflow && created.workflow.trigger.kind !== 'manual') {
+                workflowSync.sync(created, created.workflow.trigger.kind !== 'cron' || !!created.schedule?.enabled)
+              }
               if (workspace && taskWorkspace(created) !== workspace) setScope('')
               if (!matchesFilter(created, needle)) setFilter('')
             }

@@ -22,6 +22,13 @@ A hot-pluggable DeepSeek Harness (DSH) client GUI plugin: it adds a **task board
 - **Worktree review**: Desktop 2.6 tasks can choose shared-workspace or Git Worktree. When the typed Runtime Provider exposes workspace/session observation capabilities, the Host creates a controlled Worktree and the detail view offers bounded Evidence plus Commit, Merge, Keep, and confirmed Discard; missing capabilities fall back explicitly to shared-workspace.
 - **System-prompt injection**: the host half (`src/index.ts`) registers a `plugin:task-board` section (order 200) via `SystemPrompt.section`, declaring this plugin's existence, capabilities, and limits to every agent — it is injected when the plugin is in the composition (after mount + DSH restart) and disappears when removed (after unmount + restart), so an agent needs no external docs to know how to work with this board.
 
+## From handoff to execution
+
+- Press Enter to save a handoff in Work home, or Esc to cancel an edit. An unfinished new note stays with its task and workspace until the window closes. Follow-up drafts use only saved notes.
+- Navigate tasks with the arrow keys and clear search with Esc. Preview a workflow template with Ctrl+Enter or Command+Enter on macOS. Previewing never creates or schedules a task.
+- Choose a repeat interval and time for simple schedules. Custom schedules retain their five-field cron expressions. Board schedules run directly without event approvals, budgets or failure handling. Creating or editing a schedule with approval required saves it paused.
+- Folder and webpage rules show their current monitoring status. Resolve any storage or sync errors and retry the change. If a pause or deletion fails to reach disk, an older rule may return after restart.
+
 ## Directory structure
 
 ```

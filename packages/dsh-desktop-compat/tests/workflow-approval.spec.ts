@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
+import * as transport from '../src/web-change-watch-transport.ts'
 import {
-  PILOT_WORKFLOWS_PATH, PILOT_WORKFLOWS_APPROVE_PATH, registerPilotWorkflowRuntime,
+  PILOT_WORKFLOWS_PATH, PILOT_WORKFLOWS_APPROVE_PATH, PILOT_WORKFLOWS_SYNC_PATH, registerPilotWorkflowRuntime,
   type PilotWorkflowSpec, type WorkflowTriggerCoordinator,
 } from '../src/workflow-triggers.ts'
 
@@ -16,8 +17,10 @@ const workflow: PilotWorkflowSpec = {
   runsCount: 0, consecutiveFailures: 0,
 }
 
-function setup() {
+function setup(initial?: PilotWorkflowSpec[]) {
   const home = mkdtempSync(join(tmpdir(), 'dsh-approval-'))
+  const file = join(home, 'pilot-workflows.json')
+  if (initial) writeFileSync(file, JSON.stringify(initial))
   vi.stubEnv('DSH_HOME', home)
   const ctx = new Context()
   type Route = { path: string; handler: (request: unknown, response: unknown) => unknown }
@@ -36,8 +39,8 @@ function setup() {
   const dispose = registerPilotWorkflowRuntime(ctx)
   const coordinator = ctx.get('workflowTriggerCoordinator' as never, false) as WorkflowTriggerCoordinator
   coordinator.register(workflow)
-  const request = async (body?: object) => {
-    const route = routes.get(body ? PILOT_WORKFLOWS_APPROVE_PATH : PILOT_WORKFLOWS_PATH)!
+  const request = async (body?: object, path = body ? PILOT_WORKFLOWS_APPROVE_PATH : PILOT_WORKFLOWS_PATH) => {
+    const route = routes.get(path)!
     const response = { writeHead: vi.fn(), end: vi.fn() }
     await route.handler({
       method: body ? 'POST' : 'GET', socket: { remoteAddress: '127.0.0.1' },
@@ -55,12 +58,15 @@ function setup() {
   const decide = async (approvalId?: string, decision = 'approve') =>
     (await request({ workflowId: workflow.id, approvalId, decision })).status
   return {
-    trigger, decide, pending, coordinator, create, handle,
+    trigger, decide, pending, coordinator, create, handle, home, file,
+    sync: (body: object) => request(body, PILOT_WORKFLOWS_SYNC_PATH),
+    states: async () => Object.fromEntries((await request()).json.workflows.map(
+      (item: PilotWorkflowSpec & { monitorState?: string }) => [item.id, item.monitorState])),
     close() { dispose(); rmSync(home, { force: true, recursive: true }) },
   }
 }
 
-afterEach(() => vi.unstubAllEnvs())
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 it('consumes only the displayed trigger once, even for identical timestamps and concurrent decisions', async () => {
   const runtime = setup()
@@ -102,5 +108,81 @@ it('revokes pending and admitted approvals when a rule is changed or deleted bef
     await vi.waitFor(() => expect(handle.dispose).toHaveBeenCalledOnce())
     expect(handle.agent.followup).not.toHaveBeenCalled()
     expect(coordinator.list()[0].runsCount).toBe(0)
+  } finally { runtime.close() }
+})
+
+it('reports live monitors without persisting status or starting extra checks on GET', async () => {
+  let finish!: () => void
+  const fetch = vi.fn(async (url: string) => {
+    if (url.includes('/failed')) throw new Error('offline')
+    await new Promise<void>(resolve => { finish = resolve })
+    return { html: '<main>First check</main>', url }
+  })
+  vi.spyOn(transport, 'createWebChangeTransport').mockReturnValue({ fetch })
+  const runtime = setup()
+  try {
+    const { home, coordinator, states, file } = runtime
+    mkdirSync(join(home, 'inbox'))
+    coordinator.register({ ...workflow, id: 'folder', trigger: { kind: 'folder-change', folderPath: 'inbox' } })
+    coordinator.register({ ...workflow, id: 'missing', trigger: { kind: 'folder-change', folderPath: 'missing' } })
+    coordinator.register({ ...workflow, id: 'clock', trigger: { kind: 'cron', cron: '0 9 * * *' } })
+    coordinator.register({ ...workflow, id: 'off', enabled: false })
+    coordinator.register({ ...workflow, id: 'page', trigger: { kind: 'web-change', url: 'https://example.com/check' } })
+    coordinator.register({ ...workflow, id: 'failed', trigger: { kind: 'web-change', url: 'https://example.com/failed' } })
+    await Promise.resolve()
+    expect(await states()).toEqual({
+      'task:review': 'listening', folder: 'watching', missing: 'unavailable', clock: 'board',
+      off: 'paused', page: 'checking', failed: 'unavailable',
+    })
+    finish()
+    await vi.waitFor(async () => expect((await states()).page).toBe('watching'))
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const edited: PilotWorkflowSpec = { ...workflow, id: 'page', trigger: { kind: 'web-change', url: 'https://example.com/check#section' } }
+    coordinator.register(edited)
+    coordinator.register(edited)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect((await states()).page).toBe('checking')
+    finish()
+    expect(readFileSync(file, 'utf8')).not.toContain('monitorState')
+  } finally { runtime.close() }
+})
+
+it('declines a 65th registration without truncating the store or cancelling approval on a retry', async () => {
+  const runtime = setup([workflow, ...Array.from({ length: 63 }, (_, i) => ({ ...workflow, id: 'wf-' + i, enabled: false }))])
+  try {
+    const { trigger, pending, sync, file, coordinator } = runtime
+    const approvalId = await trigger()
+    const input = { id: workflow.id, title: workflow.title, prompt: workflow.prompt, workflow }
+    expect(await sync(input)).toEqual({ status: 200, json: { ok: true, synced: true, id: workflow.id } })
+    expect(await pending()).toMatchObject([{ approvalId }])
+    const before = readFileSync(file, 'utf8')
+    expect(await sync({ ...input, id: 'task:extra' })).toEqual({ status: 409, json: { ok: false, error: 'workflow-limit' } })
+    expect(coordinator.list()).toHaveLength(64)
+    expect(readFileSync(file, 'utf8')).toBe(before)
+  } finally { runtime.close() }
+})
+
+it('does not arm failed writes and immediately revokes paused or removed rules before a durable retry', async () => {
+  const runtime = setup()
+  try {
+    const { trigger, pending, sync, file, states, home } = runtime
+    await trigger()
+    renameSync(file, file + '.original')
+    mkdirSync(file)
+    const failure = { status: 500, json: { ok: false, error: 'workflow-save-failed' } }
+    expect(await sync({ id: 'new', workflow })).toEqual(failure)
+    expect(await states()).toEqual({ 'task:review': 'listening' })
+    expect(await sync({ id: workflow.id, workflow, enabled: false })).toEqual(failure)
+    expect(await states()).toEqual({ 'task:review': 'paused' })
+    expect(await pending()).toEqual([])
+    const remove = { id: workflow.id, remove: true }
+    expect(await sync(remove)).toEqual(failure)
+    expect(await states()).toEqual({})
+    expect(await sync(remove)).toEqual(failure)
+    expect(readdirSync(home).some(name => name.endsWith('.tmp'))).toBe(false)
+    rmdirSync(file)
+    renameSync(file + '.original', file)
+    expect(await sync(remove)).toEqual({ status: 200, json: { ok: true, removed: false } })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
   } finally { runtime.close() }
 })

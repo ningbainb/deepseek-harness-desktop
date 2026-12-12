@@ -1,0 +1,21 @@
+.fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 194px), 1fr));
+  align-items: start;
+}
+
+.fields > *, .fields input, .fields select {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fields input[aria-invalid="true"] {
+  border-color: var(--dsw-alias-state-error-primary);
+  scroll-margin-block: 28px 110px;
+}
+
+.error {
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 60%, var(--dsw-alias-label-primary));
+  cursor: text;
+}

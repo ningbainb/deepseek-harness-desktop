@@ -1,4 +1,4 @@
-import { ActivityPane } from './ActivityPane.tsx'
+import { ActivityPane, moveButtonFocus } from './ActivityPane.tsx'
 import type { Filter } from './activity-summary.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -9,7 +9,7 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { createDesktopClient } from '@ningbainb/dsh-desktop-client'
-import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import css from './agent-inbox.module.css'
 import { InboxEmptyArt } from './empty-state-art.tsx'
 import type { ApprovalItem, ChangesPage, DiffPreview, WorkspaceChanges } from '../core/types.ts'
@@ -21,7 +21,9 @@ const zh = {
   reviewTasks: '查看需改进的任务', untitledSession: '未命名会话',
   searchActivity: '查找标题、会话或模型', noActivityMatch: '当前分类已加载的动态中没有匹配项。',
   'state.needsWork': '需改进', approvalGone: '该审批已处理或已失效。', selectedRequest: '当前请求',
-  newSuggestions: '可托管的重复工作', newSkills: '可提炼的技能', currentEmpty: '此分类暂无事项',
+  newSuggestions: '可托管的重复工作', newSkills: '可提炼的技能',
+  attentionEmpty: '暂无待处理事项', deliveryEmpty: '暂无已交付的任务', activityHint: '在会话中开始工作后，可在这里跟进进度和查看结果。',
+  showAll: '查看全部动态', clearSearch: '清除搜索', refreshing: '刷新中', approvalUnavailable: '暂时无法更新审批列表，正在重试。',
   featureUnavailable: '暂时无法打开。任务可能已移除，或相关插件不可用。', reviewWorkflow: '查看并决定',
   ledgerUnavailable: '暂时无法读取任务看板的执行记录', approvalList: '审批列表', reviewInSession: '在会话中查看', activity: '任务动态', activityEmpty: '暂无最近任务', activityOffline: '连接中断，正在重新连接', activityLimit: '显示最近 200 条，待处理请求优先',
   'state.running': '执行中', 'state.approval': '等待审批', 'state.question': '等待回答', 'state.completed': '已完成',
@@ -43,7 +45,9 @@ const en: typeof zh = {
   reviewTasks: 'Review tasks needing work', untitledSession: 'Untitled session',
   searchActivity: 'Find title, session or model', noActivityMatch: 'No matches in the loaded activity for this filter.',
   'state.needsWork': 'Needs work', approvalGone: 'This request was resolved or expired.', selectedRequest: 'Selected request',
-  newSuggestions: 'Suggested schedules', newSkills: 'Skill opportunities', currentEmpty: 'Nothing in this filter',
+  newSuggestions: 'Suggested schedules', newSkills: 'Skill opportunities',
+  attentionEmpty: 'Nothing needs attention', deliveryEmpty: 'No deliveries yet', activityHint: 'Start a task in a conversation to track progress and review results here.',
+  showAll: 'Show all activity', clearSearch: 'Clear search', refreshing: 'Refreshing', approvalUnavailable: 'Unable to update approvals. Retrying…',
   featureUnavailable: 'The task may have been removed or the plugin is unavailable.', reviewWorkflow: 'Review',
   ledgerUnavailable: 'Task board execution records are unavailable', approvalList: 'Approval list', reviewInSession: 'View in session', activity: 'Task activity', activityEmpty: 'No recent tasks', activityOffline: 'Connection lost. Reconnecting…', activityLimit: 'Showing up to 200 items, with pending requests first.',
   'state.running': 'Running', 'state.approval': 'Needs approval', 'state.question': 'Needs an answer', 'state.completed': 'Completed',
@@ -139,7 +143,7 @@ function ReminderSwitch({ t }: Locale) {
   const enabled = useSyncExternalStore(subscribeReminders, remindersEnabled, () => false)
   const [failed, setFailed] = useState(false)
   return <div className={css.reminder}>
-    <button className={css.toggle} type="button" role="switch" aria-checked={enabled} onClick={() => {
+    <button className={css.toggle} type="button" role="switch" aria-checked={enabled} title={t('reminderHint')} onClick={() => {
       try {
         localStorage.setItem(reminderKey, enabled ? '0' : '1')
         setFailed(false)
@@ -241,6 +245,8 @@ function findSidebarPanelsNav() {
 type EntryProps = Locale & Pick<PropsRuntime<'sidebar.footer.action'>, 'wide'> & { openSession: (id: string) => void; sessionTitle: (id: string) => string }
 function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const tabs = useRef<HTMLElement>(null)
+  const activityTab = useRef<HTMLButtonElement>(null)
   const notified = useRef(new Set<string>())
   const [items, setItems] = useState<ApprovalItem[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceChanges[]>()
@@ -251,8 +257,12 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   const [desktopAvailable, setDesktopAvailable] = useState(false)
   const [open, setOpen] = useState(false)
   const [activityFilter, setActivityFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
+  const [activityRefreshing, setActivityRefreshing] = useState(false)
   const [approvalTarget, setApprovalTarget] = useState<string>()
   const [refreshing, setRefreshing] = useState(false)
+  const [pendingReady, setPendingReady] = useState(false)
+  const [pendingError, setPendingError] = useState(false)
   const selectedApproval = useRef<HTMLLIElement>(null)
   const missingApproval = useRef<HTMLParagraphElement>(null)
   const approvalListId = useId()
@@ -267,6 +277,8 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     // snapshot even if pending requests appeared and expired between reads.
     pendingCursor.current = cursor
     approvalRevision.current++
+    setPendingReady(true)
+    setPendingError(false)
     setItems(rows)
     const next = new Set(rows.map(item => item.id))
     if (remindersEnabled()) for (const item of rows) {
@@ -278,13 +290,14 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     if (activePoll.current) return
     activePoll.current = true
     setRefreshing(true)
+    setPendingError(false)
     const revision = approvalRevision.current
     try {
       const rows = await request<ApprovalItem[]>('pending')
       if (approvalRevision.current !== revision) return
       applyPending(rows)
     } catch {
-      if (dialog.current?.open) setFailed(true)
+      if (approvalRevision.current === revision) setPendingError(true)
     } finally { activePoll.current = false; setRefreshing(false) }
   }
   useEffect(() => {
@@ -302,7 +315,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
       } catch {
         pendingCursor.current = undefined
         delay = 5000
-        if (!controller.signal.aborted && dialog.current?.open) setFailed(true)
+        if (!controller.signal.aborted && approvalRevision.current === revision) setPendingError(true)
       }
       if (!controller.signal.aborted) timer = setTimeout(() => void follow(), delay)
     }
@@ -314,13 +327,24 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [])
 
+  useLayoutEffect(() => {
+    if (open) tabs.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()
+  }, [open, tab])
+  const activityReady = useCallback(() => setActivityRefreshing(false), [])
+  const restoreActivity = useCallback((button: HTMLButtonElement | null) => {
+    // A late snapshot must not steal focus after the user moved on.
+    if (document.activeElement === activityTab.current) button?.focus()
+    setApprovalTarget(undefined)
+  }, [])
   const foundTarget = !!approvalTarget && items.some(item => item.id === approvalTarget)
   useLayoutEffect(() => {
-    if (!open || tab !== 'approvals' || !approvalTarget || refreshing || failed) return
+    if (!open || tab !== 'approvals' || !approvalTarget || refreshing || failed || pendingError) return
+    const focused = document.activeElement
+    if (focused !== document.body && focused !== dialog.current && focused !== tabs.current?.querySelector('[aria-pressed="true"]')) return
     const target = foundTarget ? selectedApproval.current : missingApproval.current
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'nearest' })
-  }, [open, tab, approvalTarget, foundTarget, refreshing, failed])
+  }, [open, tab, approvalTarget, foundTarget, refreshing, failed, pendingError])
 
   const run = async (operation: () => Promise<void>) => {
     setBusy(true)
@@ -335,33 +359,41 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     if (offset === 0) setChangesRevision(revision => revision + 1)
   })
 
-  const openModal = () => {
+  const openModal = (initial: 'activity' | 'approvals') => {
     if (!dialog.current || dialog.current.open) return
+    setFailed(false)
+    setActivityFilter('all')
+    setTab(initial)
     dialog.current.showModal()
     setOpen(true)
   }
+  const openInbox = () => openModal('approvals')
+  const close = useCallback(() => dialog.current?.close(), [])
 
-  const showSession = (id: string) => {
+  const showSession = useCallback((id: string) => {
     try { openSession(id) }
     catch { setFailed(true); return }
     // A selected transcript can be covered by another surface. Reopening it
     // does not change the session ID, so notify the surface explicitly.
     document.dispatchEvent(new CustomEvent('dsh-web-ui:surface-navigation', { detail: { surface: 'conversation' } }))
     dialog.current?.close()
-  }
+  }, [openSession])
+  const showApprovals = useCallback((id?: string) => {
+    setFailed(false)
+    setApprovalTarget(id)
+    setTab('approvals')
+    void refresh()
+  }, [t])
 
   useEffect(() => {
     if (!desktopAvailable) return
     const openActivity = (event: Event) => {
       event.preventDefault()
-      setFailed(false)
-      setActivityFilter('all')
-      setTab('activity')
-      openModal()
+      openModal('activity')
     }
-    window.addEventListener(openEvent, openModal)
+    window.addEventListener(openEvent, openInbox)
     window.addEventListener('dsh:workbench:open', openActivity)
-    return () => { window.removeEventListener(openEvent, openModal); window.removeEventListener('dsh:workbench:open', openActivity) }
+    return () => { window.removeEventListener(openEvent, openInbox); window.removeEventListener('dsh:workbench:open', openActivity) }
   }, [desktopAvailable])
 
   const navEntryRef = useRef<HTMLButtonElement | null>(null)
@@ -392,7 +424,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     badge.hidden = true
 
     button.append(glyph, label, badge)
-    button.addEventListener('click', openModal)
+    button.addEventListener('click', openInbox)
     navEntryRef.current = button
     navBadgeRef.current = badge
     navTitleRef.current = label
@@ -413,7 +445,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
 
     return () => {
       observer.disconnect()
-      button.removeEventListener('click', openModal)
+      button.removeEventListener('click', openInbox)
       button.remove()
       navEntryRef.current = null
       navBadgeRef.current = null
@@ -439,7 +471,13 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   }, [items.length, t, desktopAvailable])
 
   if (!desktopAvailable) return null
-  return <dialog ref={dialog} aria-label={t('title')} className={css.dialog} onClose={() => { setOpen(false); setApprovalTarget(undefined) }} onClick={event => {
+  const updating = tab === 'activity' ? activityRefreshing : tab === 'approvals' ? refreshing : busy
+  return <dialog ref={dialog} aria-label={t('title')} className={css.dialog} onClose={() => {
+    setOpen(false)
+    setApprovalTarget(undefined)
+    setQuery('')
+    setActivityRefreshing(false)
+  }} onClick={event => {
     if (event.target === event.currentTarget) dialog.current?.close()
   }}>
     <div className={css.modal}>
@@ -448,11 +486,11 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
         <button type="button" className={css.iconBtn} aria-label={t('close')} title={t('close')} onClick={() => dialog.current?.close()}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
-        <nav aria-label={t('title')} className={css.tabs}>
-          <button type="button" aria-pressed={tab === 'activity'} onClick={() => setTab('activity')}>{t('activity')}</button>
+        <nav aria-label={t('title')} className={css.tabs} ref={tabs} onKeyDown={moveButtonFocus}>
+          <button type="button" ref={activityTab} aria-pressed={tab === 'activity'} onClick={() => { setFailed(false); setTab('activity') }}>{t('activity')}</button>
           <button type="button" aria-pressed={tab === 'approvals'} onClick={() => { setApprovalTarget(undefined); setTab('approvals'); setFailed(false) }}>
             <span>{t('approvals')}</span>
-            <span className={css.count}>{items.length}</span>
+            <span className={css.count} data-pending={items.length > 0}>{pendingReady ? items.length : '…'}</span>
           </button>
           <button type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => {
             setTab('changes')
@@ -464,29 +502,29 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
       </header>
       <div className={css.content}>
         {failed && <p role="alert" className={css.error}>{t('error')}</p>}
-        {open && tab === 'activity' && <ActivityPane key={activityRevision} t={t} sessionTitle={sessionTitle}
-          filter={activityFilter} setFilter={setActivityFilter}
-          close={() => dialog.current?.close()} packs={() => desktop.openDesktopSurface('extensions', { tab: 'work-packs' })}
-          open={showSession} approvals={id => {
-            setFailed(false)
-            setApprovalTarget(id)
-            setTab('approvals')
-            void refresh()
-          }} />}
+        {open && tab === 'activity' && <ActivityPane t={t} sessionTitle={sessionTitle}
+          filter={activityFilter} setFilter={setActivityFilter} query={query} setQuery={setQuery}
+          revision={activityRevision} ready={activityReady} returnTo={approvalTarget} restore={restoreActivity}
+          close={close} packs={() => desktop.openDesktopSurface('extensions', { tab: 'work-packs' })}
+          open={showSession} approvals={showApprovals} />}
         {tab === 'activity' || (tab === 'approvals' && !open) ? null : tab === 'approvals' ? <>
-          {approvalTarget && !failed && (refreshing || !foundTarget) &&
+          {pendingError && <p className={css.error} role="status">{t('approvalUnavailable')}</p>}
+          {!pendingError && (!pendingReady || (refreshing && !approvalTarget && !items.length)) &&
+            <p className={css.loadingRow} role="status">{t('loading')}</p>}
+          {approvalTarget && pendingReady && !pendingError && !failed && (refreshing || !foundTarget) &&
             <p ref={missingApproval} tabIndex={-1} className={css.mutedLine} role="status">{t(refreshing ? 'loading' : 'approvalGone')}</p>}
-          {items.length === 0 ? !refreshing && <div className={css.emptyState}>
+          {items.length === 0 ? pendingReady && !approvalTarget && !pendingError && !refreshing && <div className={css.emptyState}>
             <div className={css.emptyArt} data-dsh-inbox-empty="approvals" aria-hidden="true"><InboxEmptyArt variant="approvals" /></div>
             <strong>{t('empty')}</strong>
             <p>{t('emptyHint')}</p>
           </div> : <ApprovalTimer><ul className={css.list}>{items.map((item, index) => {
             const selected = approvalTarget === item.id
             const headingId = approvalListId + '-' + index
+            const session = sessionTitle(item.sessionId).trim()
             return <li key={item.id} className={css.item} ref={selected ? selectedApproval : undefined}
               aria-current={selected || undefined} tabIndex={selected ? -1 : undefined}>
               <div className={css.approvalHeading}>
-                <h3 id={headingId}>{sessionTitle(item.sessionId)}</h3>
+                <h3 id={headingId}>{session && session !== item.sessionId ? session : t('untitledSession')}</h3>
                 {selected && <span className={css.selectedRequest}>{t('selectedRequest')}</span>}
                 <WaitLabel t={t} waitingSince={item.waitingSince} />
               </div>
@@ -507,6 +545,9 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
                       approvalRevision.current++
                       setItems(current => current.filter(row => row.id !== item.id))
                       if (selected) setApprovalTarget(undefined)
+                      if (dialog.current?.open && document.activeElement === document.body) {
+                        tabs.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()
+                      }
                     })}>{t(value === 'allowed-once' ? 'approve' : 'reject')}</button>)}
                 </div>
               </div>
@@ -538,11 +579,18 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
       </div>
       <footer className={css.footer}>
         <ReminderSwitch t={t} />
-        <button type="button" className={css.refreshBtn} disabled={busy} onClick={() => {
+        <button type="button" className={css.refreshBtn} aria-label={t('refresh')} aria-disabled={updating || busy} onClick={() => {
+          if (updating || busy) return
           if (tab === 'changes') void loadChanges()
-          else if (tab === 'activity') { setFailed(false); setActivityRevision(value => value + 1) }
+          else if (tab === 'activity') { setFailed(false); setActivityRefreshing(true); setActivityRevision(value => value + 1) }
           else { setFailed(false); void refresh() }
-        }}>{t('refresh')}</button>
+        }}>
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M16.5 8A6.8 6.8 0 1 0 16 13M16.5 3.5V8H12" />
+          </svg>
+          <span role="status">{t(updating ? 'refreshing' : 'refresh')}</span>
+        </button>
       </footer>
     </div>
   </dialog>

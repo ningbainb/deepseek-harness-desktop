@@ -384,12 +384,31 @@ export class BoardController {
 
   // --- task mutations (use-case transitions in core/use-cases) -----------------
 
-  createTask(input: NewTaskInput): TaskRecord | undefined {
-    const { task, tasks } = applyCreateTask(this.tasks, input, this.now(), this.uuid())
+  createTask(input: NewTaskInput, enableWorkflowSchedule?: boolean): TaskRecord | undefined {
+    const now = this.now()
+    const { task, tasks } = applyCreateTask(this.tasks, input, now, this.uuid())
     if (task === undefined) return undefined
-    this.tasks = [...tasks]
+    const next = enableWorkflowSchedule !== undefined && task.workflow?.trigger.kind === 'cron'
+      ? applySetSchedule(tasks, task.id, { cron: task.workflow.trigger.cron, enabled: enableWorkflowSchedule }, now) : undefined
+    if (next && !next.applied) return undefined
+    this.tasks = [...(next?.tasks ?? tasks)]
     void this.enqueueWrite(this.tasks, { rebaseCreation: true })
-    return task
+    return next ? next.tasks.find(row => row.id === task.id) : task
+  }
+
+  /** Keep the trigger and its board schedule in one ledger revision. */
+  saveWorkflow(task: TaskRecord, workflow: NonNullable<TaskRecord['workflow']>, enabled: boolean): TaskRecord | undefined {
+    if (!this.tasks.includes(task)) return undefined
+    const now = this.now()
+    const tasks = applyUpdateTask(this.tasks, task.id, { workflow }, now)
+    const patch = workflow.trigger.kind === 'cron' ? { cron: workflow.trigger.cron, enabled }
+      : task.workflow?.trigger.kind === 'cron' && task.schedule?.enabled ? { enabled: false } : undefined
+    const next = patch && applySetSchedule(tasks, task.id, patch, now)
+    if (next && !next.applied) return undefined
+    this.tasks = [...(next?.tasks ?? tasks)]
+    const updated = this.tasks.find(row => row.id === task.id)
+    this.persistAndNotify()
+    return updated
   }
 
   updateTask(id: string, patch: Partial<Pick<TaskRecord, 'title' | 'description' | 'prompt' | 'workflow'>>): void {
