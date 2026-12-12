@@ -26,7 +26,7 @@ async function action(path, body, signal) {
     }
     return value?.result;
 }
-export function PrivateAppCard({ initial, t }) {
+export function PrivateAppCard({ initial, t, locked = false, onPending }) {
     const [app, setApp] = useState(initial);
     const [records, setRecords] = useState([]);
     const [state, setState] = useState({ entries: [] });
@@ -135,9 +135,10 @@ export function PrivateAppCard({ initial, t }) {
         return () => clearTimeout(timer);
     }, [app.kind, now, state.entries]);
     async function run(task) {
-        if (!ready || pending)
+        if (!ready || pending || locked)
             return;
         setPending(true);
+        onPending?.(true);
         setNotice(undefined);
         try {
             await task();
@@ -154,6 +155,7 @@ export function PrivateAppCard({ initial, t }) {
         }
         finally {
             setPending(false);
+            onPending?.(false);
         }
     }
     function changeRow({ key, expected, value }, done) {
@@ -283,7 +285,7 @@ export function PrivateAppCard({ initial, t }) {
     }
     const due = app.kind === 'flashcards' ? nextDueFlashcard(state.entries, now) : undefined;
     const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries;
-    const busy = !ready || pending;
+    const busy = !ready || pending || locked;
     const disabled = busy || readOnly;
     return _jsxs("section", { className: css.privateApp, "data-private-app-id": app.appId, "aria-label": app.title, children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: app.title }), local && _jsx("button", { type: "button", className: css.actionButton, disabled: busy, onClick: () => void run(async () => {
                             const desired = !pinned;
@@ -304,6 +306,30 @@ export function PrivateAppsSidebar({ t, wide }) {
     const [selected, setSelected] = useState();
     const [error, setError] = useState(false);
     const [importing, setImporting] = useState(false);
+    const [pending, setPending] = useState(false);
+    const [leave, setLeave] = useState();
+    const locked = importing || !!leave;
+    function navigate(target) {
+        if (pending || importing)
+            return;
+        setLeave(undefined);
+        if (target === 'close')
+            dialog.current?.close();
+        else if (target === 'back')
+            setSelected(undefined);
+        else
+            void importApp(target);
+    }
+    function requestLeave(target) {
+        if (locked || pending)
+            return;
+        // Check only active editors in this dialog, never the search field or
+        // cards open in another conversation. No form contents leave the editor.
+        if (dialog.current?.querySelector('[data-private-unsaved]'))
+            setLeave(target);
+        else
+            navigate(target);
+    }
     useEffect(() => {
         if (!open)
             return;
@@ -327,7 +353,7 @@ export function PrivateAppsSidebar({ t, wide }) {
         };
     }, [open, unpinned]);
     async function importApp(file) {
-        if (importing)
+        if (importing || pending)
             return;
         setImporting(true);
         setError(false);
@@ -361,21 +387,28 @@ export function PrivateAppsSidebar({ t, wide }) {
         }
         finally {
             setImporting(false);
-            if (fileInput.current)
-                fileInput.current.value = '';
         }
     }
     if (!canUseApps())
         return null;
     return _jsxs(_Fragment, { children: [_jsxs("button", { type: "button", className: css.privateSidebarTrigger, "data-private-app-sidebar": "", "data-wide": wide ? 'wide' : 'rail', title: t('private.sidebar'), "aria-label": t('private.sidebar'), onClick: () => {
+                    if (dialog.current?.open || importing || pending)
+                        return;
                     setSelected(undefined);
                     setUnpinned(false);
                     setError(false);
                     dialog.current?.showModal();
                     setOpen(true);
-                }, children: [_jsx(PrivateAppsIcon, { size: wide ? 15 : 18 }), wide && _jsx("span", { className: css.privateSidebarLabel, children: t('private.sidebar') })] }), _jsxs("dialog", { className: css.privateDialog, ref: dialog, onClose: () => { setOpen(false); setSelected(undefined); }, "aria-label": t('private.sidebar'), children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: t('private.sidebar') }), _jsx("button", { type: "button", className: css.actionButton, onClick: () => dialog.current?.close(), children: t('card.close') })] }), _jsx("input", { type: "file", accept: ".dshapp,.dshapp.json", ref: fileInput, hidden: true, onChange: event => {
+                }, children: [_jsx(PrivateAppsIcon, { size: wide ? 15 : 18 }), wide && _jsx("span", { className: css.privateSidebarLabel, children: t('private.sidebar') })] }), _jsxs("dialog", { className: css.privateDialog, ref: dialog, "aria-label": t('private.sidebar'), onCancel: event => {
+                    event.preventDefault();
+                    if (leave)
+                        setLeave(undefined);
+                    else
+                        requestLeave('close');
+                }, onClose: () => { setOpen(false); setSelected(undefined); setLeave(undefined); }, children: [_jsxs("header", { className: css.privateAppHeader, children: [_jsx("strong", { children: t('private.sidebar') }), _jsx("button", { type: "button", className: css.actionButton, disabled: locked || pending, onClick: () => requestLeave('close'), children: t('card.close') })] }), _jsx("input", { type: "file", accept: ".dshapp,.dshapp.json", ref: fileInput, hidden: true, onChange: event => {
                             const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = '';
                             if (file)
-                                void importApp(file);
-                        } }), !selected && _jsx("p", { className: css.privateHint, children: t('private.example') }), _jsxs("div", { className: css.privateControls, children: [!selected && _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => void importApp(), children: t('private.startTracker') }), !selected && _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => { setUnpinned(value => !value); setError(false); }, children: t(unpinned ? 'private.pinned' : 'private.unpinned') }), _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => fileInput.current?.click(), children: t('private.import') }), selected && _jsx("button", { type: "button", className: css.actionButton, onClick: () => setSelected(undefined), children: t('private.back') })] }), error && _jsx("p", { role: "status", children: t('private.failed') }), selected ? _jsx(PrivateAppCard, { initial: selected, t: t }, selected.appId) : _jsx("ul", { className: css.privateItems, children: apps.map(app => _jsx("li", { children: _jsx("button", { type: "button", className: css.actionButton, onClick: () => setSelected(app), children: app.title }) }, app.appId)) })] })] });
+                                requestLeave(file);
+                        } }), !selected && _jsx("p", { className: css.privateHint, children: t('private.example') }), _jsxs("div", { className: css.privateControls, children: [!selected && _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => void importApp(), children: t('private.startTracker') }), !selected && _jsx("button", { type: "button", disabled: importing, className: css.actionButton, onClick: () => { setUnpinned(value => !value); setError(false); }, children: t(unpinned ? 'private.pinned' : 'private.unpinned') }), _jsx("button", { type: "button", disabled: locked || pending, className: css.actionButton, onClick: () => fileInput.current?.click(), children: t('private.import') }), selected && _jsx("button", { type: "button", className: css.actionButton, disabled: locked || pending, onClick: () => requestLeave('back'), children: t('private.back') })] }), leave && _jsxs("div", { className: css.privateControls, "data-private-leave-confirm": "", role: "alert", children: [_jsx("span", { children: t('private.unsavedTable') }), _jsx("button", { type: "button", className: css.actionButton, autoFocus: true, onClick: () => setLeave(undefined), children: t('private.stay') }), _jsx("button", { type: "button", className: css.actionButton, onClick: () => navigate(leave), children: t(typeof leave === 'string' ? 'private.discardAndLeave' : 'private.discardAndImport') })] }), error && _jsx("p", { role: "status", children: t('private.failed') }), selected ? _jsx(PrivateAppCard, { initial: selected, t: t, locked: locked, onPending: setPending }, selected.appId) : _jsx("ul", { className: css.privateItems, children: apps.map(app => _jsx("li", { children: _jsx("button", { type: "button", className: css.actionButton, disabled: importing, onClick: () => setSelected(app), children: app.title }) }, app.appId)) })] })] });
 }

@@ -35,7 +35,9 @@ async function action(path: string, body?: JsonRecord, signal?: AbortSignal): Pr
   return value?.result
 }
 
-export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t: Translate }) {
+export function PrivateAppCard({ initial, t, locked = false, onPending }: {
+  initial: PrivateAppCardData; t: Translate; locked?: boolean; onPending?(pending: boolean): void
+}) {
   const [app, setApp] = useState(initial)
   const [records, setRecords] = useState<TableRow[]>([])
   const [state, setState] = useState<AppState>({ entries: [] })
@@ -134,8 +136,9 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
   }, [app.kind, now, state.entries])
 
   async function run(task: () => Promise<void>) {
-    if (!ready || pending) return
+    if (!ready || pending || locked) return
     setPending(true)
+    onPending?.(true)
     setNotice(undefined)
     try { await task() } catch (error) {
       if (error instanceof McpAppError && error.code === -32009) {
@@ -143,7 +146,7 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
         await loadState().catch(() => setNotice('private.failed'))
       } else if (error instanceof McpAppError && error.code === -32005) setNotice('private.full')
       else setNotice('private.failed')
-    } finally { setPending(false) }
+    } finally { setPending(false); onPending?.(false) }
   }
 
   function changeRow({ key, expected, value }: RowChange, done: (revision: string | null) => void) {
@@ -262,7 +265,7 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
   }
   const due = app.kind === 'flashcards' ? nextDueFlashcard(state.entries, now) : undefined
   const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries
-  const busy = !ready || pending
+  const busy = !ready || pending || locked
   const disabled = busy || readOnly
 
   return <section className={css.privateApp} data-private-app-id={app.appId} aria-label={app.title}>
@@ -335,6 +338,8 @@ function PrivateAppsIcon({ size }: { size: number }) {
   </svg>
 }
 
+type Destination = 'back' | 'close' | File
+
 export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -344,6 +349,25 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
   const [selected, setSelected] = useState<PrivateAppCardData>()
   const [error, setError] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [leave, setLeave] = useState<Destination>()
+  const locked = importing || !!leave
+
+  function navigate(target: Destination) {
+    if (pending || importing) return
+    setLeave(undefined)
+    if (target === 'close') dialog.current?.close()
+    else if (target === 'back') setSelected(undefined)
+    else void importApp(target)
+  }
+
+  function requestLeave(target: Destination) {
+    if (locked || pending) return
+    // Check only active editors in this dialog, never the search field or
+    // cards open in another conversation. No form contents leave the editor.
+    if (dialog.current?.querySelector('[data-private-unsaved]')) setLeave(target)
+    else navigate(target)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -366,7 +390,7 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
   }, [open, unpinned])
 
   async function importApp(file?: File) {
-    if (importing) return
+    if (importing || pending) return
     setImporting(true)
     setError(false)
     try {
@@ -391,12 +415,13 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
       setSelected(card)
       window.dispatchEvent(new Event(UPDATE))
     } catch { setError(true) }
-    finally { setImporting(false); if (fileInput.current) fileInput.current.value = '' }
+    finally { setImporting(false) }
   }
 
   if (!canUseApps()) return null
   return <>
     <button type="button" className={css.privateSidebarTrigger} data-private-app-sidebar="" data-wide={wide ? 'wide' : 'rail'} title={t('private.sidebar')} aria-label={t('private.sidebar')} onClick={() => {
+      if (dialog.current?.open || importing || pending) return
       setSelected(undefined)
       setUnpinned(false)
       setError(false)
@@ -406,27 +431,41 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
       <PrivateAppsIcon size={wide ? 15 : 18} />
       {wide && <span className={css.privateSidebarLabel}>{t('private.sidebar')}</span>}
     </button>
-    <dialog className={css.privateDialog} ref={dialog} onClose={() => { setOpen(false); setSelected(undefined) }} aria-label={t('private.sidebar')}>
+    <dialog className={css.privateDialog} ref={dialog} aria-label={t('private.sidebar')}
+      onCancel={event => {
+        event.preventDefault()
+        if (leave) setLeave(undefined)
+        else requestLeave('close')
+      }}
+      onClose={() => { setOpen(false); setSelected(undefined); setLeave(undefined) }}>
       <header className={css.privateAppHeader}>
         <strong>{t('private.sidebar')}</strong>
-        <button type="button" className={css.actionButton} onClick={() => dialog.current?.close()}>{t('card.close')}</button>
+        <button type="button" className={css.actionButton} disabled={locked || pending} onClick={() => requestLeave('close')}>{t('card.close')}</button>
       </header>
       <input type="file" accept=".dshapp,.dshapp.json" ref={fileInput} hidden onChange={event => {
         const file = event.currentTarget.files?.[0]
-        if (file) void importApp(file)
+        event.currentTarget.value = ''
+        if (file) requestLeave(file)
       }} />
       {!selected && <p className={css.privateHint}>{t('private.example')}</p>}
       <div className={css.privateControls}>
         {!selected && <button type="button" disabled={importing} className={css.actionButton} onClick={() => void importApp()}>{t('private.startTracker')}</button>}
         {!selected && <button type="button" disabled={importing} className={css.actionButton}
           onClick={() => { setUnpinned(value => !value); setError(false) }}>{t(unpinned ? 'private.pinned' : 'private.unpinned')}</button>}
-        <button type="button" disabled={importing} className={css.actionButton} onClick={() => fileInput.current?.click()}>{t('private.import')}</button>
-        {selected && <button type="button" className={css.actionButton} onClick={() => setSelected(undefined)}>{t('private.back')}</button>}
+        <button type="button" disabled={locked || pending} className={css.actionButton} onClick={() => fileInput.current?.click()}>{t('private.import')}</button>
+        {selected && <button type="button" className={css.actionButton} disabled={locked || pending} onClick={() => requestLeave('back')}>{t('private.back')}</button>}
       </div>
+      {leave && <div className={css.privateControls} data-private-leave-confirm="" role="alert">
+        <span>{t('private.unsavedTable')}</span>
+        <button type="button" className={css.actionButton} autoFocus onClick={() => setLeave(undefined)}>{t('private.stay')}</button>
+        <button type="button" className={css.actionButton} onClick={() => navigate(leave)}>
+          {t(typeof leave === 'string' ? 'private.discardAndLeave' : 'private.discardAndImport')}
+        </button>
+      </div>}
       {error && <p role="status">{t('private.failed')}</p>}
-      {selected ? <PrivateAppCard key={selected.appId} initial={selected} t={t} /> : <ul className={css.privateItems}>
+      {selected ? <PrivateAppCard key={selected.appId} initial={selected} t={t} locked={locked} onPending={setPending} /> : <ul className={css.privateItems}>
         {apps.map(app => <li key={app.appId}>
-          <button type="button" className={css.actionButton} onClick={() => setSelected(app)}>{app.title}</button>
+          <button type="button" className={css.actionButton} disabled={importing} onClick={() => setSelected(app)}>{app.title}</button>
         </li>)}
       </ul>}
     </dialog>

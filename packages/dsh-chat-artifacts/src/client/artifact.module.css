@@ -129,6 +129,12 @@
 }
 .privateDialog::backdrop { background: var(--dsw-alias-bg-mask-1, rgb(0 0 0 / 32%)); backdrop-filter: var(--dsw-mask-blur, none); }
 .privateDialog > header, .privateDialog > .privateControls { margin-block-end: 12px; }
+.privateDialog [data-private-leave-confirm] {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-interactive-bg-hover, #e9edf5);
+}
+.privateDialog [data-private-leave-confirm] span { flex-basis: 100%; }
 
 .privateSidebarTrigger {
   box-sizing: border-box;

@@ -249,10 +249,32 @@ try {
   await updated.getByRole('table').waitFor({ state: 'hidden' })
   await updated.getByRole('button', { name: '撤销上一步' }).click()
   await updated.getByText(localOnly, { exact: true }).waitFor()
+  await side.click()
+  await dialog.getByRole('button', { name: '新建报销表', exact: true }).click()
+  const tracker = dialog.locator('[data-private-table]')
+  const entry = tracker.getByRole('textbox', { name: '项目', exact: true })
+  await entry.fill('本机草稿尚未提交')
+  const confirm = dialog.locator('[data-private-leave-confirm]')
+  await dialog.getByRole('button', { name: '返回应用列表', exact: true }).click()
+  await confirm.getByRole('button', { name: '留在当前应用' }).click()
+  assert.equal(await entry.inputValue(), '本机草稿尚未提交')
+  await entry.press('Escape')
+  await confirm.getByRole('button', { name: '留在当前应用' }).click()
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'invalid.dshapp', mimeType: 'application/json', buffer: Buffer.from('{'),
+  })
+  await confirm.getByRole('button', { name: '放弃修改并导入' }).click()
+  await dialog.getByText('小应用操作失败，请重试。', { exact: true }).waitFor()
+  assert.equal(await entry.inputValue(), '本机草稿尚未提交')
+  await tracker.getByRole('button', { name: '添加', exact: true }).click()
+  await tracker.getByText('本机草稿尚未提交', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
   assert.equal(providerFailure, undefined)
   assert.deepEqual([...offeredCalls], ['private-app-fixture-call', 'private-table-create', 'private-table-revise'])
   console.log(JSON.stringify({ privateAppCard: true, pinnedSidebar: true, exportedData: true, importedAsNew: true, fsrsSchedulePersisted: true,
-    workPackTemplates: BUNDLED_WORK_PACKS.length, draftConfirmed: true, tableEdited: true, revisionPreservedRows: true, undo: true }))
+    workPackTemplates: BUNDLED_WORK_PACKS.length, draftConfirmed: true, tableEdited: true, revisionPreservedRows: true, undo: true,
+    preservedDraftOnBackEscapeAndFailedImport: true }))
 } finally {
   await closeIsolatedElectron(app)
   server.closeAllConnections()

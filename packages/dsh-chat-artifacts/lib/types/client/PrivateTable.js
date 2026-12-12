@@ -42,7 +42,7 @@ function FieldEditor({ app, fields, disabled, onFields, t, close }) {
     function update(id, patch) {
         setAdded(previous => previous.map(field => field.id === id ? { ...field, ...patch } : field));
     }
-    return _jsxs("form", { className: css.fieldEditor, onSubmit: submit, onInput: () => setInvalid(false), "aria-label": t('private.editFields'), children: [proposed.map(({ id, type, label }, index) => {
+    return _jsxs("form", { className: css.fieldEditor, "data-private-unsaved": changed || undefined, onSubmit: submit, onInput: () => setInvalid(false), "aria-label": t('private.editFields'), children: [proposed.map(({ id, type, label }, index) => {
                 const saved = fields[index];
                 return _jsxs("div", { className: css.fieldLine, children: [_jsx("input", { required: true, maxLength: 40, disabled: disabled, autoFocus: !saved, value: label, "aria-label": t('private.fieldName') + ' ' + (index + 1), placeholder: t('private.fieldName'), onChange: event => {
                                 const value = event.currentTarget.value;
@@ -71,7 +71,7 @@ function PasteRows({ fields, app, rows, disabled, onBatch, t, close }) {
         }));
         onBatch({ operation: 'append', entries }, close);
     }
-    return _jsxs("section", { className: css.fieldEditor, "aria-label": t('private.paste'), children: [_jsx("p", { className: css.privateHint, children: t('private.pasteHint') }), _jsx("textarea", { rows: 4, "aria-label": t('private.paste'), value: text, disabled: disabled, autoFocus: true, autoComplete: "off", spellCheck: false, onChange: event => setText(event.currentTarget.value), onPaste: event => event.stopPropagation() }), _jsxs("div", { className: css.privateControls, children: [_jsxs("label", { children: [_jsx("input", { type: "checkbox", disabled: disabled, checked: preview.header, onChange: event => setHeader(event.currentTarget.checked) }), t('private.header')] }), _jsx("output", { children: t('private.records').replace('{count}', String(preview.total)) })] }), preview.issue && _jsx("p", { role: "alert", children: t(preview.issue === 'header' ? 'private.headerError' : 'private.capacity').replace('{count}', String(remaining)) }), preview.errors.length > 0 && _jsxs("p", { role: "alert", children: [t('private.rowErrors'), " ", preview.errors.join(', ')] }), sample && _jsxs("p", { className: css.privateHint, children: [t('private.firstRow'), " ", preview.columns.map(({ id, label }) => {
+    return _jsxs("section", { className: css.fieldEditor, "data-private-unsaved": !!text.trim() || undefined, "aria-label": t('private.paste'), children: [_jsx("p", { className: css.privateHint, children: t('private.pasteHint') }), _jsx("textarea", { rows: 4, "aria-label": t('private.paste'), value: text, disabled: disabled, autoFocus: true, autoComplete: "off", spellCheck: false, onChange: event => setText(event.currentTarget.value), onPaste: event => event.stopPropagation() }), _jsxs("div", { className: css.privateControls, children: [_jsxs("label", { children: [_jsx("input", { type: "checkbox", disabled: disabled, checked: preview.header, onChange: event => setHeader(event.currentTarget.checked) }), t('private.header')] }), _jsx("output", { children: t('private.records').replace('{count}', String(preview.total)) })] }), preview.issue && _jsx("p", { role: "alert", children: t(preview.issue === 'header' ? 'private.headerError' : 'private.capacity').replace('{count}', String(remaining)) }), preview.errors.length > 0 && _jsxs("p", { role: "alert", children: [t('private.rowErrors'), " ", preview.errors.join(', ')] }), sample && _jsxs("p", { className: css.privateHint, children: [t('private.firstRow'), " ", preview.columns.map(({ id, label }) => {
                         const value = sample[id];
                         return label + ' · ' + (typeof value === 'boolean' ? t(value ? 'private.yes' : 'private.no') : value ?? '-');
                     }).join(' / ')] }), _jsxs("div", { className: css.privateControls, children: [conflict && _jsxs(_Fragment, { children: [_jsx("span", { role: "status", children: t('private.fieldsConflict') }), _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: () => setVersion(app.revision), children: t('private.fieldsReviewed') })] }), _jsx("button", { type: "button", className: css.actionButton, disabled: disabled || !sample || conflict, onClick: append, children: t('private.confirmPaste') }), _jsx("button", { type: "button", className: css.actionButton, disabled: disabled, onClick: close, children: t('private.cancel') })] })] });
@@ -84,7 +84,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
     const [page, setPage] = useState(0);
     const [editing, setEditing] = useState();
     const [switchKey, setSwitchKey] = useState();
-    const changed = useRef(false);
+    const [changed, setChanged] = useState(false);
     const [ignored, setIgnored] = useState();
     const [undo, setUndo] = useState();
     const [invalid, setInvalid] = useState(false);
@@ -115,8 +115,21 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
         const versions = new Map(rows.map(row => [row.key, row.revision]));
         return batchUndo.every(row => versions.get(row.key) === row.revision);
     }, [rows, batchUndo]);
+    function trackEdit(event) {
+        const cells = event.currentTarget.elements;
+        setChanged(fields.some(({ id, type }) => {
+            const cell = cells.namedItem('cell-' + id);
+            if (cell instanceof HTMLInputElement && type === 'check') {
+                return (cell.indeterminate ? undefined : cell.checked) !== (source ? source.value[id] : false);
+            }
+            return (cell instanceof HTMLInputElement || cell instanceof HTMLTextAreaElement)
+                && (cell.validity.badInput || cell.value !== cell.defaultValue);
+        }));
+        setSwitchKey(undefined);
+        setInvalid(false);
+    }
     function resetEdit(row) {
-        changed.current = false;
+        setChanged(false);
         setSwitchKey(undefined);
         setEditing(row);
         setInvalid(false);
@@ -127,7 +140,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
     function startEdit(row) {
         if (editing?.key === row.key && editing.revision === row.revision)
             setSwitchKey(undefined);
-        else if (changed.current) {
+        else if (changed) {
             setSwitchKey(row.key);
             return;
         }
@@ -197,7 +210,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
             ref.current?.select();
         }
     }
-    return _jsxs("div", { className: css.privateTable, "data-private-table": "", children: [!editing && proposal && _jsx("p", { children: t('private.reviewDraft') }), _jsxs("form", { ref: form, onSubmit: save, onInput: () => { changed.current = true; setSwitchKey(undefined); setInvalid(false); }, children: [_jsx("div", { className: css.tableFields, children: fields.map(({ id, label, type }) => _jsxs("label", { children: [_jsx("span", { children: label }), type === 'check' ? _jsx(CheckCell, { name: 'cell-' + id, disabled: disabled, value: source ? source.value[id] : false })
+    return _jsxs("div", { className: css.privateTable, "data-private-table": "", children: [!editing && proposal && _jsx("p", { children: t('private.reviewDraft') }), _jsxs("form", { ref: form, "data-private-unsaved": changed || undefined, onSubmit: save, onInput: trackEdit, children: [_jsx("div", { className: css.tableFields, children: fields.map(({ id, label, type }) => _jsxs("label", { children: [_jsx("span", { children: label }), type === 'check' ? _jsx(CheckCell, { name: 'cell-' + id, disabled: disabled, value: source ? source.value[id] : false })
                                     : type === 'text' ? _jsx("textarea", { name: 'cell-' + id, disabled: disabled, defaultValue: String(source?.value[id] ?? ''), rows: Math.min(4, String(source?.value[id] ?? '').split('\n').length), onPaste: event => event.stopPropagation() })
                                         : _jsx("input", { name: 'cell-' + id, disabled: disabled, type: type, defaultValue: String(source?.value[id] ?? ''), maxLength: 250, step: type === 'number' ? '0.01' : undefined })] }, id)) }), _jsxs("div", { className: css.privateControls, children: [_jsx("button", { className: css.actionButton, type: "submit", disabled: disabled || stale || full, children: t(editing ? 'private.save' : proposal ? 'private.acceptDraft' : 'private.add') }), source && _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => {
                                     if (!editing)

@@ -56,7 +56,8 @@ function FieldEditor({ app, fields, disabled, onFields, t, close }: Pick<Props, 
     setAdded(previous => previous.map(field => field.id === id ? { ...field, ...patch } : field))
   }
 
-  return <form className={css.fieldEditor} onSubmit={submit} onInput={() => setInvalid(false)} aria-label={t('private.editFields')}>
+  return <form className={css.fieldEditor} data-private-unsaved={changed || undefined}
+    onSubmit={submit} onInput={() => setInvalid(false)} aria-label={t('private.editFields')}>
     {proposed.map(({ id, type, label }, index) => {
       const saved = fields[index]
       return <div className={css.fieldLine} key={id}>
@@ -110,7 +111,7 @@ function PasteRows({ fields, app, rows, disabled, onBatch, t, close }: Pick<Prop
     }))
     onBatch({ operation: 'append', entries }, close)
   }
-  return <section className={css.fieldEditor} aria-label={t('private.paste')}>
+  return <section className={css.fieldEditor} data-private-unsaved={!!text.trim() || undefined} aria-label={t('private.paste')}>
     <p className={css.privateHint}>{t('private.pasteHint')}</p>
     <textarea rows={4} aria-label={t('private.paste')} value={text} disabled={disabled} autoFocus autoComplete="off" spellCheck={false}
       onChange={event => setText(event.currentTarget.value)} onPaste={event => event.stopPropagation()} />
@@ -142,7 +143,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
   const [page, setPage] = useState(0)
   const [editing, setEditing] = useState<TableRow>()
   const [switchKey, setSwitchKey] = useState<string>()
-  const changed = useRef(false)
+  const [changed, setChanged] = useState(false)
   const [ignored, setIgnored] = useState<string>()
   const [undo, setUndo] = useState<RowChange>()
   const [invalid, setInvalid] = useState(false)
@@ -174,8 +175,22 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
     return batchUndo.every(row => versions.get(row.key) === row.revision)
   }, [rows, batchUndo])
 
+  function trackEdit(event: FormEvent<HTMLFormElement>) {
+    const cells = event.currentTarget.elements
+    setChanged(fields.some(({ id, type }) => {
+      const cell = cells.namedItem('cell-' + id)
+      if (cell instanceof HTMLInputElement && type === 'check') {
+        return (cell.indeterminate ? undefined : cell.checked) !== (source ? source.value[id] : false)
+      }
+      return (cell instanceof HTMLInputElement || cell instanceof HTMLTextAreaElement)
+        && (cell.validity.badInput || cell.value !== cell.defaultValue)
+    }))
+    setSwitchKey(undefined)
+    setInvalid(false)
+  }
+
   function resetEdit(row?: TableRow) {
-    changed.current = false
+    setChanged(false)
     setSwitchKey(undefined)
     setEditing(row)
     setInvalid(false)
@@ -187,7 +202,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
 
   function startEdit(row: TableRow) {
     if (editing?.key === row.key && editing.revision === row.revision) setSwitchKey(undefined)
-    else if (changed.current) {
+    else if (changed) {
       setSwitchKey(row.key)
       return
     } else resetEdit(row)
@@ -245,8 +260,8 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
 
   return <div className={css.privateTable} data-private-table="">
     {!editing && proposal && <p>{t('private.reviewDraft')}</p>}
-    <form key={editing ? editing.key + '/' + editing.revision : proposal?.key ?? 'new'} ref={form} onSubmit={save}
-      onInput={() => { changed.current = true; setSwitchKey(undefined); setInvalid(false) }}>
+    <form key={editing ? editing.key + '/' + editing.revision : proposal?.key ?? 'new'} ref={form}
+      data-private-unsaved={changed || undefined} onSubmit={save} onInput={trackEdit}>
       <div className={css.tableFields}>
         {fields.map(({ id, label, type }) => <label key={id}>
           <span>{label}</span>
