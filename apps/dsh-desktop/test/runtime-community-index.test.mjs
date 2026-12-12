@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { composeEntries } from '@deepseek-ai/dsh-app-boot'
+import { composeEntries, createRuntimeResolution } from '@deepseek-ai/dsh-app-boot'
 
 const moduleUrl = new URL('../src/runtime-community-index.mjs', import.meta.url)
 const appRequire = createRequire(new URL('../package.json', import.meta.url))
@@ -298,6 +298,59 @@ test('installed display metadata is ready on the first listing and never applies
     selected = installed
     service.resolution = { entries: [{ scope: 'profile', name, packageDir: dir }] }
     assert.equal((await binding.read(list)).meta.title.en, 'SDK 3')
+
+    // Desktop projects shipped packages into the active profile. The SDK can
+    // select this local path even when its dependency table points at the app.
+    const home = join(staging, 'isolated')
+    const profileDir = join(home, 'profiles', 'desktop')
+    const link = join(profileDir, 'node_modules', name)
+    const user = join(home, 'other', 'node_modules', name)
+    const carrier = join(modules, 'display-carrier')
+    const installAnchor = join(root, 'package.json')
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+    await mkdir(join(profileDir, 'node_modules', '@deepseek-ai'), { recursive: true })
+    await mkdir(join(user, 'locale'), { recursive: true })
+    await mkdir(carrier)
+    await writeFile(join(user, 'package.json'), JSON.stringify(manifest))
+    await writeFile(join(user, 'locale', 'en.json'), JSON.stringify({ meta: { title: 'User' } }))
+    await writeFile(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [name]: 'link:' + dir } }))
+    await writeFile(join(carrier, 'package.json'), JSON.stringify({ name: 'display-carrier', dependencies: { [name]: manifest.version } }))
+    await symlink(dir, link, linkType)
+    const profile = { dir: profileDir, skippedBundles: [], layers: [{ packageName: 'display-carrier', packageDir: carrier }] }
+    const resolutionFor = async dependencies => {
+      await writeFile(installAnchor, JSON.stringify({ name: 'display-runtime', dependencies }))
+      return createRuntimeResolution({ installAnchor, profile, home })
+    }
+    const shipped = await resolutionFor({ [name]: manifest.version })
+    const carried = await resolutionFor({})
+    assert.deepEqual(shipped.entries.filter(row => row.name === name).map(row => row.scope), ['installation'])
+    assert.deepEqual(carried.entries.filter(row => row.name === name).map(row => row.scope), ['profile'])
+    const source = pathToFileURL(join(profileDir, 'cordis.yml')).href
+    const linked = {
+      resolution: shipped,
+      packageOf: () => ({ ...installed, dir: link, manifestPath: join(link, 'package.json') }),
+      metaOf: () => ({ title: { en: 'SDK selected' } }),
+    }
+    const scoped = bindDesktopDisplayMetadata(linked, () => 'constant', Date.now, modules)
+    const title = async () => (await scoped.read(() => linked.metaOf(name, source))).title.en
+    try {
+      assert.equal(await title(), 'Built in')
+      linked.resolution = { ...shipped, linkedRoots: [] }
+      assert.equal(await title(), 'SDK selected', 'unregistered profile links stay with the SDK')
+      linked.resolution = { ...carried, entries: [] }
+      assert.equal(await title(), 'SDK selected', 'a link alone cannot authorize a package')
+      linked.resolution = carried
+      assert.equal(await title(), 'Built in')
+      linked.resolution = shipped
+      assert.equal(await title(), 'Built in')
+      await unlink(link)
+      await symlink(user, link, linkType)
+      assert.equal(await title(), 'SDK selected', 'retargeting a link invalidates even an unchanged generation')
+      await unlink(link)
+      await rename(user, link)
+      assert.equal(await title(), 'SDK selected', 'the locally installed package wins over a matching installation entry')
+    } finally { scoped.dispose() }
+
     service.resolution = { entries: [{ scope: 'installation', name, packageDir: dir }] }
     await writeFile(locale, JSON.stringify({ meta: { title: 'Edited translation' } }))
     assert.equal((await binding.read(list)).meta.title.en, 'SDK 4')

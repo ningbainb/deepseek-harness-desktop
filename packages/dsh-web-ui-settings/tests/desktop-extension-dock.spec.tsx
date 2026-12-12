@@ -25,6 +25,74 @@ import { zh } from '../src/client/locales.ts'
 
 const t = ((key: keyof typeof zh) => zh[key]) as never
 
+describe('Desktop plugin settings navigation', () => {
+  let open: (request: { name: string }) => void
+  let dispose: () => void
+  let panel: HTMLElement
+  const navigation = { openBundle: vi.fn(() => true), openPlugins: vi.fn(() => true), openSettings: vi.fn(() => true) }
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<aside data-pane="sidebar"><button aria-label="插件">插件</button></aside><main data-plugin-panel aria-busy="true"></main>'
+    panel = document.querySelector('main')!
+    Object.assign(window, { dshDesktop: { onPluginSettingsOpen(listener: typeof open) { open = listener } } })
+    desktop.hasCapability.mockResolvedValue(true)
+    dispose = installDesktopManagementRouting(document, t, navigation)
+    await Promise.resolve()
+  })
+  afterEach(() => {
+    dispose()
+    document.body.replaceChildren()
+    vi.useRealTimers()
+  })
+
+  it('lets the SDK select the package once across a slow inventory read', async () => {
+    open({ name: 'dsh-example' })
+    open({ name: 'dsh-example' })
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(document.querySelector('aside button')?.getAttribute('aria-busy')).toBe('true')
+    expect(navigation.openBundle).toHaveBeenCalledExactlyOnceWith('dsh-example')
+    expect(navigation.openPlugins).not.toHaveBeenCalled()
+    panel.innerHTML = '<div data-plugin-detail="dsh-example"></div>'
+    panel.setAttribute('aria-busy', 'false')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('aside button')?.hasAttribute('aria-busy')).toBe(false)
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('reports a missing target and clears the error when a fresh request starts', async () => {
+    open({ name: 'dsh-removed' })
+    panel.innerHTML = '<div data-plugin-group="extensions"></div>'
+    panel.setAttribute('aria-busy', 'false')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(zh.pluginSettingsOpenFailed)
+    open({ name: 'dsh-another' })
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('cancels superseded and dismissed legacy requests without clicking switches or stale titles', async () => {
+    navigation.openBundle.mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(false)
+    const clicked = vi.fn()
+    panel.addEventListener('click', e => clicked((e.target as HTMLElement).textContent))
+    open({ name: 'old' })
+    open({ name: 'new' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    panel.innerHTML = '<div data-plugin-package="old"><button aria-label="Open">Old</button></div>' +
+      '<div data-plugin-package="new"><button role="switch" aria-label="Enable">Enable</button><button aria-label="Open">New</button></div>'
+    panel.setAttribute('aria-busy', 'false')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(clicked).toHaveBeenCalledExactlyOnceWith('New')
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    panel.setAttribute('aria-busy', 'true')
+    open({ name: 'old' })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    panel.setAttribute('aria-busy', 'false')
+    await vi.advanceTimersByTimeAsync(100_000)
+    expect(clicked).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.querySelector('aside button')?.hasAttribute('aria-busy')).toBe(false)
+  })
+})
+
 describe('Desktop experimental plugin navigation', () => {
   let openPage: (destination: string) => void
   let dispose: () => void

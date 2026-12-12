@@ -31,6 +31,7 @@ type PluginSettingsRequest = Readonly<{ name?: unknown }>
 type NativePageRequest = string | Readonly<{ destination: string; sourceUrl?: string; notice?: { name: string; applied: boolean } }>
 type WorkshopRetries = { sources: boolean; listing: boolean }
 type ManagementNavigation = {
+  openBundle?(name: string): boolean
   openPlugins(): boolean
   openSettings(destination: string): boolean
   workshopDiscovery?(): WorkshopDiscovery | undefined
@@ -71,82 +72,86 @@ export function selectWorkshopSource(face: WorkshopDiscovery | undefined, source
   return listing.status === 'ready' || listing.status === 'more'
 }
 
-/**
- * Re-enter the Runtime-owned plugin manager for the one installed package the
- * Extension Dock selected. The Dock remains the single list/management entry;
- * the Runtime page remains the only place third-party slot forms are rendered.
- */
+/** Native navigation owns the requested bundle while the inventory loads.
+ * Only older hosts need a single click on the matching package's title. */
 export async function openRuntimePluginSettings(
   ownerDocument: Document,
   name: string,
   allowNativeClick: (entry: HTMLElement) => void,
   wait: (callback: () => void, delay: number) => unknown = globalThis.setTimeout,
+  navigation?: ManagementNavigation,
+  request = new AbortController(),
 ): Promise<boolean> {
-  if (name.length === 0 || name.length > 214) return false
-  const sidebar = ownerDocument.querySelector<HTMLElement>('[data-pane="sidebar"], [class*="sidebarCol"]')
-  const entry = sidebar?.querySelector<HTMLElement>('[data-dsh-desktop-management-entry="plugins"]')
-  if (entry === null || entry === undefined) return false
-  allowNativeClick(entry)
-  entry.click()
-  const started = Date.now()
-  return new Promise(resolve => {
-    const inspect = () => {
-      const detail = [...ownerDocument.querySelectorAll<HTMLElement>('[data-plugin-detail]')]
-        .find(item => item.dataset.pluginDetail === name)
-      if (detail !== undefined) { resolve(true); return }
-      const card = [...ownerDocument.querySelectorAll<HTMLElement>('[data-plugin-package]')]
-        .find(item => item.dataset.pluginPackage === name)
-      const button = card?.querySelector<HTMLButtonElement>('button[aria-label]')
-      if (button !== null && button !== undefined) {
-        button.click()
-        resolve(true)
-        return
+  if (request.signal.aborted || !name.trim() || name.length > 214) return false
+  const atTarget = (root: Element) => [...root.querySelectorAll<HTMLElement>('[data-plugin-detail]')].some(item => item.dataset.pluginDetail === name)
+  if (atTarget(ownerDocument.body)) return true
+  const direct = navigation?.openBundle?.(name) === true
+  if (!direct && !navigation?.openPlugins()) {
+    const sidebar = ownerDocument.querySelector<HTMLElement>('[data-pane="sidebar"], [class*="sidebarCol"]')
+    const entry = sidebar?.querySelector<HTMLElement>('[data-dsh-desktop-management-entry="plugins"]')
+    if (!entry) return false
+    allowNativeClick(entry)
+    entry.click()
+  }
+  if (request.signal.aborted) return false
+  return new Promise((resolve, reject) => {
+    let clicked = false
+    let loading = false
+    let result: boolean | undefined
+    const finish = (opened: boolean) => { result = opened; request.abort() }
+    const timeout = wait(() => finish(false), 90_000)
+    request.signal.addEventListener('abort', () => {
+      clearTimeout(timeout as ReturnType<typeof setTimeout>)
+      if (result === undefined) reject(request.signal.reason)
+      else resolve(result)
+    }, { once: true })
+    const inspect = (root: Element) => {
+      if (atTarget(root)) { finish(true); return }
+      if (root.getAttribute('aria-busy') === 'true') { loading = true; return }
+      if (clicked) return
+      if (!direct) {
+        const card = [...root.querySelectorAll<HTMLElement>('[data-plugin-package]')]
+          .find(item => item.dataset.pluginPackage === name)
+        const button = card?.querySelector<HTMLButtonElement>('button[aria-label]:not([role="switch"], [aria-pressed], [aria-checked], :disabled)')
+        if (button) {
+          clicked = true
+          button.click()
+          return
+        }
       }
-      if (Date.now() - started >= 10_000) { resolve(false); return }
-      wait(inspect, 50)
+      // The SDK falls back to the list for a bundle that is no longer installed.
+      if (loading && root.querySelector('[data-plugin-group], [role="alert"], [role="status"], [role="tabpanel"] > p:only-child')) finish(false)
     }
-    inspect()
+    observePluginPage(ownerDocument, navigation, request, inspect, !direct)()
   })
 }
 
-/** The SDK owns list selection, inventory and permissions. More is exposed only as a button. */
-function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation, request: AbortController): void {
+/** Follow only the requested panel. Stop after navigation, a connection reset or user input. */
+function observePluginPage(
+  doc: Document, navigation: ManagementNavigation | undefined, request: AbortController,
+  visit: (panel: Element) => void, legacy = false,
+): () => void {
   let panel: Element | null = null
-  let loading = false
-  let retry: ReturnType<typeof setTimeout> | undefined
   const stop = () => request.abort()
   const inspect = (records?: MutationRecord[]) => {
     if (panel && !panel.isConnected) { stop(); return }
     if (!panel) {
       panel = doc.querySelector('[data-plugin-panel]')
-      if (!panel) return
+      if (!panel) { if (legacy) visit(doc.body); return }
       observer.disconnect()
-      observer.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy'] })
+      observer.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy', 'data-plugin-detail', 'data-plugin-package', 'disabled'] })
       // Notice removal of the panel or an enclosing slot without subscribing to sibling subtrees.
       for (let ancestor = panel.parentElement; ancestor; ancestor = ancestor.parentElement) {
         observer.observe(ancestor, { childList: true })
       }
     } else if (records && !records.some(record => panel?.contains(record.target))) return
-    // openList may still be committing over Discover or More. Inspect the installed list only.
-    const tab = panel.querySelector('[role="tabpanel"]')
-    if (tab && !tab.id.endsWith('-installed-panel')) return
-    const inventory = tab ?? panel.querySelector('[data-plugin-body] > [data-plugin-bar] ~ div:not([data-client-sync-failure])')
-    const heading = inventory?.querySelector('[data-plugin-group="extensions"] h3')
-    const more = heading?.parentElement?.querySelector<HTMLButtonElement>('button')
-    if (more) {
-      stop()
-      more.click()
-      return
-    }
-    const busy = panel.getAttribute('aria-busy') === 'true'
-    if (inventory && !busy && (loading || inventory.querySelector(':scope > p:only-child, [data-plugin-group], [role="alert"]'))) stop()
-    loading = busy
+    visit(panel)
   }
   const observer = new MutationObserver(inspect)
   const onKey = (event: KeyboardEvent) => {
     if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) stop()
   }
-  const { panelInfo, generation: connection } = navigation
+  const { panelInfo, generation: connection } = navigation ?? {}
   let previousPanel = panelInfo?.getSnapshot().activePanelId
   const offPanel = panelInfo?.subscribe(() => {
     const active = panelInfo.getSnapshot().activePanelId
@@ -161,12 +166,40 @@ function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation
   })
   doc.addEventListener('keydown', onKey, true)
   request.signal.addEventListener('abort', () => {
-    clearTimeout(retry)
     observer.disconnect()
     doc.removeEventListener('keydown', onKey, true)
     offPanel?.()
     offConnection?.()
   }, { once: true })
+  return () => {
+    if (request.signal.aborted) return
+    observer.observe(doc.body, { childList: true, subtree: true })
+    inspect()
+  }
+}
+
+/** The SDK owns list selection, inventory and permissions. More is exposed only as a button. */
+function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation, request: AbortController): void {
+  let loading = false
+  let retry: ReturnType<typeof setTimeout> | undefined
+  const stop = () => request.abort()
+  const observe = observePluginPage(doc, navigation, request, panel => {
+    // openList may still be committing over Discover or More. Inspect the installed list only.
+    const tab = panel.querySelector('[role="tabpanel"]')
+    if (tab && !tab.id.endsWith('-installed-panel')) return
+    const inventory = tab ?? panel.querySelector('[data-plugin-body] > [data-plugin-bar] ~ div:not([data-client-sync-failure])')
+    const heading = inventory?.querySelector('[data-plugin-group="extensions"] h3')
+    const more = heading?.parentElement?.querySelector<HTMLButtonElement>('button')
+    if (more) {
+      stop()
+      more.click()
+      return
+    }
+    const busy = panel.getAttribute('aria-busy') === 'true'
+    if (inventory && !busy && (loading || inventory.querySelector(':scope > p:only-child, [data-plugin-group], [role="alert"]'))) stop()
+    loading = busy
+  })
+  request.signal.addEventListener('abort', () => clearTimeout(retry), { once: true })
 
   // The navigation service may still be mounting. Once it selects the list,
   // wait for the official rendering without polling slow inventory reads.
@@ -179,8 +212,7 @@ function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation
       else stop()
       return
     }
-    observer.observe(doc.body, { childList: true, subtree: true })
-    inspect()
+    observe()
   }
   openList()
 }
@@ -206,10 +238,14 @@ export function installDesktopManagementRouting(
   let unsubscribeNativePage: (() => void) | undefined
   let pageRequest = 0
   let experimentalRequest: AbortController | undefined
+  let settingsRequest: { name: string; controller: AbortController; entry: HTMLElement | null } | undefined
   const cancelPage = (): void => {
     ++pageRequest
     experimentalRequest?.abort()
     experimentalRequest = undefined
+    settingsRequest?.entry?.removeAttribute('aria-busy')
+    settingsRequest?.controller.abort()
+    settingsRequest = undefined
   }
   let notice: HTMLElement | undefined
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
@@ -242,14 +278,14 @@ export function installDesktopManagementRouting(
     entry.removeAttribute('aria-invalid')
     entry.parentElement?.querySelector('[data-dsh-management-routing-error]')?.remove()
   }
-  const showError = (entry: HTMLElement, tab: ManagementTab): void => {
+  const showError = (entry: HTMLElement, tab: ManagementTab, settings = false): void => {
     clearError(entry)
     entry.setAttribute('aria-invalid', 'true')
     const message = ownerDocument.createElement('span')
     message.dataset.dshManagementRoutingError = ''
     message.className = css.managementRoutingError
     message.setAttribute('role', 'alert')
-    message.textContent = t(tab === 'plugins' ? 'pluginManagementOpenFailed' : 'skillManagementOpenFailed')
+    message.textContent = t(settings ? 'pluginSettingsOpenFailed' : tab === 'plugins' ? 'pluginManagementOpenFailed' : 'skillManagementOpenFailed')
     entry.insertAdjacentElement('afterend', message)
   }
   const onClick = (event: Event): void => {
@@ -260,12 +296,13 @@ export function installDesktopManagementRouting(
     if (target === null || !ownerDocument.contains(target)) return
     const tab = target.dataset.dshDesktopManagementEntry
     if (tab !== 'plugins' && tab !== 'skills') return
-    if (tab === 'plugins' && navigation) {
-      cancelPage()
-      return
-    }
     if (nativeClicks.has(target)) {
       nativeClicks.delete(target)
+      return
+    }
+    if (tab === 'plugins' && navigation) {
+      cancelPage()
+      clearError(target)
       return
     }
     event.preventDefault()
@@ -301,24 +338,36 @@ export function installDesktopManagementRouting(
     observer.observe(ownerDocument.body, { childList: true, subtree: true })
     scan()
     unsubscribePluginSettings = mainBridge()?.onPluginSettingsOpen?.((request) => {
-      cancelPage()
+      if (disposed) return
       const name = typeof request?.name === 'string' ? request.name : ''
+      if (settingsRequest?.name === name && !settingsRequest.controller.signal.aborted) return
+      cancelPage()
+      const controller = new AbortController()
       const entry = ownerDocument.querySelector<HTMLElement>('[data-dsh-desktop-management-entry="plugins"]')
+      settingsRequest = { name, controller, entry }
       if (entry !== null) {
         entry.setAttribute('aria-busy', 'true')
         clearError(entry)
       }
-      void openRuntimePluginSettings(ownerDocument, name, nativeEntry => nativeClicks.add(nativeEntry))
-        .then(opened => { if (!opened && entry !== null) showError(entry, 'plugins') })
-        .catch(() => { if (entry !== null) showError(entry, 'plugins') })
-        .finally(() => entry?.removeAttribute('aria-busy'))
+      const settled = (opened?: boolean) => {
+        if (disposed || settingsRequest?.controller !== controller) return
+        settingsRequest = undefined
+        entry?.removeAttribute('aria-busy')
+        if (opened === false) {
+          const current = ownerDocument.querySelector<HTMLElement>('[data-dsh-desktop-management-entry="plugins"]')
+          if (current) showError(current, 'plugins', true)
+        }
+      }
+      void openRuntimePluginSettings(ownerDocument, name, nativeEntry => nativeClicks.add(nativeEntry), undefined, navigation, controller)
+        .then(settled, () => settled(controller.signal.aborted ? undefined : false))
     })
     unsubscribeNativePage = mainBridge()?.onNativePageOpen?.(payload => {
-      if (!navigation || disposed) return
+      if (disposed) return
+      cancelPage()
+      if (!navigation) return
       const destination = typeof payload === 'string' ? payload : payload.destination
       const outcome = typeof payload === 'string' ? undefined : payload.notice
       const sourceUrl = typeof payload === 'string' ? undefined : payload.sourceUrl
-      cancelPage()
       if (destination === 'experimental-plugins') {
         experimentalRequest = new AbortController()
         openExperimentalPlugins(ownerDocument, navigation, experimentalRequest)

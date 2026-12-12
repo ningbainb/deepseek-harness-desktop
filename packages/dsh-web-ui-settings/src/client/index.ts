@@ -235,6 +235,12 @@ export function apply(ctx: ClientContext): void {
     () => installDesktopManagementRouting(document, ctx.locale.bind('web-ui-plugins'), nativeDesktopSettings ? {
       get panelInfo() { return ctx.get('layout')?.panelInfo },
       get generation() { return (ctx.get('connection') as ConnectionHandle | undefined)?.generation },
+      openBundle(name) {
+        const navigation = ctx.get('pluginNavigation') as { openBundle?(name: string): void } | undefined
+        if (!navigation?.openBundle) return false
+        navigation.openBundle(name)
+        return true
+      },
       openPlugins() {
         const navigation = ctx.get('pluginNavigation') as { openList(): void } | undefined
         if (!navigation) return false

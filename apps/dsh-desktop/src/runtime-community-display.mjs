@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 const displayIndex = 'desktop-display-index.json'
 const maxIndexBytes = 16 * 1024 * 1024
 const officialSpecifier = /^(@deepseek-ai\/[a-z0-9][a-z0-9_.-]*)(\/[a-z0-9][a-z0-9_.-]*)?$/u
+const physicalPath = realpathSync.native ?? realpathSync
 
 export function desktopDisplayPaths(nodeModulesRoot) {
   const modules = resolve(nodeModulesRoot)
@@ -14,7 +15,7 @@ export function desktopDisplayPaths(nodeModulesRoot) {
   const official = join(modules, '@deepseek-ai')
   const support = join(root, 'runtime-support')
   for (const dir of [official, support]) {
-    if (!lstatSync(dir).isDirectory() || (realpathSync.native ?? realpathSync)(dir) !== dir) return
+    if (!lstatSync(dir).isDirectory() || physicalPath(dir) !== dir) return
   }
   return { modules, official, index: join(support, displayIndex) }
 }
@@ -98,12 +99,25 @@ function validMetadata(meta) {
   })
 }
 
+// The SDK can select a Desktop-managed profile junction even when its
+// resolution entry names the installed package. Never identify an override
+// by name or version. A junction can be retargeted between two listings.
+function selectsInstalledDirectory(selected, entry, dir, profileDir, linkedRoot) {
+  if (!selected?.dir || selected.manifestPath !== join(selected.dir, 'package.json')) return false
+  if (selected.dir === dir) return entry.scope === 'installation'
+  return linkedRoot === dir && typeof profileDir === 'string'
+    && selected.dir === join(profileDir, 'node_modules', entry.name)
+    && lstatSync(selected.dir).isSymbolicLink()
+    && physicalPath(selected.dir) === dir
+    && physicalPath(selected.manifestPath) === join(dir, 'package.json')
+}
+
 /** Lazy presentation-only lookup. No profile data, plugin code or operational state is persisted. */
 export function createDesktopDisplayLookup(packages, nodeModulesRoot = fileURLToPath(new URL('../node_modules/', import.meta.url))) {
   if (typeof packages?.packageOf !== 'function' || basename(dirname(resolve(nodeModulesRoot))) !== 'app.asar.unpacked') return
   let index
   let generation
-  let installed
+  let bindings
   const checked = new Map()
   function load() {
     const paths = desktopDisplayPaths(nodeModulesRoot)
@@ -124,14 +138,18 @@ export function createDesktopDisplayLookup(packages, nodeModulesRoot = fileURLTo
       const item = index?.[specifier]
       if (!validMetadata(item?.meta)) return
       if (generation !== resolution) {
-        installed = new Map(resolution.entries
-          .filter(entry => entry.scope === 'installation').map(entry => [entry.name, entry.packageDir]))
+        bindings = {
+          entries: new Map(resolution.entries.map(entry => [entry.name, entry])),
+          links: new Map((resolution.linkedRoots ?? []).map(link => [link.name, link.realPath])),
+        }
         generation = resolution
       }
       const dir = join(nodeModulesRoot, name)
-      if (installed.get(name) !== dir) return
+      const entry = bindings.entries.get(name)
+      if (entry?.packageDir !== dir || (entry.scope !== 'installation' && entry.scope !== 'profile')) return
       const selected = packages.packageOf(specifier, base)
-      if (selected?.dir !== dir || selected.version !== item.version || selected.manifestPath !== join(dir, 'package.json')) return
+      if (selected?.version !== item.version
+        || !selectsInstalledDirectory(selected, entry, dir, resolution.profileDir, bindings.links.get(name))) return
       const files = desktopDisplayResources(dir, specifier, selected.manifest)
       if (files && isCurrent(dir, files, item.resources, checked)) return structuredClone(item.meta)
     } catch {
