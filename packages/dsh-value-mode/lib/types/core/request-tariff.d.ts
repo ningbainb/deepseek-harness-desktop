@@ -6,6 +6,8 @@ export interface ModelRequestTariff {
     readonly cacheReadPerMillion: string;
     readonly cacheWritePerMillion: string;
     readonly outputPerMillion: string;
+    /** When absent, all output tokens share the output rate. */
+    readonly reasoningPerMillion?: string;
 }
 /** Provider usage buckets at the SDK request boundary. */
 export interface RequestCostUsage {

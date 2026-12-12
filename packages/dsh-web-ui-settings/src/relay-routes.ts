@@ -16,7 +16,7 @@ import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { createBridgeRouteGuard, type BridgeAccess } from './bridge.ts'
 import { RelayConnectionController } from './relay-connect.ts'
-import { RelayDesktopV1Client } from './relay-desktop-client.ts'
+import { RELAY_DESKTOP_CACHE_TTL_MS, RelayDesktopV1Client } from './relay-desktop-client.ts'
 import {
   RELAY_API_PREFIX,
   RELAY_BASE_URL,
@@ -305,7 +305,7 @@ function statusFor(code: string): number {
 function formatTariffRate(value: number | undefined): string | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
   const fixed = value.toFixed(6).replace(/\.?0+$/u, '')
-  return /^[0-9]+(?:\.[0-9]{1,6})?$/u.test(fixed) ? fixed : undefined
+  return /^[0-9]+(?:\.[0-9]{1,6})?$/u.test(fixed) && Number(fixed) === value ? fixed : undefined
 }
 
 function toModelRequestTariff(
@@ -317,6 +317,7 @@ function toModelRequestTariff(
     cacheReadPerMillion?: number
     cacheWritePerMillion?: number
     outputPerMillion?: number
+    reasoningPerMillion?: number
   } | undefined,
 ): Readonly<{
   provider: string
@@ -326,13 +327,16 @@ function toModelRequestTariff(
   cacheReadPerMillion: string
   cacheWritePerMillion: string
   outputPerMillion: string
+  reasoningPerMillion?: string
 }> | undefined {
   if (!entry || !/^[A-Z]{3}$/u.test(entry.currency)) return undefined
   const uncachedInputPerMillion = formatTariffRate(entry.inputPerMillion)
   const outputPerMillion = formatTariffRate(entry.outputPerMillion)
-  if (!uncachedInputPerMillion || !outputPerMillion) return undefined
-  const cacheReadPerMillion = formatTariffRate(entry.cacheReadPerMillion) ?? uncachedInputPerMillion
-  const cacheWritePerMillion = formatTariffRate(entry.cacheWritePerMillion) ?? uncachedInputPerMillion
+  const cacheReadPerMillion = formatTariffRate(entry.cacheReadPerMillion)
+  const cacheWritePerMillion = formatTariffRate(entry.cacheWritePerMillion)
+  const reasoningPerMillion = formatTariffRate(entry.reasoningPerMillion)
+  if (!uncachedInputPerMillion || !outputPerMillion || !cacheReadPerMillion || !cacheWritePerMillion) return undefined
+  if (entry.reasoningPerMillion !== undefined && reasoningPerMillion === undefined) return undefined
   return Object.freeze({
     provider,
     model,
@@ -341,6 +345,7 @@ function toModelRequestTariff(
     cacheReadPerMillion,
     cacheWritePerMillion,
     outputPerMillion,
+    ...(reasoningPerMillion !== undefined && reasoningPerMillion !== outputPerMillion ? { reasoningPerMillion } : {}),
   })
 }
 
@@ -348,6 +353,7 @@ function toModelRequestTariff(
 export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): WebRoute[] & {
   initializeDefault(): Promise<void>
   warmPrices(): Promise<void>
+  invalidateCredential(): void
   lookupLiveTariff(provider: string, model: string): ReturnType<RelayDesktopV1Client['lookupTariff']>
   lookupModelRequestTariff(provider: string, model: string): ReturnType<typeof toModelRequestTariff>
   dispose(): void
@@ -359,6 +365,14 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   let sync: NonNullable<RelayStatusResponse['sync']> = { phase: 'idle' }
   let pendingRefresh: Promise<RelayConfigureResponse> | undefined
   let lastAttempt = 0
+  const desktopV1 = new RelayDesktopV1Client(fetchImpl)
+  let pendingPrices: Promise<void> | undefined
+  let lastPriceAttempt: number | undefined
+  const invalidateCredential = () => {
+    desktopV1.clearCache()
+    pendingPrices = undefined
+    lastPriceAttempt = undefined
+  }
   const initializeDefault = async () => {
     if (disposed || deps.settings.writable === false || !deps.defaultModel) return
     const before = deps.defaultModel.currentSelection()
@@ -387,6 +401,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       })
       try { await deps.credentials.set(RELAY_CREDENTIAL, candidate) }
       catch { throw new RelayRouteError('credential-save-failed') }
+      invalidateCredential()
       const previous = managedProfile(profile) && Array.isArray(profile?.models) ? profile.models.filter(isRecord) : []
       const mutations: SettingsPathOp[] = managedProfile(profile)
         ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: relayProfileModels(models, previous) }]
@@ -403,6 +418,8 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         } catch {
           sync = { ...sync, phase: 'failed', error: 'credential-rollback-failed' }
           throw new RelayRouteError('credential-rollback-failed')
+        } finally {
+          invalidateCredential()
         }
         throw new RelayRouteError('settings-save-failed')
       }
@@ -424,7 +441,6 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     } finally { configuring = false }
   }
   const connection = new RelayConnectionController(configure)
-  const desktopV1 = new RelayDesktopV1Client(fetchImpl)
 
   const refresh = (): Promise<RelayConfigureResponse> => {
     if (pendingRefresh) return pendingRefresh
@@ -461,16 +477,27 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     return operation
   }
 
-  const warmPrices = async (): Promise<void> => {
-    if (disposed || !managedProfile(profileFromSettings(deps.settings))) return
-    try {
-      const credential = await deps.credentials.resolve(RELAY_CREDENTIAL)
-      if (!disposed && credential?.value) {
-        await desktopV1.fetchPrices(normalizedApiKey(credential.value))
+  const warmPrices = (): Promise<void> => {
+    if (pendingPrices) return pendingPrices
+    const now = Date.now()
+    // Limit failed probes as well as successful ones. Pricing never blocks a model request.
+    if (disposed || (lastPriceAttempt !== undefined && now >= lastPriceAttempt && now - lastPriceAttempt < RELAY_DESKTOP_CACHE_TTL_MS)
+      || !managedProfile(profileFromSettings(deps.settings))) return Promise.resolve()
+    lastPriceAttempt = now
+    const revision = desktopV1.cacheRevision
+    pendingPrices = (async () => {
+      try {
+        const credential = await deps.credentials.resolve(RELAY_CREDENTIAL)
+        if (!disposed && revision === desktopV1.cacheRevision && credential?.value) {
+          await desktopV1.fetchPrices(normalizedApiKey(credential.value))
+        }
+      } catch {
+        // Optional bai desktop v1 price feed; standard /models remains unaffected.
       }
-    } catch {
-      // Optional bai desktop v1 price feed; standard /models remains unaffected.
-    }
+    })().finally(() => {
+      if (revision === desktopV1.cacheRevision) pendingPrices = undefined
+    })
+    return pendingPrices
   }
 
   const refreshIfDue = () => {
@@ -502,8 +529,9 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     }
 
     if (desktopV1Paths.includes(pathname)) {
+      const revision = desktopV1.cacheRevision
       const credential = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
-      if (!credential?.value) {
+      if (disposed || revision !== desktopV1.cacheRevision || !credential?.value) {
         writeJson(response, 200, { ok: true, state: 'unavailable' })
         return
       }
@@ -598,6 +626,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       // inert and a later retry can remove it without retaining the Key.
       try {
         await deps.credentials.unset(RELAY_CREDENTIAL)
+        invalidateCredential()
       } catch {
         throw new RelayRouteError('credential-delete-failed')
       }
@@ -607,7 +636,6 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         throw new RelayRouteError('settings-save-failed')
       }
       sync = { phase: 'idle' }
-      desktopV1.clearCache()
       writeJson(response, 200, { ok: true })
     } catch (error) {
       const code = codeOf(error)
@@ -620,12 +648,15 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   return Object.assign([{ kind: 'prefix' as const, path: RELAY_API_PREFIX, handler }], {
     initializeDefault,
     warmPrices,
+    invalidateCredential,
     lookupLiveTariff: (provider: string, model: string) => desktopV1.lookupTariff(provider, model),
     lookupModelRequestTariff: (provider: string, model: string) => {
-      if (provider !== RELAY_PROVIDER_ID) return undefined
-      return toModelRequestTariff(provider, model, desktopV1.lookupTariff(provider, model))
+      if (disposed || provider !== RELAY_PROVIDER_ID || !managedProfile(profileFromSettings(deps.settings))) return undefined
+      const entry = desktopV1.lookupTariff(provider, model)
+      if (!entry) void warmPrices()
+      return toModelRequestTariff(provider, model, entry)
     },
-    dispose: () => { disposed = true; clearInterval(timer); connection.dispose() },
+    dispose: () => { disposed = true; invalidateCredential(); clearInterval(timer); connection.dispose() },
   })
 }
 

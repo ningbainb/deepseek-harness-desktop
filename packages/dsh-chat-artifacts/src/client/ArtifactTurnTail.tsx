@@ -11,7 +11,7 @@ import type { AppAdapterDirectory, AppRenderSlot } from './app-adapter.ts'
 import type { PrivateAppCardData } from '../core/private-app.ts'
 import type { McpAppDescriptor } from '../core/mcp-apps.ts'
 import type { FileOrganizationResult } from '../core/file-organizer-undo.ts'
-import { artifactAnchor, artifactTranscript, sameArtifactEntries, type ArtifactAtTurn, type OfficeDraftAtTurn, type UtilityFilesAtTurn, type WordDocumentAtTurn } from './artifact-transcript.ts'
+import { artifactAnchor, artifactTranscript, privateAppEntryKey, sameArtifactEntries, type ArtifactAtTurn, type OfficeDraftAtTurn, type UtilityFilesAtTurn, type WordDocumentAtTurn } from './artifact-transcript.ts'
 import css from './artifact.module.css'
 
 const empty: readonly ArtifactAtTurn[] = []
@@ -27,7 +27,8 @@ export function ArtifactTurnTail({ sessionId, turn, useChat, inputActions, t, ad
   const apps = useChat(snapshot => artifactTranscript(snapshot).mcpAppTails.get(turn.turn) ?? noApps,
     (a, b) => a.length === b.length && a.every((item, index) => item === b[index]))
   const privateApps = useChat(snapshot => artifactTranscript(snapshot).privateApps.get(turn.turn) ?? noPrivateApps,
-    (a, b) => a.length === b.length && a.every((item, index) => item.appId === b[index]?.appId && item.revision === b[index]?.revision))
+    (a, b) => a.length === b.length && a.every((item, index) => item.appId === b[index]?.appId
+      && item.revision === b[index]?.revision && item.draft?.key === b[index]?.draft?.key))
   const documents = useChat(snapshot => artifactTranscript(snapshot).documents.get(turn.turn) ?? noDocuments,
     (a, b) => a.length === b.length && a.every((item, index) => item.callId === b[index]?.callId && item.draft === b[index]?.draft))
   const officeDrafts = useChat(snapshot => artifactTranscript(snapshot).officeDrafts.get(turn.turn) ?? noOfficeDrafts,
@@ -42,7 +43,7 @@ export function ArtifactTurnTail({ sessionId, turn, useChat, inputActions, t, ad
     ? <div className={css.tail} data-artifact-turn-tail={turn.turn}>
     {entries.map(entry => <PinnedArtifact key={entry.record.artifactId} entry={entry} useChat={useChat} inputActions={inputActions} t={t} />)}
     {apps.map(app => <McpAppCard key={app.handle} app={app} t={t} inputActions={inputActions} adapters={adapters} renderSlot={renderSlot} />)}
-    {privateApps.map(app => <PrivateAppCard key={app.appId} initial={app} t={t} />)}
+    {privateApps.map(app => <PrivateAppCard key={privateAppEntryKey(app)} initial={app} t={t} />)}
     {documents.map(entry => <WordDocumentCard key={entry.callId} draft={entry.draft} t={t} />)}
     {officeDrafts.map(entry => <OfficeDraftCard key={entry.callId} entry={entry} t={t} />)}
     {utility.flatMap(({ seq, files }) => files.map((file, index) => <UtilityAttachmentCard key={seq + ':' + index}

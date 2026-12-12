@@ -137,13 +137,16 @@ async function suspendMigratedAutomation(target, files, transaction) {
   function suspendTasks(tasks, file) {
     let changed = false
     for (const task of tasks) {
-      if (task?.schedule?.enabled !== true) continue
+      // A pinned schedule is stored disabled for readers that cannot enforce
+      // workspace binding. Inspect its 8.0 activation marker in raw JSON too.
+      if (task?.schedule?.enabled !== true && typeof task?.schedule?.workspaceActivation !== 'string') continue
       suspended.push({
         file,
         taskId: typeof task.id === 'string' ? task.id : 'unknown',
         schedule: structuredClone(task.schedule),
       })
       task.schedule = { ...task.schedule, enabled: false }
+      delete task.schedule.workspaceActivation
       delete task.schedule.lease
       delete task.schedule.queuedAt
       changed = true

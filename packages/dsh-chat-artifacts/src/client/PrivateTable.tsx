@@ -141,6 +141,8 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [editing, setEditing] = useState<TableRow>()
+  const [switchKey, setSwitchKey] = useState<string>()
+  const changed = useRef(false)
   const [ignored, setIgnored] = useState<string>()
   const [undo, setUndo] = useState<RowChange>()
   const [invalid, setInvalid] = useState(false)
@@ -162,6 +164,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
   const visible = view.matches.slice(current * pageSize, (current + 1) * pageSize)
   const proposal = draft && draft.key !== ignored && !rows.some(row => row.key === draft.key) ? draft : undefined
   const source = editing ?? proposal
+  const switchRow = switchKey && rows.find(row => row.key === switchKey)
   const full = !editing && rows.length >= APP_ENTRY_LIMIT
   const stale = editing && !rows.some(row => row.key === editing.key && row.revision === editing.revision)
   const canUndo = undo && (rows.find(row => row.key === undo.key)?.revision ?? null) === undo.expected
@@ -171,13 +174,33 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
     return batchUndo.every(row => versions.get(row.key) === row.revision)
   }, [rows, batchUndo])
 
+  function resetEdit(row?: TableRow) {
+    changed.current = false
+    setSwitchKey(undefined)
+    setEditing(row)
+    setInvalid(false)
+  }
+
+  function focusForm() {
+    requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('input, textarea')?.focus())
+  }
+
+  function startEdit(row: TableRow) {
+    if (editing?.key === row.key && editing.revision === row.revision) setSwitchKey(undefined)
+    else if (changed.current) {
+      setSwitchKey(row.key)
+      return
+    } else resetEdit(row)
+    focusForm()
+  }
+
   function commit(change: RowChange, revert = false) {
     const previous = rows.find(row => row.key === change.key)
     onChange(change, revision => {
       setBatchUndo(undefined)
       setUndo(revert ? undefined : { key: change.key, expected: revision, value: previous?.value })
       if (proposal?.key === change.key) setIgnored(change.key)
-      if (editing?.key === change.key) setEditing(undefined)
+      if (editing?.key === change.key || (change.value && !previous && !revert)) resetEdit()
       if (change.value && !previous && !revert) {
         form.current?.reset()
         setQuery('')
@@ -222,7 +245,8 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
 
   return <div className={css.privateTable} data-private-table="">
     {!editing && proposal && <p>{t('private.reviewDraft')}</p>}
-    <form key={source?.key ?? 'new'} ref={form} onSubmit={save} onInput={() => setInvalid(false)}>
+    <form key={editing ? editing.key + '/' + editing.revision : proposal?.key ?? 'new'} ref={form} onSubmit={save}
+      onInput={() => { changed.current = true; setSwitchKey(undefined); setInvalid(false) }}>
       <div className={css.tableFields}>
         {fields.map(({ id, label, type }) => <label key={id}>
           <span>{label}</span>
@@ -238,9 +262,8 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
           {t(editing ? 'private.save' : proposal ? 'private.acceptDraft' : 'private.add')}
         </button>
         {source && <button className={css.actionButton} type="button" disabled={disabled} onClick={() => {
-          if (editing) setEditing(undefined)
-          else setIgnored(source.key)
-          setInvalid(false)
+          if (!editing) setIgnored(source.key)
+          resetEdit()
         }}>{t(editing ? 'private.cancel' : 'private.skipDraft')}</button>}
         {undo && canUndo && <button className={css.actionButton} type="button" disabled={disabled}
           onClick={() => commit(undo, true)}>{t('private.undo')}</button>}
@@ -254,6 +277,13 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
         {(invalid || full || stale) && <span role="status">{t(full ? 'private.full' : stale ? 'private.stale' : 'private.invalid')}</span>}
       </div>
     </form>
+    {switchRow && <div className={css.privateControls} role="alert">
+      <span>{t('private.unsavedRow')}</span>
+      <button className={css.actionButton} type="button" disabled={disabled} autoFocus
+        onClick={() => { setSwitchKey(undefined); focusForm() }}>{t('private.keepEditing')}</button>
+      <button className={css.actionButton} type="button" disabled={disabled}
+        onClick={() => { resetEdit(switchRow); focusForm() }}>{t('private.discardAndSwitch')}</button>
+    </div>}
     {editingFields && <FieldEditor app={app} fields={fields} disabled={disabled} t={t} onFields={onFields}
       close={() => setEditingFields(false)} />}
     {pasting && <PasteRows fields={fields} app={app} rows={rows} disabled={disabled} t={t} close={() => setPasting(false)}
@@ -280,11 +310,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
               return <td key={id}>{typeof cell === 'boolean' ? t(cell ? 'private.yes' : 'private.no') : cell ?? '-'}</td>
             })}
             <td>
-              <button className={css.actionButton} type="button" disabled={disabled} onClick={() => {
-                setEditing(row)
-                setInvalid(false)
-                requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('input, textarea')?.focus())
-              }}>{t('private.edit')}</button>
+              <button className={css.actionButton} type="button" disabled={disabled} onClick={() => startEdit(row)}>{t('private.edit')}</button>
               <button className={css.actionButton} type="button" disabled={disabled}
                 onClick={() => commit({ key: row.key, expected: row.revision })}>{t('private.remove')}</button>
             </td>

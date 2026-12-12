@@ -11,6 +11,8 @@ import {
   RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH,
   type RelayConnectResponse,
   RELAY_CREDENTIAL_REF,
+  RELAY_DESKTOP_OVERVIEW_PATH,
+  RELAY_PROVIDER_ID,
   RELAY_PROVIDER_DISPLAY_NAME,
   RELAY_PENDING_MODEL_ID,
   RELAY_REMOVE_PATH,
@@ -316,6 +318,102 @@ describe('relay automatic model updates and first default', () => {
     const call = (path: string, body: unknown = {}) => invoke(routes, path, relayRequest(path, body))
     return { settings, credentials, selection, saveSelection, fetchImpl, routes, call, officialAccount }
   }
+
+  const rate = {
+    provider: RELAY_PROVIDER_ID, model: 'model-one', version: 'v1', currency: 'usd',
+    inputPerMillion: 1.25, cacheReadPerMillion: 0, cacheWritePerMillion: 2, outputPerMillion: 3,
+  }
+
+  it('prices only the exact route or its unique bai alias and never guesses between versions', async () => {
+    const { routes, call, fetchImpl } = setup()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })
+      fetchImpl.mockResolvedValueOnce(Response.json({ prices: [
+        { ...rate, provider: 'upstream-a' }, { ...rate, provider: 'upstream-b' },
+        { ...rate, model: 'alias', provider: 'bai', reasoningPerMillion: 0 },
+        { ...rate, model: 'exact', provider: 'bai', outputPerMillion: 99 },
+        { ...rate, model: 'exact', reasoningPerMillion: 3 },
+        { ...rate, model: 'duplicate' }, { ...rate, model: 'duplicate', version: 'v2' },
+        { ...rate, model: 'duplicate', provider: 'bai' },
+        { ...rate, model: 'conflict' }, { ...rate, model: 'conflict', version: undefined },
+        { ...rate, model: 'invalid-exact', currency: '' }, { ...rate, model: 'invalid-exact', provider: 'bai' },
+        { ...rate, model: 'future', effectiveAt: '2999-01-01T00:00:00Z' },
+        { ...rate, model: 'partial', cacheReadPerMillion: undefined },
+        { ...rate, model: 'rounded', inputPerMillion: 0.0000001 },
+        { ...rate, model: 'invalid', reasoningPerMillion: -1 },
+        { ...rate, model: 'inexact', reasoningPerMillion: 1.0000001 },
+        { ...rate, model: 'separate', reasoningPerMillion: 4.5 },
+      ] }))
+      await routes.warmPrices()
+      const price = (model: string) => routes.lookupModelRequestTariff(RELAY_PROVIDER_ID, model)
+      for (const model of ['model-one', 'duplicate', 'conflict', 'invalid-exact', 'future', 'partial', 'rounded', 'invalid', 'inexact']) {
+        expect(price(model), model).toBeUndefined()
+      }
+      expect(routes.lookupModelRequestTariff('upstream-a', 'model-one')).toBeUndefined()
+      expect(price('exact')).toEqual({
+        provider: RELAY_PROVIDER_ID, model: 'exact', currency: 'USD', uncachedInputPerMillion: '1.25',
+        cacheReadPerMillion: '0', cacheWritePerMillion: '2', outputPerMillion: '3',
+      })
+      expect(price('alias')).toMatchObject({ provider: RELAY_PROVIDER_ID, model: 'alias', reasoningPerMillion: '0' })
+      expect(price('separate')).toMatchObject({ reasoningPerMillion: '4.5' })
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+    } finally { routes.dispose() }
+  })
+
+  it('expires request rates after a minute and coalesces retries even when the service is offline', async () => {
+    vi.useFakeTimers()
+    const { routes, call, fetchImpl } = setup()
+    const read = () => routes.lookupModelRequestTariff(RELAY_PROVIDER_ID, rate.model)
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })
+      fetchImpl.mockResolvedValueOnce(Response.json({ prices: [rate] }))
+      expect(read()).toBeUndefined()
+      await routes.warmPrices()
+      expect(read()).toEqual(expect.objectContaining({ currency: 'USD' }))
+      expect(read()).not.toHaveProperty('reasoningPerMillion')
+      vi.advanceTimersByTime(60_000)
+      fetchImpl.mockResolvedValueOnce(new Response('', { status: 503 }))
+      expect(read()).toBeUndefined()
+      expect(read()).toBeUndefined()
+      await routes.warmPrices()
+      expect(read()).toBeUndefined()
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+      vi.advanceTimersByTime(60_000)
+      fetchImpl.mockResolvedValueOnce(Response.json({ prices: [{ ...rate, currency: 'CNY' }] }))
+      await routes.warmPrices()
+      expect(read()).toMatchObject({ currency: 'CNY' })
+    } finally { routes.dispose() }
+  })
+
+  it('isolates balances, prices and late responses across credential changes', async () => {
+    const { routes, call, fetchImpl } = setup()
+    const read = () => routes.lookupModelRequestTariff(RELAY_PROVIDER_ID, rate.model)
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'first-key' })
+      fetchImpl.mockResolvedValueOnce(Response.json({ capabilities: ['balance:read'] }))
+        .mockResolvedValueOnce(Response.json({ accountRef: 'first', balances: [] }))
+        .mockResolvedValueOnce(Response.json({ prices: [rate] }))
+      expect((await call(RELAY_DESKTOP_OVERVIEW_PATH)).body).toMatchObject({ accountRef: 'first' })
+      await routes.warmPrices()
+      expect(read()).toMatchObject({ currency: 'USD' })
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'second-key' })
+      fetchImpl.mockResolvedValueOnce(Response.json({ capabilities: ['balance:read'] }))
+        .mockResolvedValueOnce(Response.json({ accountRef: 'second', balances: [] }))
+      expect((await call(RELAY_DESKTOP_OVERVIEW_PATH)).body).toMatchObject({ accountRef: 'second' })
+      let finish!: (response: Response) => void
+      fetchImpl.mockImplementationOnce(async () => new Promise<Response>(resolve => { finish = resolve }))
+      expect(read()).toBeUndefined()
+      const delayed = routes.warmPrices()
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'third-key' })
+      fetchImpl.mockResolvedValueOnce(Response.json({ prices: [{ ...rate, currency: 'CNY' }] }))
+      await routes.warmPrices()
+      finish(Response.json({ prices: [rate] }))
+      await delayed
+      expect(read()).toMatchObject({ currency: 'CNY' })
+      await call(RELAY_REMOVE_PATH)
+      expect(read()).toBeUndefined()
+    } finally { routes.dispose() }
+  })
 
   it.each([RELAY_REFRESH_PATH, RELAY_CONFIGURE_PATH])('fills discovered Sonnet image input on setup and %s while preserving overrides', async path => {
     const fixture = setup()

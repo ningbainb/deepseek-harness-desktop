@@ -70,7 +70,7 @@ For an optional delegated-cost estimate, add rates per million tokens to the exi
         outputPerMillion: '9'
 ```
 
-Admissions retain the rates in effect at dispatch. Ask Value Mode for the latest delegated task's estimate to see separate currency totals alongside the number of requests with unknown cost.
+Admissions retain the rates in effect at dispatch. Set `reasoningPerMillion` if reasoning has a separate rate. Reasoning tokens count once within output. If the rates differ and the provider omits the split, the request has unknown cost. Ask Value Mode for the latest delegated task's estimate to see separate currency totals alongside the number of requests with unknown cost.
 
 ## Development
 

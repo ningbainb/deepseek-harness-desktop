@@ -27,6 +27,7 @@ const RequestTariffSchema = z.object({
   cacheReadPerMillion: z.string(),
   cacheWritePerMillion: z.string(),
   outputPerMillion: z.string(),
+  reasoningPerMillion: z.string(),
 })
 
 export const Config: z<ValueModeConfig> = z.object({

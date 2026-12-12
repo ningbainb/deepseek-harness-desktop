@@ -4,7 +4,7 @@ import { writeJson } from './private-json-response.ts'
 import { isLoopbackRequest } from './loopback-request.ts'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
-import { parseLedger, type TaskLedgerDocumentV2 } from '../core/store.ts'
+import { ledgerForStorage, parseLedger, type TaskLedgerDocumentV2 } from '../core/store.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import type { HostTaskFileStore } from './file-store.ts'
 
@@ -101,7 +101,7 @@ export function makeTaskBoardRoutes(store: HostTaskFileStore): { routes: WebRout
       return
     }
     if (request.method === 'GET') {
-      writeJson(response, 200, await store.load())
+      writeJson(response, 200, ledgerForStorage(await store.load()))
       return
     }
     if (request.method === 'PUT') {
@@ -110,7 +110,7 @@ export function makeTaskBoardRoutes(store: HostTaskFileStore): { routes: WebRout
         writeJson(response, 400, { ok: false, code: 'invalid-ledger' })
         return
       }
-      writeJson(response, 200, await store.save(tasks))
+      writeJson(response, 200, ledgerForStorage(await store.save(tasks)))
       return
     }
     if (request.method === 'DELETE') {

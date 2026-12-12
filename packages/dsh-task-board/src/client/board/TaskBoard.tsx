@@ -4,7 +4,7 @@
  * offers filter, new-task, and a back-to-chat escape.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { WorkHome, type NoteDrafts } from './WorkHome.tsx'
+import { WorkHome, type WorkDrafts } from './WorkHome.tsx'
 import type { NewTaskInput } from '../../core/tasks.ts'
 import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
 import { COLUMNS, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
@@ -72,8 +72,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const [showNew, setShowNew] = useState(false)
   const [draft, setDraft] = useState<NewTaskInput>()
   const [home, setHome] = useState(false)
-  // Keep unfinished notes in this board only. Never persist them or put them in a model prompt.
-  const drafts = useMemo<NoteDrafts>(() => new Map(), [controller])
+  // Unfinished notes and template edits stay in this board's memory.
+  const drafts = useMemo<WorkDrafts>(() => ({ notes: new Map(), templates: new Map() }), [controller])
   const [approvalError, setApprovalError] = useState(false)
   useEffect(() => {
     const open = () => { controller.closeTask(); setHome(true) }

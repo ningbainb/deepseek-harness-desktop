@@ -134,6 +134,21 @@ describe('current Desktop attachment protocol', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps all draft attachments without uploading when the Host saw another model switch', async () => {
+    const fetch = vi.fn(async () => Response.json({
+      ok: true, value: { acceptsImages: false, known: false, selectionChanged: true },
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const { face, original } = modernConversation()
+    installSendHook(face, undefined, sessionImageRoute)
+    expect(await face.sendSession({ sessionId: 'one' }, 'look', ['file1', 'image1'], 'queue')).toEqual({
+      kind: 'error', text: expect.stringContaining('重新发送'),
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(original).not.toHaveBeenCalled()
+    expect(face.releaseDraftAttachment).not.toHaveBeenCalled()
+  })
+
   it('keeps the draft and explains missing fallback before submitting a text-model image', async () => {
     stubFileReader('QUJD')
     const fetch = vi.fn(async (path: string) => new Response(JSON.stringify({ ok: true,

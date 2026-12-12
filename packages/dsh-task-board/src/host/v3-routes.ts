@@ -2,6 +2,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import { ledgerForStorage } from '../core/store.ts'
 import { parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { HostSchedulerStatus } from '../core/scheduler-authority.ts'
 import { isTrustedTaskBoardRequest } from './routes.ts'
@@ -122,7 +123,7 @@ export function makeTaskBoardV3Routes(
       return
     }
     if (request.method === 'GET') {
-      json(response, 200, await store.load())
+      json(response, 200, ledgerForStorage(await store.load()))
       return
     }
     if (request.method === 'PUT') {
@@ -132,10 +133,10 @@ export function makeTaskBoardV3Routes(
         return
       }
       try {
-        json(response, 200, await store.save(document))
+        json(response, 200, ledgerForStorage(await store.save(document)))
       } catch (error) {
         if (error instanceof TaskLedgerRevisionConflictError) {
-          json(response, 409, { ok: false, code: error.code, document: error.current })
+          json(response, 409, { ok: false, code: error.code, document: ledgerForStorage(error.current) })
           return
         }
         throw error
@@ -152,7 +153,7 @@ export function makeTaskBoardV3Routes(
         json(response, 200, await store.clear(revision))
       } catch (error) {
         if (error instanceof TaskLedgerRevisionConflictError) {
-          json(response, 409, { ok: false, code: error.code, document: error.current })
+          json(response, 409, { ok: false, code: error.code, document: ledgerForStorage(error.current) })
           return
         }
         throw error

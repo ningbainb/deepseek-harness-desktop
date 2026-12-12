@@ -185,7 +185,7 @@ export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
     })
     : undefined
   if (Array.isArray(record.runs) && runs?.length !== record.runs.length) return undefined
-  return {
+  const task: TaskRecord = {
     id: record.id as string,
     title: record.title as string,
     description: record.description as string,
@@ -205,6 +205,10 @@ export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
     ...(normalizeSchedule(record.schedule) === undefined ? {} : { schedule: normalizeSchedule(record.schedule) }),
     ...(normalizeWorkflow(record.workflow) === undefined ? {} : { workflow: normalizeWorkflow(record.workflow) }),
   }
+  if (task.pinnedWorkspace && task.schedule?.enabled && !canResumeBoundSchedule(task, task.schedule)) {
+    task.schedule.enabled = false
+  }
+  return task
 }
 
 const TRIGGER_KINDS = new Set<WorkflowTriggerKind>(['manual', 'cron', 'folder-change', 'web-change', 'task-state'])
@@ -344,6 +348,45 @@ function normalizeScheduleFailure(value: unknown): ScheduleRule['lastFailure'] |
   return { at: row.at, executionKey: row.executionKey, message: row.message.slice(0, 500) }
 }
 
+/** Browser-safe consistency check for serialized ledger data. */
+export function ledgerChecksum(text: string): string {
+  let hash = 0x811c9dc5
+  for (const character of text) {
+    hash ^= character.charCodeAt(0)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/** A downgrade must never run a workspace-bound prompt in the last open workspace.
+ * The marker detects a detached or edited rule. It does not confer access. */
+function canResumeBoundSchedule(task: TaskRecord, rule: ScheduleRule): boolean {
+  return !!task.pinnedWorkspace && task.pinnedWorkspace !== 'legacy' && task.pinnedWorkspace !== 'shared'
+    && task.personalRoutineOwner === undefined && task.projectId === undefined && task.isolationMode !== 'git-worktree'
+    && rule.nextRunAt !== undefined && Number.isSafeInteger(rule.nextRunAt) && rule.nextRunAt >= 0
+}
+
+function workspaceActivation(task: TaskRecord, rule: ScheduleRule): string | undefined {
+  if (!canResumeBoundSchedule(task, rule)) return
+  return 'v1-' + ledgerChecksum(JSON.stringify([
+    task.id, task.createdAt, task.pinnedWorkspace, task.scheduleUsesRunDate, task.title, task.prompt,
+    rule.cron, rule.timezone, rule.nextRunAt, rule.lastTriggeredAt, rule.misfirePolicy, rule.runningPolicy,
+  ]))
+}
+
+/** Encode only at persistence boundaries. Live tasks and their timers stay untouched. */
+export function taskForStorage(task: TaskRecord): TaskRecord {
+  if (!task.pinnedWorkspace || !task.schedule) return task
+  const schedule: ScheduleRule & { workspaceActivation?: string } = { ...task.schedule, enabled: false }
+  if (task.schedule.enabled) schedule.workspaceActivation = workspaceActivation(task, task.schedule)
+  else delete schedule.workspaceActivation
+  return { ...task, schedule }
+}
+
+export function ledgerForStorage<T extends { tasks: readonly TaskRecord[] }>(document: T) {
+  return { ...document, tasks: document.tasks.map(taskForStorage) }
+}
+
 /** Parse + validate a persisted ledger document; invalid rows are dropped. */
 export function parseLedger(raw: string | null): TaskRecord[] {
   if (raw === null) return []
@@ -368,6 +411,12 @@ export function parseLedger(raw: string | null): TaskRecord[] {
       continue
     }
     const task = normalizeTaskRecord(row)
+    const stored = row.schedule as (ScheduleRule & { workspaceActivation?: unknown }) | undefined
+    if (task?.schedule && (task.pinnedWorkspace || stored?.workspaceActivation !== undefined)) {
+      const marker = stored?.workspaceActivation
+      task.schedule.enabled = stored?.enabled === false && typeof marker === 'string'
+        && marker === workspaceActivation(task, task.schedule)
+    }
     if (task !== undefined) tasks.push(task)
   }
   return tasks
@@ -455,7 +504,7 @@ export class LocalStorageTaskStore implements TaskStore {
     this.writeError = undefined
     if (this.storage === undefined) { this.writeError = new Error('task storage unavailable'); return }
     try {
-      this.storage.setItem(this.key, JSON.stringify(tasks))
+      this.storage.setItem(this.key, JSON.stringify(tasks.map(taskForStorage)))
     } catch (error) {
       this.writeError = error
       // Write failures only skip persistence; in-memory state stays live.

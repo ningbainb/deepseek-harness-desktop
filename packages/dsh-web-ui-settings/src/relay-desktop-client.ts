@@ -6,6 +6,7 @@
  */
 import {
   RELAY_BASE_URL,
+  RELAY_PROVIDER_ID,
   type RelayCapabilityAvailability,
   type RelayDesktopBalanceEntry,
   type RelayDesktopGrowthReservation,
@@ -18,7 +19,11 @@ import {
 const DESKTOP_API_BASE = RELAY_BASE_URL.replace(/\/+$/u, '') + '/desktop'
 const REQUEST_TIMEOUT_MS = 8_000
 const MAX_RESPONSE_BYTES = 512 * 1024
-const CACHE_TTL_MS = 60_000
+export const RELAY_DESKTOP_CACHE_TTL_MS = 60_000
+
+function fresh(at: number, now = Date.now()): boolean {
+  return now >= at && now - at < RELAY_DESKTOP_CACHE_TTL_MS
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -102,31 +107,48 @@ function parseRoutes(payload: unknown): { asOf?: string; routes: RelayDesktopSer
   return { asOf: safeString(payload.asOf, 64), routes }
 }
 
-function parsePrices(payload: unknown): { asOf?: string; prices: RelayDesktopPriceEntry[] } {
-  if (!isRecord(payload) || !Array.isArray(payload.prices)) return { prices: [] }
+function priceKey(provider: string, model: string): string {
+  return JSON.stringify([provider, model])
+}
+
+function parsePrices(payload: unknown) {
   const prices: RelayDesktopPriceEntry[] = []
+  // A null entry reserves an explicitly listed but invalid or ambiguous route.
+  // It must never become an alias match simply because a row failed validation.
+  const byRoute = new Map<string, RelayDesktopPriceEntry | null>()
+  if (!isRecord(payload) || !Array.isArray(payload.prices)) return { prices, byRoute, asOf: undefined }
   const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
   for (const item of payload.prices) {
     if (!isRecord(item)) continue
     const provider = safeString(item.provider, 64)
     const model = safeString(item.model, 160)
+    if (!provider || !model) continue
+    const key = priceKey(provider, model)
+    const duplicate = byRoute.has(key)
+    byRoute.set(key, null)
     const version = safeString(item.version, 64)
     const currency = safeString(item.currency, 12)?.toUpperCase()
-    if (!provider || !model || !version || !currency) continue
-    prices.push({
+    if (!version || !currency) continue
+    const reasoningPerMillion = finite(item.reasoningPerMillion)
+    const effectiveAt = safeString(item.effectiveAt, 64)
+    if ((item.reasoningPerMillion !== undefined && reasoningPerMillion === undefined)
+      || (item.effectiveAt !== undefined && effectiveAt === undefined)) continue
+    const entry = {
       provider,
       model,
       version,
       currency,
-      effectiveAt: safeString(item.effectiveAt, 64),
+      effectiveAt,
       inputPerMillion: finite(item.inputPerMillion),
       cacheReadPerMillion: finite(item.cacheReadPerMillion),
       cacheWritePerMillion: finite(item.cacheWritePerMillion),
       outputPerMillion: finite(item.outputPerMillion),
-      reasoningPerMillion: finite(item.reasoningPerMillion),
-    })
+      reasoningPerMillion,
+    }
+    prices.push(entry)
+    if (!duplicate) byRoute.set(key, entry)
   }
-  return { asOf: safeString(payload.asOf, 64), prices }
+  return { asOf: safeString(payload.asOf, 64), prices, byRoute }
 }
 
 function parseUsage(payload: unknown): { nextCursor?: string; entries: RelayDesktopUsageEntry[] } {
@@ -158,12 +180,16 @@ function parseUsage(payload: unknown): { nextCursor?: string; entries: RelayDesk
 }
 
 export class RelayDesktopV1Client {
+  private revision = 0
   private lastOverview: { at: number; value: RelayDesktopOverviewResponse } | undefined
-  private lastPrices: { at: number; asOf?: string; prices: RelayDesktopPriceEntry[] } | undefined
+  private lastPrices: ({ at: number } & ReturnType<typeof parsePrices>) | undefined
 
   constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch) {}
 
+  get cacheRevision(): number { return this.revision }
+
   clearCache(): void {
+    this.revision++
     this.lastOverview = undefined
     this.lastPrices = undefined
   }
@@ -171,9 +197,17 @@ export class RelayDesktopV1Client {
   /** Return cached live bai v1 tariff entry for a provider/model when available. */
   lookupTariff(provider: string, model: string): RelayDesktopPriceEntry | undefined {
     const cached = this.lastPrices
-    if (!cached || cached.prices.length === 0) return undefined
-    return cached.prices.find(entry => entry.provider === provider && entry.model === model)
-      ?? cached.prices.find(entry => entry.model === model)
+    const now = Date.now()
+    if (!cached || !fresh(cached.at, now)) return undefined
+    // The local project-relay profile is bai. An upstream with the same model
+    // id is not the requested route, and price-list order is not a version rule.
+    const exact = cached.byRoute.get(priceKey(provider, model))
+    const entry = exact === undefined && provider === RELAY_PROVIDER_ID
+      ? cached.byRoute.get(priceKey('bai', model))
+      : exact
+    if (!entry) return undefined
+    if (entry.effectiveAt !== undefined && !(Date.parse(entry.effectiveAt) <= now)) return undefined
+    return entry
   }
 
   private async request(
@@ -213,11 +247,13 @@ export class RelayDesktopV1Client {
 
   async fetchOverview(apiKey: string): Promise<RelayDesktopOverviewResponse> {
     const now = Date.now()
-    if (this.lastOverview && now - this.lastOverview.at < CACHE_TTL_MS) {
+    const revision = this.revision
+    if (this.lastOverview && fresh(this.lastOverview.at, now)) {
       return this.lastOverview.value
     }
 
     const cap = await this.request(apiKey, '/capabilities')
+    if (revision !== this.revision) return { ok: true, state: 'unconfirmed' }
     if (cap.state === 'unavailable') {
       return { ok: true, state: 'unavailable' }
     }
@@ -242,6 +278,7 @@ export class RelayDesktopV1Client {
         : Promise.resolve({ state: 'unavailable' as const }),
     ])
 
+    if (revision !== this.revision) return { ok: true, state: 'unconfirmed' }
     const parsedBal = balRes.state === 'available' ? parseBalances(balRes.data) : undefined
     const parsedStatus = statusRes.state === 'available' ? parseRoutes(statusRes.data) : undefined
     const result: RelayDesktopOverviewResponse = {
@@ -260,10 +297,12 @@ export class RelayDesktopV1Client {
 
   async fetchPrices(apiKey: string): Promise<{ ok: true; state: RelayCapabilityAvailability; asOf?: string; stale?: boolean; prices: RelayDesktopPriceEntry[] }> {
     const now = Date.now()
-    if (this.lastPrices && now - this.lastPrices.at < CACHE_TTL_MS) {
+    const revision = this.revision
+    if (this.lastPrices && fresh(this.lastPrices.at, now)) {
       return { ok: true, state: 'available', asOf: this.lastPrices.asOf, stale: false, prices: this.lastPrices.prices }
     }
     const res = await this.request(apiKey, '/prices')
+    if (revision !== this.revision) return { ok: true, state: 'unconfirmed', prices: [] }
     if (res.state === 'unavailable') return { ok: true, state: 'unavailable', prices: [] }
     if (res.state !== 'available') {
       if (this.lastPrices) return { ok: true, state: 'available', asOf: this.lastPrices.asOf, stale: true, prices: this.lastPrices.prices }
@@ -271,7 +310,7 @@ export class RelayDesktopV1Client {
     }
     const parsed = parsePrices(res.data)
     this.lastPrices = { at: now, ...parsed }
-    return { ok: true, state: 'available', ...parsed, stale: false }
+    return { ok: true, state: 'available', asOf: parsed.asOf, prices: parsed.prices, stale: false }
   }
 
   async fetchUsage(apiKey: string, cursor?: string): Promise<{ ok: true; state: RelayCapabilityAvailability; nextCursor?: string; entries: RelayDesktopUsageEntry[] }> {

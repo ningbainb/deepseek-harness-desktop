@@ -2,7 +2,7 @@
 
 import type { Evidence, Project } from '../core/runs.ts'
 import { parseLedgerDocumentV3, TaskLedgerV3ConflictError, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
-import type { TaskStore } from '../core/store.ts'
+import { ledgerForStorage, type TaskStore } from '../core/store.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import type { EvidenceStore } from '../core/evidence.ts'
 
@@ -177,7 +177,7 @@ export class RemoteTaskStoreV3 implements TaskStore, EvidenceStore {
     const response = await this.fetchImpl(TASK_BOARD_V3_API_PATH, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(document),
+      body: JSON.stringify(ledgerForStorage(document)),
     })
     const raw = await response.text()
     if (!response.ok) {

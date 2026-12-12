@@ -90,6 +90,12 @@ interface ArtifactTranscript {
 }
 const indexes = new WeakMap<ChatSnapshot, ArtifactTranscript>()
 
+// Multiple draft rows can share one app revision. Give each proposal a
+// stable identity without using its cell contents in the React key.
+export function privateAppEntryKey(app: PrivateAppCardData): string {
+  return app.draft ? app.appId + '/' + app.draft.key : app.appId
+}
+
 export function artifactTranscript(snapshot: ChatSnapshot): ArtifactTranscript {
   const cached = indexes.get(snapshot)
   if (cached) return cached
@@ -142,8 +148,9 @@ export function artifactTranscript(snapshot: ChatSnapshot): ArtifactTranscript {
       const value = privateAppCardData(block.meta)
       if (value) {
         const apps = privateApps.get(turn) ?? new Map<string, PrivateAppCardData>()
-        const previous = apps.get(value.appId)
-        if (!previous || value.revision >= previous.revision) apps.set(value.appId, value)
+        const key = privateAppEntryKey(value)
+        const previous = apps.get(key)
+        if (!previous || value.revision >= previous.revision) apps.set(key, value)
         privateApps.set(turn, apps)
       }
     }

@@ -79,6 +79,16 @@ describe('request tariffs', () => {
 })
 
 describe('request cost estimates', () => {
+  it('splits reasoning out of output only when its rate differs and the provider reported it', () => {
+    const separate = { ...tariff, reasoningPerMillion: '9.000001' }
+    expect(estimateRequestCost(usage, separate)).toBe(448_375_020n)
+    expect(estimateRequestCost(usage, { ...tariff, reasoningPerMillion: '0' })).toBe(340_375_008n)
+    expect(estimateRequestCost({ ...usage, reasoningTokens: 0 }, separate)).toBe(424_375_020n)
+    expect(estimateRequestCost({ ...usage, reasoningTokens: undefined }, separate)).toBeUndefined()
+    expect(estimateRequestCost({ ...usage, reasoningTokens: undefined }, { ...tariff, reasoningPerMillion: tariff.outputPerMillion })).toBe(424_375_020n)
+    expect(parseRequestTariff({ ...tariff, reasoningPerMillion: '0.0000001' })).toBeUndefined()
+  })
+
   it('charges each disjoint bucket and includes reasoning only within output', () => {
     expect(estimateRequestCost(usage, tariff)).toBe(424_375_020n)
     expect(estimateRequestCost({ ...usage, reasoningTokens: undefined }, tariff)).toBe(424_375_020n)

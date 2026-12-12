@@ -61,6 +61,11 @@ function readOfficeDraft(block) {
     return officeDraftsByMeta.get(meta) ?? undefined;
 }
 const indexes = new WeakMap();
+// Multiple draft rows can share one app revision. Give each proposal a
+// stable identity without using its cell contents in the React key.
+export function privateAppEntryKey(app) {
+    return app.draft ? app.appId + '/' + app.draft.key : app.appId;
+}
 export function artifactTranscript(snapshot) {
     const cached = indexes.get(snapshot);
     if (cached)
@@ -120,9 +125,10 @@ export function artifactTranscript(snapshot) {
             const value = privateAppCardData(block.meta);
             if (value) {
                 const apps = privateApps.get(turn) ?? new Map();
-                const previous = apps.get(value.appId);
+                const key = privateAppEntryKey(value);
+                const previous = apps.get(key);
                 if (!previous || value.revision >= previous.revision)
-                    apps.set(value.appId, value);
+                    apps.set(key, value);
                 privateApps.set(turn, apps);
             }
         }

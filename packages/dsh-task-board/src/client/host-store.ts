@@ -1,5 +1,6 @@
 /** Browser-side HostStore client, SSE synchronization, and copy-first v1 migration. */
 import {
+  taskForStorage,
   parseLedgerDocumentV2,
   type TaskStore,
 } from '../core/store.ts'
@@ -47,7 +48,7 @@ export class RemoteTaskStore implements TaskStore {
       const response = await this.fetchImpl(TASK_BOARD_API_PATH, {
         method: 'PUT',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ tasks: snapshot }),
+        body: JSON.stringify({ tasks: snapshot.map(taskForStorage) }),
       })
       if (!response.ok) throw new Error(`task-board HostStore PUT failed (${response.status})`)
       const document = parseLedgerDocumentV2(await response.text())

@@ -48,6 +48,7 @@ function priceUsage(options: RecordUsageOptions, tokens: number) {
   if (amount === undefined) return
   const baseline = estimateRequestCost({
     inputTokens: tokens - usage.outputTokens, outputTokens: usage.outputTokens, totalTokens: tokens,
+    reasoningTokens: usage.reasoningTokens,
   }, tariff)
   if (baseline === undefined) return
   return { currency: tariff.currency, amount, baseline, tokens }

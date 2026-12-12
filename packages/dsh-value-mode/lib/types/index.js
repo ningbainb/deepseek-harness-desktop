@@ -108,9 +108,12 @@ export function apply(ctx, initialConfig = {}) {
         typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
             ? field.get() : field]));
     const configuredTariff = (provider, model) => {
-        const manual = resolveRequestTariff(currentSource().requestTariffs, provider, model);
-        if (manual !== undefined)
-            return manual;
+        const tariffs = currentSource().requestTariffs;
+        // An explicit but ambiguous route is unpriced. A live price must not
+        // silently replace the user's own rate for that route.
+        if (Array.isArray(tariffs) && tariffs.some(row => row?.provider === provider && row?.model === model)) {
+            return resolveRequestTariff(tariffs, provider, model);
+        }
         const liveBai = ctx
             .get?.('baiLiveTariffSource', false);
         return liveBai?.(provider, model);

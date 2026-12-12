@@ -13,7 +13,7 @@ import {
   TASK_BOARD_V3_MIGRATION_MARKER,
   type TaskLedgerDocumentV3,
 } from '../core/store-v3.ts'
-import { parseLedgerDocumentV2 } from '../core/store.ts'
+import { ledgerForStorage, parseLedgerDocumentV2 } from '../core/store.ts'
 import type { Evidence, Project } from '../core/runs.ts'
 import { isGrowthReportWindow, type GrowthReport, type GrowthReportSnapshot, type GrowthReportWindow, type TaskBoardGrowthReport } from '../core/growth-report.ts'
 import type { RunFeedbackChange, RunFeedbackKey } from '../core/run-feedback.ts'
@@ -692,7 +692,7 @@ export class HostTaskStoreV3 {
         throw error
       }
     }
-    await publishJsonLedger(this.options.path, 'tasks-v3', this.randomId, document, raw => {
+    await publishJsonLedger(this.options.path, 'tasks-v3', this.randomId, ledgerForStorage(document), raw => {
       const verified = parseLedgerDocumentV3(raw)
       return verified !== undefined && ledgerDocumentV3Hash(verified) === ledgerDocumentV3Hash(document)
     }, 'task-board v3 temporary ledger verification failed')

@@ -36,6 +36,7 @@ interface ArtifactTranscript {
     history: ReadonlyMap<string, readonly ArtifactAtTurn[]>;
     pinnedCalls: ReadonlyMap<string, ArtifactAtTurn>;
 }
+export declare function privateAppEntryKey(app: PrivateAppCardData): string;
 export declare function artifactTranscript(snapshot: ChatSnapshot): ArtifactTranscript;
 export declare function artifactAnchor(turn: number, id: string): string;
 export declare function sameArtifactEntries(a: readonly ArtifactAtTurn[], b: readonly ArtifactAtTurn[]): boolean;

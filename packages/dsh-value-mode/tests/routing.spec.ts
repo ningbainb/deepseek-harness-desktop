@@ -88,6 +88,19 @@ describe('ValueMode Request Routing', () => {
     expect(read('openai', 'gpt-4o')).toEqual(tariff)
   })
 
+  it('leaves conflicting manual tariffs unpriced without looking up a substitute', () => {
+    const tariff = { provider: 'project-relay', model: 'chosen', currency: 'USD',
+      uncachedInputPerMillion: '1', cacheReadPerMillion: '2', cacheWritePerMillion: '3', outputPerMillion: '4' }
+    const live = vi.fn(() => tariff)
+    ctx.provide('baiLiveTariffSource', live)
+    apply(ctx, { requestTariffs: [tariff, { ...tariff, currency: 'CNY' }] })
+    const read = ctx.get('configuredModelRequestTariff', false) as (provider: string, model: string) => ModelRequestTariff | undefined
+    expect(read('project-relay', 'chosen')).toBeUndefined()
+    expect(live).not.toHaveBeenCalled()
+    read('project-relay', 'another')
+    expect(live).toHaveBeenCalledExactlyOnceWith('project-relay', 'another')
+  })
+
   it('routes the top-level request to the expert controller model', async () => {
     apply(ctx, {
       enabled: true,

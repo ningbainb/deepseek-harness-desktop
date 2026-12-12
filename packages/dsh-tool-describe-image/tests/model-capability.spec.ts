@@ -20,10 +20,72 @@ function fixture() {
     llm: { resolveModelInfo },
   }
   const ctx = { get: (name: keyof typeof services) => services[name] } as unknown as Context
-  return { probe: createImageCapabilityProbe(ctx), state, resolveModelInfo, services }
+  return { ctx, probe: createImageCapabilityProbe(ctx), state, resolveModelInfo, services }
 }
 
 describe('Host image capabilities', () => {
+  it('keeps the draft if credential resolution is still pending at the client deadline', async () => {
+    vi.useFakeTimers()
+    const { ctx, state } = fixture()
+    state.modalities = ['text']
+    const send = createImageCapabilityProbe(ctx, { intercept: () => true, prepareVision: () => new Promise(() => {}) })
+    const pending = send('one')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await pending).toEqual({ acceptsImages: false, known: true, fallbackReady: false })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('checks the new provider once before downgrading an in-flight image send', async () => {
+    const { ctx, state, resolveModelInfo } = fixture()
+    const prepareVision = vi.fn(async () => {})
+    const send = createImageCapabilityProbe(ctx, { intercept: () => true, prepareVision })
+    resolveModelInfo.mockImplementationOnce(async () => {
+      state.pending = { provider: 'vision-provider', model: 'text' }
+      return { inputModalities: ['text'] }
+    })
+    expect(await send('one')).toEqual({ acceptsImages: true, known: true })
+    expect(resolveModelInfo).toHaveBeenCalledTimes(2)
+    expect(resolveModelInfo).toHaveBeenLastCalledWith('vision-provider', 'text', expect.any(AbortSignal))
+    expect(prepareVision).not.toHaveBeenCalled()
+  })
+
+  it('stops after a second change, including a switch while checking the fallback', async () => {
+    const { ctx, state, resolveModelInfo } = fixture()
+    state.modalities = ['text']
+    const prepareVision = vi.fn(async () => {
+      state.pending = { provider: 'second', model: 'text' }
+    })
+    resolveModelInfo.mockImplementation(async provider => {
+      if (provider === 'second') state.pending = { provider: 'third', model: 'vision' }
+      return { inputModalities: ['text'] }
+    })
+    const send = createImageCapabilityProbe(ctx, { intercept: () => true, prepareVision })
+    expect(await send('one')).toEqual({ acceptsImages: false, known: false, selectionChanged: true })
+    expect(resolveModelInfo).toHaveBeenCalledTimes(2)
+    expect(prepareVision).toHaveBeenCalledTimes(1)
+  })
+
+  it('shares the original timeout across a switch and still permits ordinary unknown fallback', async () => {
+    vi.useFakeTimers()
+    const { ctx, state, resolveModelInfo } = fixture()
+    const prepareVision = vi.fn(async () => {})
+    const send = createImageCapabilityProbe(ctx, { intercept: () => true, prepareVision })
+    resolveModelInfo.mockImplementationOnce(() => new Promise(resolve => {
+      setTimeout(() => {
+        state.pending = { provider: 'second', model: 'vision' }
+        resolve({ inputModalities: ['text'] })
+      }, 1000)
+    })).mockImplementationOnce(() => new Promise(() => {}))
+    const pending = send('one')
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await pending).toMatchObject({ selectionChanged: true })
+    expect(resolveModelInfo.mock.calls[1]?.[2]?.aborted).toBe(true)
+    expect(prepareVision).not.toHaveBeenCalled()
+    state.modalities = undefined
+    expect(await send('one')).toEqual({ known: false, acceptsImages: false, fallbackReady: true })
+    expect(prepareVision).toHaveBeenCalledTimes(1)
+  })
+
   it('uses the shared host capability result and ignores a stale result after switching routes', async () => {
     const { probe, services, state, resolveModelInfo } = fixture()
     let resolve!: (info: unknown) => void

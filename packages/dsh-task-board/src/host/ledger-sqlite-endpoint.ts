@@ -1,4 +1,6 @@
 import { ledgerDocumentV3Hash, parseLedgerDocumentV3, type TaskLedgerDocumentV3 } from '../core/store-v3.ts'
+import { taskForStorage } from '../core/store.ts'
+import type { TaskRecord } from '../core/tasks.ts'
 import type { RunFeedbackChange } from '../core/run-feedback.ts'
 import { isGrowthReportWindow } from '../core/growth-report.ts'
 import type { TaskReviewModeChange } from '../core/task-review-stats.ts'
@@ -36,6 +38,18 @@ export function openSqliteEndpoint({ path }: { path: string }) {
         CREATE INDEX ledger_order ON ledger_rows(kind, position);
         PRAGMA user_version = 1;
       `)
+      // 7.1 rewrites known fields via UPSERT. Deletions must still erase the
+      // private extension, including deletions performed by that older writer.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS task_work_state_v1 (
+          row_key TEXT PRIMARY KEY, created_at REAL NOT NULL, workspace_id TEXT, journal TEXT
+        ) WITHOUT ROWID, STRICT;
+        CREATE TRIGGER IF NOT EXISTS task_work_delete_v1 AFTER DELETE ON ledger_rows WHEN OLD.kind = 'tasks'
+        BEGIN DELETE FROM task_work_state_v1 WHERE row_key = OLD.row_key; END;
+        CREATE TRIGGER IF NOT EXISTS task_work_replace_v1 AFTER UPDATE OF payload ON ledger_rows
+        WHEN OLD.kind = 'tasks' AND json_extract(OLD.payload, '$.createdAt') IS NOT json_extract(NEW.payload, '$.createdAt')
+        BEGIN DELETE FROM task_work_state_v1 WHERE row_key = OLD.row_key; END;
+      `)
       const feedback = openRunFeedbackSqlite(db)
       const skillOptimization = openSkillOptimizationSqlite(db)
       const skillCandidates = openSkillCandidatesSqlite(db, feedback.review, skillOptimization)
@@ -68,6 +82,13 @@ function makeLedgerEndpoint(
 ) {
   const readMetadata = db.prepare('SELECT revision, fields FROM ledger WHERE id = 1')
   const ordered = db.prepare('SELECT payload FROM ledger_rows WHERE kind = ? ORDER BY position')
+  const workRows = db.prepare(`SELECT r.payload, w.workspace_id, w.journal, w.created_at FROM ledger_rows r
+    LEFT JOIN task_work_state_v1 w ON w.row_key = r.row_key WHERE r.kind = 'tasks' ORDER BY r.position`)
+  const saveWork = db.prepare(`INSERT INTO task_work_state_v1 VALUES (?, ?, ?, ?)
+    ON CONFLICT(row_key) DO UPDATE SET workspace_id = excluded.workspace_id, journal = excluded.journal, created_at = excluded.created_at
+    WHERE workspace_id IS NOT excluded.workspace_id OR journal IS NOT excluded.journal OR created_at <> excluded.created_at`)
+  const clearWork = db.prepare('DELETE FROM task_work_state_v1 WHERE row_key = ?')
+  const workKeys = db.prepare('SELECT row_key FROM task_work_state_v1')
   const rowKeys = db.prepare('SELECT row_key FROM ledger_rows WHERE kind = ?')
   const deleteRow = db.prepare('DELETE FROM ledger_rows WHERE kind = ? AND row_key = ?')
   const put = db.prepare(`
@@ -80,9 +101,27 @@ function makeLedgerEndpoint(
     const meta = readMetadata.get()
     if (!meta) return undefined
     const values = (kind: string) => ordered.all(kind).map(row => JSON.parse(String(row.payload)) as unknown)
+    const tasks = workRows.all().map(row => {
+      const task = JSON.parse(String(row.payload)) as TaskRecord
+      if (task.createdAt !== row.created_at) return task
+      if (typeof row.journal === 'string') task.journal = JSON.parse(row.journal)
+      if (!task.pinnedWorkspace && typeof row.workspace_id === 'string') {
+        // A legacy rewrite lost the binding. Never inherit its enabled bit,
+        // or replace a later run's different destination with the old one.
+        const latest = task.executions.at(-1)?.workspaceId
+        if ((!latest || latest === row.workspace_id) && !task.projectId && !task.personalRoutineOwner) {
+          task.pinnedWorkspace = row.workspace_id
+        }
+        if (task.schedule) {
+          task.schedule.enabled = false
+          Reflect.deleteProperty(task.schedule, 'workspaceActivation')
+        }
+      }
+      return task
+    })
     const document = parseLedgerDocumentV3(JSON.stringify({
       ...JSON.parse(String(meta.fields)), revision: Number(meta.revision),
-      projects: values('projects'), tasks: values('tasks'), evidences: values('evidences'),
+      projects: values('projects'), tasks, evidences: values('evidences'),
     }))
     if (!document) throw new Error('Invalid task ledger database')
     return document
@@ -90,6 +129,7 @@ function makeLedgerEndpoint(
 
   function syncRows<T>(kind: string, values: T[], keyFor: (value: T) => string, changed?: Set<string>): void {
     const known = new Set(rowKeys.all(kind).map(row => String(row.row_key)))
+    const previousWork = kind === 'tasks' ? new Set(workKeys.all().map(row => String(row.row_key))) : undefined
     const occurrences = new Map<string, number>()
     values.forEach((value, position) => {
       const id = keyFor(value)
@@ -97,7 +137,14 @@ function makeLedgerEndpoint(
       occurrences.set(id, occurrence + 1)
       // Old ledgers can contain duplicate raw IDs. Preserve them as distinct records.
       const key = JSON.stringify([id, occurrence])
-      const { changes } = put.run(kind, key, position, JSON.stringify(value))
+      const task = kind === 'tasks' ? value as TaskRecord : undefined
+      const stored = task ? taskForStorage(task.journal ? { ...task, journal: undefined } : task) : value
+      const { changes } = put.run(kind, key, position, JSON.stringify(stored))
+      if (task) {
+        if (task.journal || task.pinnedWorkspace) {
+          saveWork.run(key, task.createdAt, task.pinnedWorkspace ?? null, task.journal ? JSON.stringify(task.journal) : null)
+        } else if (previousWork?.has(key)) clearWork.run(key)
+      }
       if (changes !== 0) changed?.add(id)
       known.delete(key)
     })

@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { artifactTranscript, privateAppEntryKey } from '../src/client/artifact-transcript.ts'
+import type { ChatSnapshot } from '../src/client/sdk-adapter.ts'
 import { openSqliteEndpoint } from '../src/host/private-app-endpoint.ts'
 import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, nextDueFlashcard, parsePrivateAppBundle, parsePrivateAppSyncRecords, privateAppCardData } from '../src/core/private-app.ts'
 import { tableCells, tableFields, tableTotal } from '../src/core/private-table.ts'
@@ -289,6 +291,21 @@ describe('custom private tables', () => {
   const key = 'row:1800000000000:' + 'a'.repeat(32)
   const value = { name: 'A', cost: '0.10', due: '2028-02-29', paid: false }
   const draft = { key, value }
+
+  it('keeps separate proposed rows in a single turn while deduplicating replayed proposals', () => {
+    const card = { ...definition, kindMarker: 'dsh-private-app', appId: 'app_' + '1'.repeat(32), revision: 1 }
+    const second = { key: key.slice(0, -1) + 'b', value: { name: 'B' } }
+    const results = [{ ...card, draft }, { ...card, draft: second }, { ...card, draft }, card, { ...card, revision: 2 }]
+    const turn = { turn: 4, status: 'closed' }
+    const snapshot = { nodes: new Map(results.map((meta, seq) => [String(seq), {
+      kind: 'tool-call', location: { kind: 'step', turn },
+      data: { root: { kind: 'result', name: 'dsh_private_app', seq, callId: String(seq), subCalls: [], meta } },
+    }])) } as unknown as ChatSnapshot
+    const cards = artifactTranscript(snapshot).privateApps.get(4)!
+    expect(cards.map(item => item.draft?.key)).toEqual([key, second.key, undefined])
+    expect(cards.map(item => item.revision)).toEqual([1, 1, 2])
+    expect(cards.map(privateAppEntryKey)).toEqual([card.appId + '/' + key, card.appId + '/' + second.key, card.appId])
+  })
 
   it('moves preview tables and their exact rows out of the 7.1 pin and backup queries', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-private-app-upgrade-'))

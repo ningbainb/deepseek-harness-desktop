@@ -24,7 +24,7 @@ interface DraftAttachmentFace {
 
 /** Current admission result; legacy shells complete with no return value. */
 interface SubmitOutcome { readonly kind: 'success' | 'error'; readonly text?: string }
-type ImageSendRoute = 'native' | 'describe' | 'unavailable'
+type ImageSendRoute = 'native' | 'describe' | 'unavailable' | 'selection-changed'
 
 /** The conversation-service surface this hook wraps. */
 interface ConversationSendFace {
@@ -81,6 +81,7 @@ export function installSendHook(
       }
       signal?.throwIfAborted()
       if (route === true || route === 'native') return original.call(face, session, text, attachmentIds, mode, signal)
+      if (route === 'selection-changed') return { kind: 'error', text: t('attach.error.selectionChanged') }
       if (route === 'unavailable') return { kind: 'error', text: t('attach.error.visionUnavailable') }
     }
     const refs: string[] = []
@@ -113,7 +114,7 @@ export function installSendHook(
   ;(face as unknown as Record<string, unknown>)[HOOK_MARKER] = true
 }
 
-interface ImageRouteVerdict { acceptsImages?: unknown; known?: unknown; fallbackReady?: unknown; interceptImageSend?: unknown }
+interface ImageRouteVerdict { acceptsImages?: unknown; known?: unknown; fallbackReady?: unknown; interceptImageSend?: unknown; selectionChanged?: unknown }
 
 async function probeSessionImageRoute(session: unknown, signal?: AbortSignal): Promise<ImageRouteVerdict | undefined> {
   const sessionId = (session as { sessionId?: unknown } | null)?.sessionId
@@ -142,6 +143,7 @@ export async function sessionAcceptsImages(session: unknown, signal?: AbortSigna
 export async function sessionImageRoute(session: unknown, signal?: AbortSignal): Promise<ImageSendRoute> {
   const verdict = await probeSessionImageRoute(session, signal)
   if (verdict?.acceptsImages === true || verdict?.interceptImageSend === false) return 'native'
+  if (verdict?.selectionChanged === true) return 'selection-changed'
   if (verdict?.fallbackReady === false) return verdict.known === true ? 'unavailable' : 'native'
   return 'describe'
 }

@@ -5,6 +5,22 @@ import { tmpdir } from 'node:os'
 import { readFileSync, unlinkSync, existsSync, writeFileSync } from 'node:fs'
 
 describe('LedgerStore', () => {
+  it('keeps the reasoning split unchanged in both cache scenarios and counts missing splits as unpriced', () => {
+    const filePath = join(tmpdir(), 'test-split-tariff-' + process.pid + '-' + Date.now() + '.json')
+    const tariff = { provider: 'a', model: 'm', currency: 'USD', uncachedInputPerMillion: '1',
+      cacheReadPerMillion: '0.5', cacheWritePerMillion: '3', outputPerMillion: '2', reasoningPerMillion: '4' }
+    try {
+      const store = new LedgerStore({ filePath })
+      for (const reasoningTokens of [2, undefined]) {
+        const usage = { inputTokens: 1, cacheReadTokens: 4, outputTokens: 3, totalTokens: 8, reasoningTokens }
+        store.recordUsage({ ...usage, reportedUsage: usage, model: 'm', provider: 'a', tokenSource: 'provider', tariff })
+      }
+      const summary = store.getSummary()
+      expect(summary.totalTokens).toBe(16)
+      expect(summary.tariffTotals).toEqual([{ currency: 'USD', pricedTokens: 8, amount: '0.000013', cacheDelta: '0.000002' }])
+    } finally { if (existsSync(filePath)) unlinkSync(filePath) }
+  })
+
   it('retracts only an open estimate on its original day and retains priced provider usage across reloads', () => {
     const filePath = join(tmpdir(), 'test-retry-ledger-' + process.pid + '-' + Date.now() + '.json')
     const ledger = () => new LedgerStore({ filePath })

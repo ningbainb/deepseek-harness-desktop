@@ -37,6 +37,7 @@ const en: Record<keyof typeof zh, string> = {
 }
 
 type Template = NonNullable<ReturnType<typeof readPortableDraft>>
+export type TemplateDrafts = Map<string, { taskId: string; value: string; editor?: Template; showJson: boolean }>
 
 function timeSuggestion(cron: string) {
   const parsed = parseCron(cron)
@@ -77,13 +78,16 @@ function download(template: string) {
   }
 }
 
-export function Templates({ task, draft }: { task?: TaskRecord; draft: (input: NewTaskInput) => void }) {
+export function Templates({ task, draft, drafts, identity }: {
+  task?: TaskRecord; draft: (input: NewTaskInput) => void; drafts?: TemplateDrafts; identity?: string
+}) {
   const labels = taskBoardLanguage() === 'en' ? en : zh
   const filePicker = useRef<HTMLInputElement>(null)
   const generation = useRef(0)
-  const [value, setValue] = useState('')
-  const [editor, setEditor] = useState<Template>()
-  const [showJson, setShowJson] = useState(false)
+  const retained = identity && drafts ? drafts.get(identity) : undefined
+  const [value, setValue] = useState(retained?.value ?? '')
+  const [editor, setEditor] = useState<Template | undefined>(retained?.editor)
+  const [showJson, setShowJson] = useState(retained?.showJson ?? false)
   const [incoming, setIncoming] = useState<'reading' | 'rejected' | { text: string }>()
   const [reviewed, setReviewed] = useState(false)
   const [notice, setNotice] = useState<'copied' | 'requested'>()
@@ -94,6 +98,13 @@ export function Templates({ task, draft }: { task?: TaskRecord; draft: (input: N
   const sensitive = input && needsPrivateReview(input)
   const needsReview = !!(journal || sensitive)
   useEffect(() => () => { generation.current++ }, [])
+  // Preserve text across workspace switches in this board only. Import
+  // requests, clipboard consent and download state never follow a draft.
+  useEffect(() => {
+    if (!identity || !drafts || !task) return
+    if (value || editor) drafts.set(identity, { taskId: task.id, value, editor, showJson })
+    else drafts.delete(identity)
+  }, [identity, drafts, task?.id, value, editor, showJson])
 
   const resetMessages = () => {
     setNotice(undefined)

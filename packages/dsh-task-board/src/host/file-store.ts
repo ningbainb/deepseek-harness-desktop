@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import {
   createLedgerDocumentV2,
+  ledgerForStorage,
   parseLedgerDocumentV2,
   type TaskLedgerDocumentV2,
 } from '../core/store.ts'
@@ -51,7 +52,7 @@ export class HostTaskFileStore {
     return this.enqueue(async () => {
       const current = await this.currentDocument()
       const next = createLedgerDocumentV2(tasks, current.revision + 1, this.now())
-      await publishJsonLedger(this.options.path, 'tasks-v2', this.randomId, next, raw => {
+      await publishJsonLedger(this.options.path, 'tasks-v2', this.randomId, ledgerForStorage(next), raw => {
         const verified = parseLedgerDocumentV2(raw)
         return verified !== undefined && JSON.stringify(verified) === JSON.stringify(next)
       }, 'task-board temporary ledger verification failed')

@@ -83,6 +83,8 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
     const [query, setQuery] = useState('');
     const [page, setPage] = useState(0);
     const [editing, setEditing] = useState();
+    const [switchKey, setSwitchKey] = useState();
+    const changed = useRef(false);
     const [ignored, setIgnored] = useState();
     const [undo, setUndo] = useState();
     const [invalid, setInvalid] = useState(false);
@@ -103,6 +105,7 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
     const visible = view.matches.slice(current * pageSize, (current + 1) * pageSize);
     const proposal = draft && draft.key !== ignored && !rows.some(row => row.key === draft.key) ? draft : undefined;
     const source = editing ?? proposal;
+    const switchRow = switchKey && rows.find(row => row.key === switchKey);
     const full = !editing && rows.length >= APP_ENTRY_LIMIT;
     const stale = editing && !rows.some(row => row.key === editing.key && row.revision === editing.revision);
     const canUndo = undo && (rows.find(row => row.key === undo.key)?.revision ?? null) === undo.expected;
@@ -112,6 +115,26 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
         const versions = new Map(rows.map(row => [row.key, row.revision]));
         return batchUndo.every(row => versions.get(row.key) === row.revision);
     }, [rows, batchUndo]);
+    function resetEdit(row) {
+        changed.current = false;
+        setSwitchKey(undefined);
+        setEditing(row);
+        setInvalid(false);
+    }
+    function focusForm() {
+        requestAnimationFrame(() => form.current?.querySelector('input, textarea')?.focus());
+    }
+    function startEdit(row) {
+        if (editing?.key === row.key && editing.revision === row.revision)
+            setSwitchKey(undefined);
+        else if (changed.current) {
+            setSwitchKey(row.key);
+            return;
+        }
+        else
+            resetEdit(row);
+        focusForm();
+    }
     function commit(change, revert = false) {
         const previous = rows.find(row => row.key === change.key);
         onChange(change, revision => {
@@ -119,8 +142,8 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
             setUndo(revert ? undefined : { key: change.key, expected: revision, value: previous?.value });
             if (proposal?.key === change.key)
                 setIgnored(change.key);
-            if (editing?.key === change.key)
-                setEditing(undefined);
+            if (editing?.key === change.key || (change.value && !previous && !revert))
+                resetEdit();
             if (change.value && !previous && !revert) {
                 form.current?.reset();
                 setQuery('');
@@ -174,16 +197,14 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
             ref.current?.select();
         }
     }
-    return _jsxs("div", { className: css.privateTable, "data-private-table": "", children: [!editing && proposal && _jsx("p", { children: t('private.reviewDraft') }), _jsxs("form", { ref: form, onSubmit: save, onInput: () => setInvalid(false), children: [_jsx("div", { className: css.tableFields, children: fields.map(({ id, label, type }) => _jsxs("label", { children: [_jsx("span", { children: label }), type === 'check' ? _jsx(CheckCell, { name: 'cell-' + id, disabled: disabled, value: source ? source.value[id] : false })
+    return _jsxs("div", { className: css.privateTable, "data-private-table": "", children: [!editing && proposal && _jsx("p", { children: t('private.reviewDraft') }), _jsxs("form", { ref: form, onSubmit: save, onInput: () => { changed.current = true; setSwitchKey(undefined); setInvalid(false); }, children: [_jsx("div", { className: css.tableFields, children: fields.map(({ id, label, type }) => _jsxs("label", { children: [_jsx("span", { children: label }), type === 'check' ? _jsx(CheckCell, { name: 'cell-' + id, disabled: disabled, value: source ? source.value[id] : false })
                                     : type === 'text' ? _jsx("textarea", { name: 'cell-' + id, disabled: disabled, defaultValue: String(source?.value[id] ?? ''), rows: Math.min(4, String(source?.value[id] ?? '').split('\n').length), onPaste: event => event.stopPropagation() })
                                         : _jsx("input", { name: 'cell-' + id, disabled: disabled, type: type, defaultValue: String(source?.value[id] ?? ''), maxLength: 250, step: type === 'number' ? '0.01' : undefined })] }, id)) }), _jsxs("div", { className: css.privateControls, children: [_jsx("button", { className: css.actionButton, type: "submit", disabled: disabled || stale || full, children: t(editing ? 'private.save' : proposal ? 'private.acceptDraft' : 'private.add') }), source && _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => {
-                                    if (editing)
-                                        setEditing(undefined);
-                                    else
+                                    if (!editing)
                                         setIgnored(source.key);
-                                    setInvalid(false);
+                                    resetEdit();
                                 }, children: t(editing ? 'private.cancel' : 'private.skipDraft') }), undo && canUndo && _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => commit(undo, true), children: t('private.undo') }), batchUndo && (canUndoBatch ? _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => onBatch({ operation: 'undo', entries: batchUndo }, () => setBatchUndo(undefined)), children: t('private.undoPaste') })
-                                : _jsx("span", { role: "status", children: t('private.pasteConflict') })), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled || editingFields || pasting, "aria-expanded": editingFields, onClick: () => setEditingFields(true), children: t('private.editFields') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled || editingFields || pasting, "aria-expanded": pasting, onClick: () => setPasting(true), children: t('private.paste') }), (invalid || full || stale) && _jsx("span", { role: "status", children: t(full ? 'private.full' : stale ? 'private.stale' : 'private.invalid') })] })] }, source?.key ?? 'new'), editingFields && _jsx(FieldEditor, { app: app, fields: fields, disabled: disabled, t: t, onFields: onFields, close: () => setEditingFields(false) }), pasting && _jsx(PasteRows, { fields: fields, app: app, rows: rows, disabled: disabled, t: t, close: () => setPasting(false), onBatch: (batch, done) => onBatch(batch, versions => {
+                                : _jsx("span", { role: "status", children: t('private.pasteConflict') })), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled || editingFields || pasting, "aria-expanded": editingFields, onClick: () => setEditingFields(true), children: t('private.editFields') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled || editingFields || pasting, "aria-expanded": pasting, onClick: () => setPasting(true), children: t('private.paste') }), (invalid || full || stale) && _jsx("span", { role: "status", children: t(full ? 'private.full' : stale ? 'private.stale' : 'private.invalid') })] })] }, editing ? editing.key + '/' + editing.revision : proposal?.key ?? 'new'), switchRow && _jsxs("div", { className: css.privateControls, role: "alert", children: [_jsx("span", { children: t('private.unsavedRow') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, autoFocus: true, onClick: () => { setSwitchKey(undefined); focusForm(); }, children: t('private.keepEditing') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => { resetEdit(switchRow); focusForm(); }, children: t('private.discardAndSwitch') })] }), editingFields && _jsx(FieldEditor, { app: app, fields: fields, disabled: disabled, t: t, onFields: onFields, close: () => setEditingFields(false) }), pasting && _jsx(PasteRows, { fields: fields, app: app, rows: rows, disabled: disabled, t: t, close: () => setPasting(false), onBatch: (batch, done) => onBatch(batch, versions => {
                     setUndo(undefined);
                     setBatchUndo(versions);
                     setQuery('');
@@ -192,9 +213,5 @@ export function PrivateTable({ app, fields, rows, draft, disabled, onChange, onF
                 }) }), rows.length > 0 && _jsxs(_Fragment, { children: [_jsxs("div", { className: css.privateControls, children: [_jsx("input", { type: "search", value: query, placeholder: t('private.find'), "aria-label": t('private.find'), onChange: event => { setQuery(event.currentTarget.value); setPage(0); } }), _jsx("output", { children: t('private.records').replace('{count}', String(count)) }), view.totals.map(field => _jsxs("output", { children: [field.label, " ", t('private.balance'), " ", field.total] }, field.id))] }), count > 0 && _jsx("div", { className: css.tableScroll, children: _jsxs("table", { "aria-label": app.title, children: [_jsx("thead", { children: _jsxs("tr", { children: [fields.map(field => _jsx("th", { scope: "col", children: field.label }, field.id)), _jsx("th", { scope: "col", children: t('private.actions') })] }) }), _jsx("tbody", { children: visible.map(row => _jsxs("tr", { children: [fields.map(({ id }) => {
                                                 const cell = row.value[id];
                                                 return _jsx("td", { children: typeof cell === 'boolean' ? t(cell ? 'private.yes' : 'private.no') : cell ?? '-' }, id);
-                                            }), _jsxs("td", { children: [_jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => {
-                                                            setEditing(row);
-                                                            setInvalid(false);
-                                                            requestAnimationFrame(() => form.current?.querySelector('input, textarea')?.focus());
-                                                        }, children: t('private.edit') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => commit({ key: row.key, expected: row.revision }), children: t('private.remove') })] })] }, row.key)) })] }) }), pages > 1 && _jsxs("div", { className: css.privateControls, children: [_jsx("button", { type: "button", className: css.actionButton, disabled: !current, onClick: () => setPage(current - 1), children: t('private.prev') }), _jsxs("span", { children: [current + 1, " / ", pages] }), _jsx("button", { type: "button", className: css.actionButton, disabled: current + 1 >= pages, onClick: () => setPage(current + 1), children: t('private.next') })] })] }), _jsxs("details", { onToggle: () => setCopied(undefined), children: [_jsx("summary", { children: t('private.customize') }), _jsx("p", { children: t('private.copyHint') }), _jsx("textarea", { ref: ref, readOnly: true, rows: 2, value: design, "aria-label": t('private.design'), onFocus: event => event.currentTarget.select() }), _jsx("button", { className: css.actionButton, type: "button", onClick: () => void copyDesign(), children: t(copied === app.revision ? 'private.copied' : 'private.design') })] })] });
+                                            }), _jsxs("td", { children: [_jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => startEdit(row), children: t('private.edit') }), _jsx("button", { className: css.actionButton, type: "button", disabled: disabled, onClick: () => commit({ key: row.key, expected: row.revision }), children: t('private.remove') })] })] }, row.key)) })] }) }), pages > 1 && _jsxs("div", { className: css.privateControls, children: [_jsx("button", { type: "button", className: css.actionButton, disabled: !current, onClick: () => setPage(current - 1), children: t('private.prev') }), _jsxs("span", { children: [current + 1, " / ", pages] }), _jsx("button", { type: "button", className: css.actionButton, disabled: current + 1 >= pages, onClick: () => setPage(current + 1), children: t('private.next') })] })] }), _jsxs("details", { onToggle: () => setCopied(undefined), children: [_jsx("summary", { children: t('private.customize') }), _jsx("p", { children: t('private.copyHint') }), _jsx("textarea", { ref: ref, readOnly: true, rows: 2, value: design, "aria-label": t('private.design'), onFocus: event => event.currentTarget.select() }), _jsx("button", { className: css.actionButton, type: "button", onClick: () => void copyDesign(), children: t(copied === app.revision ? 'private.copied' : 'private.design') })] })] });
 }

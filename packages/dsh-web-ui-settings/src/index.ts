@@ -25,6 +25,7 @@ import { ChatGptAuthorizationController } from './chatgpt-auth.ts'
 import { readLocalCodexAuth } from './local-codex-auth.ts'
 import { mountOnce } from './mount-once.ts'
 import { makeRelayRoutes, type RelayDefaultModel } from './relay-routes.ts'
+import { RELAY_CREDENTIAL_REF } from './relay-protocol.ts'
 import { initializeRelayDefaultOnReady } from './relay-default-on-ready.ts'
 import { makeCustomProviderKeyPreflight } from './custom-provider-key-sdk-adapter.ts'
 
@@ -144,6 +145,9 @@ function applyImpl(ctx: Context, config: WebUiSettingsConfig = {}): void {
         get officialAccount() { return relayCtx.get('deepseekAccount') as { getState(): Promise<{ status: 'signed-out' | 'credential-stored' }> } | undefined },
       }, access)
       const disposers = routes.map(route => relayCtx.webServer.register(route))
+      const unsubscribeCredential = relayCtx.on('credentials/reference-updated', ref => {
+        if (ref === RELAY_CREDENTIAL_REF) routes.invalidateCredential()
+      })
       const disposeLiveTariff = relayCtx.provide(
         'baiLiveTariffSource' as never,
         (provider: string, model: string) => routes.lookupModelRequestTariff(provider, model),
@@ -156,6 +160,7 @@ function applyImpl(ctx: Context, config: WebUiSettingsConfig = {}): void {
       })
       return () => {
         void disposeLiveTariff()
+        void unsubscribeCredential()
         keyPreflight.dispose()
         unmountKeyPreflight()
         routes.dispose()

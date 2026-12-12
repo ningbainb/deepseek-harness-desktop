@@ -129,18 +129,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   const visionCache = createVisionCache()
   // The webserver is optional (the loader-composition tests boot without one):
   // the attach route registers only when the service is actually mounted.
-  const probeImageCapability = createImageCapabilityProbe(ctx)
-  registerAttachRoute(ctx, () => current().maxBytes ?? DEFAULT_MAX_BYTES, async sessionId => {
-    const capability = await probeImageCapability(sessionId)
-    if (current().interceptImageSend === false) return { ...capability, interceptImageSend: false }
-    if (capability.acceptsImages) return capability
-    try {
-      await prepareVision()
-      return { ...capability, fallbackReady: true }
-    } catch {
-      return { ...capability, fallbackReady: false }
-    }
+  const probeImageCapability = createImageCapabilityProbe(ctx, {
+    intercept: () => current().interceptImageSend !== false,
+    prepareVision,
   })
+  registerAttachRoute(ctx, () => current().maxBytes ?? DEFAULT_MAX_BYTES, probeImageCapability)
   ctx.tools.register(defineTool({
     name: 'describe_image',
     description: DESCRIPTION_HEAD

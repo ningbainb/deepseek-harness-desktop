@@ -13,6 +13,7 @@ const RequestTariffSchema = z.object({
     cacheReadPerMillion: z.string(),
     cacheWritePerMillion: z.string(),
     outputPerMillion: z.string(),
+    reasoningPerMillion: z.string(),
 });
 export const Config = z.object({
     enabled: z.boolean().default(false).volatile(),

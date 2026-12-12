@@ -869,8 +869,8 @@ function isRate(value) {
 }
 function parseRequestTariff(value) {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
-	const { provider, model, currency, uncachedInputPerMillion, cacheReadPerMillion, cacheWritePerMillion, outputPerMillion } = value;
-	if (!isRouteId(provider) || !isRouteId(model) || typeof currency !== "string" || !/^[A-Z]{3}$/u.test(currency) || !isRate(uncachedInputPerMillion) || !isRate(cacheReadPerMillion) || !isRate(cacheWritePerMillion) || !isRate(outputPerMillion)) return void 0;
+	const { provider, model, currency, uncachedInputPerMillion, cacheReadPerMillion, cacheWritePerMillion, outputPerMillion, reasoningPerMillion } = value;
+	if (!isRouteId(provider) || !isRouteId(model) || typeof currency !== "string" || !/^[A-Z]{3}$/u.test(currency) || !isRate(uncachedInputPerMillion) || !isRate(cacheReadPerMillion) || !isRate(cacheWritePerMillion) || !isRate(outputPerMillion) || reasoningPerMillion !== void 0 && !isRate(reasoningPerMillion)) return void 0;
 	return Object.freeze({
 		provider,
 		model,
@@ -878,7 +878,8 @@ function parseRequestTariff(value) {
 		uncachedInputPerMillion,
 		cacheReadPerMillion,
 		cacheWritePerMillion,
-		outputPerMillion
+		outputPerMillion,
+		...reasoningPerMillion === void 0 ? {} : { reasoningPerMillion }
 	});
 }
 function resolveRequestTariff(tariffs, provider, model) {
@@ -909,7 +910,10 @@ function estimateRequestCost(usage, rate) {
 	if (input === void 0 || read === void 0 || write === void 0 || output === void 0 || reasoning === void 0 || reasoning > output) return void 0;
 	const counted = input + read + write + output;
 	if (counted === 0n || totalTokens !== void 0 && tokenCount$1(totalTokens) !== counted) return void 0;
-	return input * rateInMicrounits(tariff.uncachedInputPerMillion) + read * rateInMicrounits(tariff.cacheReadPerMillion) + write * rateInMicrounits(tariff.cacheWritePerMillion) + output * rateInMicrounits(tariff.outputPerMillion);
+	const outputRate = rateInMicrounits(tariff.outputPerMillion);
+	const reasoningRate = tariff.reasoningPerMillion === void 0 ? outputRate : rateInMicrounits(tariff.reasoningPerMillion);
+	if (output > 0n && reasoningRate !== outputRate && reasoningTokens === void 0) return void 0;
+	return input * rateInMicrounits(tariff.uncachedInputPerMillion) + read * rateInMicrounits(tariff.cacheReadPerMillion) + write * rateInMicrounits(tariff.cacheWritePerMillion) + (output - reasoning) * outputRate + reasoning * reasoningRate;
 }
 function formatRequestCost(units) {
 	const negative = units < 0n;
@@ -2170,7 +2174,8 @@ const RequestTariffSchema = z.object({
 	uncachedInputPerMillion: z.string(),
 	cacheReadPerMillion: z.string(),
 	cacheWritePerMillion: z.string(),
-	outputPerMillion: z.string()
+	outputPerMillion: z.string(),
+	reasoningPerMillion: z.string()
 });
 const Config = z.object({
 	enabled: z.boolean().default(false).volatile(),
@@ -2263,8 +2268,8 @@ function syncBundledPreset(ctx) {
 function apply(ctx, initialConfig = {}) {
 	const currentSource = () => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key, typeof field === "object" && field !== null && "get" in field && typeof field.get === "function" ? field.get() : field]));
 	const configuredTariff = (provider, model) => {
-		const manual = resolveRequestTariff(currentSource().requestTariffs, provider, model);
-		if (manual !== void 0) return manual;
+		const tariffs = currentSource().requestTariffs;
+		if (Array.isArray(tariffs) && tariffs.some((row) => row?.provider === provider && row?.model === model)) return resolveRequestTariff(tariffs, provider, model);
 		const liveBai = ctx.get?.("baiLiveTariffSource", false);
 		return liveBai?.(provider, model);
 	};

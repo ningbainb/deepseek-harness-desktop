@@ -10,6 +10,8 @@ export interface ModelRequestTariff {
   readonly cacheReadPerMillion: string
   readonly cacheWritePerMillion: string
   readonly outputPerMillion: string
+  /** When absent, all output tokens share the output rate. */
+  readonly reasoningPerMillion?: string
 }
 
 /** Provider usage buckets at the SDK request boundary. */
@@ -35,16 +37,18 @@ function isRate(value: unknown): value is string {
 export function parseRequestTariff(value: unknown): ModelRequestTariff | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const {
-    provider, model, currency, uncachedInputPerMillion, cacheReadPerMillion, cacheWritePerMillion, outputPerMillion,
+    provider, model, currency, uncachedInputPerMillion, cacheReadPerMillion, cacheWritePerMillion, outputPerMillion, reasoningPerMillion,
   } = value as Record<string, unknown>
   if (
     !isRouteId(provider) || !isRouteId(model) ||
     typeof currency !== 'string' || !/^[A-Z]{3}$/u.test(currency) ||
     !isRate(uncachedInputPerMillion) || !isRate(cacheReadPerMillion) ||
-    !isRate(cacheWritePerMillion) || !isRate(outputPerMillion)
+    !isRate(cacheWritePerMillion) || !isRate(outputPerMillion) ||
+    (reasoningPerMillion !== undefined && !isRate(reasoningPerMillion))
   ) return undefined
   return Object.freeze({
     provider, model, currency, uncachedInputPerMillion, cacheReadPerMillion, cacheWritePerMillion, outputPerMillion,
+    ...(reasoningPerMillion === undefined ? {} : { reasoningPerMillion }),
   })
 }
 
@@ -88,10 +92,14 @@ export function estimateRequestCost(usage: RequestCostUsage | undefined, rate: M
   const counted = input + read + write + output
   if (counted === 0n || (totalTokens !== undefined && tokenCount(totalTokens) !== counted)) return undefined
 
+  const outputRate = rateInMicrounits(tariff.outputPerMillion)
+  const reasoningRate = tariff.reasoningPerMillion === undefined ? outputRate : rateInMicrounits(tariff.reasoningPerMillion)
+  // A missing split cannot be assumed to mean zero reasoning on a separately billed route.
+  if (output > 0n && reasoningRate !== outputRate && reasoningTokens === undefined) return undefined
   return input * rateInMicrounits(tariff.uncachedInputPerMillion) +
     read * rateInMicrounits(tariff.cacheReadPerMillion) +
     write * rateInMicrounits(tariff.cacheWritePerMillion) +
-    output * rateInMicrounits(tariff.outputPerMillion)
+    (output - reasoning) * outputRate + reasoning * reasoningRate
 }
 
 export function formatRequestCost(units: bigint): string {

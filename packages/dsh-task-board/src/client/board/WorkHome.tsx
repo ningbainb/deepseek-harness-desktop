@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BoardController, ControllerSnapshot } from '../../core/controller.ts'
 import { digestExecutionPrompt } from '../../core/execution.ts'
 import { taskExecutionPrompt, type TaskRecord, type NewTaskInput, type JournalEntry } from '../../core/tasks.ts'
-import { Templates } from './WorkTemplates.tsx'
+import { Templates, type TemplateDrafts } from './WorkTemplates.tsx'
 import { selectContext, taskWorkspace } from '../../core/work-context.ts'
 import { promptDay, rhythmCron, type WorkRhythm } from '../../core/work-rhythm.ts'
 import { TASK_REVIEW_OPPORTUNITIES_PATH, parseTaskReviewStats, type TaskReviewStats } from '../../core/task-review-stats.ts'
@@ -77,7 +77,8 @@ function Suggestion({ task, item, controller, onConfirm }: {
 }
 
 type Draft = (input: NewTaskInput) => void
-export type NoteDrafts = Map<string, { taskId: string; kind: JournalEntry['kind']; text: string }>
+type NoteDrafts = Map<string, { taskId: string; kind: JournalEntry['kind']; text: string }>
+export type WorkDrafts = { notes: NoteDrafts; templates: TemplateDrafts }
 
 function Journal({ task, controller, snapshot, draft, drafts, identity }: {
   task: TaskRecord; controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: NoteDrafts; identity: string
@@ -146,7 +147,7 @@ function Journal({ task, controller, snapshot, draft, drafts, identity }: {
 }
 
 export function WorkHome({ controller, snapshot, draft, drafts }: {
-  controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: NoteDrafts
+  controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: WorkDrafts
 }) {
   const [scope, setScope] = useState('')
   const [id, setId] = useState('')
@@ -156,17 +157,22 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
     .sort((a,b) => b.updatedAt - a.updatedAt), [snapshot.tasks])
   const projects = useMemo(() => [...new Set(tasks.map(taskWorkspace).filter((value): value is string => !!value))], [tasks])
   const visible = useMemo(() => scope ? tasks.filter(row => taskWorkspace(row) === scope) : tasks, [tasks, scope])
+  // After the last member moves out, keep the selected scope explicit. Do
+  // not silently switch to a different project's content.
+  const missingProject = !!scope && !projects.includes(scope)
   const task = visible.find(row => row.id === id) ?? visible[0]
   const workspace = task && taskWorkspace(task)
   const identity = JSON.stringify([task?.id, workspace])
   // An unrelated completion can move a row to the top while the user is editing this project.
   useEffect(() => { if (task) setId(task.id) }, [task?.id])
   useEffect(() => {
-    if (!drafts.size) return
+    if (!drafts.notes.size && !drafts.templates.size) return
     // A task can acquire a new workspace, or have none during session startup.
     // Retain its drafts under their original scope until the task is deleted.
     const live = new Set(tasks.map(row => row.id))
-    for (const [key, entry] of drafts) if (!live.has(entry.taskId)) drafts.delete(key)
+    for (const collection of [drafts.notes, drafts.templates]) {
+      for (const [key, entry] of collection) if (!live.has(entry.taskId)) collection.delete(key)
+    }
   }, [tasks, drafts])
   const session = task?.executions.at(-1)?.sessionId
   const needsWork = (row: TaskRecord) => {
@@ -194,10 +200,11 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
     }
   }, [controller, snapshot.boardOpen])
   return <section className={styles.home} aria-label={t('work.home')} data-dsh-work-home="">
-    <div className={styles.row}>
+    <div className={`${styles.row} ${styles.toolbar}`}>
       <strong>ningbainb</strong>
       <select aria-label={t('work.project')} value={scope} onChange={e => { setScope(e.target.value); setId('') }}>
         <option value="">{t('work.all')}</option>
+        {missingProject && <option value={scope}>{controller.workspaceTitle(scope)}</option>}
         {projects.map(key => <option key={key} value={key}>{controller.workspaceTitle(key)}</option>)}
       </select>
       <button type="button" className={css.ghostButton} onClick={() => {
@@ -206,7 +213,7 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
       }}>{t('work.inbox')}</button>
       {notice && <span role="status">{t(notice)}</span>}
       {stats && <>
-        <span>{stats.mode === 'off' ? t('work.off') : t('work.verified', { accepted: String(stats.accepted), needsWork: String(stats.needsWork) })}</span>
+        <span className={styles.summary}>{stats.mode === 'off' ? t('work.off') : t('work.verified', { accepted: String(stats.accepted), needsWork: String(stats.needsWork) })}</span>
         {!!stats.reassessed && <span>{t('work.recovered', { count: String(stats.reassessed) })}</span>}
         <button type="button" className={css.ghostButton} onClick={() => window.dispatchEvent(new Event('dsh:task-board:open-review'))}>{t('work.manage')}</button>
       </>}
@@ -226,14 +233,14 @@ export function WorkHome({ controller, snapshot, draft, drafts }: {
       </div>
       {snapshot.persistence === 'saved' && task.schedule?.enabled && task.schedule.nextRunAt !== undefined &&
         <span role="status">{t('work.scheduled', { time: formatScheduleTime(task.schedule.nextRunAt, task.schedule.timezone) })}</span>}
-      <Journal key={identity} {...{ task, controller, snapshot, draft, drafts, identity }}/>
+      <Journal key={identity} drafts={drafts.notes} {...{ task, controller, snapshot, draft, identity }}/>
     </> : <div className={styles.row}>
-      <p>{t('work.empty')}</p>
+      <p>{t(missingProject ? 'work.noTasks' : 'work.empty')}</p>
       {(['brief', 'compare', 'check'] as const).map(kind => <button key={kind} type="button" className={css.ghostButton}
         onClick={() => draft({ title: t(`work.${kind}`), prompt: t(`work.${kind}Prompt`), description: '' })}>
         {t(`work.${kind}`)}
       </button>)}
     </div>}
-    <Templates key={identity} task={task} draft={draft}/>
+    <Templates key={identity} identity={identity} drafts={drafts.templates} task={task} draft={draft}/>
   </section>
 }

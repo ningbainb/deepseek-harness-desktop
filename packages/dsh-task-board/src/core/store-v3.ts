@@ -3,6 +3,7 @@
 import type { Evidence, Project, TaskRunReference } from './runs.ts'
 import { normalizeEvidence, normalizeProject, normalizeTaskRun } from './runs.ts'
 import {
+  ledgerChecksum,
   normalizeTaskRecord,
   parseLedger,
   parseLedgerDocumentV2,
@@ -216,12 +217,7 @@ export function ledgerDocumentV3Hash(document: TaskLedgerDocumentV3): string {
   // Parser normalization can legally reorder optional fields (for example a
   // settled TaskRun's finishedAt/resultStatus), so use a canonical object-key
   // order rather than plain JSON.stringify before comparing write/read copies.
-  let hash = 0x811c9dc5
-  for (const character of canonicalJson(document)) {
-    hash ^= character.charCodeAt(0)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
+  return ledgerChecksum(canonicalJson(document))
 }
 
 function canonicalJson(value: unknown): string {

@@ -48,6 +48,7 @@ it('retains a note during session creation without exposing it in a different wo
   const { container, store } = await mount(task)
   await act(async () => { controller!.openBoard(); window.dispatchEvent(new Event('dsh:task-board:home')) })
   const note = () => container.querySelector<HTMLInputElement>('[data-dsh-work-journal] input')!
+  const template = () => container.querySelector<HTMLTextAreaElement>('[data-dsh-work-templates] textarea')!
   const refresh = async (row: TaskRecord) => {
     store.load = () => [row]
     await act(async () => { await controller!.reloadSavedTasks() })
@@ -55,14 +56,18 @@ it('retains a note during session creation without exposing it in a different wo
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note(), 'unsaved invoice')
     note().dispatchEvent(new Event('input', { bubbles: true }))
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(template(), 'unfinished template')
+    template().dispatchEvent(new Event('input', { bubbles: true }))
   })
   const { task: pending, execution } = startExecution(task, 3, 'e2')
   await refresh(pending)
   expect(note().value).toBe('unsaved invoice')
   await refresh({ ...pending, executions: [...task.executions, { ...execution, sessionId: 's2', workspaceId: 'other' }] })
   expect(note().value).toBe('')
+  expect(template().value).toBe('')
   await refresh(task)
   expect(note().value).toBe('unsaved invoice')
+  expect(template().value).toBe('unfinished template')
   expect(store.save).not.toHaveBeenCalled()
 })
 

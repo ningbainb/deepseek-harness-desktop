@@ -46,7 +46,10 @@ async function writeCommunitySource(source) {
     revision: 1,
     updatedAt: 1,
     projects: [],
-    tasks: [{ id: 'scheduled-task', schedule: { enabled: true, cron: '0 9 * * *', lease: { ownerId: 'old' } } }],
+    tasks: [
+      { id: 'scheduled-task', schedule: { enabled: true, cron: '0 9 * * *', lease: { ownerId: 'old' } } },
+      { id: 'pinned-task', pinnedWorkspace: 'work', schedule: { enabled: false, cron: '30 9 * * *', workspaceActivation: 'work', queuedAt: 1 } },
+    ],
     evidences: [],
   }))
 }
@@ -91,9 +94,12 @@ test('migration commits only after package rebuild and Runtime health, while ret
   const migratedTasks = JSON.parse(await readFile(join(target, 'profiles', 'desktop', 'state', 'task-board', 'tasks-v3.json'), 'utf8'))
   assert.equal(migratedTasks.tasks[0].schedule.enabled, false)
   assert.equal('lease' in migratedTasks.tasks[0].schedule, false)
+  assert.deepEqual(migratedTasks.tasks[1].schedule, { enabled: false, cron: '30 9 * * *' })
   const takeover = JSON.parse(await readFile(join(target, 'community', 'migrations', `automation-takeover-${result.transactionId}.json`), 'utf8'))
   assert.equal(takeover.state, 'confirmation-required')
   assert.equal(takeover.schedules[0].taskId, 'scheduled-task')
+  assert.equal(takeover.schedules[1].taskId, 'pinned-task')
+  assert.equal(takeover.schedules[1].schedule.workspaceActivation, 'work')
   assert.equal(JSON.parse(await readFile(join(target, COMMUNITY_HOME_MARKER), 'utf8')).health, 'pending')
   const resumed = await migration.prepare()
   assert.equal(resumed.resumed, true)
