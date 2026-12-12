@@ -1,5 +1,5 @@
 import { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, manageQueuedTurnsExplicitly, normalizeCancellationDecision, recoverQueuedTurns } from "./recovery.js";
-import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath } from "./workspace-file-open-policy.js";
+import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, ENCRYPTED_SYNC_SCOPE_PATH, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath } from "./workspace-file-open-policy.js";
 import { createRequire } from "node:module";
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { cpus, homedir } from "node:os";
@@ -13152,7 +13152,6 @@ function registerAcpRoutes(ctx, manager) {
 }
 //#endregion
 //#region src/encrypted-sync-scope.ts
-const ENCRYPTED_SYNC_SCOPE_PATH = "/desktop/encrypted-sync-scope";
 const validId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 function registerEncryptedSyncScopeRoute(ctx) {
 	const token = process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV];

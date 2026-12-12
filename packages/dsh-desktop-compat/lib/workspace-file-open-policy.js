@@ -14,6 +14,7 @@
 const DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV = "DSH_DESKTOP_WORKSPACE_FILE_OPEN_TOKEN";
 const DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER = "x-dsh-desktop-workspace-file-open-token";
 const DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_LENGTH = 43;
+const ENCRYPTED_SYNC_SCOPE_PATH = "/desktop/encrypted-sync-scope";
 const DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_PATTERN = new RegExp(`^[A-Za-z0-9_-]{43}$`, "u");
 /** True only for the base64url encoding of Desktop's 32-byte launch secret. */
 function isDesktopWorkspaceFileOpenToken(value) {
@@ -149,4 +150,4 @@ function isSafeDesktopWorkspaceFileOpenPath(value) {
 	return dot > 0 && SAFE_EXTERNAL_OPEN_EXTENSIONS.has(base.slice(dot + 1));
 }
 //#endregion
-export { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER, DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_LENGTH, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath };
+export { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER, DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_LENGTH, ENCRYPTED_SYNC_SCOPE_PATH, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath };

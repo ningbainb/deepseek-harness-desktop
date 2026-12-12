@@ -1,3 +1,18 @@
+// Each timing is emitted when the named step has finished. Describe what
+// remains, without treating any log line as permission to open the workbench.
+const RUNTIME_ACTIVITY = new Map([
+  ['entry', '正在读取本机设置'],
+  ['environment', '正在解析插件依赖'],
+  ['profile', '正在应用工作区配置'],
+  ['patches', '正在核对扩展设置'],
+  ['legacy-settings', '正在启动插件和本机服务'],
+  ['boot', '正在连接工作台'],
+  ['transport', '正在确认启动配置'],
+  ['settings-commit', '正在准备会话服务'],
+  ['sdk-startup', '正在同步界面扩展'],
+  ['hmr-settled', '正在打开工作台'],
+])
+
 const KNOWN_ACTIVITIES = [
   { pattern: /\[im-qqbot\].*apply/i, text: '正在初始化 QQ 机器人扩展与连接服务...', category: 'qqbot' },
   { pattern: /\[im-qqbot\].*Bot ready/i, text: 'QQ 机器人已就绪', category: 'qqbot' },
@@ -17,6 +32,11 @@ export function formatStartupActivity(stream, line) {
   if (typeof line !== 'string') return undefined
   const trimmed = line.trim()
   if (!trimmed) return undefined
+  if (stream === 'stdout' && trimmed.startsWith('[runtime-startup]')) {
+    const phase = /^\[runtime-startup\] ([a-z-]+)=\d+ms$/u.exec(trimmed)?.[1]
+    const text = RUNTIME_ACTIVITY.get(phase)
+    return text ? { text, category: 'runtime', raw: trimmed.slice(0, 80) } : undefined
+  }
 
   for (const item of KNOWN_ACTIVITIES) {
     if (item.pattern.test(trimmed)) {

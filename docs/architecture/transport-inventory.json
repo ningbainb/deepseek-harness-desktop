@@ -476,7 +476,7 @@
     },
     {
       "pluginId": "desktop-encrypted-sync",
-      "sourcePath": "packages/dsh-desktop-compat/src/encrypted-sync-scope.ts; apps/dsh-desktop/src/sync/desktop.mjs; apps/dsh-desktop/src/sync/transport.mjs",
+      "sourcePath": "packages/dsh-desktop-compat/src/encrypted-sync-scope.ts; packages/dsh-desktop-compat/src/workspace-file-open-policy.ts; apps/dsh-desktop/src/sync/desktop.mjs; apps/dsh-desktop/src/sync/transport.mjs",
       "endpoint": "/desktop/encrypted-sync-scope and owner-configured HTTPS .dshsync object",
       "method": "POST to Desktop Runtime authority and GET or conditional PUT to configured storage",
       "requestSchema": "Conversation ID to Runtime authority, with storage credentials and encrypted bytes sent only to the configured object",

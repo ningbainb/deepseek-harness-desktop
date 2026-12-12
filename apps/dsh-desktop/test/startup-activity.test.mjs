@@ -33,3 +33,10 @@ test('formatStartupActivity ignores non-string or whitespace-only lines', () => 
   assert.equal(formatStartupActivity('stdout', undefined), undefined)
   assert.equal(formatStartupActivity('stdout', '   \n  '), undefined)
 })
+
+test('timings advance the startup subtitle without announcing readiness or displaying arbitrary log data', () => {
+  assert.equal(formatStartupActivity('stdout', '[runtime-startup] environment=132ms').text, '正在解析插件依赖')
+  assert.equal(formatStartupActivity('stdout', '[runtime-startup] legacy-settings=1ms').text, '正在启动插件和本机服务')
+  assert.equal(formatStartupActivity('stdout', '[runtime-startup] ready=1ms'), undefined)
+  assert.equal(formatStartupActivity('stdout', '[runtime-startup] boot=1ms loading unknown'), undefined)
+})

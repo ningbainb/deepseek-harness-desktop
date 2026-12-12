@@ -1,8 +1,8 @@
 import { realpath } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { ENCRYPTED_SYNC_SCOPE_PATH } from '@ningbainb/dsh-desktop-compat'
 import {
   DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER,
+  ENCRYPTED_SYNC_SCOPE_PATH,
   isDesktopWorkspaceFileOpenToken,
 } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { DESKTOP_SURFACES } from '../desktop-contract.mjs'
@@ -97,8 +97,9 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
     opening = true
     try {
       const binding = currentContext(event, sessionId)
-      const authority = await loadAuthority(binding)
       const canonicalHome = await realpath(binding.home)
+      if (!bindingIsCurrent(binding)) return false
+      const authority = await loadAuthority(binding)
       if (!bindingIsCurrent(binding)) return false
       const window = new BrowserWindow({
         parent: mainWindow, modal: true, show: false, width: 548, height: 705, minWidth: 480, minHeight: 580,
@@ -149,7 +150,7 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
       return active === state && !state.window.isDestroyed() && bindingIsCurrent(binding)
     }
     async function assertOwner() {
-      if (!alive() || await realpath(getHome()) !== canonicalHome) throw unavailable()
+      if (!alive() || await realpath(getHome()) !== canonicalHome || !alive()) throw unavailable()
       const current = await loadAuthority(binding)
       if (!alive() || current.owner !== authority.owner || current.playScope !== authority.playScope
         || current.workspaceId !== authority.workspaceId) throw unavailable()

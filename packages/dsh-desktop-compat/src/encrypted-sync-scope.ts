@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { desktopJsonPost, writeJson } from './desktop-json-post.ts'
 import { verifiedPlayScope } from './ningbaiuse-play-store.ts'
-import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV } from './workspace-file-open-policy.ts'
+import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, ENCRYPTED_SYNC_SCOPE_PATH } from './workspace-file-open-policy.ts'
 
 type Scope = { principalId: string; source: string }
 type UserScope = {
@@ -15,7 +15,7 @@ type UserScope = {
   canAccess(scope: Scope, resource: { kind: 'session'; sessionId: string } | { kind: 'workspace'; workspaceId: string }): { allowed: boolean }
 }
 
-export const ENCRYPTED_SYNC_SCOPE_PATH = '/desktop/encrypted-sync-scope'
+export { ENCRYPTED_SYNC_SCOPE_PATH }
 const validId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 
 export function registerEncryptedSyncScopeRoute(ctx: Context): () => void {

@@ -223,6 +223,8 @@ const MAIN_PRELOAD_PATH = join(SOURCE_DIR, 'preload-main.cjs')
 const DOCK_SETTINGS_PRELOAD_PATH = join(SOURCE_DIR, 'preload-dock-settings.cjs')
 const EXTENSION_PRELOAD_PATH = join(SOURCE_DIR, 'preload-extension.cjs')
 const STARTUP_PATH = join(SOURCE_DIR, 'ui', 'startup.html')
+const STARTUP_URL = pathToFileURL(STARTUP_PATH).href
+const isStartupDocument = url => url.split(/[?#]/u, 1)[0] === STARTUP_URL
 const EXTENSIONS_PATH = join(SOURCE_DIR, 'ui', 'extensions.html')
 const HANDOFF_PATH = join(SOURCE_DIR, 'ui', 'handoff.html')
 const COMMUNITY_PATH = join(SOURCE_DIR, 'ui', 'community.html')
@@ -895,33 +897,31 @@ export async function startElectronApp(metadata) {
   const settingsWindowStatePath = join(userData, 'settings-window-state.json')
   const lanGatewayStatePath = join(userData, 'lan-gateway-state.json')
   const lanGatewayStore = new DesktopLanGatewayStore(lanGatewayStatePath)
-  const initialLanGatewayConfig = await lanGatewayStore.load()
-  let lanGateway
-  let legacyCredentialEnvironment = Object.freeze({})
-  try {
-    const legacyCompatibility = await readLegacyCredentialCompatibility({
-      userDataDir: userData,
-      dshHomeDir: dshHome,
-    })
-    legacyCredentialEnvironment = legacyCompatibility.environment
-    if (legacyCompatibility.summary.candidates > 0) {
+  const statePath = desktopWindowStatePath
+  // These independent local reads follow home recovery. Loading the saved
+  // gateway settings does not start a listener or contact another machine.
+  const [initialLanGatewayConfig, { state, restoredBounds }, legacyCompatibility] = await Promise.all([
+    lanGatewayStore.load(),
+    loadWindowStateForRestore(statePath, screen.getAllDisplays()),
+    readLegacyCredentialCompatibility({ userDataDir: userData, dshHomeDir: dshHome }).catch(async error => {
       await logStore.append(
-        `[credentials] legacy candidates=${legacyCompatibility.summary.candidates}`
-        + ` valid=${legacyCompatibility.summary.validCandidates}`
-        + ` recovered=${legacyCompatibility.summary.recoveredRefs}`
-        + ` current=${legacyCompatibility.summary.skippedCurrentRefs}`
-        + ` rejected=${legacyCompatibility.summary.rejectedRefs}`
-        + ` invalid=${legacyCompatibility.summary.invalidCandidates}`,
+        `[credentials] legacy compatibility unavailable: ${error instanceof Error ? error.name : 'unknown'}`,
       )
-    }
-  } catch (error) {
+    }),
+  ])
+  let lanGateway
+  const legacyCredentialEnvironment = legacyCompatibility?.environment ?? Object.freeze({})
+  if (legacyCompatibility?.summary.candidates > 0) {
     await logStore.append(
-      `[credentials] legacy compatibility unavailable: ${error instanceof Error ? error.name : 'unknown'}`,
+      `[credentials] legacy candidates=${legacyCompatibility.summary.candidates}`
+      + ` valid=${legacyCompatibility.summary.validCandidates}`
+      + ` recovered=${legacyCompatibility.summary.recoveredRefs}`
+      + ` current=${legacyCompatibility.summary.skippedCurrentRefs}`
+      + ` rejected=${legacyCompatibility.summary.rejectedRefs}`
+      + ` invalid=${legacyCompatibility.summary.invalidCandidates}`,
     )
   }
-  const statePath = desktopWindowStatePath
   const settingsWindowStateStore = new SettingsWindowStateStore(settingsWindowStatePath)
-  const { state, restoredBounds } = await loadWindowStateForRestore(statePath, screen.getAllDisplays())
   const surfaceRegistry = new DesktopSurfaceRegistry()
   mainWindow = createMainWindow({
     BrowserWindow,
@@ -1104,7 +1104,7 @@ export async function startElectronApp(metadata) {
     const projection = await recordDirectStartupState(startupState, options)
     if (!isCurrent()) return
     const currentUrl = mainWindow?.webContents?.getURL() ?? ''
-    const isAlreadyOnStartup = currentUrl.startsWith('file:') && currentUrl.includes('startup.html')
+    const isAlreadyOnStartup = isStartupDocument(currentUrl)
     if (isAlreadyOnStartup && !mainWindow.isDestroyed()) {
       try {
         mainWindow.webContents.send('desktop:direct-state', {
@@ -1378,8 +1378,10 @@ export async function startElectronApp(metadata) {
       if (channelChanged) updateController?.setUpdateChannel(next.channel)
     },
   })
-  let closeBehavior = (await closePreferencesStore.load()).closeBehavior
-  let updatePreferences = await updateChannelStore.loadPreferences()
+  let [{ closeBehavior }, updatePreferences] = await Promise.all([
+    closePreferencesStore.load(),
+    updateChannelStore.loadPreferences(),
+  ])
   let trayLifecycle
   let closeBehaviorController
   let refreshApplicationMenu = () => {}
@@ -1560,7 +1562,6 @@ export async function startElectronApp(metadata) {
     executable: process.execPath,
     pnpmCli: resolvePnpmCliPath(),
   })
-  const { pathEntries: runtimePathEntries, executablePath: checkpointGitPath } = await resolveManagedGitRuntime([runtimeBin], 'primary')
   const runtimeSupportDirectory = app.isPackaged
     ? join(process.resourcesPath, 'runtime-support')
     : join(SOURCE_DIR, '..', 'runtime-support')
@@ -1659,12 +1660,15 @@ export async function startElectronApp(metadata) {
     if (root === undefined) throw new Error(`application Runtime package is missing: ${name}`)
     runtimeBaselineRoots.set(name, root)
   }
-  const runtimeBaseline = await createRuntimeBaseline({
-    desktopVersion,
-    runtimeVersion,
-    packageRoots: runtimeBaselineRoots,
-    policy: DESKTOP_RUNTIME_PACKAGE_POLICY,
-  })
+  const [runtimeBaseline, { pathEntries: runtimePathEntries, executablePath: checkpointGitPath }] = await Promise.all([
+    createRuntimeBaseline({
+      desktopVersion,
+      runtimeVersion,
+      packageRoots: runtimeBaselineRoots,
+      policy: DESKTOP_RUNTIME_PACKAGE_POLICY,
+    }),
+    resolveManagedGitRuntime([runtimeBin], 'primary'),
+  ])
   await logStore.append(
     `[runtime] immutable baseline ready packages=${Object.keys(runtimeBaseline.packages).length} fingerprint=${runtimeBaseline.fingerprint.slice(0, 12)}`,
   )
@@ -1824,6 +1828,7 @@ export async function startElectronApp(metadata) {
   const broadcastStartupActivity = (activity) => {
     if (!activity || !mainWindow || mainWindow.isDestroyed()) return
     try {
+      if (!isStartupDocument(mainWindow.webContents.getURL())) return
       mainWindow.webContents.send('desktop:startup-activity', activity)
     } catch {
       // Best-effort
@@ -1865,6 +1870,7 @@ export async function startElectronApp(metadata) {
       preflight: () => assertRuntimeIntegrity({ resolvedFiles: runtimeCriticalFiles }),
     })
     controller.on('line', ({ stream, line }) => {
+      if (controller.status.state !== 'starting') return
       const activity = formatStartupActivity(stream, line)
       if (activity) broadcastStartupActivity(activity)
     })

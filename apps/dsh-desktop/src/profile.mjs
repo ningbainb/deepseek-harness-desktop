@@ -3,7 +3,7 @@ import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs
 import { lstatIfPresent, pathExists, RestoreProfileConflict, runProfileManifestPublication } from './profile-files.mjs'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import {
   cp,
   lstat,
@@ -1452,21 +1452,52 @@ export function resolveRuntimePackages(
   return new Map([...resolved].toSorted(([left], [right]) => left.localeCompare(right)))
 }
 
+// The CLI graph has hundreds of scoped, linked packages. Ask Node for its
+// lookup order once per parent. Never skip a nearer scope to take a shortcut.
+function firstOfficialScope(anchor) {
+  if (process.execArgv.some(arg => /^--preserve[-_]symlinks$/u.test(arg))
+    || /--preserve[-_]symlinks\b/u.test(process.env.NODE_OPTIONS ?? '')) return
+  try {
+    for (const modules of createRequire(anchor).resolve.paths('@deepseek-ai/dsh') ?? []) {
+      const scope = join(modules, '@deepseek-ai')
+      if (lstatSync(scope, { throwIfNoEntry: false })) return scope
+    }
+  } catch { /* Leave inaccessible or unusual trees to the normal resolver. */ }
+}
+
+function directOfficialPackage(scope, name) {
+  if (!scope || !PACKAGE_NAME_PATTERN.test(name)) return
+  try {
+    // Native realpath traverses pnpm junctions in one OS call. Accept only
+    // the SDK's literal manifest export, never aliases or conditional exports.
+    const path = realpathSync.native(join(scope, name.slice('@deepseek-ai/'.length), 'package.json'))
+    if (materializeFilesystemPath(path) !== path) return
+    const manifest = readJsonSync(path)
+    if (manifest?.name === name && manifest.exports?.['./package.json'] === './package.json') {
+      return { root: dirname(path), manifest }
+    }
+  } catch { /* Fall back to normal resolution, including the application anchor. */ }
+}
+
 /** Link the official CLI dependency graph into an isolated Desktop profile. */
 export function resolveOfficialRuntimeClosure(initialAnchor = import.meta.url) {
   const root = resolvePackageRoot('@deepseek-ai/dsh', [initialAnchor])
   if (!root) throw new Error('the official @deepseek-ai/dsh runtime is missing')
   const result = new Map([['@deepseek-ai/dsh', root]])
-  const pending = [root]
+  const pending = [{ root }]
   while (pending.length) {
     const parent = pending.shift()
-    const manifest = readJsonSync(join(parent, 'package.json'))
-    for (const name of Object.keys(manifest?.dependencies ?? {}).filter(name => name.startsWith('@deepseek-ai/'))) {
-      if (result.has(name)) continue
-      const dependencyRoot = resolvePackageRoot(name, [join(parent, 'package.json'), initialAnchor])
+    const anchor = join(parent.root, 'package.json')
+    const manifest = parent.manifest ?? readJsonSync(anchor)
+    const dependencies = Object.keys(manifest?.dependencies ?? {}).filter(name => name.startsWith('@deepseek-ai/') && !result.has(name))
+    if (!dependencies.length) continue
+    const scope = firstOfficialScope(anchor)
+    for (const name of dependencies) {
+      const direct = name === manifest.name ? undefined : directOfficialPackage(scope, name)
+      const dependencyRoot = direct?.root ?? resolvePackageRoot(name, [anchor, initialAnchor])
       if (!dependencyRoot) throw new Error(`official runtime dependency is missing: ${name}`)
       result.set(name, dependencyRoot)
-      pending.push(dependencyRoot)
+      pending.push(direct ?? { root: dependencyRoot })
     }
   }
   return result

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createHash, createHmac } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { registerHooks } from 'node:module'
 import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -169,6 +170,12 @@ test('sends signed S3 requests only to the configured object and refuses redirec
 })
 
 test('Desktop IPC confines credentials to the registered native dialog and rechecks Runtime generation', async (t) => {
+  let compatLoads = 0
+  const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+    if (specifier === '@ningbainb/dsh-desktop-compat') compatLoads++
+    return nextResolve(specifier, context)
+  } })
+  t.after(() => hooks.deregister())
   const { registerDesktopEncryptedSync } = await import('../src/sync/desktop.mjs')
   const { DesktopSurfaceRegistry } = await import('../src/desktop-surfaces.mjs')
   const { DESKTOP_SURFACES } = await import('../src/desktop-contract.mjs')
@@ -215,7 +222,9 @@ test('Desktop IPC confines credentials to the registered native dialog and reche
   const submit = handlers.get('desktop:encrypted-sync-submit')
   const openEvent = { sender: main, senderFrame: main.mainFrame }
   assert.equal(await open({ ...openEvent, senderFrame: {} }, 'session-fixture'), false)
+  assert.equal(compatLoads, 0)
   assert.equal(await open(openEvent, 'session-fixture'), true)
+  assert.equal(compatLoads, 0, 'opening Sync must not evaluate the complete host plugin in Electron')
   assert.equal(nativeWindow.options.webPreferences.sandbox, true)
   assert.equal(nativeWindow.options.webPreferences.contextIsolation, true)
   assert.equal(nativeWindow.options.webPreferences.nodeIntegration, false)
@@ -232,6 +241,7 @@ test('Desktop IPC confines credentials to the registered native dialog and reche
   const restarting = open(openEvent, 'session-fixture')
   runtime.status.pid++
   assert.equal(await restarting, false)
+  assert.equal(authorityRequests.length, 1, 'do not send credentials after a Runtime change during home resolution')
   assert.equal(nativeWindow, undefined)
 
   const loading = Promise.withResolvers()

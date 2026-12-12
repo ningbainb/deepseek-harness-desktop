@@ -45,6 +45,7 @@ let startupStallTimer
 let currentPhase
 let phaseStartedAtMs = 0
 let elapsedTimer
+let progressTimer
 
 function stopElapsedTicker() {
   if (elapsedTimer !== undefined) {
@@ -95,7 +96,7 @@ function renderPhase(status, stalled) {
   }
   update()
   stopElapsedTicker()
-  elapsedTimer = window.setInterval(update, 1_000)
+  if (!document.hidden) elapsedTimer = window.setInterval(update, 1_000)
 }
 
 function renderProgress(value) {
@@ -108,12 +109,10 @@ function renderProgress(value) {
   meter.setAttribute('aria-valuetext', `启动进度 ${rounded}%`)
   progressValue.value = `${String(rounded).padStart(2, '0')}%`
   progressValue.textContent = progressValue.value
-  if (rounded !== previousRounded) {
-    progressValue.classList.remove('is-ticking')
-    void progressValue.offsetWidth
-    progressValue.classList.add('is-ticking')
-  }
+  if (rounded !== previousRounded) progressValue.classList.add('is-ticking')
 }
+
+progressValue.addEventListener('animationend', () => progressValue.classList.remove('is-ticking'))
 
 function hideDirectProcess() {
   if (startupStepsContainer) startupStepsContainer.hidden = true
@@ -191,8 +190,11 @@ function renderActivity(activity) {
     ticker.textContent = ''
     return
   }
-  ticker.hidden = false
-  ticker.textContent = `▸ ${activity.text}`
+  const text = `▸ ${activity.text}`
+  if (ticker.hidden || ticker.textContent !== text) {
+    ticker.hidden = false
+    ticker.textContent = text
+  }
 }
 
 function render(status) {
@@ -216,16 +218,31 @@ function render(status) {
 
   if (Number.isFinite(status?.previewProgress)) renderProgress(status.previewProgress)
   else if (stateChanged || progress === 0) renderProgress(initialProgressForState(state, progress))
+  scheduleProgress()
 }
 
-mountParticleWhale(whaleCanvas)
+const disposeWhale = mountParticleWhale(whaleCanvas)
 
-window.setInterval(() => {
-  if (currentState !== 'starting' && currentState !== 'restarting') return
-  renderProgress(advanceStartupProgress(currentState, progress))
-}, 220)
+function scheduleProgress() {
+  window.clearTimeout(progressTimer)
+  if (document.hidden || (currentState !== 'starting' && currentState !== 'restarting')) return
+  const next = advanceStartupProgress(currentState, progress)
+  if (next <= progress) return
+  progressTimer = window.setTimeout(() => {
+    renderProgress(next)
+    scheduleProgress()
+  }, 220)
+}
+
+document.addEventListener('visibilitychange', () => {
+  scheduleProgress()
+  if (document.hidden) stopElapsedTicker()
+  else if (!phaseLine?.hidden && startupStalled) renderPhase(latestStatus, true)
+})
 
 window.addEventListener('beforeunload', () => {
+  disposeWhale()
+  window.clearTimeout(progressTimer)
   if (startupStallTimer !== undefined) window.clearTimeout(startupStallTimer)
   stopElapsedTicker()
 })
@@ -262,6 +279,7 @@ function renderDirectState(directState, directReasonKey) {
   // would compete with it, so keep it hidden in this mode.
   hidePhase()
   renderProgress(directProgress[directState] ?? 8)
+  scheduleProgress()
   renderDirectProcess(directState, presentation)
 }
 
