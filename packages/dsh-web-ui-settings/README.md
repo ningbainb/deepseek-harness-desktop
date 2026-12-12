@@ -62,6 +62,8 @@ Restart `dsh web` for the section to appear in the settings page.
 
 ## Security model
 
+Changing or removing bai credentials invalidates the cached account overview and prices. Late responses cannot replace the new account’s data. Estimates require an unambiguous route and complete rates.
+
 The Skills page in Desktop's Extension Dock retains local inventory and import actions alongside a Skill market tab. That tab reuses the community market's original settings section through the public slot bridge. First activation is confirmed by the native host, not this unprivileged document; cancellation leaves the profile unchanged. Switching to local skills preserves the mounted market form and its draft.
 
 Desktop plugin details expose the original `plugins.row.config` keyed pages in an unprivileged Dock document. The selected package is matched exactly against registered `<package>#<entry>` keys; these forms retain the plugin's own controls and persistence rather than replacing redacted configuration objects. Standalone Settings cards remain available. Unavailable pages show a message instead of silently opening another plugin.

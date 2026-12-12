@@ -46,6 +46,7 @@ Set `mcpAppServers` on the Chat Artifact plugin's profile configuration. An app 
 
 ## Security model
 
+- Private tables accept declarative fields. Model-proposed rows require confirmation before saving. Pasted rows are validated as a batch, and undo checks each revision. Separate tables keep legacy apps available in 7.1 pin lists and backups after a downgrade.
 - The host validates HTML before saving it, and the client validates saved records again before rendering. Invalid records show an error with a bounded source excerpt when available.
 - Static previews disable artifact-authored scripts. The guarded Desktop permits only the host's nonce-authorized sizing and theme bridge in settled static previews. Browser, remote web, streaming, and exported static previews run without a bridge. Settled interactive previews run only in the guarded native DSH Desktop window.
 - Interactive frames have an opaque origin. They cannot access the host DOM, cookies, native credentials, Electron IPC, or Node APIs. The sandbox and native navigation guard block popups and navigation, and the content security policy blocks external network access. Browser storage is in memory and lasts only for the current frame.

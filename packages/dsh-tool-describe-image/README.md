@@ -29,6 +29,7 @@ browser half, live settings, no dsh source changes.
 
 ## Security model
 
+- A model change during detection triggers one recheck within the original time budget. A second change or a timeout on the new selection retains the draft and original image for the user to resend.
 - Vision requests and image downloads both refuse HTTP redirects (`redirect: 'error'`); bearer credentials
   and image bytes never reach a source other than the configured deployment.
 - The request body carries the base64 image but no key; request headers and resolved credentials are not logged.

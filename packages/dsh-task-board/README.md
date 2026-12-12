@@ -117,6 +117,8 @@ The rows registered in the profile manifest:
 
 ## Security model
 
+- Work home searches handoff notes locally in the selected workspace. Check the excerpts before submitting a follow-up. Scheduling requires confirmation of the workspace and time. Older versions read these schedules as disabled.
+- Check a local file reads the selected UTF-8 text in the open panel and releases it on close. Separately authorized model reviews can send the task prompt, original reply and required text. The file and local JSON field list stay on the device.
 - Host routes are exact paths, accept loopback same-origin requests only, cap request bodies, and never accept profile names or filesystem paths from the browser.
 - Persisted Task Runs and Evidence contain task fields, opaque session/workspace/run references, revisions, bounded file summaries, and capability evidence, not model messages, tool output, Secrets, raw patches, or complete transcripts.
 
