@@ -9,7 +9,7 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { createDesktopClient } from '@ningbainb/dsh-desktop-client'
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import css from './agent-inbox.module.css'
 import { InboxEmptyArt } from './empty-state-art.tsx'
 import type { ApprovalItem, ChangesPage, DiffPreview, WorkspaceChanges } from '../core/types.ts'
@@ -112,14 +112,20 @@ function formatWait(now: number, waitingSince: number, t: Locale['t']) {
 
 // Keep one clock for all approvals. Only the elapsed labels subscribe to its ticks.
 const ApprovalClock = createContext(0)
-function ApprovalTimer({ active, children }: { active: boolean; children: ReactNode }) {
+function ApprovalTimer({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!active) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
+    let timer: ReturnType<typeof setInterval> | undefined
+    const sync = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      setNow(Date.now())
+      timer = setInterval(() => setNow(Date.now()), 1000)
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', sync) }
+  }, [])
   return <ApprovalClock.Provider value={now}>{children}</ApprovalClock.Provider>
 }
 function WaitLabel({ waitingSince, t }: Locale & { waitingSince: number }) {
@@ -186,7 +192,8 @@ function splitPath(filePath: string) {
   return { dir: filePath.slice(0, idx + 1), name: filePath.slice(idx + 1) }
 }
 
-function FileDiff({ t, workspaceId, file }: Locale & { workspaceId: string; file: WorkspaceChanges['files'][number] }) {
+// A new approval must not split and render every line of an unchanged diff.
+const FileDiff = memo(function FileDiff({ t, workspaceId, file }: Locale & { workspaceId: string; file: WorkspaceChanges['files'][number] }) {
   const [result, setResult] = useState<DiffPreview>()
   const [failed, setFailed] = useState(false)
   const requestId = useRef(0)
@@ -219,7 +226,7 @@ function FileDiff({ t, workspaceId, file }: Locale & { workspaceId: string; file
       </>}
     </div>
   </details>
-}
+})
 
 const INBOX_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13l2.5-7h11l2.5 7v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h5l1 2h4l1-2h5"/></svg>'
 
@@ -466,14 +473,14 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
             setTab('approvals')
             void refresh()
           }} />}
-        {tab === 'activity' ? null : tab === 'approvals' ? <>
+        {tab === 'activity' || (tab === 'approvals' && !open) ? null : tab === 'approvals' ? <>
           {approvalTarget && !failed && (refreshing || !foundTarget) &&
             <p ref={missingApproval} tabIndex={-1} className={css.mutedLine} role="status">{t(refreshing ? 'loading' : 'approvalGone')}</p>}
           {items.length === 0 ? !refreshing && <div className={css.emptyState}>
             <div className={css.emptyArt} data-dsh-inbox-empty="approvals" aria-hidden="true"><InboxEmptyArt variant="approvals" /></div>
             <strong>{t('empty')}</strong>
             <p>{t('emptyHint')}</p>
-          </div> : <ApprovalTimer active={open}><ul className={css.list}>{items.map((item, index) => {
+          </div> : <ApprovalTimer><ul className={css.list}>{items.map((item, index) => {
             const selected = approvalTarget === item.id
             const headingId = approvalListId + '-' + index
             return <li key={item.id} className={css.item} ref={selected ? selectedApproval : undefined}

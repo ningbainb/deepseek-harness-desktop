@@ -9,26 +9,46 @@ export function taskWorkspace(task: TaskRecord): string | undefined {
 }
 
 const fold = (value: string) => value.normalize('NFKC').toLowerCase()
+export const JOURNAL_PREVIEW_SIZE = 4
 
 /** Search the visible tasks' current notes only. The result holds references,
  * never a separate index that could outlive a deletion or workspace switch. */
 export function searchJournal(tasks: readonly TaskRecord[], query: string) {
+  return searchJournalPage(tasks, query, false).matches
+}
+
+export function searchJournalPage(tasks: readonly TaskRecord[], query: string, preview: boolean) {
   const words = [...new Set(fold(query).trim().split(/\s+/u).filter(Boolean))]
   const matches: { task: TaskRecord; note: JournalEntry }[] = []
-  if (!words.length) return matches
+  let total = 0
+  if (!words.length) return { matches, total }
   for (const task of tasks) {
     if (!task.journal?.length || task.personalRoutineOwner !== undefined) continue
     const scope = taskWorkspace(task)
-    const title = fold(task.title)
+    // A single word must hit the note itself. For longer queries, check
+    // each title once and require only the missing words from each note.
+    const title = words.length > 1 ? fold(task.title) : ''
+    const required = words.length > 1 ? words.filter(word => !title.includes(word)) : words
     for (const note of task.journal) {
       if (note.workspaceId !== scope) continue
       const text = fold(note.text)
-      if (words.some(word => text.includes(word)) && words.every(word => text.includes(word) || title.includes(word))) {
+      const hit = required.length ? required.every(word => text.includes(word)) : words.some(word => text.includes(word))
+      if (!hit) continue
+      total++
+      if (!preview) {
         matches.push({ task, note })
+        continue
       }
+      // While typing keep only the first four, preserving input order on ties.
+      let index = matches.length
+      while (index > 0 && matches[index - 1].note.at < note.at) index--
+      if (index === JOURNAL_PREVIEW_SIZE) continue
+      if (matches.length === JOURNAL_PREVIEW_SIZE) matches.pop()
+      matches.splice(index, 0, { task, note })
     }
   }
-  return matches.sort((a, b) => b.note.at - a.note.at)
+  if (!preview) matches.sort((a, b) => b.note.at - a.note.at)
+  return { matches, total }
 }
 
 function terms(input: string) {

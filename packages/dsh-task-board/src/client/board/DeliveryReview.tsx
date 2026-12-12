@@ -34,6 +34,7 @@ type LocalFile = { name: string; text: string; json: boolean }
 function FileChecks({ criteria, fields }: { criteria: DeliveryCriteria; fields: string }) {
   const labels = deliveryCopy()
   const input = useRef<HTMLInputElement>(null)
+  const picker = useRef<HTMLButtonElement>(null)
   const reader = useRef<FileReader>()
   const [file, setFile] = useState<LocalFile | 'fileReading' | 'fileType' | 'fileLarge' | 'fileError' | 'fileEmpty'>()
   const cancel = () => {
@@ -77,10 +78,11 @@ function FileChecks({ criteria, fields }: { criteria: DeliveryCriteria; fields: 
           event.currentTarget.value = ''
           choose(selected)
         }} />
-      <button type="button" className={css.ghostButton} onClick={() => input.current?.click()}>
+      <button ref={picker} type="button" className={css.ghostButton} onClick={() => input.current?.click()}>
         {file ? labels.changeFile : labels.chooseFile}
       </button>
-      {file && <button type="button" className={css.ghostButton} onClick={() => choose()}>{labels.clearFile}</button>}
+      {file && <button type="button" className={css.ghostButton}
+        onClick={() => { choose(); picker.current?.focus() }}>{labels.clearFile}</button>}
     </div>
     {typeof file === 'string' && <p role="status" className={file === 'fileReading' ? css.scheduleMeta : css.executionError}>{labels[file]}</p>}
     {typeof file === 'object' && checks && <>
@@ -135,7 +137,7 @@ function Revision({ text, origin, context }: { text: string; origin: 'local' | '
     <strong className={css.fieldLabel}>{labels[origin]}</strong>
     {manual ? <textarea className={css.input} value={text} autoFocus rows={5} maxLength={8192}
       aria-label={labels.manual} spellCheck={false} onChange={event => edit(event.target.value)} />
-      : <pre className={css.promptBlock}>{text}</pre>}
+      : <pre className={css.promptBlock} tabIndex={0} aria-label={labels[origin]}>{text}</pre>}
     {(criteria.json || criteria.terms.trim()) && <Checks result={checked} />}
     <Changes original={original} text={text} />
     <span className={css.scheduleMeta}>{manual ? labels.manualNote : labels.temporary}</span>
@@ -268,20 +270,26 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
   return <div className={css.delivery}>
     <p className={css.scheduleMeta}>{t('delivery.source', { count: String(evidence.tools), errors: String(evidence.errors) })}</p>
     <p className={css.fieldLabel}>{t('delivery.prompt')}</p>
-    <pre className={css.promptBlock}>{evidence.prompt}</pre>
+    <pre className={css.promptBlock} tabIndex={0} aria-label={t('delivery.prompt')}>{evidence.prompt}</pre>
     <p className={css.fieldLabel}>{t('delivery.answer')}</p>
-    <pre className={css.promptBlock}>{evidence.answer}</pre>
-    <textarea className={css.input} disabled={busy} rows={2} aria-label={t('delivery.terms')}
-      maxLength={DELIVERY_TERMS_LIMIT} placeholder={t('delivery.terms')} value={criteria.terms}
-      onChange={event => { cleared(); edit({ terms: event.target.value }) }} />
+    <pre className={css.promptBlock} tabIndex={0} aria-label={t('delivery.answer')}>{evidence.answer}</pre>
+    <label className={styles.rule}>
+      <span className={css.fieldLabel}>{t('delivery.terms')}</span>
+      <textarea className={css.input} disabled={busy} rows={2} aria-label={t('delivery.terms')}
+        maxLength={DELIVERY_TERMS_LIMIT} value={criteria.terms}
+        onChange={event => { cleared(); edit({ terms: event.target.value }) }} />
+    </label>
     <label className={css.scheduleToggle}>
       <input type="checkbox" disabled={busy} checked={criteria.json}
         onChange={event => { cleared(); edit({ json: event.target.checked }) }} />
       {t('delivery.json')}
     </label>
     {criteria.json && <>
-      <textarea className={css.input} rows={2} disabled={busy} maxLength={DELIVERY_TERMS_LIMIT} aria-label={labels.fields}
-        placeholder={labels.fields} spellCheck={false} value={fields} onChange={event => edit({ fields: event.target.value })} />
+      <label className={styles.rule}>
+        <span className={css.fieldLabel}>{labels.fields}</span>
+        <textarea className={css.input} rows={2} disabled={busy} maxLength={DELIVERY_TERMS_LIMIT} aria-label={labels.fields}
+          spellCheck={false} value={fields} onChange={event => edit({ fields: event.target.value })} />
+      </label>
       <p className={css.scheduleMeta}>{labels.private}</p>
     </>}
     {criteria.json || criteria.terms.trim() ? <Checks result={local} invalid={t('delivery.invalidJson')} /> : <p className={css.scheduleMeta}>{t('delivery.local')}</p>}

@@ -15,6 +15,7 @@ import { describeWorkflow } from '../../core/workflow-compiler.ts'
 import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { useDialogFocus } from './dialog-focus.ts'
 import { formatScheduleTime, formatTime } from './TaskCard.tsx'
 import { EvidencePanel } from './EvidencePanel.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
@@ -231,6 +232,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
 export function TaskDetail({
   controller,
   task,
+  active = true,
   evidence,
   persistence = 'saved',
   workflowRuntime,
@@ -239,6 +241,7 @@ export function TaskDetail({
 }: {
   controller: BoardController
   task: TaskRecord
+  active?: boolean
   evidence?: Evidence
   persistence?: PersistenceStatus
   workflowRuntime?: WorkflowRuntimeInfo
@@ -246,6 +249,7 @@ export function TaskDetail({
   onRefreshWorkflows?: () => void
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const focus = useDialogFocus(active)
   const [editingWorkflow, setEditingWorkflow] = useState(false)
   const [wfBusy, setWfBusy] = useState(false)
   const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition(task.workflow))
@@ -318,13 +322,14 @@ export function TaskDetail({
 
   return (
     <div className={css.modalBackdrop} onMouseDown={event => { if (event.target === event.currentTarget) controller.closeTask() }}>
-      <div className={css.detail} role="dialog" aria-label={t('detail.title')}>
+      <div {...focus} className={css.detail} role="dialog" aria-label={t('detail.title')}>
         <header className={css.detailHeader}>
           <h2 className={css.detailTitle}>{current.title}</h2>
           <span className={css.statusBadge} data-status={current.status}>{t(STATUS_KEY[current.status])}</span>
           <button
             type="button"
             className={css.iconButton}
+            data-dialog-start=""
             aria-label={t('detail.close')}
             onClick={() => { controller.closeTask() }}
           >
@@ -551,6 +556,7 @@ export function TaskDetail({
 
       {confirmDelete && (
         <ConfirmDialog
+          active={active}
           title={t('delete.title')}
           message={t('delete.confirm', { name: current.title })}
           confirmLabel={t('delete.ok')}

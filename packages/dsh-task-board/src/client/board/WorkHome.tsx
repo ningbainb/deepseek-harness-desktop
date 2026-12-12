@@ -3,7 +3,7 @@ import type { BoardController, ControllerSnapshot } from '../../core/controller.
 import { digestExecutionPrompt } from '../../core/execution.ts'
 import { taskExecutionPrompt, type TaskRecord, type NewTaskInput, type JournalEntry } from '../../core/tasks.ts'
 import { Templates, type TemplateDrafts } from './WorkTemplates.tsx'
-import { searchJournal, selectContext, taskWorkspace } from '../../core/work-context.ts'
+import { JOURNAL_PREVIEW_SIZE, searchJournalPage, selectContext, taskWorkspace } from '../../core/work-context.ts'
 import { promptDay, rhythmCron, type WorkRhythm } from '../../core/work-rhythm.ts'
 import { TASK_REVIEW_OPPORTUNITIES_PATH, parseTaskReviewStats, type TaskReviewStats } from '../../core/task-review-stats.ts'
 import { formatScheduleTime, formatTime } from './TaskCard.tsx'
@@ -149,16 +149,17 @@ function Journal({ task, controller, snapshot, draft, drafts, identity }: {
 function NoteMatches({ tasks, query, controller, open }: {
   tasks: TaskRecord[]; query: string; controller: BoardController; open(task: TaskRecord, note: JournalEntry): void
 }) {
-  const [limit, setLimit] = useState(4)
-  const matches = useMemo(() => searchJournal(tasks, query), [tasks, query])
+  const [limit, setLimit] = useState(JOURNAL_PREVIEW_SIZE)
+  const preview = limit === JOURNAL_PREVIEW_SIZE
+  const { matches, total } = useMemo(() => searchJournalPage(tasks, query, preview), [tasks, query, preview])
   return <div className={styles.matches} data-dsh-note-results="">
-    <span role="status">{t('work.matches', { count: String(matches.length) })}</span>
+    <span role="status">{t('work.matches', { count: String(total) })}</span>
     {matches.slice(0, limit).map(({ task, note }, index) => <button key={index} type="button"
       onClick={() => open(task, note)}>
       <span>{note.workspaceId ? controller.workspaceTitle(note.workspaceId) : t('work.unbound')} · {task.title} · {t(`work.${note.kind}`)} · {formatTime(note.at)}</span>
       <strong>{note.text}</strong>
     </button>)}
-    {matches.length > limit && <button type="button" onClick={() => setLimit(limit + 8)}>{t('work.moreNotes')}</button>}
+    {total > limit && <button type="button" onClick={() => setLimit(limit + 8)}>{t('work.moreNotes')}</button>}
   </div>
 }
 
@@ -177,10 +178,11 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
     .sort((a,b) => b.updatedAt - a.updatedAt), [snapshot.tasks])
   const projects = useMemo(() => [...new Set(tasks.map(taskWorkspace).filter((value): value is string => !!value))], [tasks])
   const visible = useMemo(() => scope ? tasks.filter(row => taskWorkspace(row) === scope) : tasks, [tasks, scope])
+  const visibleById = useMemo(() => new Map(visible.map(row => [row.id, row])), [visible])
   // After the last member moves out, keep the selected scope explicit. Do
   // not silently switch to a different project's content.
   const missingProject = !!scope && !projects.includes(scope)
-  const task = visible.find(row => row.id === id) ?? visible[0]
+  const task = visibleById.get(id) ?? visible[0]
   const workspace = task && taskWorkspace(task)
   const identity = JSON.stringify([task?.id, workspace])
   useEffect(() => {
@@ -203,12 +205,14 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
     }
   }, [tasks, drafts])
   const session = task?.executions.at(-1)?.sessionId
-  const needsWork = (row: TaskRecord) => {
+  const pendingLabel = t('work.pending')
+  const choices = useMemo(() => visible.map(row => {
     const latest = row.executions.at(-1)
-    return row.status === 'done' && (stats?.followUpRuns
+    const pending = row.status === 'done' && (stats?.followUpRuns
       ? stats.followUpRuns.some(item => item.taskId === row.id && item.eventId === (latest?.runId ?? latest?.id))
       : stats?.followUpTasks?.includes(row.id))
-  }
+    return <option key={row.id} value={row.id}>{pending ? pendingLabel + ' · ' : ''}{row.title}</option>
+  }), [visible, stats?.followUpRuns, stats?.followUpTasks, pendingLabel])
   useEffect(() => {
     if (!snapshot.boardOpen || !controller.hasReviewService()) return
     let current: AbortController | undefined
@@ -249,13 +253,13 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
     {query && snapshot.boardOpen && <NoteMatches key={JSON.stringify([scope, query])} tasks={visible} query={query} controller={controller}
       open={(row, note) => { jump.current = { id: row.id, note }; setId(row.id); clearFilter() }}/>}
     {stats?.rhythms?.map(item => {
-      const row = visible.find(candidate => candidate.id === item.taskId)
+      const row = visibleById.get(item.taskId)
       return row && snapshot.boardOpen && <Suggestion key={row.id + ':' + row.updatedAt} item={item} task={row} controller={controller} onConfirm={setId}/>
     })}
     {task ? <>
       <div className={styles.row}>
         <select className={styles.focus} aria-label={t('work.focus')} value={task.id} onChange={e => setId(e.target.value)}>
-          {visible.map(row => <option key={row.id} value={row.id}>{needsWork(row) ? t('work.pending') + ' · ' : ''}{row.title}</option>)}
+          {choices}
         </select>
         <span>{!scope && workspace && controller.workspaceTitle(workspace) + ' · '}{t(`board.status.${task.status}`)} · {formatTime(task.updatedAt)}</span>
         <button type="button" className={css.ghostButton} onClick={() => controller.openTask(task.id)}>{t('work.details')}</button>

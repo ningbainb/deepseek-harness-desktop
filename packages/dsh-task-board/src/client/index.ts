@@ -207,8 +207,19 @@ export function apply(ctx: ClientContext): void {
           },
         },
       })
+      // SDK workspace lists are immutable. Share one lookup across all project
+      // options and notes without retaining a superseded workspace snapshot.
+      const titlesByList = new WeakMap<readonly unknown[], Map<string, string>>()
       const controller = new BoardController({
-        workspaceTitle: id => workspaces.list.getSnapshot().items.find(item => item.workspaceId === id)?.title,
+        workspaceTitle: id => {
+          const { items } = workspaces.list.getSnapshot()
+          let titles = titlesByList.get(items)
+          if (!titles) {
+            titles = new Map(items.map(item => [item.workspaceId, item.title]))
+            titlesByList.set(items, titles)
+          }
+          return titles.get(id)
+        },
         store,
         exec,
         evidenceStore,

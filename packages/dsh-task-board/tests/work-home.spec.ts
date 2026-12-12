@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { discoverWorkRhythms } from '../src/host/task-review-stats-sqlite.ts'
 import { promptDay, renderRunDate } from '../src/core/work-rhythm.ts'
 import { inferRhythm, parseRhythm, rhythmCron } from '../src/core/work-rhythm.ts'
-import { portableDraft, readPortableDraft, searchJournal, selectContext } from '../src/core/work-context.ts'
+import { portableDraft, readPortableDraft, searchJournal, searchJournalPage, selectContext } from '../src/core/work-context.ts'
 import { InMemoryTaskStore, normalizeTaskRecord } from '../src/core/store.ts'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import { BoardController } from '../src/core/controller.ts'
@@ -22,6 +22,17 @@ it('finds original handoff notes by title and text without bringing back a previ
   expect(searchJournal([task], 'invoice')).toEqual([])
   expect(searchJournal([task], '  ')).toEqual([])
   expect(searchJournal([{ ...task, journal: [] }], 'Q2')).toEqual([])
+})
+
+it('counts all journal hits but keeps a stable newest-first preview until expanded', () => {
+  const task: TaskRecord = { ...createTask({ title: 'Invoice Q2', prompt: '', description: '' }, 1, 'one'),
+    journal: [1, 3, 5, 5, 5, 5, 7].map((at, index) => ({ kind: 'next', text: 'Q2 ' + index, at })) }
+  const tasks = [task, { ...task, id: 'other', personalRoutineOwner: 'other' }]
+  const preview = searchJournalPage(tasks, 'invoice q2', true)
+  expect(preview.total).toBe(7)
+  expect(preview.matches.map(row => row.note.text)).toEqual(['Q2 6', 'Q2 2', 'Q2 3', 'Q2 4'])
+  expect(searchJournal(tasks, 'invoice q2').slice(0, 4)).toEqual(preview.matches)
+  expect(searchJournalPage(tasks, 'invoice pending', true).total).toBe(0)
 })
 
 it('rejects sparse dates, same-day bursts, unstable or stale patterns and accepts weekly recurrence', () => {

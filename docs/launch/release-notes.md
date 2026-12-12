@@ -14,6 +14,8 @@
 
 #### 8.0 个人 AI 工作系统
 
+- **看清启动进度** 启动页会显示正在解析插件依赖、启动本机服务或同步界面扩展。Windows 版合并读取经校验的内置小文件，插件页可复用随包提供的多语言介绍和图标。
+- **在小窗口里处理验收** 任务详情和删除确认支持用 Tab 和 Shift+Tab 循环切换控件。窗口隐藏时暂停看板刷新和审批倒计时显示，已授权的托管任务继续执行。
 - **在工作首页接续项目** 从空白会话或任务看板打开工作首页，记录项目决定与资料，起草下一步。启用本机任务复盘后，可查看重复工作的时间规律并确认定时执行。
 - **集中处理交付与复核** 从 AI 工作收件箱查看待办和交付。在任务详情检查必含文字和 JSON 字段，可记住或清除检查项。另行授权后，模型可分工复核、修订并复验文字。
 - **用对话创建私人表格** 说明所需的字段，创建能搜索和汇总的本地表格。核对 AI 起草的记录后再保存，支持撤销与模板分享。
@@ -170,6 +172,8 @@ In model settings, refresh the catalog to select a replacement from the same pro
 
 #### 8.0 Personal AI workspace
 
+- **Follow startup progress** The launch screen shows when the app is resolving plugins, starting local services or loading the interface. Windows can read small, verified modules together. The plugin list reuses bundled translations and icons.
+- **Review tasks in a narrow window** Use Tab and Shift+Tab to move within task details and deletion prompts. Hidden windows pause board polling and approval countdown updates while authorized schedules keep running.
 - **Pick up a project in Work home** Open Work home from a blank conversation or Task Board to record decisions and references or draft a follow-up. Enable local review to discover recurring work and confirm a schedule.
 - **Review deliveries in one place** Open the AI work inbox to review results. Save or forget local checks for required text and JSON fields. Model review, revision and verification require separate approval.
 - **Describe a private table in chat** Choose fields for a searchable local table with totals. Review AI drafts before saving, undo an edit and share a template.

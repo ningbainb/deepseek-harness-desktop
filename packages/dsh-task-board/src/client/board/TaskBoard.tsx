@@ -3,7 +3,7 @@
  * active. Cards open the task detail (never execute directly); the header
  * offers filter, new-task, and a back-to-chat escape.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { WorkHome, type WorkDrafts } from './WorkHome.tsx'
 import type { NewTaskInput } from '../../core/tasks.ts'
 import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
@@ -45,9 +45,8 @@ const STATUS_KEY: Record<TaskStatus, TaskBoardKey> = {
 }
 
 /** Case-insensitive title/description match. */
-function matchesFilter(task: TaskRecord, filter: string): boolean {
-  if (filter.trim() === '') return true
-  const needle = filter.trim().toLowerCase()
+function matchesFilter(task: TaskRecord, needle: string): boolean {
+  if (!needle) return true
   return task.title.toLowerCase().includes(needle) || task.description.toLowerCase().includes(needle)
 }
 
@@ -64,12 +63,27 @@ const MemoTaskCard = memo(function MemoTaskCard({ task, onOpen }: { task: TaskRe
 
 /** Board component; subscribes to the controller snapshot. */
 export function TaskBoard({ controller }: { controller: BoardController }) {
-  const [snapshot, setSnapshot] = useState(controller.getSnapshot())
-  useEffect(
-    () => controller.subscribe(() => setSnapshot(controller.getSnapshot())),
-    [controller],
-  )
+  const [snapshot, setSnapshot] = useState(() => controller.getSnapshot())
+  useEffect(() => {
+    // Keep editors mounted on close, but do not render intermediate scheduler
+    // snapshots behind the conversation. Direct detail links can precede open.
+    const initial = controller.getSnapshot()
+    let last = initial
+    let paused = !initial.boardOpen && !initial.selectedTaskId
+    const unsubscribe = controller.subscribe(() => {
+      const next = controller.getSnapshot()
+      if (paused && !next.boardOpen && next.selectedTaskId === last.selectedTaskId) return
+      paused = !next.boardOpen && (last.boardOpen || !next.selectedTaskId)
+      last = next
+      setSnapshot(next)
+    })
+    // Catch a change between the first render and subscription.
+    setSnapshot(previous => previous.tasks === initial.tasks && previous.boardOpen === initial.boardOpen
+      && previous.persistence === initial.persistence && previous.selectedTaskId === initial.selectedTaskId ? previous : initial)
+    return unsubscribe
+  }, [controller])
   const [filter, setFilter] = useState('')
+  const needle = filter.trim().toLowerCase()
   const [showNew, setShowNew] = useState(false)
   const [draft, setDraft] = useState<NewTaskInput>()
   const [home, setHome] = useState(false)
@@ -141,19 +155,31 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       } catch {
         // The companion service is optional until a user explicitly navigates to it.
         if (!disposed && !abort.signal.aborted && approvalTarget.current !== undefined) setApprovalError(true)
+      } finally {
+        if (activeController === abort) activeController = undefined
       }
     }
-    void loadWorkflows()
-    const timer = setInterval(() => { void loadWorkflows() }, 15_000)
-    const onFocus = (): void => { void loadWorkflows() }
+    let timer: ReturnType<typeof setInterval> | undefined
+    const onFocus = (): void => { if (!activeController) void loadWorkflows() }
+    const onVisibility = () => {
+      clearInterval(timer)
+      if (document.hidden) {
+        activeController?.abort()
+        activeController = undefined
+        return
+      }
+      onFocus()
+      timer = setInterval(() => { void loadWorkflows() }, 15_000)
+    }
+    onVisibility()
     window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       disposed = true
       activeController?.abort()
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [wfRefresh, snapshot.boardOpen])
   const decideApproval = async ({ workflowId, approvalId }: WorkflowPendingApproval, decision: 'approve' | 'deny'): Promise<void> => {
@@ -187,15 +213,18 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   const selectedWorkflowRuntime = selectedWfId ? wfState.workflows.find(item => item.id === selectedWfId) : undefined
   const selectedWorkflowTriggers = selectedWfId ? wfState.recentTriggers.filter(item => item.workflowId === selectedWfId) : []
   const worktreeAvailability = controller.getWorktreeAvailability()
+  const openTask = useCallback((id: string): void => { controller.openTask(id) }, [controller])
+  // A direct detail link also needs the underlying cards. Keep the same
+  // elements through unrelated approvals, editor changes and selections.
+  const showCards = snapshot.boardOpen || !!snapshot.selectedTaskId
   const columns = useMemo(() => {
-    const result = new Map(COLUMNS.map(column => [column.status, [] as TaskRecord[]]))
-    if (snapshot.boardOpen || snapshot.selectedTaskId) for (const task of snapshot.tasks) {
+    const result = new Map(COLUMNS.map(column => [column.status, [] as ReactElement[]]))
+    if (showCards) for (const task of snapshot.tasks) {
       if (workspace && taskWorkspace(task) !== workspace) continue
-      if (matchesFilter(task, filter)) result.get(task.status)?.push(task)
+      if (matchesFilter(task, needle)) result.get(task.status)?.push(<MemoTaskCard key={task.id} task={task} onOpen={openTask} />)
     }
     return result
-  }, [snapshot.tasks, snapshot.boardOpen, snapshot.selectedTaskId, filter, workspace])
-  const openTask = useCallback((id: string): void => { controller.openTask(id) }, [controller])
+  }, [snapshot.tasks, showCards, needle, workspace, openTask])
 
   // Keep editors mounted across navigation. A direct task selection can also precede the board-open notification.
   if (!snapshot.boardOpen && !selected && !showNew && !home) return null
@@ -212,6 +241,8 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
           value={filter}
           onChange={event => { setFilter(event.target.value) }}
           aria-label={t('board.search')}
+          aria-description={home ? t('work.search') : undefined}
+          title={home ? t('work.search') : undefined}
         />
         <button
           type="button"
@@ -292,19 +323,17 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
 
       <div className={css.columns}>
         {COLUMNS.map(column => {
-          const tasks = columns.get(column.status)!
+          const cards = columns.get(column.status)!
           return (
             <section key={column.status} className={css.column} data-status={column.status}>
               <header className={css.columnHeader}>
                 <span className={css.statusDot} data-status={column.status} aria-hidden="true" />
                 <h3 className={css.columnTitle}>{t(STATUS_KEY[column.status])}</h3>
-                <span className={css.columnCount}>{tasks.length}</span>
+                <span className={css.columnCount}>{cards.length}</span>
               </header>
               <div className={css.cards}>
-                {tasks.map(task => (
-                  <MemoTaskCard key={task.id} task={task} onOpen={openTask} />
-                ))}
-                {tasks.length === 0 && <div className={css.columnEmpty}>{t('board.empty')}</div>}
+                {cards}
+                {cards.length === 0 && <div className={css.columnEmpty}>{t('board.empty')}</div>}
               </div>
             </section>
           )
@@ -314,6 +343,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       {selected !== undefined && (
         <TaskDetail
           key={selected.id}
+          active={snapshot.boardOpen && !showNew}
           controller={controller}
           task={selected}
           evidence={controller.getLatestEvidence(selected.id)}
@@ -330,7 +360,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
           onClose={created => {
             if (created) {
               if (workspace && taskWorkspace(created) !== workspace) setScope('')
-              if (!matchesFilter(created, filter)) setFilter('')
+              if (!matchesFilter(created, needle)) setFilter('')
             }
             setDraft(undefined)
             setShowNew(false)

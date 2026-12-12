@@ -200,6 +200,7 @@
         "scoped-agent-activity-cursor-and-single-use-reviewed-mobile-decisions",
         "work-inbox-filters-deliveries-and-pending-actions-with-task-workflow-skill-and-pack-navigation",
         "work-inbox-searches-loaded-activity-locally-opens-each-review-and-suspends-hidden-subscriptions",
+        "hidden-inbox-pauses-approval-countdown-without-dropping-live-notices-or-open-diffs",
         "work-inbox-matches-current-execution-verdicts-and-focuses-selected-approvals",
         "current-run-feedback-follow-up-requires-active-local-review-and-exact-source",
         "local-owner-approval-decisions",
@@ -545,6 +546,8 @@
       "id": "ui-task-board",
       "features": [
         "work-home-project-handoffs-workspace-scoped-bounded-context-and-inactive-workflow-template-preview",
+        "work-home-limits-collapsed-handoff-selection-while-keeping-full-match-count-and-order",
+        "hidden-task-board-coalesces-renders-and-pauses-client-polling-with-deep-links-and-host-work-preserved",
         "workspace-drafts-remain-isolated-during-session-start-and-delivery-revisions-survive-unrelated-saves",
         "board-search-jumps-to-scoped-handoff-notes-without-persisting-a-search-index-or-switching-projects",
         "workflow-template-local-file-import-plain-language-editor-validated-download-and-clipboard",
@@ -1276,6 +1279,7 @@
         "authenticated-pipe-index-forwards-official-peer-with-cycle-safe-late-service-access",
         "current-sdk-settings-title-and-content-preserve-native-drag-and-eight-resize-handles",
         "immutable-application-runtime-baseline",
+        "official-package-closure-uses-nearest-explicit-exports-and-retains-normal-resolution-for-other-layouts",
         "offline-startup-runtime-integrity-audit",
         "startup-backup-recovery-publishes-validated-bytes-with-original-preserved",
         "startup-recovery-revalidates-target-ownership-and-preserves-concurrent-writes",
@@ -1758,6 +1762,7 @@
         "four-bundled-work-packs-import-offline-through-preset-verification-without-changing-settings-templates-or-permissions",
         "work-inbox-opens-existing-work-pack-page-through-allowlisted-desktop-navigation",
         "workshop-reuses-inflight-inventory-only-within-profile-revision-and-rescans-on-explicit-refresh",
+        "workshop-uses-packaged-display-metadata-only-for-matching-official-installation-resources-with-live-sdk-fallback",
         "desktop-plugin-lists-share-local-display-metadata-only-within-one-resolution-and-profile-revision",
         "work-pack-conflict-review-opens-the-visible-preset-plan-and-preserves-local-skill-bytes",
         "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
@@ -2126,6 +2131,7 @@
       "e2eScript": "scripts/verify-encrypted-sync.mjs",
       "features": [
         "encrypted-sync-owner-scoped-restore-preflights-local-targets-and-rechecks-after-consent",
+        "encrypted-sync-uses-dependency-free-authority-route-and-rechecks-runtime-after-home-lookup",
         "encrypted-sync-replaying-existing-memory-keeps-the-stored-revision"
       ]
     },
@@ -2194,6 +2200,8 @@
         "large-frontend-assets-use-cancellable-bounded-reads-and-head-skips-static-file-bodies",
         "negotiated-renderer-stream-credit-window-preserves-order-and-bounds-slow-consumer-backlog",
         "runtime-ready-follows-official-startup-listeners-and-initial-hmr-queue-without-fixed-delays",
+        "windows-startup-reuses-only-asar-verified-unpacked-source-bytes-preserving-module-identities-and-live-reloads",
+        "startup-activity-follows-runtime-milestones-only-on-the-local-launch-page-before-readiness",
         "desktop-http-readiness-requires-launcher-completion-after-sdk-web-url-with-per-child-fencing",
         "http-runtime-port-hints-publish-atomically-in-request-order",
         "primary-runtime-overlay-remains-readable-through-atomic-replacement",

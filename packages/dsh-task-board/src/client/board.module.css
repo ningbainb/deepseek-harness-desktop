@@ -601,6 +601,9 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 .detailTitle {
   margin: 0;
   flex: 1;
+  min-width: 0;
+  max-height: min(5em, 16vh);
+  overflow-y: auto;
   font-size: 15px;
   font-weight: 700;
   overflow-wrap: anywhere;
@@ -867,6 +870,7 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 
 .detailFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 12px 18px;
@@ -897,6 +901,9 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 .linkButton:focus-visible,
 .search:focus-visible,
 .input:focus-visible,
+.promptBlock:focus-visible,
+.workflowSummary:focus-visible,
+.detailTitle:focus-visible,
 .schedulePreset:focus-visible,
 .scheduleToggle input:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
@@ -1055,6 +1062,7 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 
 .feedbackHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1448,6 +1456,22 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 }
 
 @media (max-width: 520px) {
+  .detail {
+    width: calc(100vw - 24px);
+    max-height: calc(100vh - 32px);
+  }
+  .detailHeader, .detailBody, .detailFooter {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .feedbackCard, .feedbackCard .workflowAccordion {
+    padding: 8px;
+  }
+  .detail .ghostButton {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .workflowGrid {
     grid-template-columns: 1fr;
   }

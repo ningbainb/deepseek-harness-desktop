@@ -65,8 +65,12 @@ export function mountBoard(controller: BoardController): () => void {
   const waitObserver = new MutationObserver(() => { ensure() })
   waitObserver.observe(document.body, { childList: true, subtree: true })
 
+  let wasOpen: boolean | undefined
   const applyActive = (): void => {
-    if (controller.getSnapshot().boardOpen) {
+    const open = controller.getSnapshot().boardOpen
+    if (open === wasOpen && document.documentElement.hasAttribute(ACTIVE_ATTR) === open) return
+    wasOpen = open
+    if (open) {
       // Single-occupant center column: opening this panel must evict the
       // sibling panel (ssh), both its html attribute and its controller
       // state, otherwise the two panels' visibility rules fight and the
