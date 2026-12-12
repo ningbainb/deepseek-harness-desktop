@@ -22,9 +22,11 @@ function encodeEntry(key: string, value: unknown) {
   return { key, json, bytes: valueBytes + Buffer.byteLength(key) }
 }
 
-function createSchema(db: DatabaseSync): void {
+// The 7.1 reader rejects an entire pin list or backup if any app has an
+// unknown kind. Keep its two tables valid even after opening this file in 8.0.
+function prepareStore(db: DatabaseSync, name: 'private_app' | 'private_table_app') {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS private_app (
+    CREATE TABLE IF NOT EXISTS ${name} (
       principal TEXT NOT NULL,
       app TEXT NOT NULL,
       definition TEXT NOT NULL,
@@ -33,7 +35,7 @@ function createSchema(db: DatabaseSync): void {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (principal, app)
     ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS private_app_value (
+    CREATE TABLE IF NOT EXISTS ${name}_value (
       principal TEXT NOT NULL,
       app TEXT NOT NULL,
       key TEXT NOT NULL,
@@ -42,25 +44,53 @@ function createSchema(db: DatabaseSync): void {
       PRIMARY KEY (principal, app, key)
     ) WITHOUT ROWID;
   `)
+  return {
+    insert: db.prepare(`INSERT INTO ${name} (principal, app, definition, revision, pinned, updated_at) VALUES (?, ?, ?, ?, ?, ?)`),
+    pin: db.prepare(`UPDATE ${name} SET pinned = ?, updated_at = ? WHERE principal = ? AND app = ?`),
+    revise: db.prepare(`UPDATE ${name} SET definition = ?, revision = revision + 1, updated_at = ? WHERE principal = ? AND app = ? AND revision = ?`),
+    rows: db.prepare(`SELECT key, json FROM ${name}_value WHERE principal = ? AND app = ? ORDER BY key`),
+    keys: db.prepare(`SELECT key FROM ${name}_value WHERE principal = ? AND app = ? ORDER BY key`),
+    value: db.prepare(`SELECT json, bytes FROM ${name}_value WHERE principal = ? AND app = ? AND key = ?`),
+    usage: db.prepare(`SELECT COALESCE(SUM(bytes), 0) AS bytes, COUNT(*) AS count FROM ${name}_value WHERE principal = ? AND app = ?`),
+    set: db.prepare(`
+      INSERT INTO ${name}_value (principal, app, key, json, bytes) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(principal, app, key) DO UPDATE SET json = excluded.json, bytes = excluded.bytes
+    `),
+    remove: db.prepare(`DELETE FROM ${name}_value WHERE principal = ? AND app = ? AND key = ?`),
+    total: db.prepare(`SELECT COALESCE(SUM(v.bytes), 0) AS bytes FROM ${name}_value AS v
+      JOIN ${name} AS a USING (principal, app) WHERE a.principal = ?`),
+  }
+}
+
+function prepareApps(db: DatabaseSync) {
+  const legacy = prepareStore(db, 'private_app')
+  const tables = prepareStore(db, 'private_table_app')
+  db.exec(`
+    CREATE TEMP VIEW all_private_apps AS
+      SELECT *, 0 AS is_table FROM private_app UNION ALL SELECT *, 1 FROM private_table_app;
+    CREATE TEMP VIEW preview_tables AS
+      SELECT * FROM private_app WHERE CASE WHEN json_valid(definition) THEN json_extract(definition, '$.kind') END = 'table';
+  `)
+  // Early 8.0 previews mixed both kinds. Copy exact JSON and timestamps
+  // so existing row revisions and undo receipts survive the move.
+  if (db.prepare('SELECT 1 FROM preview_tables LIMIT 1').get()) transaction(db, () => db.exec(`
+    INSERT INTO private_table_app SELECT * FROM preview_tables;
+    INSERT INTO private_table_app_value SELECT v.* FROM private_app_value AS v JOIN preview_tables USING (principal, app);
+    DELETE FROM private_app_value WHERE (principal, app) IN (SELECT principal, app FROM preview_tables);
+    DELETE FROM private_app WHERE (principal, app) IN (SELECT principal, app FROM preview_tables);
+  `))
+  return { legacy, tables }
 }
 
 export function openSqliteEndpoint(options: unknown) {
   const path = asObject(options)?.path
   if (typeof path !== 'string') return fail('invalid')
   const db = openPrivateSqlite(path)
-  try { createSchema(db) } catch (error) { db.close(); throw error }
-  const app = db.prepare('SELECT definition, revision, pinned FROM private_app WHERE principal = ? AND app = ?')
-  const rows = db.prepare('SELECT key, json FROM private_app_value WHERE principal = ? AND app = ? ORDER BY key')
-  const keys = db.prepare('SELECT key FROM private_app_value WHERE principal = ? AND app = ? ORDER BY key')
-  const value = db.prepare('SELECT json, bytes FROM private_app_value WHERE principal = ? AND app = ? AND key = ?')
-  const usage = db.prepare('SELECT COALESCE(SUM(bytes), 0) AS bytes, COUNT(*) AS count FROM private_app_value WHERE principal = ? AND app = ?')
-  const set = db.prepare(`
-    INSERT INTO private_app_value (principal, app, key, json, bytes) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(principal, app, key) DO UPDATE SET json = excluded.json, bytes = excluded.bytes
-  `)
-  const remove = db.prepare('DELETE FROM private_app_value WHERE principal = ? AND app = ? AND key = ?')
-  const appCount = db.prepare('SELECT COUNT(*) AS count FROM private_app WHERE principal = ?')
-  const insert = db.prepare('INSERT INTO private_app (principal, app, definition, revision, pinned, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+  let stores: ReturnType<typeof prepareApps>
+  try { stores = prepareApps(db) } catch (error) { db.close(); throw error }
+  const { legacy, tables } = stores
+  const app = db.prepare('SELECT definition, revision, pinned, is_table FROM all_private_apps WHERE principal = ? AND app = ?')
+  const appCount = db.prepare('SELECT COUNT(*) AS count FROM all_private_apps WHERE principal = ?')
   function scope(args: readonly unknown[]): OwnerApp {
     const [principal, app] = args
     if (typeof principal !== 'string' || !principal || principal.length > 256 || typeof app !== 'string'
@@ -75,7 +105,8 @@ export function openSqliteEndpoint(options: unknown) {
     }
     return { card, pinned: row.pinned === 1 }
   }
-  function storage(operation: string, scope: OwnerApp, input: JsonRecord) {
+  function storage(operation: string, scope: OwnerApp, input: JsonRecord, store = legacy) {
+    const { keys, value, usage, set, remove } = store
     const args = [scope.principal, scope.app] as const
     const data = appStorageInput(operation, input)
     if (operation === 'keys') return { keys: keys.all(...args).map(row => row.key) }
@@ -113,6 +144,7 @@ export function openSqliteEndpoint(options: unknown) {
   }
 
   function tableBatch(owner: OwnerApp, appRevision: unknown, input: unknown) {
+    const { value, usage, set, remove } = tables
     const batch = asObject(input)
     const entries = batch?.entries
     if (!Array.isArray(entries) || !entries.length || entries.length > APP_ENTRY_LIMIT
@@ -160,6 +192,8 @@ export function openSqliteEndpoint(options: unknown) {
       const count = appCount.get(owner.principal)
       if (Number(count?.count) >= 128) return fail('app-limit')
       const args = [owner.principal, owner.app] as const
+      if (app.get(...args)) return fail('revision-conflict')
+      const { insert, set } = definition.kind === 'table' ? tables : legacy
       const json = JSON.stringify(definition)
       insert.run(...args, json, 1, Number(pinned), Date.now())
       for (const item of values) set.run(...args, item.key, item.json, item.bytes)
@@ -167,23 +201,22 @@ export function openSqliteEndpoint(options: unknown) {
     })
   }
 
-  function bundle(principal: string, id: string, definition: string, withData: boolean) {
+  function bundle(principal: string, id: string, json: string, withData: boolean) {
+    const definition = privateAppDefinition(JSON.parse(json))
+    const { rows } = definition.kind === 'table' ? tables : legacy
     return {
-      format: 'dshapp', version: 1, definition: privateAppDefinition(JSON.parse(definition)),
+      format: 'dshapp', version: 1, definition,
       entries: withData ? rows.all(principal, id).map(item => ({ key: item.key, value: JSON.parse(String(item.json)) })) : [],
     }
   }
 
   function exportSync(principal: string) {
     // Carry sidebar order in the existing backup array, newest first.
-    const snapshot = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? ORDER BY updated_at DESC, app')
-    const total = db.prepare(`
-      SELECT COALESCE(SUM(value.bytes), 0) AS bytes FROM private_app_value AS value
-      JOIN private_app AS app USING (principal, app) WHERE app.principal = ?
-    `)
+    const snapshot = db.prepare('SELECT app, definition, revision, pinned FROM all_private_apps WHERE principal = ? ORDER BY updated_at DESC, app')
     db.exec('BEGIN')
     try {
-      if (Number(total.get(principal)?.bytes) > 28 * 1024 * 1024) return fail('quota')
+      const bytes = Number(legacy.total.get(principal)?.bytes) + Number(tables.total.get(principal)?.bytes)
+      if (bytes > 28 * 1024 * 1024) return fail('quota')
       return snapshot.all(principal).map(row => ({
         id: String(row.app), revision: row.revision, pinned: row.pinned === 1,
         bundle: bundle(principal, String(row.app), String(row.definition), true),
@@ -198,6 +231,7 @@ export function openSqliteEndpoint(options: unknown) {
       if (Number(appCount.get(principal)?.count) + newRecords.length > 128) return fail('app-limit')
       const restoredAt = Date.now()
       for (const [index, { id, revision, pinned, bundle }] of newRecords.entries()) {
+        const { insert, set } = bundle.definition.kind === 'table' ? tables : legacy
         insert.run(principal, id, JSON.stringify(bundle.definition), revision, pinned ? 1 : 0, restoredAt - index)
         for (const item of bundle.entries) {
           const entry = encodeEntry(item.key, item.value)
@@ -241,7 +275,7 @@ export function openSqliteEndpoint(options: unknown) {
       if (operation === 'sync-export') return exportSync(owner.principal)
       if (operation === 'sync-restore') return restoreSync(owner.principal, args[2])
       if (operation === 'list-pinned' || operation === 'list-unpinned') {
-        const list = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = ? ORDER BY updated_at DESC, app')
+        const list = db.prepare('SELECT app, definition, revision, pinned FROM all_private_apps WHERE principal = ? AND pinned = ? ORDER BY updated_at DESC, app')
         return list.all(owner.principal, Number(operation === 'list-pinned')).map(row => describe(String(row.app), row).card)
       }
       if (operation === 'create') return addApp(owner, args[2], [], false)
@@ -262,31 +296,30 @@ export function openSqliteEndpoint(options: unknown) {
       }
       const row = app.get(...identity)
       if (!row) return fail('not-found')
+      const store = row.is_table === 1 ? tables : legacy
       switch (operation) {
         case 'describe': return describe(owner.app, row)
         case 'table-batch': return tableBatch(owner, args[2], args[3])
         case 'table-rows': {
           if (!privateAppDefinition(JSON.parse(String(row.definition))).fields) return fail('kind-conflict')
-          return rows.all(...identity).map(item => ({
+          return tables.rows.all(...identity).map(item => ({
             key: item.key, value: JSON.parse(String(item.json)), revision: revision(String(item.json)),
           }))
         }
-        case 'storage': return storage(String(args[2]), owner, asObject(args[3]) ?? {})
+        case 'storage': return storage(String(args[2]), owner, asObject(args[3]) ?? {}, store)
         case 'review-flashcard': {
           if (privateAppDefinition(JSON.parse(String(row.definition))).kind !== 'flashcards') return fail('kind-conflict')
           return reviewFlashcard(owner, args[2])
         }
         case 'pin': {
-          db.prepare('UPDATE private_app SET pinned = ?, updated_at = ? WHERE principal = ? AND app = ?')
-            .run(args[2] === true ? 1 : 0, Date.now(), ...identity)
+          store.pin.run(args[2] === true ? 1 : 0, Date.now(), ...identity)
           return { pinned: args[2] === true }
         }
         case 'revise': {
           const definition = privateAppDefinition(args[2])
           const previous = privateAppDefinition(JSON.parse(String(row.definition)))
           if (previous.kind !== definition.kind || previous.fields && !keepsTableFields(previous.fields, definition.fields!)) return fail('kind-conflict')
-          const result = db.prepare('UPDATE private_app SET definition = ?, revision = revision + 1, updated_at = ? WHERE principal = ? AND app = ? AND revision = ?')
-            .run(JSON.stringify(definition), Date.now(), ...identity, Number(args[3]))
+          const result = store.revise.run(JSON.stringify(definition), Date.now(), ...identity, Number(args[3]))
           if (Number(result.changes) !== 1) return fail('revision-conflict')
           return describe(owner.app, app.get(...identity)!)
         }

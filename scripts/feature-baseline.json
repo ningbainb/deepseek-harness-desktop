@@ -384,6 +384,7 @@
       "features": [
         "native-assistant-actions-redacted-local-share-and-read-only-replay",
         "private-table-custom-fields-user-confirmed-rows-undo-revisions-and-legacy-work-pack-import",
+        "private-tables-preserve-row-revisions-and-leave-legacy-pins-and-backups-readable-on-downgrade",
         "in-place-column-labels-and-additive-table-fields-keep-existing-rows-and-local-drafts",
         "private-table-tsv-preview-with-typed-atomic-batch-insert-and-conflict-safe-undo",
         "quoted-multiline-spreadsheet-cells-and-missing-legacy-booleans-round-trip-without-coercion",
