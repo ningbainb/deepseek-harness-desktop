@@ -83,8 +83,13 @@ try {
   stage = 'original-plugin-page'
   await pluginPage.locator('.dshfs-card').waitFor({ timeout: 60000 })
   assert.equal(await optionsPage.evaluate(() => typeof window.dshDesktop), 'undefined')
-  const engine = pluginPage.locator('select.dshfs-select').filter({ has: optionsPage.locator('option[value="ddg-lite"]') })
-  await engine.selectOption('ddg-lite')
+  const engine = pluginPage.locator('#dshfs-anchor-engines > .dshfs-dd')
+  await engine.locator('button[aria-haspopup="listbox"]').click()
+  const choice = engine.getByRole('option', { name: /DuckDuckGo · Lite/u })
+  assert.equal(await choice.getAttribute('aria-selected'), 'false')
+  const selectedLabel = await choice.innerText()
+  await choice.click()
+  assert.equal(await engine.locator('.dshfs-ddValue').innerText(), selectedLabel)
   await pluginPage.locator('button.dshfs-save').click()
   stage = 'persisted-plugin-options'
   await waitForAsyncPageFunction(optionsPage, async () => {
@@ -130,12 +135,15 @@ try {
   const restoredPluginPage = optionsPage.locator('[data-dsh-plugin-options="dsh-free-search#web-search-free"]')
   await restoredPluginPage.locator('.dshfs-card').waitFor({ timeout: 60000 })
   assert.equal(await optionsPage.evaluate(() => typeof window.dshDesktop), 'undefined')
-  const restoredEngine = restoredPluginPage.locator('select.dshfs-select').filter({ has: optionsPage.locator('option[value="ddg-lite"]') })
+  const restoredEngine = restoredPluginPage.locator('#dshfs-anchor-engines > .dshfs-dd')
   await waitForAsyncPageFunction(optionsPage, async () => {
     const result = await (await fetch('/api/dsh-free-search-settings/describe', { method: 'POST' })).json()
     return result.ok && result.value.namespaces.find(entry => entry.ns === 'web-search-free')?.value.provider === 'ddg-lite'
   }, undefined, { timeout: 15000, polling: 100 })
-  assert.equal(await restoredEngine.inputValue(), 'ddg-lite')
+  assert.equal(await restoredEngine.locator('.dshfs-ddValue').innerText(), selectedLabel)
+  await restoredEngine.locator('button[aria-haspopup="listbox"]').click()
+  assert.equal(await restoredEngine.getByRole('option', { name: /DuckDuckGo · Lite/u }).getAttribute('aria-selected'), 'true')
+  await restoredEngine.locator('button[aria-haspopup="listbox"]').click()
   await optionsPage.screenshot({ path: join(screenshots, 'free-search-options-restarted.png') })
   console.log(JSON.stringify({ plugin: 'dsh-free-search', ordinaryDetailClick: true, originalPluginForm: true,
     savedProvider: 'ddg-lite', persistedAfterRestart: true, unprivilegedRuntimeDocument: true, realUserDataTouched: false, temporary, screenshots }))

@@ -13,6 +13,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { parseStartupTimings } from './startup-metrics.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { openNativeSettings } from './native-settings-fixture.mjs'
+import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { verifyReleaseGuideNavigation } from './release-guide-navigation-fixture.mjs'
 import { getReleaseGuide } from '../src/release-guide.mjs'
 import { SECONDARY_WINDOW_PARTITION } from '../src/electron-app.mjs'
@@ -107,7 +108,9 @@ try {
   await seedPrimaryRuntimePermissionForTest({ userData })
   const launchOptions = {
     executablePath: packagedExecutable || electronPath,
-    args: packagedExecutable ? [] : [resolve(appDir, 'src', 'main.mjs')],
+    // Chrome reads the document language at mount. Keep both launches in
+    // the locale under test, including on English Windows runners.
+    args: ['--lang=zh-CN', ...(packagedExecutable ? [] : [resolve(appDir, 'src', 'main.mjs')])],
     cwd: appDir,
     env: {
       ...process.env,
@@ -121,6 +124,7 @@ try {
     },
   }
   electronApp = await electron.launch(launchOptions)
+  await useChineseFixtureLocale(electronApp)
   electronApp.process().stdout?.on('data', (chunk) => process.stdout.write(chunk))
   electronApp.process().stderr?.on('data', (chunk) => process.stderr.write(chunk))
   const startupPage = await electronApp.firstWindow()
@@ -255,6 +259,7 @@ try {
   await writeFile(resolve(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [] }))
   diagnostic.stage = 'relaunch'
   electronApp = await electron.launch(launchOptions)
+  await useChineseFixtureLocale(electronApp)
   page = await waitForRuntimeWindow(electronApp, runtimeReadyTimeoutMs)
   attachRendererDiagnostics(page)
   await page.locator('[data-dsh-frame]').waitFor({ state: 'visible', timeout: runtimeReadyTimeoutMs })
