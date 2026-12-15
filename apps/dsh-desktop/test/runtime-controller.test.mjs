@@ -418,7 +418,8 @@ test('packaged console host preserves argv, separate pipes, authenticated PID an
   skip: process.platform !== 'win32',
 }, async t => {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-console-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  // Windows can briefly retain the executable mapping after the process exits.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }))
   const executable = join(root, 'DSH test.exe')
   const resources = join(root, 'resources')
   await mkdir(resources)
