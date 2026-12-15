@@ -2,7 +2,26 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { promptForDownloadDestination } from '../src/download-destination.mjs'
+import { downloadsDirectoryOf, promptForDownloadDestination } from '../src/download-destination.mjs'
+
+test('a missing Downloads folder still opens Save As with just the safe file name', async () => {
+  const app = { getPath: () => { throw new Error('Downloads unavailable') } }
+  const assigned = []
+  const result = await promptForDownloadDestination({
+    item: {
+      getFilename: () => '../outfit.glb',
+      setSavePath: path => assigned.push(path),
+      cancel: () => { throw new Error('unexpected cancellation') },
+    },
+    downloadsDirectory: downloadsDirectoryOf(app),
+    showSaveDialog: async (_window, options) => {
+      assert.equal(options.defaultPath, 'outfit.glb')
+      return { canceled: false, filePath: 'chosen.glb' }
+    },
+  })
+  assert.equal(result, 'selected')
+  assert.deepEqual(assigned, ['chosen.glb'])
+})
 
 test('download destination assigns the selected path exactly once', async () => {
   const assigned = []

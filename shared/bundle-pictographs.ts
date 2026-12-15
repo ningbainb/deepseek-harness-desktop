@@ -25,6 +25,21 @@ export function escapeBundlePictographs(code: string, fileName: string): string 
   })
 }
 
+// Minifiers can emit shaders, SVG and renderer data as multiline templates.
+// Keep their exact string values while avoiding line-end blanks in tracked JS.
+export function escapeTemplateLineEnds(code: string, fileName: string): string {
+  let source: ts.SourceFile | undefined
+  return code.replace(/[ \t]+(?=\r?\n)/g, (spaces: string, offset: number) => {
+    source ??= ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+    const token = tokenAt(source, offset)
+    if (!ts.isTemplateLiteralToken(token) || offset < token.getStart(source)) return spaces
+    const template = ts.isNoSubstitutionTemplateLiteral(token) ? token
+      : ts.isTemplateSpan(token.parent) ? token.parent.parent : token.parent
+    if (ts.isTaggedTemplateExpression(template.parent) || code[offset - 1] === '\\') return spaces
+    return spaces.replace(/ /g, '\\x20').replace(/\t/g, '\\t')
+  })
+}
+
 export function bundlePictographPlugin(fileName: string) {
   return {
     name: 'dsh-escape-bundle-pictographs',

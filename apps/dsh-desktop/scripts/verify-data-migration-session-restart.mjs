@@ -48,13 +48,16 @@ async function runSdkFixture(backend, action, id, messageId) {
   assert.ok(['seed', 'source', 'target', 'seed-target', 'inaccessible-target'].includes(action))
   const home = join(root, action.endsWith('target') ? 'target' : 'source')
   const workspace = join(root, 'workspace')
-  const [cordis, session, provider] = await Promise.all([
-    sdk(base, '@deepseek-ai/cordis'), sdk(base, '@deepseek-ai/dsh-session'), import(providerPath(backend)),
+  const dataPackage = '@deepseek-ai/dsh-session-data-persisted'
+  assert.equal(base(`${dataPackage}/package.json`).version, runtimeVersion)
+  const [cordis, session, sessionData, provider] = await Promise.all([
+    sdk(base, '@deepseek-ai/cordis'), sdk(base, '@deepseek-ai/dsh-session'), sdk(base, dataPackage), import(providerPath(backend)),
   ])
   const context = new cordis.Context()
   let result
   try {
     await context.plugin(provider, { root: join(home, 'sessions') })
+    await context.plugin(sessionData.PersistedSessionDataService)
     const persistence = context.sessionPersistence
     if (action === 'seed' || action === 'seed-target') {
       const createdAt = Date.UTC(2026, 0, 1)
@@ -69,11 +72,10 @@ async function runSdkFixture(backend, action, id, messageId) {
         { type: 'step/end', data: { turn: 1, step: 1 } },
         { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
       ].map((row, seq) => ({ ...row, seq, time: createdAt + seq }))
-      const writer = await persistence.create(header)
-      try {
-        await writer.append(events)
-        await writer.flush()
-      } finally { await writer.close() }
+      // Use the RC1 provider for the exact seed. Restoring a live Session
+      // here would add a resume marker to this recorded migration witness.
+      const writer = await context.sessionData.create(header, { seed: events })
+      try { await writer.flush() } finally { await writer.close() }
       result = { events }
     }
     const catalog = (await persistence.list()).map(item => item.header.id).sort()
@@ -82,6 +84,7 @@ async function runSdkFixture(backend, action, id, messageId) {
       const code = 'SESSION_STORAGE_IDENTITY'
       await assert.rejects(() => persistence.stat(id), { code })
       await assert.rejects(() => persistence.open(id, 'read'), { code })
+      await assert.rejects(() => context.sessionData.open(id, { mode: 'read' }), { code })
       result = { id, stat: code, open: code }
     } else {
       const stored = await persistence.stat(id)
@@ -92,6 +95,9 @@ async function runSdkFixture(backend, action, id, messageId) {
         assert.equal(reader.header.cwd, workspace)
         const { events } = await reader.read()
         if (result) assert.deepEqual(events, result.events)
+        const data = await context.sessionData.open(id, { mode: 'read' })
+        assert.equal(data.persistedEventCount, events.length)
+        assert.deepEqual(await data.readEvents(), events, 'persisted RC1 replay must match the physical event stream')
         result = { events, catalog, location: stored.location }
       } finally { await reader.close() }
     }

@@ -481,7 +481,7 @@ export function createStarPromptSurfaceScript({ forceVisible = false, showDelayM
     const panel = document.createElement('section');
     panel.className = 'dsh-star-panel';
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-modal', 'true');
+    // Register as modal only for the visible lifetime of this prompt.
     panel.setAttribute('aria-labelledby', 'dsh-star-title');
     panel.setAttribute('aria-describedby', 'dsh-star-copy');
 
@@ -577,16 +577,22 @@ export function createStarPromptSurfaceScript({ forceVisible = false, showDelayM
 
     let previousFocus;
     const hide = () => {
+      if (root.hidden || root.inert) return;
       root.dataset.open = 'false';
-      setTimeout(() => {
-        root.hidden = true;
-        if (previousFocus instanceof HTMLElement) previousFocus.focus();
-      }, 360);
+      panel.removeAttribute('aria-modal');
+      root.inert = true;
+      document.removeEventListener('keydown', handleKey);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+      setTimeout(() => { if (root.inert) root.hidden = true; }, reducedMotion ? 0 : 360);
     };
     const show = () => {
       previousFocus = document.activeElement;
+      panel.setAttribute('aria-modal', 'true');
       root.hidden = false;
+      root.inert = false;
+      document.addEventListener('keydown', handleKey);
       requestAnimationFrame(() => {
+        if (root.inert || root.hidden) return;
         root.dataset.open = 'true';
         primary.focus({ focusVisible: false });
         setTimeout(panelCannons, 480);
@@ -665,8 +671,8 @@ export function createStarPromptSurfaceScript({ forceVisible = false, showDelayM
         hide();
       }, 700);
     });
-    document.addEventListener('keydown', (event) => {
-      if (root.hidden) return;
+    const handleKey = (event) => {
+      if (root.hidden || root.inert) return;
       if (event.key === 'Escape') hide();
       if (event.key === 'Tab') {
         const focusable = [close, sponsorButton, sponsorLink, primary, community, secondary];
@@ -677,7 +683,7 @@ export function createStarPromptSurfaceScript({ forceVisible = false, showDelayM
         event.preventDefault();
         focusable[next].focus();
       }
-    });
+    };
 
     const delayMs = Math.max(0, Number(options.showDelayMs) || 0);
     if (options.forceVisible) setTimeout(show, delayMs);

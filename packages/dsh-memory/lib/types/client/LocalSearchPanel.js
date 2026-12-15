@@ -15,7 +15,7 @@ export function LocalSearchPanel({ t, onSuggest, onOpenSession }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
     const [revision, setRevision] = useState(0);
-    const action = useRef();
+    const action = useRef(undefined);
     useEffect(() => () => action.current?.abort(), []);
     useEffect(() => {
         if (!open)

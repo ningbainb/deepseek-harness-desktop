@@ -395,6 +395,8 @@ try {
   await page.locator('[data-mode-tab="office"]').click()
   const officeChips = conversation.locator('[data-dsh-office-starter-dock]')
   await officeChips.waitFor({ timeout })
+  await officeChips.locator('[data-starter-compare-doc]').waitFor({ state: 'visible', timeout })
+  await officeChips.locator('[data-starter-local-doc]').waitFor({ state: 'visible', timeout })
   const officeDocument = createOfficeFixtures()
   const uploadResponse = page.waitForResponse(response => response.url().endsWith('/aionui-panel/attachments') && response.request().method() === 'POST', { timeout })
   await nativeEditor.evaluate((editor, data) => {

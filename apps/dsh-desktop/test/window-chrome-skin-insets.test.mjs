@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { SETTINGS_WINDOW_CSS, createSettingsWindowScript } from '../src/settings-window.mjs'
 import { syncWindowChromeSkinInsets, markWindowChromeViewportRoot, WINDOW_CHROME_CSS, createWindowChromeScript } from '../src/window-chrome.mjs'
 import { createStarPromptSurfaceScript, STAR_PROMPT_CSS } from '../src/star-prompt.mjs'
 
@@ -34,6 +35,93 @@ test('native narrow sidebar and its mask remain clickable above the legacy backd
   assert.equal(await frame.evaluate(element => getComputedStyle(element, '::after').content), '""')
 })
 
+test('narrow direct and RC1 wrapped settings portals stay above a drawer and below their own menus', async context => {
+  const browser = await chromium.launch({ headless: true })
+  context.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 724, height: 541 } })
+  for (const wrapped of [false, true]) {
+    const portal = content => wrapped ? '<div data-document-portal style="display:contents">' + content + '</div>' : content
+    await page.setContent(`<html data-dsh-desktop-window-chrome="true"><body style="margin:0">
+      <div id="root"><aside style="position:fixed;inset:0 auto 0 0;width:320px;z-index:1100">Workspace</aside></div>
+      ${portal(`<div class="dsh-desktop-settings-layer" style="position:absolute;inset:0;z-index:1000">
+        <section role="dialog" class="dsh-desktop-settings-window" data-shortcut-modal="settings"
+          style="--dsh-settings-window-x:10px;--dsh-settings-window-y:10px;--dsh-settings-window-width:600px;--dsh-settings-window-height:435px">
+          <nav><button type="button">Appearance</button></nav>
+        </section></div>`)}
+      ${portal('<div data-menu-popup hidden style="position:fixed;left:12px;top:48px;z-index:1100"><button role="menuitem">Open</button></div>')}
+    </body></html>`)
+    await page.addStyleTag({ content: SETTINGS_WINDOW_CSS + WINDOW_CHROME_CSS })
+    const overlay = page.locator('.dsh-desktop-settings-layer')
+    assert.equal(await overlay.evaluate(el => getComputedStyle(el).position), 'fixed')
+    assert.ok(await page.locator('nav').evaluate(el => el.clientWidth > 500))
+    const appearance = page.getByRole('button', { name: 'Appearance' })
+    await appearance.evaluate(el => el.addEventListener('click', () => { document.querySelector('[data-menu-popup]').hidden = false }))
+    await appearance.click({ timeout: 2000 })
+    await page.getByRole('menuitem', { name: 'Open' }).click({ timeout: 2000 })
+    assert.equal(await page.locator('#root').evaluate(el => el.classList.contains('dsh-desktop-modal-layer')), false)
+  }
+})
+
+test('stream updates never rescan history and replaced RC1 settings portals retain one set of handles', async context => {
+  const browser = await chromium.launch({ headless: true })
+  context.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.setContent('<main id="messages"></main>')
+  await page.addStyleTag({ content: SETTINGS_WINDOW_CSS + WINDOW_CHROME_CSS })
+  await page.evaluate(() => {
+    window.dshDesktop = {
+      getSettingsWindowBounds: async () => undefined,
+      setSettingsWindowBounds: async () => {},
+      settingsOpened: async () => { window.opened++ },
+    }
+    window.opened = window.documentScans = 0
+    const query = document.querySelectorAll.bind(document)
+    document.querySelectorAll = selector => {
+      if (selector === '[role="dialog"]') window.documentScans++
+      return query(selector)
+    }
+  })
+  await page.evaluate(createSettingsWindowScript())
+  const result = await page.evaluate(async () => {
+    const append = async () => {
+      const messages = document.getElementById('messages')
+      for (let i = 0; i < 120; i++) {
+        const line = document.createElement('p')
+        line.textContent = 'Chunk ' + i
+        messages.append(line)
+        await Promise.resolve()
+      }
+    }
+    await append()
+    const make = () => {
+      const portal = document.createElement('div')
+      portal.setAttribute('data-document-portal', '')
+      portal.style.display = 'contents'
+      portal.innerHTML = '<div role="presentation"><div role="dialog" data-shortcut-modal="settings" aria-labelledby="title"></div></div>'
+      return portal
+    }
+    const shell = make()
+    document.body.append(shell)
+    await Promise.resolve()
+    shell.querySelector('[role=dialog]').innerHTML = '<h2 id="title" title="Original">Settings</h2><nav></nav><section></section>'
+    await append()
+    const count = () => document.querySelectorAll('[data-dsh-settings-resize]').length
+    const first = count()
+    const replacement = shell.cloneNode(true)
+    replacement.querySelector('[role=dialog]').className = ''
+    replacement.querySelectorAll('[data-dsh-settings-resize]').forEach(node => node.remove())
+    shell.replaceWith(replacement)
+    await Promise.resolve()
+    const next = count()
+    const title = shell.querySelector('h2').title
+    window.__dshDesktopSettingsWindowController.dispose()
+    return { first, next, title, opened: window.opened, scans: window.documentScans, after: count() }
+  })
+  assert.deepEqual(result, { first: 8, next: 8, title: 'Original', opened: 2, scans: 1, after: 0 })
+  await page.evaluate(createSettingsWindowScript())
+  assert.equal(await page.locator('[data-dsh-settings-resize]').count(), 8)
+})
+
 test('a dismissed native dialog leaves the optional prompt reachable above a fixed application root', async context => {
   const browser = await chromium.launch({ headless: true })
   context.after(() => browser.close())
@@ -50,7 +138,10 @@ test('a dismissed native dialog leaves the optional prompt reachable above a fix
   await page.evaluate(createStarPromptSurfaceScript({ forceVisible: true, showDelayMs: 0 }))
   const prompt = page.locator('#dsh-desktop-star-prompt[data-open="true"]')
   await prompt.waitFor({ state: 'visible' })
+  const modal = page.locator('#dsh-desktop-star-prompt [role=dialog][aria-modal=true]')
+  assert.equal(await modal.count(), 1)
   await prompt.getByRole('button', { name: '先继续使用', exact: true }).click()
+  assert.equal(await modal.count(), 0)
   await prompt.waitFor({ state: 'hidden' })
   assert.equal(await page.locator('#root').evaluate(root => root.classList.contains('dsh-desktop-modal-layer')), false)
 })

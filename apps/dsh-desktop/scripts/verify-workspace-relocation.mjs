@@ -10,7 +10,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createFixtureSession } from '../../../shared/tests/session-fixture.ts'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 
@@ -96,7 +97,7 @@ async function seedHistory(sessionId) {
   assert.equal(header.id, sessionId)
   assert.equal(header.cwd, oldPath)
   const existingEvents = lines.slice(1).filter(Boolean).map(line => JSON.parse(line))
-  const session = Session.create(SessionId(sessionId), existingEvents)
+  const session = createFixtureSession(SessionId(sessionId), existingEvents)
   session.append('turn/start', { turn: 1 })
   session.append('user/message', createUserMessage({
     content: [{ type: 'text', text: historyMarker }],

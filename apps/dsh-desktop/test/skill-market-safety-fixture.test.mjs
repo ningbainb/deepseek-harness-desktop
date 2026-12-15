@@ -65,8 +65,16 @@ test('isolated translation interception exercises both installed machine provide
   const root = dirname(require.resolve('dsh-agent-plugins-market/package.json'))
   const { createTranslationProviders } = await import(pathToFileURL(join(root,
     'lib/packages/market-translation/src/runtime/host/translation-providers.js')).href)
-  const probe = installMarketTranslationProbe()
   const request = { texts: ['Desktop isolated skill market fixture'], locale: 'zh', signal: new AbortController().signal }
+  const early = installMarketTranslationProbe(request.texts[0])
+  try {
+    const [google] = createTranslationProviders({})
+    assert.deepEqual(await google.translate({ ...request, texts: ['Isolated preset source control'] }), ['隔离供应商翻译结果。'])
+    await assert.rejects(google.translate(request), /Controlled Google failure/u)
+  } finally {
+    early.dispose()
+  }
+  const probe = installMarketTranslationProbe()
   try {
     const providers = createTranslationProviders({})
     await assert.rejects(providers[0].translate(request), /Controlled Google failure/u)

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "policy": "desktop-first",
-  "runtimeVersion": "0.2.3-alpha.2",
+  "runtimeVersion": "0.3.0-rc.2",
   "notes": [
-    "Desktop 5.3.6 pins the public DSH 0.2.3-alpha.2 cohort. Source compatibility and interactive Windows acceptance are recorded separately.",
+    "Desktop 8.0.0 pins the public DSH 0.3.0-rc.2 cohort. Source compatibility and interactive Windows acceptance are recorded separately.",
     "Public registry snapshots below are historical and must be refreshed before a new package upgrade decision.",
     "The verifier checks current resolution, installed patch text, lockfile consistency, and mounts; validation.results records executed checks separately.",
     "A selected version is not a packaged or user-data migration acceptance result."
@@ -1671,7 +1671,8 @@
       "name": "@tencent-connect/dsh-qqbot",
       "selection": {
         "version": "0.5.5",
-        "source": "npm"
+        "source": "npm",
+        "patch": "patches/@tencent-connect__dsh-qqbot@0.5.5.patch"
       },
       "publicSnapshot": {
         "status": "available",
@@ -1776,7 +1777,7 @@
     {
       "name": "@deepseek-ai/dsh-browser-use",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1785,7 +1786,7 @@
         "checkedAt": "2026-11-17T10:29:15.278Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-browser-use"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Disabled by default with a visible isolated browser session",
         "Observation tools may run directly while mutating actions require approval"
@@ -1804,7 +1805,7 @@
     {
       "name": "@deepseek-ai/dsh-computer-use",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1813,7 +1814,7 @@
         "checkedAt": "2026-11-17T10:29:15.279Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-computer-use"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Disabled by default and platform availability is reported honestly",
         "Input actions require approval and native startup loops are interrupted"
@@ -1832,7 +1833,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1841,7 +1842,7 @@
         "checkedAt": "2026-11-17T10:29:15.279Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-experimental-browser-use-chrome-devtools-mcp"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Advanced opt-in provider",
         "Visible isolated launch remains the default mode"
@@ -1859,7 +1860,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-browser-use-playwright-mcp",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1868,7 +1869,7 @@
         "checkedAt": "2026-11-17T10:29:15.279Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-experimental-browser-use-playwright-mcp"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Default Browser Use provider",
         "No bundled Chromium download"
@@ -1886,7 +1887,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-browser-use-runtime",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1895,7 +1896,7 @@
         "checkedAt": "2026-11-17T10:29:15.279Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-experimental-browser-use-runtime"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Exact provider runtime identity",
         "Session-owned browser cleanup"
@@ -1913,7 +1914,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-browser-use-stagehand-native",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1922,7 +1923,7 @@
         "checkedAt": "2026-11-17T10:29:15.279Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-experimental-browser-use-stagehand-native"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Separate model credential boundary",
         "No secret value crosses the preload API"
@@ -1940,7 +1941,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1949,7 +1950,7 @@
         "checkedAt": "2026-11-17T10:29:15.28Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-experimental-computer-use-cua-driver-mcp"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Process-isolated fallback",
         "Fixed mcp argument without shell execution"
@@ -1967,7 +1968,7 @@
     {
       "name": "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -1976,7 +1977,7 @@
         "checkedAt": "2026-11-17T10:29:15.28Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-experimental-computer-use-cua-driver-native"
       },
-      "reason": "Use the verified official rc.4 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
+      "reason": "Use the official 0.3.0-rc.2 package and preserve its Desktop settings and permissions. Interactive migration acceptance remains separate.",
       "desktopContracts": [
         "Packaged architecture-specific optional dependency",
         "Repeated startup failure preserves configuration but disables effective activation"
@@ -2025,7 +2026,7 @@
     {
       "name": "@deepseek-ai/dsh-agent-team",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -2034,7 +2035,7 @@
         "checkedAt": "2026-11-17T10:29:16.262Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-agent-team"
       },
-      "reason": "Official rc.3 team service/tool/UI replaces the retired experimental profile without duplicate mounts.",
+      "reason": "Official 0.3.0-rc.2 team service/tool/UI replaces the retired experimental profile without duplicate mounts.",
       "desktopContracts": [
         "Preserve existing configuration and explicit disabled states",
         "No duplicate patch or prompt injection",
@@ -2054,7 +2055,7 @@
     {
       "name": "@deepseek-ai/dsh-client-ui-agent-team",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -2063,7 +2064,7 @@
         "checkedAt": "2026-11-17T10:29:16.625Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-client-ui-agent-team"
       },
-      "reason": "Official rc.3 team service/tool/UI replaces the retired experimental profile without duplicate mounts.",
+      "reason": "Official 0.3.0-rc.2 team service/tool/UI replaces the retired experimental profile without duplicate mounts.",
       "desktopContracts": [
         "Preserve existing configuration and explicit disabled states",
         "No duplicate patch or prompt injection",
@@ -2083,7 +2084,7 @@
     {
       "name": "@deepseek-ai/dsh-tool-agent-team",
       "selection": {
-        "version": "0.2.3-alpha.2",
+        "version": "0.3.0-rc.2",
         "source": "npm"
       },
       "publicSnapshot": {
@@ -2092,7 +2093,7 @@
         "checkedAt": "2026-11-17T10:29:16.831Z",
         "url": "https://registry.npmjs.org/%40deepseek-ai%2Fdsh-tool-agent-team"
       },
-      "reason": "Official rc.3 team service/tool/UI replaces the retired experimental profile without duplicate mounts.",
+      "reason": "Official 0.3.0-rc.2 team service/tool/UI replaces the retired experimental profile without duplicate mounts.",
       "desktopContracts": [
         "Preserve existing configuration and explicit disabled states",
         "No duplicate patch or prompt injection",
@@ -2171,7 +2172,8 @@
       "name": "dsh-prompt-customizer",
       "selection": {
         "version": "2.2.0",
-        "source": "npm"
+        "source": "npm",
+        "patch": "patches/dsh-prompt-customizer@2.2.0.patch"
       },
       "publicSnapshot": {
         "status": "available",

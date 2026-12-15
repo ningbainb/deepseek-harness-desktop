@@ -104,7 +104,8 @@ export async function verifyBuiltinFeatures(main, installed, statsEnabled) {
 }
 
 export async function setBuiltinFeatureEnabled(main, installed, name, enabled) {
-  const toggle = installed.locator('[data-plugin-package="' + name + '"]').getByRole('switch')
+  const card = installed.locator('[data-plugin-package="' + name + '"]')
+  const toggle = card.getByRole('switch')
   assert.equal(await toggle.getAttribute('aria-checked'), String(!enabled))
   assert.equal(await toggle.isEnabled(), true)
   await toggle.click()
@@ -117,7 +118,16 @@ export async function setBuiltinFeatureEnabled(main, installed, name, enabled) {
     if (rows?.some(row => row.moduleName === name)) {
       const row = ownedRow(rows, member)
       if (row.enabled === enabled && row.fiberPhase === (enabled ? 'active' : null)
-        && await toggle.getAttribute('aria-checked', { timeout: 1_000 }).catch(() => null) === String(enabled)) return row
+        && await toggle.getAttribute('aria-checked', { timeout: 1_000 }).catch(() => null) === String(enabled)) {
+        // RC1 publishes the checked value before its inventory refresh releases
+        // the busy state. A completed toggle must also be usable again.
+        await card.getByRole('switch', { checked: enabled, disabled: false }).waitFor({
+          state: 'visible', timeout: Math.max(1, deadline - Date.now()),
+        })
+        assert.equal(await toggle.getAttribute('aria-checked'), String(enabled))
+        assert.equal(await toggle.isEnabled(), true, 'Host and native switch must both be ready for the next action')
+        return row
+      }
     }
     await delay(250)
   } while (Date.now() < deadline)

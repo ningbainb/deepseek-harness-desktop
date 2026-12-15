@@ -24,6 +24,7 @@ export interface ScopedToolsLike {
         deny?: string[];
         allow?: string[];
     }) => () => void;
+    getAll?: () => readonly ToolSchemaLike[];
     schemas?: () => ReadonlyArray<ToolSchemaLike | [string, ToolSchemaLike?]>;
     view?: (scope?: unknown) => {
         restrictableNames?: ReadonlySet<string>;
@@ -54,15 +55,7 @@ export interface ToolRegistrationSpec {
         agent?: AgentLike;
     }) => unknown;
 }
-export interface ToolsServiceLike {
-    schemas?: () => ReadonlyArray<ToolSchemaLike | [string, ToolSchemaLike?]>;
-    view?: (scope?: unknown) => {
-        restrictableNames?: ReadonlySet<string>;
-    };
-    restrict?: (rule: {
-        deny?: string[];
-        allow?: string[];
-    }) => () => void;
+export interface ToolsServiceLike extends ScopedToolsLike {
     guard?: (fn: (exec: ToolExecutionLike) => string | undefined) => (() => void) | void;
     register?: (spec: ToolRegistrationSpec | Omit<ToolRegistrationSpec, 'execute'>, execute?: ToolRegistrationSpec['execute']) => (() => void) | void;
 }

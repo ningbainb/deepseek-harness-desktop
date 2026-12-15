@@ -68,6 +68,16 @@ function documentFixture() {
 }
 
 describe('Dafeiyu observer lease', () => {
+  it.each(['data-question-key', 'data-approval-key'])('avoids the replacement input surface %s', async attribute => {
+    const f = documentFixture()
+    f.card.removeAttribute('data-composer-card')
+    f.card.setAttribute(attribute, 'pending')
+    await f.measure()
+    expect(f.w.__dshDafeiyuProjectPosition?.(raw)).toEqual({ left: 600, top: 188 })
+    f.card.removeAttribute(attribute)
+    await f.measure()
+    expect(f.w.__dshDafeiyuProjectPosition?.(raw)).toEqual({ left: 600, top: 360 })
+  })
   it('reserves the side question above the composer and returns when it closes', async () => {
     const f = documentFixture()
     await f.measure()

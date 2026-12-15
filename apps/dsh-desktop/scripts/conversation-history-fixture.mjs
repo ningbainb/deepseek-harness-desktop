@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { createMessage, createUserMessage, expandAssistantStream } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import {
+  ArraySessionData, Context, FixtureSessionData, Session, SessionId, SessionLogOffset,
+  buildSessionHeader, checkSessionLog,
+} from '../../../shared/tests/session-fixture.ts'
 import { appendSessionLogText, findSessionLogs, readSessionLogText } from './session-log-fixture.mjs'
 
-// Shared unchanged event-generation path from the native G02.5 scroll fixture.
+// Detached replay validates the physical prefix and inherited cut. RC1 adds
+// the resume marker only to the in-memory log, even for an empty history.
+export function restoreFixtureHistory(header, inheritedEventCount, result, projections = []) {
+  const log = checkSessionLog(header.id, structuredClone(header), result.events, inheritedEventCount, result.eventState)
+  const data = new ArraySessionData(log, new FixtureSessionData(new Context()))
+  return Session.fromData(data, { mode: 'restore', projections })
+}
+
+// Shared event-generation path from the native G02.5 scroll fixture.
 // Call only after closing the owning Runtime; never fabricate Context UI data.
 export async function seedConversationHistory({ sessionId, dshHome, workspacePath, messageCount = 20, nativeTurns = false, markerPrefix = 'G02.5 turn' }) {
   const logs = await findSessionLogs(join(dshHome, 'sessions'))
@@ -24,7 +35,8 @@ export async function seedConversationHistory({ sessionId, dshHome, workspacePat
   // Desktop session creation records its permission baseline immediately.
   // Replaying that valid prefix lets the official Session implementation mint
   // the end-seed marker and all following event sequence numbers correctly.
-  const session = Session.create(SessionId(sessionId), existingEvents)
+  const session = restoreFixtureHistory(buildSessionHeader(SessionId(sessionId), { cwd: workspacePath }),
+    SessionLogOffset(0), { events: existingEvents, eventState: 'detached' })
   // A user-message-only log is still a provisional blank session in the
   // official sessionListMetadata projection. Keep one real enclosing turn
   // for the compatibility fixture: it has no per-message native turn rail,
@@ -62,11 +74,11 @@ export async function seedConversationHistory({ sessionId, dshHome, workspacePat
     if (nativeTurns) session.append('turn/end', { turn: index, reason: { kind: 'completed' } })
   }
   if (!nativeTurns) session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-  const appended = session.snapshotEvents().slice(existingEvents.length)
+  const appended = await session.readEvents(SessionLogOffset(existingEvents.length))
   assert.equal(appended.length, nativeTurns ? messageCount * 3 + 4 : messageCount + 3)
   await appendSessionLogText(logPath, `${appended.map(event => JSON.stringify(event)).join('\n')}\n`)
   for (const history of histories.filter(history => history.path !== logPath)) {
     assert.equal(await readSessionLogText(history.path), history.text, 'seeding the fixture must not alter another session')
   }
-  return { logPath, asOfSeq: session.snapshotEvents().at(-1).seq }
+  return { logPath, asOfSeq: appended.at(-1).seq }
 }

@@ -15,12 +15,13 @@ interface RegisteredSlot {
 }
 
 function runtimeContext(modelCatalog = vi.fn()) {
+  const models = { catalog: modelCatalog }
   const connection = { generation: { subscribe: vi.fn(() => () => {}) } }
   Object.defineProperty(connection, 'api', { get() { throw new Error('Legacy connection.api must not be read') } })
   return {
     on: vi.fn(() => () => {}),
-    remote: { session: { modelCatalog }, $on: vi.fn((_event: string, _callback: () => void) => () => {}) },
-    get: vi.fn((name: string) => name === 'connection' ? connection : undefined),
+    remote: { models, session: {}, $on: vi.fn((_event: string, _callback: () => void) => () => {}) },
+    get: vi.fn((name: string) => name === 'connection' ? connection : name === 'remote.models' ? models : undefined),
   }
 }
 

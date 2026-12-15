@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { restoreFixtureHistory } from '../../scripts/conversation-history-fixture.mjs'
+
+export { Session } from '../../../../shared/tests/session-fixture.ts'
 
 export { installSessionPersistenceRecovery } from '../../../../packages/dsh-desktop-compat/lib/session-recovery.js'
 export { readSessionLogText } from '../../scripts/session-log-fixture.mjs'
@@ -21,7 +24,7 @@ export const {
   createMessage, createUserMessage, freezeMessage, AssistantStreamAccumulator,
   expandAssistantStream, BlockAssembler,
 } = await import(pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-llm')))
-export const { Session, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } = await import(
+export const { SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } = await import(
   pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-session')),
 )
 const { createSessionFormatCatalogWithChildren } = await import(pathToFileURL(catalogPath))
@@ -175,8 +178,7 @@ export function assertHistory(header, inheritedEventCount, result, expectedEvent
   assert.deepEqual(result.events, expectedEvents, 'complete migrated event prefix, coordinates and streams must survive')
   assert.equal(digest(stableJson(result.events)), digest(stableJson(expectedEvents)))
   assertStreams(result.events)
-  const session = Session.fromRestore(SessionId(header.id), result.events, header,
-    inheritedEventCount, result.eventState, currentSessionMessageProjections)
+  const session = restoreFixtureHistory(header, inheritedEventCount, result, currentSessionMessageProjections)
   const messages = session.deriveMessages()
   assert.deepEqual(messages, expectedMessages, 'all message identities, sources and content must survive')
   assert.equal(digest(stableJson(messages)), digest(stableJson(expectedMessages)))

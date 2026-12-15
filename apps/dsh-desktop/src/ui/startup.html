@@ -10,34 +10,48 @@
   <body>
     <main class="launch-screen">
       <div class="atmosphere" aria-hidden="true">
-        <canvas id="whale-canvas"></canvas>
-        <span class="deep-glow"></span>
-        <span class="grain"></span>
+        <img class="skyline" src="./voyage/sea.webp" alt="" fetchpriority="high">
+        <canvas id="tide" hidden></canvas>
+        <img class="mist west" src="./voyage/mist.webp" alt="">
+        <img class="mist east" src="./voyage/mist.webp" alt="">
+        <img class="sky-whale" alt="" decoding="async" hidden>
+        <canvas id="firmament"></canvas>
+        <i class="meteor"></i><i class="meteor"></i>
+        <i class="starlight"></i><i class="starlight"></i><i class="starlight"></i>
       </div>
-
-      <header class="brand" aria-label="DeepSeek Harness Desktop">
-        <span>DeepSeek Harness</span>
-        <span class="brand-edition">Desktop</span>
+      <header class="brand" aria-label="DeepSeek Harness Desktop 社区版">
+        <svg viewBox="0 0 50 50" aria-hidden="true"><path id="whale"/></svg>
+        <span class="monogram">DSH</span>
+        <span class="brand-edition">社区版</span>
+        <span id="version">DESKTOP</span>
       </header>
 
       <section class="hero">
-        <h1>探索未至之境</h1>
-        <p class="hero-sub">Explore the Uncharted</p>
+        <h1 lang="en">DeepSeek Harness</h1>
+        <p class="hero-sub">探索未至之境</p>
 
         <div class="launch-status">
+          <div class="meter" id="startup-progress" role="progressbar" aria-label="启动进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8" data-phase="0">
+            <span class="meter-fill" id="meter-fill"></span>
+            <span class="meter-tick meter-tick-1" aria-hidden="true"></span>
+            <span class="meter-tick meter-tick-2" aria-hidden="true"></span>
+            <span class="meter-tick finish" aria-hidden="true"></span>
+            <span class="meter-tip" aria-hidden="true">
+              <img src="./voyage/poster.webp" alt="" class="poster" width="320" height="400">
+              <canvas id="dafeiyu" width="680" height="640"></canvas>
+              <span class="wish" hidden></span>
+              <svg viewBox="0 0 50 50"><use href="#whale"/></svg>
+            </span>
+          </div>
           <div class="status-line">
             <span id="status-title" aria-live="polite" aria-atomic="true">正在准备本地环境</span>
             <output id="progress-value" for="startup-progress">08%</output>
           </div>
-          <div class="meter" id="startup-progress" role="progressbar" aria-label="启动进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8" data-phase="0">
-            <span class="meter-tick meter-tick-1" aria-hidden="true"></span>
-            <span class="meter-tick meter-tick-2" aria-hidden="true"></span>
-            <span class="meter-fill" id="meter-fill"><i></i></span>
-            <span class="meter-tip" aria-hidden="true"></span>
+          <div class="status-context">
+            <p class="status-detail" id="status-detail">正在读取原有数据</p>
+            <p class="status-phase" id="status-phase" aria-live="polite" hidden></p>
+            <p class="status-ticker" id="status-ticker" aria-live="polite" hidden></p>
           </div>
-          <p class="status-detail" id="status-detail">正在读取原有数据</p>
-          <p class="status-phase" id="status-phase" aria-live="polite" hidden></p>
-          <p class="status-ticker" id="status-ticker" aria-live="polite" hidden></p>
           <ol id="startup-steps" class="startup-steps" aria-label="启动与自动修复过程" hidden>
             <li data-startup-step="full">尝试启动全部插件</li>
             <li data-startup-step="retry">自动重试完整启动</li>
@@ -48,8 +62,6 @@
           <p id="startup-guidance" class="startup-guidance" hidden></p>
         </div>
       </section>
-
-      <footer id="version">DESKTOP</footer>
     </main>
     <script type="module" src="./startup.mjs"></script>
   </body>

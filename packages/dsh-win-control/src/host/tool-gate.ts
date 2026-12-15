@@ -43,12 +43,21 @@ function extractSchemaInfo(entry: ToolSchemaLike | [string, ToolSchemaLike?]): B
   return { name: entry.name, description: entry.description ?? '', parameters: entry.parameters }
 }
 
-export function collectBridgedCatalog(tools: ToolsServiceLike | undefined): BridgedToolDescriptor[] {
-  if (!tools?.schemas) return []
+// Always read the host registry. An agent's own filtered view would omit
+// precisely the entries its restriction needs to continue denying.
+function hostEntries(tools: ToolsServiceLike | undefined): ReadonlyArray<ToolSchemaLike | [string, ToolSchemaLike?]> | null {
   try {
-    const raw = tools.schemas()
-    if (!Array.isArray(raw)) return []
-    return raw
+    const entries = typeof tools?.getAll === 'function' ? tools.getAll() : tools?.schemas?.()
+    return Array.isArray(entries) ? entries : null
+  } catch {
+    // A temporarily unloaded root is not an empty registry. Keep prior masks.
+    return null
+  }
+}
+
+export function collectBridgedCatalog(tools: ToolsServiceLike | undefined): BridgedToolDescriptor[] {
+  try {
+    return (hostEntries(tools) ?? [])
       .map(extractSchemaInfo)
       .filter((item): item is BridgedToolDescriptor => item !== null && isBridgedToolName(item.name))
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -167,16 +176,10 @@ export class WinControlGate {
   }
 
   private denyListFor(agent: AgentLike): string[] | null {
-    const tools = getHostService<ToolsServiceLike>(this.ctx, 'tools')
-    if (!tools?.schemas) return null
-    let raw: ReadonlyArray<ToolSchemaLike | [string, ToolSchemaLike?]>
-    try {
-      raw = tools.schemas()
-    } catch {
-      return null
-    }
-    if (!Array.isArray(raw)) return null
     const granted = this.isGrantedForAgent(agent)
+    if (!granted) this.revealed.delete(agent)
+    const raw = hostEntries(getHostService<ToolsServiceLike>(this.ctx, 'tools'))
+    if (!raw) return null
     const lazy = this.getSettings().plugin.lazyTools
     const deny: string[] = []
     for (const item of raw) {

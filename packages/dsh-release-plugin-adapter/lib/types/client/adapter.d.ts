@@ -1,6 +1,5 @@
 /** Desktop settings links and an independent companion display preference. */
-import type { Context } from '@deepseek-ai/cordis';
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { Context, PropsLocale } from './sdk-adapter.ts';
 import { NS, type LocaleKey } from './locales.ts';
 declare module '@deepseek-ai/dsh-client-ui-slots' {
     interface LocaleNamespaceMap {

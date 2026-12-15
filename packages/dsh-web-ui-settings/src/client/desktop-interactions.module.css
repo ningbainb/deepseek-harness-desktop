@@ -27,6 +27,10 @@
 @media (max-width: 600px) { .dialog { padding: 20px; } }
 
 .existing { display: grid; gap: 4px; max-height: 160px; overflow: auto; margin-bottom: 12px; }
-.existing button { display: grid; text-align: left; gap: 4px; }
+.existing button { display: grid; min-width: 0; text-align: left; gap: 4px; }
+.existing button:focus-visible { outline-offset: -2px; }
+.existing strong, .folder strong, .dialog p { overflow-wrap: anywhere; }
+.dialog, .field input { min-width: 0; }
+.dialog footer { flex-wrap: wrap; }
 .existing small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .existing button[aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); }

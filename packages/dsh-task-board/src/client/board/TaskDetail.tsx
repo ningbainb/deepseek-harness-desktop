@@ -9,6 +9,7 @@ import type { BoardController } from '../../core/controller.ts'
 import type { Evidence } from '../../core/runs.ts'
 import { nextRunAtMs } from '../../core/schedule.ts'
 import { ScheduleTiming } from './ScheduleTiming.tsx'
+import { TaskEdits, useTaskEdit, useWhaleTask } from './WhaleTask.tsx'
 import { reviewableExecution } from '../../core/run-feedback.ts'
 import { PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED, PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE } from '../../core/task-scheduler-contract.ts'
 import { MANUAL_STATUSES, type ExecutionRecord, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
@@ -138,6 +139,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
   const [error, setError] = useState<string>()
   const errorId = useId()
   const { enabled, nextRunAt, lastTriggeredAt } = schedule ?? {}
+  useTaskEdit(cron !== savedCron || !!error)
   // A background run advancing the next occurrence must not reset text being edited.
   useEffect(() => { setCron(savedCron); setError(undefined) }, [task.id, savedCron])
 
@@ -233,6 +235,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
 
 /** Task detail overlay. */
 export function TaskDetail({
+  onHandoff,
   controller,
   task,
   active = true,
@@ -245,6 +248,7 @@ export function TaskDetail({
 }: {
   controller: BoardController
   task: TaskRecord
+  onHandoff(): void
   active?: boolean
   evidence?: Evidence
   persistence?: PersistenceStatus
@@ -254,6 +258,7 @@ export function TaskDetail({
   workflowsLoaded: boolean
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [edits, setEdits] = useState(0)
   const focus = useDialogFocus(active)
   const [editingRule, setEditingRule] = useState<string>()
   const [wfDraft, setWfDraft] = useState<WorkflowDraftState>(() => workflowDraftFromDefinition(effectiveWorkflow(task)))
@@ -277,6 +282,8 @@ export function TaskDetail({
   // Session progress can replace a task while a user is typing. Only changes
   // to the actual rule or its inputs invalidate the current editing session.
   const editingWorkflow = editingRule !== undefined
+  const hasPendingEdits = edits > 0 || confirmDelete || editingWorkflow || wfBusy || saveError || persistence !== 'saved'
+  const island = useWhaleTask(controller, current, active, hasPendingEdits)
   const ruleVersion = () => JSON.stringify([rule, current.title, current.prompt, workflowEnabled])
   const changed = editingWorkflow && editingRule !== ruleVersion()
   const editRule = () => {
@@ -338,7 +345,7 @@ export function TaskDetail({
           </button>
         </header>
 
-        <div className={css.detailBody}>
+        <TaskEdits.Provider value={setEdits}><div className={css.detailBody}>
           <PersistenceNotice controller={controller} status={persistence} />
           {/* Keep the decision for the saved run above settings and older executions. */}
           {feedback && <RunFeedback
@@ -347,8 +354,16 @@ export function TaskDetail({
             executionId={lastExecution.id}
             {...reviewable}
           />}
+          {island?.next && <section className={css.detailSection} data-dsh-whale-next="">
+            <h4>{t('work.next')}</h4>
+            <p className={css.detailText} dir="auto">{island.next}</p>
+          </section>}
           <section className={css.detailSection}>
-            <h4>{t('detail.description')}</h4>
+            <div className={css.workflowDetailHead}>
+              <h4>{t('detail.description')}</h4>
+              {!personalRoutine && <button type="button" data-dsh-task-handoff="" className={css.linkButton}
+                disabled={hasPendingEdits || !active} onClick={onHandoff}>{t('work.journal')}</button>}
+            </div>
             <p className={css.detailText}>{current.description !== '' ? current.description : '—'}</p>
           </section>
 
@@ -537,7 +552,7 @@ export function TaskDetail({
               ))}
             </div>
           </section>
-        </div>
+        </div></TaskEdits.Provider>
 
         <footer className={css.detailFooter}>
           {personalRoutine && <span className={css.detailMeta}>{t('detail.personalRoutine')}</span>}
@@ -554,6 +569,7 @@ export function TaskDetail({
           >
             {current.executions.length === 0 ? t('detail.run') : t('detail.rerun')}
           </button>
+          {island?.action}
           <button
             type="button"
             className={`${css.ghostButton} ${reviewStyles.deleteTask}`}

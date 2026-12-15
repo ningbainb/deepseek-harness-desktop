@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { includeConversationTools } from '../conversation-tool-registry.ts'
 import { approveOnce, localConversationOwner, requireLocalOwner } from './authorization.ts'
 import { CLI_TARGETS, McpSyncError } from './formats.ts'
 import { McpSync } from './transaction.ts'
@@ -102,5 +103,5 @@ export function createDesktopMcpSyncTool(ctx: Context, sync: McpSync) {
 
 export function registerDesktopMcpSyncTool(ctx: Context): () => void {
   const sync = McpSync.desktop()
-  return ctx.tools.register(createDesktopMcpSyncTool(ctx, sync), { when: ({ agent }) => Boolean(localConversationOwner(ctx, agent)) })
+  return includeConversationTools(ctx, [createDesktopMcpSyncTool(ctx, sync)], agent => Boolean(localConversationOwner(ctx, agent)))
 }

@@ -7,7 +7,7 @@ import {
 } from '../src/patch-registry.ts'
 
 const policy = {
-  today: '2026-12-10',
+  today: '2026-12-15',
   testExists: () => true,
 }
 
@@ -27,13 +27,14 @@ describe('Desktop compat patch registry', () => {
       'transcript-tool-call-balance',
     ])
     for (const entry of DESKTOP_COMPAT_PATCHES) {
-      expect(entry.appliesTo).toEqual(['cold-blank-session-checkpoint', 'live-session-title-checkpoint'].includes(entry.id)
-        ? ['0.2.0-rc.2'] : ['0.1.1-rc.1', '0.1.5-alpha.1', '0.1.5-rc.1'])
+      const checkpoint = ['cold-blank-session-checkpoint', 'live-session-title-checkpoint'].includes(entry.id)
+      expect(entry.appliesTo).toEqual(checkpoint
+        ? ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2'] : ['0.1.1-rc.1', '0.1.5-alpha.1', '0.1.5-rc.1'])
       expect(entry.applicableVersions).toEqual(entry.appliesTo)
       expect(entry.owner).toBe('desktop-platform')
       expect(entry.tests).toEqual([entry.test])
       expect(entry.test).toMatch(/^(?:packages\/dsh-desktop-compat\/tests\/.+\.spec\.ts|apps\/dsh-desktop\/test\/.+\.test\.mjs)$/u)
-      expect(entry.lastVerified).toBe('2026-12-10')
+      expect(entry.lastVerified).toBe(checkpoint ? '2026-12-15' : '2026-12-10')
     }
   })
 

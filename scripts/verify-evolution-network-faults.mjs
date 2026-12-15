@@ -48,8 +48,14 @@ async function checkSource(root, role, record) {
     '        if not child.is_relative_to(root) or child.read_bytes() != archive.read(item):',
     '            raise ValueError(f"Changed execution source: {item.filename}")',
   ].join('\n'), archivePath, join(root, role, 'sources')], { cwd: repo, windowsHide: true })
+  // Check each run against its own Git-verified manifest, even if the SDK
+  // changed between the baseline commit and the current candidate.
+  const manifest = await readJson(join(root, role, 'sources/apps/dsh-desktop/package.json'))
+  const pinned = manifest.dependencies['@deepseek-ai/dsh']
+  assert.match(pinned, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u)
+  if (role === 'stable') assert.equal(pinned, '0.2.3-alpha.2')
   for (const entry of Object.values(sdk)) {
-    assert.equal(entry.version, '0.2.3-alpha.2')
+    assert.equal(entry.version, pinned)
     assert.match(entry.sha256, /^[a-f0-9]{64}$/u)
   }
 }

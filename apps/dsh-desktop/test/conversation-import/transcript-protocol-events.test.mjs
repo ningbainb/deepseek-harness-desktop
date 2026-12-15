@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createFixtureSession } from '../../../../shared/tests/session-fixture.ts'
 
 import {
   convertExternalEventsToDshEvents,
@@ -13,7 +14,7 @@ import {
   TOOL_STATUS,
 } from '../../src/conversation-import/schema.mjs'
 
-test('Transcript Protocol converts ExternalConversationV2 events to canonical DSH SessionEvents', () => {
+test('Transcript Protocol converts ExternalConversationV2 events to canonical DSH SessionEvents', async () => {
   const events = [
     createTranscriptEvent({
       sequence: 1,
@@ -73,8 +74,8 @@ test('Transcript Protocol converts ExternalConversationV2 events to canonical DS
 
   // The real Session constructor validates the complete seed and appends the
   // lifecycle marker itself. This is the same path used by the Host route.
-  const session = Session.create(SessionId('import-protocol-test'), dshEvents)
-  assert.equal(session.snapshotEvents().at(-1).type, 'session/end-seed')
+  const session = createFixtureSession(SessionId('import-protocol-test'), dshEvents)
+  assert.equal((await session.readEvents()).at(-1).type, 'session/end-seed')
   assert.ok(session.deriveMessages().some((message) => message.role === 'assistant'))
   assert.ok(session.deriveMessages().some((message) => message.role === 'tool' && message.content[0]?.type === 'text'))
 
@@ -105,7 +106,7 @@ test('Transcript Protocol redacts tool arguments before writing session surfaces
   assert.match(serialized, /REDACTED_(?:AUTH|SECRET)/u)
 })
 
-test('Transcript Protocol bounds an oversized seed and leaves a valid Session', () => {
+test('Transcript Protocol bounds an oversized seed and leaves a valid Session', async () => {
   const events = Array.from({ length: 500 }, (_, index) => createTranscriptEvent({
     sequence: index + 1,
     type: EVENT_TYPES.MESSAGE,
@@ -122,7 +123,7 @@ test('Transcript Protocol bounds an oversized seed and leaves a valid Session', 
 
   assert.equal(dshEvents.truncated, true)
   assert.ok(dshEvents.byteLength <= 24 * 1024 * 1024)
-  const session = Session.create(SessionId('import-large'), dshEvents)
-  assert.equal(session.snapshotEvents().at(-1).type, 'session/end-seed')
+  const session = createFixtureSession(SessionId('import-large'), dshEvents)
+  assert.equal((await session.readEvents()).at(-1).type, 'session/end-seed')
   assert.ok(session.deriveMessages().some((message) => message.content?.[0]?.text?.includes('safe size limit')))
 })

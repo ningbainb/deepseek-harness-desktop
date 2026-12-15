@@ -1156,7 +1156,7 @@ Candidate Matrix 原来只识别单引号包裹、以单层通配结尾的目录
 
 ## 桌面界面与官方 SDK
 
-产品锁定的官方 `dsh-client-ui-primitives@0.2.3-alpha.2` 提供按钮状态、主题变量和 React 弹窗的焦点规则。
+8.0.0 开发版使用官方 `dsh-client-ui-primitives@0.3.0-rc.2` 提供的按钮状态、主题变量和 React 弹窗焦点规则。下表记录的是 `0.2.3-alpha.2` 对应提交的 Windows 专项验证。
 
 | 提交 | 用户可见的行为 | Windows 专项验证 |
 | --- | --- | --- |

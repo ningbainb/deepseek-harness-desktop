@@ -1,8 +1,117 @@
 diff --git a/lib/client-registry.js b/lib/client-registry.js
-index 5e5a820..c73e16b 100644
+index 5e5a820..9694cca 100644
 --- a/lib/client-registry.js
 +++ b/lib/client-registry.js
-@@ -19253,16 +19253,17 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+@@ -6828,10 +6828,19 @@ window.__ModuleLoader__.load({
+ 		* sidebar without the Host Remote assembly must degrade to "no control"
+ 		* instead of taking a render down with it, so the read is guarded.
+ 		*/
+ 		function remoteOf(ctx) {
+ 			try {
++				const files = ctx.get("remote.desktopFiles")
++				if (files !== undefined) {
++					if (typeof files.canOpen !== "function" || typeof files.applications !== "function" || typeof files.open !== "function") return undefined
++					return {
++						canOpenWorkspacePath: () => files.canOpen(),
++						workspacePathApplications: request => files.applications(request),
++						openWorkspacePath: request => files.open(request),
++					}
++				}
+ 				const session = ctx.get("remote")?.session;
+ 				return session !== void 0 && typeof session.openWorkspacePath === "function" ? session : void 0;
+ 			} catch {
+ 				return;
+ 			}
+@@ -12680,11 +12689,36 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 		* @param projections - `SessionListState.projectionsBySession`.
+ 		* @param rootId - the tree's root session (the only session that can be Lead).
+ 		*/
+ 		function teamProjectionOf(projections, rootId) {
+ 			if (rootId === void 0) return void 0;
+-			return projections?.[rootId]?.values.agentTeam;
++			const team = projections?.[rootId]?.values?.agentTeam
++			if (!team || team.enabled === false || !Array.isArray(team.tasks)) return undefined
++			if (Array.isArray(team.members)) return team
++			if (team.enabled !== true) return undefined
++			// RC1 publishes the board without a roster. Follow only this root"s
++			// continuable children. Names are labels, never task mutation identities.
++			const members = [
++				{ id: rootId, name: "lead", role: "lead", phase: "active", assignmentId: rootId },
++			]
++			const pending = [{ id: rootId, path: "" }]
++			const seen = new Set([rootId])
++			for (const parent of pending) {
++				const children = projections?.[parent.id]?.values?.subagentCatalog
++				if (!Array.isArray(children)) continue
++				for (const child of children) {
++					if (child?.mode !== "continuable" || typeof child.id !== "string" || !child.id || seen.has(child.id)) continue
++					seen.add(child.id)
++					const path = parent.path !== undefined && typeof child.name === "string" && child.name
++						? (parent.path ? parent.path + "/" + child.name : child.name) : undefined
++					members.push({ id: child.id, name: path ?? child.id, role: "teammate", phase: "active", assignmentId: child.id })
++					pending.push({ id: child.id, path })
++				}
++			}
++			const tasks = team.tasks.map(task => task.ownerName === undefined && task.ownerId !== undefined
++				? { ...task, ownerName: task.ownerId } : task)
++			return { ...team, members, tasks }
+ 		}
+ 		/**
+ 		* Overlay runtime activity onto the durable roster.
+ 		*
+ 		* Status precedence is deliberately narrow: the durable phase wins for the two
+@@ -12700,10 +12734,11 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 		*/
+ 		function teamMembersOf(team, live, byId) {
+ 			if (team === void 0) return [];
+ 			return team.members.map((member) => ({
+ 				id: member.id,
++				...member.assignmentId === void 0 ? {} : { assignmentId: member.assignmentId },
+ 				name: member.name,
+ 				role: member.role,
+ 				phase: member.phase,
+ 				status: memberStatus(member, live, byId),
+ 				diagnostics: member.error === void 0 ? [] : [member.error]
+@@ -16196,11 +16231,11 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 				}), props.members.map((member) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Pill, {
+ 					className: clsx(tasks_graph_module_css_default.taskOwnerPill, props.owner === member.name && tasks_graph_module_css_default.taskOwnerPillActive),
+ 					active: props.owner === member.name,
+ 					disabled: props.disabled,
+ 					onClick: () => {
+-						props.onPick(member.name);
++						props.onPick(member.assignmentId ?? member.name);
+ 					},
+ 					children: member.name
+ 				}, member.id))]
+ 			});
+ 		}
+@@ -18076,18 +18111,24 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 				setBusy("saving");
+ 				setError(null);
+ 				setSaved(false);
+ 				try {
+ 					if (ctx.sessions.fork === void 0) throw new Error("session fork is unavailable");
++					const source = ctx.sessions.binding?.(scope.sessionId);
+ 					const newId = await ctx.sessions.fork({
+ 						sessionId: threadId,
+ 						increaseTitle: true
+ 					});
+ 					const title = summary === void 0 ? "" : threadDisplayTitle(summary.displayTitle).trim();
++					const workspace = ctx.get("uiWorkspace")
++					const current = ctx.sessions.list.getSnapshot().byId[scope.sessionId]
++					if (source === ctx.sessions.binding?.(scope.sessionId) && current && (current.retainedBy === undefined || (current.retainedBy.mainView ?? 0) > 0)) {
++						if (typeof workspace?.openSession === "function") workspace.openSession(newId)
++						else ctx.sessions.open?.(newId)
++					}
+ 					const binding = ctx.sessions.binding?.(newId);
+ 					if (binding !== void 0 && title !== "") await binding.session.rename(title);
+-					ctx.sessions.open?.(newId);
+ 					setSaved(true);
+ 				} catch (cause) {
+ 					setError(cause instanceof Error ? cause.message : String(cause));
+ 				} finally {
+ 					setBusy(null);
+@@ -19253,16 +19294,17 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
  		function parseDesktopEnv() {
  			if (cached !== void 0) return cached;
  			const hasWindow = typeof window !== "undefined";
@@ -24,7 +133,7 @@ index 5e5a820..c73e16b 100644
  				titlebarInset: parseTitlebarInset(params.get("dsh-desktop-titlebar-inset"))
  			};
  			return cached;
-@@ -23059,11 +23060,38 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+@@ -23059,11 +23101,38 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
  		*/
  		/**
  		* Client plugin body.
@@ -64,10 +173,119 @@ index 5e5a820..c73e16b 100644
  				const offEn = ctx.locale.register(LOCALE_NS, "en", en);
  				return () => {
 diff --git a/lib/client.js b/lib/client.js
-index 316d8b4..947faac 100644
+index 316d8b4..8e6a874 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -19253,16 +19253,17 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+@@ -6828,10 +6828,19 @@ window.__ModuleLoader__.load({
+ 		* sidebar without the Host Remote assembly must degrade to "no control"
+ 		* instead of taking a render down with it, so the read is guarded.
+ 		*/
+ 		function remoteOf(ctx) {
+ 			try {
++				const files = ctx.get("remote.desktopFiles")
++				if (files !== undefined) {
++					if (typeof files.canOpen !== "function" || typeof files.applications !== "function" || typeof files.open !== "function") return undefined
++					return {
++						canOpenWorkspacePath: () => files.canOpen(),
++						workspacePathApplications: request => files.applications(request),
++						openWorkspacePath: request => files.open(request),
++					}
++				}
+ 				const session = ctx.get("remote")?.session;
+ 				return session !== void 0 && typeof session.openWorkspacePath === "function" ? session : void 0;
+ 			} catch {
+ 				return;
+ 			}
+@@ -12680,11 +12689,36 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 		* @param projections - `SessionListState.projectionsBySession`.
+ 		* @param rootId - the tree's root session (the only session that can be Lead).
+ 		*/
+ 		function teamProjectionOf(projections, rootId) {
+ 			if (rootId === void 0) return void 0;
+-			return projections?.[rootId]?.values.agentTeam;
++			const team = projections?.[rootId]?.values?.agentTeam
++			if (!team || team.enabled === false || !Array.isArray(team.tasks)) return undefined
++			if (Array.isArray(team.members)) return team
++			if (team.enabled !== true) return undefined
++			// RC1 publishes the board without a roster. Follow only this root"s
++			// continuable children. Names are labels, never task mutation identities.
++			const members = [
++				{ id: rootId, name: "lead", role: "lead", phase: "active", assignmentId: rootId },
++			]
++			const pending = [{ id: rootId, path: "" }]
++			const seen = new Set([rootId])
++			for (const parent of pending) {
++				const children = projections?.[parent.id]?.values?.subagentCatalog
++				if (!Array.isArray(children)) continue
++				for (const child of children) {
++					if (child?.mode !== "continuable" || typeof child.id !== "string" || !child.id || seen.has(child.id)) continue
++					seen.add(child.id)
++					const path = parent.path !== undefined && typeof child.name === "string" && child.name
++						? (parent.path ? parent.path + "/" + child.name : child.name) : undefined
++					members.push({ id: child.id, name: path ?? child.id, role: "teammate", phase: "active", assignmentId: child.id })
++					pending.push({ id: child.id, path })
++				}
++			}
++			const tasks = team.tasks.map(task => task.ownerName === undefined && task.ownerId !== undefined
++				? { ...task, ownerName: task.ownerId } : task)
++			return { ...team, members, tasks }
+ 		}
+ 		/**
+ 		* Overlay runtime activity onto the durable roster.
+ 		*
+ 		* Status precedence is deliberately narrow: the durable phase wins for the two
+@@ -12700,10 +12734,11 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 		*/
+ 		function teamMembersOf(team, live, byId) {
+ 			if (team === void 0) return [];
+ 			return team.members.map((member) => ({
+ 				id: member.id,
++				...member.assignmentId === void 0 ? {} : { assignmentId: member.assignmentId },
+ 				name: member.name,
+ 				role: member.role,
+ 				phase: member.phase,
+ 				status: memberStatus(member, live, byId),
+ 				diagnostics: member.error === void 0 ? [] : [member.error]
+@@ -16196,11 +16231,11 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 				}), props.members.map((member) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Pill, {
+ 					className: clsx(tasks_graph_module_css_default.taskOwnerPill, props.owner === member.name && tasks_graph_module_css_default.taskOwnerPillActive),
+ 					active: props.owner === member.name,
+ 					disabled: props.disabled,
+ 					onClick: () => {
+-						props.onPick(member.name);
++						props.onPick(member.assignmentId ?? member.name);
+ 					},
+ 					children: member.name
+ 				}, member.id))]
+ 			});
+ 		}
+@@ -18076,18 +18111,24 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+ 				setBusy("saving");
+ 				setError(null);
+ 				setSaved(false);
+ 				try {
+ 					if (ctx.sessions.fork === void 0) throw new Error("session fork is unavailable");
++					const source = ctx.sessions.binding?.(scope.sessionId);
+ 					const newId = await ctx.sessions.fork({
+ 						sessionId: threadId,
+ 						increaseTitle: true
+ 					});
+ 					const title = summary === void 0 ? "" : threadDisplayTitle(summary.displayTitle).trim();
++					const workspace = ctx.get("uiWorkspace")
++					const current = ctx.sessions.list.getSnapshot().byId[scope.sessionId]
++					if (source === ctx.sessions.binding?.(scope.sessionId) && current && (current.retainedBy === undefined || (current.retainedBy.mainView ?? 0) > 0)) {
++						if (typeof workspace?.openSession === "function") workspace.openSession(newId)
++						else ctx.sessions.open?.(newId)
++					}
+ 					const binding = ctx.sessions.binding?.(newId);
+ 					if (binding !== void 0 && title !== "") await binding.session.rename(title);
+-					ctx.sessions.open?.(newId);
+ 					setSaved(true);
+ 				} catch (cause) {
+ 					setError(cause instanceof Error ? cause.message : String(cause));
+ 				} finally {
+ 					setBusy(null);
+@@ -19253,16 +19294,17 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
  		function parseDesktopEnv() {
  			if (cached !== void 0) return cached;
  			const hasWindow = typeof window !== "undefined";
@@ -89,7 +307,7 @@ index 316d8b4..947faac 100644
  				titlebarInset: parseTitlebarInset(params.get("dsh-desktop-titlebar-inset"))
  			};
  			return cached;
-@@ -23059,11 +23060,38 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
+@@ -23059,11 +23101,38 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
  		*/
  		/**
  		* Client plugin body.
@@ -329,22 +547,265 @@ index 260e87d..f81521c 100644
    const agentOpenRegistry = new AgentOpenRegistry()
  
 diff --git a/package.json b/package.json
-index 619bcb5..440dcd2 100644
+index 619bcb5..fbfc842 100644
 --- a/package.json
 +++ b/package.json
-@@ -77,13 +77,15 @@
+@@ -76,27 +76,29 @@
+     "locale/*.json"
    ],
    "license": "MIT",
    "peerDependencies": {
      "@deepseek-ai/cordis": "^4.0.4",
-     "@deepseek-ai/dsh-agent": "^0.2.0-rc.1",
-+    "@deepseek-ai/dsh-client-connection": "^0.2.1-rc.2",
-     "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-client-ui-primitives": "^0.2.0-rc.1",
-+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-client-ui-settings": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-client-ui-sidebar-right": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.1",
-     "@deepseek-ai/dsh-invariants": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-agent": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-client-ui-primitives": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-client-ui-settings": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-client-ui-sidebar-right": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-invariants": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-llm": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-session": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-settings": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-subagent": "^0.2.0-rc.1",
+-    "@deepseek-ai/dsh-tools": "^0.2.0-rc.1",
++    "@deepseek-ai/dsh-agent": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-connection": "^0.2.1-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-primitives": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-settings": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-sidebar-right": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-invariants": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-llm": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-session": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-settings": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-subagent": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-tools": "^0.2.0-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
+     "@huanlin/dsh-plugin-better-locale": "^0.1.0",
+-    "react": "^18.2.0",
+-    "react-dom": "^18.2.0"
++    "react": "^18.2.0 || 19.3.1",
++    "react-dom": "^18.2.0 || 19.3.1"
+   },
+   "peerDependenciesMeta": {
+     "@huanlin/dsh-plugin-better-locale": {
+       "optional": true
+     },
+diff --git a/src/client/team-projection.ts b/src/client/team-projection.ts
+index ee5ebaa..fb40a47 100644
+--- a/src/client/team-projection.ts
++++ b/src/client/team-projection.ts
+@@ -45,10 +45,11 @@ import type {
+  * unnoticed.
+  */
+ export interface TeamMemberRow {
+   /** The member's session id (the teammate's child session under the lead). */
+   id: string
++  assignmentId?: string
+   name: string
+   role: 'lead' | 'teammate'
+   /** Durable lifecycle, as the projection publishes it. */
+   phase: SidebarTeamMemberProjection['phase']
+   /** Derived display status: durable phase wins, else the live activity flag. */
+@@ -74,11 +75,36 @@ export interface TeamMemberRow {
+ export function teamProjectionOf(
+   projections: SidebarSessionList['projectionsBySession'],
+   rootId: string | undefined,
+ ): SidebarTeamProjection | undefined {
+   if (rootId === undefined) return undefined
+-  return projections?.[rootId]?.values.agentTeam
++  const team = projections?.[rootId]?.values?.agentTeam
++  if (!team || team.enabled === false || !Array.isArray(team.tasks)) return undefined
++  if (Array.isArray(team.members)) return team as SidebarTeamProjection
++  if (team.enabled !== true) return undefined
++  // RC1 publishes the board without a roster. Follow only this root's
++  // continuable children. Names are labels, never task mutation identities.
++  const members: SidebarTeamMemberProjection[] = [
++    { id: rootId, name: 'lead', role: 'lead', phase: 'active', assignmentId: rootId },
++  ]
++  const pending: Array<{ id: string; path?: string }> = [{ id: rootId, path: '' }]
++  const seen = new Set([rootId])
++  for (const parent of pending) {
++    const children = projections?.[parent.id]?.values?.subagentCatalog
++    if (!Array.isArray(children)) continue
++    for (const child of children) {
++      if (child?.mode !== 'continuable' || typeof child.id !== 'string' || !child.id || seen.has(child.id)) continue
++      seen.add(child.id)
++      const path = parent.path !== undefined && typeof child.name === 'string' && child.name
++        ? (parent.path ? parent.path + '/' + child.name : child.name) : undefined
++      members.push({ id: child.id, name: path ?? child.id, role: 'teammate', phase: 'active', assignmentId: child.id })
++      pending.push({ id: child.id, path })
++    }
++  }
++  const tasks = team.tasks.map(task => task.ownerName === undefined && task.ownerId !== undefined
++    ? { ...task, ownerName: task.ownerId } : task)
++  return { ...team, members, tasks }
+ }
+ 
+ /**
+  * Overlay runtime activity onto the durable roster.
+  *
+@@ -99,10 +125,11 @@ export function teamMembersOf(
+   byId: Readonly<Record<string, SidebarSessionSummary | undefined>>,
+ ): TeamMemberRow[] {
+   if (team === undefined) return []
+   return team.members.map(member => ({
+     id: member.id,
++    ...(member.assignmentId === undefined ? {} : { assignmentId: member.assignmentId }),
+     name: member.name,
+     role: member.role,
+     phase: member.phase,
+     status: memberStatus(member, live, byId),
+     diagnostics: member.error === undefined ? [] : [member.error],
+diff --git a/src/client/TaskWindow.tsx b/src/client/TaskWindow.tsx
+index 8a06c70..dbf6567 100644
+--- a/src/client/TaskWindow.tsx
++++ b/src/client/TaskWindow.tsx
+@@ -85,11 +85,11 @@ function OwnerPicker(props: {
+         <Pill
+           key={member.id}
+           className={clsx(css.taskOwnerPill, props.owner === member.name && css.taskOwnerPillActive)}
+           active={props.owner === member.name}
+           disabled={props.disabled}
+-          onClick={() => { props.onPick(member.name) }}
++          onClick={() => { props.onPick(member.assignmentId ?? member.name) }}
+         >
+           {member.name}
+         </Pill>
+       ))}
+     </div>
+diff --git a/src/context-types.ts b/src/context-types.ts
+index b49824b..300ffdb 100644
+--- a/src/context-types.ts
++++ b/src/context-types.ts
+@@ -137,10 +137,11 @@ export interface SidebarSlotsService {
+ }
+ 
+ /** The client session list row the sidebar reads (cwd for the explorer). */
+ export interface SidebarSessionSummary {
+   id: string
++  retainedBy?: { mainView?: number }
+   cwd?: string
+   displayTitle: string
+   /** Coarse durable origin for navigation filtering (subagent children). */
+   origin?: 'subagent'
+   /** Durable direct parent session id (present on subagent children). */
+@@ -400,10 +401,11 @@ export interface SidebarTeamMemberView {
+  * One durable roster row of the Lead Session's `agentTeam` projection. Phase
+  * is the DURABLE lifecycle (the Lead row is always `active`); turn activity is
+  * overlaid from the session's own status (see ./client/team-projection.ts).
+  */
+ export interface SidebarTeamMemberProjection {
++  assignmentId?: string
+   /** The member's session id (the teammate's child session under the lead). */
+   id: string
+   name: string
+   role: 'lead' | 'teammate'
+   phase: 'provisioning' | 'active' | 'failed'
+@@ -416,10 +418,11 @@ export interface SidebarTeamMemberProjection {
+  * phases, member errors, the non-deleted task views (0.1.6's `TeamView` shape,
+  * enriched per task exactly like the service's own views), and the first
+  * rejected Team record when the board had to stop at its last valid state.
+  */
+ export interface SidebarTeamProjection {
++  enabled?: boolean
+   members: readonly SidebarTeamMemberProjection[]
+   tasks: readonly SidebarTeamTaskView[]
+   failure?: string
+ }
+ 
+@@ -429,10 +432,11 @@ export interface SidebarTeamTaskView {
+   revision: number
+   subject: string
+   description: string
+   status: 'pending' | 'in_progress' | 'completed' | 'deleted'
+   ownerName?: string
++  ownerId?: string
+   blockedBy: string[]
+   writeScopes: string[]
+   ready: boolean
+   writeScopeWarnings: string[]
+ }
+@@ -522,18 +526,19 @@ export interface SidebarSessionList {
+ /** One session's projection values, as the client snapshot publishes them. */
+ export interface SidebarProjectionSnapshot {
+   values: {
+     subagentCatalog?: readonly SidebarSubagentCatalogEntry[]
+     /** The Lead Session's team board (only the team's Lead carries one). */
+-    agentTeam?: SidebarTeamProjection
++    agentTeam?: SidebarTeamProjection | (Omit<SidebarTeamProjection, 'members'> & { enabled: boolean; members?: never })
+   }
+   state: 'idle' | 'loading' | 'ready' | 'error'
+   error: { code?: string; message?: string } | null
+ }
+ 
+ /** One direct-child row of the host's `subagentCatalog` projection. */
+ export interface SidebarSubagentCatalogEntry {
++  name?: string
+   /** Child session id (`childId` in the durable event). */
+   id: string
+   /** Epoch ms the child was created. */
+   createdAt: number
+   /** `unknown` keeps a child visible without claiming continuation support. */
+diff --git a/src/client/open-in-app.ts b/src/client/open-in-app.ts
+index 6ab2e2b..70ffaac 100644
+--- a/src/client/open-in-app.ts
++++ b/src/client/open-in-app.ts
+@@ -93,10 +93,23 @@ function appLabel(id: string): string {
+  * sidebar without the Host Remote assembly must degrade to "no control"
+  * instead of taking a render down with it, so the read is guarded.
+  */
+ function remoteOf(ctx: CtxLike): SessionRemote | undefined {
+   try {
++    const files = ctx.get('remote.desktopFiles') as {
++      canOpen: SessionRemote['canOpenWorkspacePath']
++      applications: SessionRemote['workspacePathApplications']
++      open: SessionRemote['openWorkspacePath']
++    } | undefined
++    if (files !== undefined) {
++      if (typeof files.canOpen !== 'function' || typeof files.applications !== 'function' || typeof files.open !== 'function') return undefined
++      return {
++        canOpenWorkspacePath: () => files.canOpen(),
++        workspacePathApplications: request => files.applications(request),
++        openWorkspacePath: request => files.open(request),
++      }
++    }
+     const remote = ctx.get('remote') as { session?: SessionRemote } | undefined | null
+     const session = remote?.session
+     return session !== undefined && typeof session.openWorkspacePath === 'function' ? session : undefined
+   } catch {
+     return undefined
+diff --git a/src/client/SideChatView.tsx b/src/client/SideChatView.tsx
+index 91464b7..25e5e5e 100644
+--- a/src/client/SideChatView.tsx
++++ b/src/client/SideChatView.tsx
+@@ -668,17 +668,23 @@ export function SideChatView(props: {
+     try {
+       // NOTE: fork must stay a METHOD call — `ctx.sessions.fork` is the
+       // client-runtime sessions service, and an unbound reference loses
+       // `this` (its fork reads this.list for the title bump).
+       if (ctx.sessions.fork === undefined) throw new Error('session fork is unavailable')
++      const source = ctx.sessions.binding?.(scope.sessionId)
+       const newId = await ctx.sessions.fork({ sessionId: threadId, increaseTitle: true })
+       const title = summary === undefined ? '' : threadDisplayTitle(summary.displayTitle).trim()
++      const workspace = ctx.get('uiWorkspace') as { openSession?(id: string): void } | undefined
++      const current = ctx.sessions.list.getSnapshot().byId[scope.sessionId]
++      if (source === ctx.sessions.binding?.(scope.sessionId) && current && (current.retainedBy === undefined || (current.retainedBy.mainView ?? 0) > 0)) {
++        if (typeof workspace?.openSession === 'function') workspace.openSession(newId)
++        else ctx.sessions.open?.(newId)
++      }
+       const binding = ctx.sessions.binding?.(newId)
+       if (binding !== undefined && title !== '') {
+         await binding.session.rename(title)
+       }
+-      ctx.sessions.open?.(newId)
+       setSaved(true)
+     } catch (cause) {
+       setError(cause instanceof Error ? cause.message : String(cause))
+     } finally {
+       setBusy(null)

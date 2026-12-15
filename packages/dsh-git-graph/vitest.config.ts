@@ -1,7 +1,8 @@
 import { defineConfig } from 'vitest/config'
-import { suppressMissingPublishedSdkSourceMapWarnings } from '../../shared/vitest-sdk.ts'
+import { sdkClientAliases, suppressMissingPublishedSdkSourceMapWarnings } from '../../shared/vitest-sdk.ts'
 
 export default defineConfig({
+  resolve: { alias: sdkClientAliases },
   plugins: [suppressMissingPublishedSdkSourceMapWarnings()],
   test: {
     include: ['tests/**/*.spec.{ts,tsx}'],

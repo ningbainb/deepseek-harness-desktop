@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { resolveOfficialRuntimeClosure, resolvePackageRoot } from '../src/profile.mjs'
+import { resolveOfficialRuntimeClosure, resolvePackageRoot, resolveStartupClosure, resolveStartupPackages, resolveRuntimePackages } from '../src/profile.mjs'
 
 test('Packaged resolution starts at the physical SDK tree rather than a virtual ASAR identity', async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-profile-asar-resolution-')))
@@ -43,6 +43,7 @@ test('CLI closure preserves nested packages, physical junctions, outer fallbacks
     const physical = join(home, 'store', 'linked')
     await manifest(physical, '@deepseek-ai/linked', { '@deepseek-ai/dsh': '1' })
     await symlink(physical, join(nested, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+    assert.deepEqual([...await resolveStartupClosure(anchor)], [...resolveOfficialRuntimeClosure(anchor)])
     assert.deepEqual([...resolveOfficialRuntimeClosure(anchor)], [
       ['@deepseek-ai/dsh', cli],
       ['@deepseek-ai/linked', physical],
@@ -52,4 +53,8 @@ test('CLI closure preserves nested packages, physical junctions, outer fallbacks
   } finally {
     await rm(home, { recursive: true, force: true })
   }
+})
+
+test('startup and offline tools select identical installed roots in the same order', async () => {
+  assert.deepEqual([...await resolveStartupPackages()], [...resolveRuntimePackages()])
 })

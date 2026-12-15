@@ -22,6 +22,12 @@
 - **Worktree 审核**：Desktop 2.6 任务可选择 shared-workspace 或 Git Worktree；Typed Runtime Provider 提供 workspace/session 观察能力时，Host 创建受控 Worktree，详情展示有界 Evidence 并提供 Commit、Merge、Keep、二次确认 Discard；缺少能力时明确回退到 shared-workspace。
 - **系统提示词注入**：host 半边（`src/index.ts`）通过 `SystemPrompt.section` 注册 `plugin:task-board` 段（order 200），向每个 agent 声明本插件存在、能力与限制——插件在组合中（mount 后重启 DSH）即注入，移出组合（unmount 后重启）即消失，agent 无需任何外部文档就能知道如何与本看板协作。
 
+### 大肥鱼同行
+
+在「新建任务」中创建普通待办时，可勾选「关联当前工作区」。先核对工作区名称，这会确定今后的执行位置。默认不勾选，已有任务保持原归属。
+
+支持鲸屿的桌面窗口中，已归属当前工作区的待规划、待办和进行中任务可以在详情点「带到鲸屿」。先保存正在编辑的内容。鲸屿可在你确认后增加一条待办，或追加一条「下一步」交接。在任务详情查看最新交接。该入口不会启动执行、添加定时或改变原任务状态。
+
 ## 从交接到执行
 
 - 工作首页中，按 Enter 保存交接记录，编辑时按 Esc 取消。正在写的新记录会留在原任务和工作区，关闭窗口后不保留。起草下一步只引用已保存的内容。

@@ -254,3 +254,19 @@ it('isolates an AionUI render failure without blocking the conversation or the o
     expect(onSend).toHaveBeenCalledOnce()
   } finally { disposePanels(); layout.dispose() }
 })
+
+it('does not search the document for mounted columns during message updates', async () => {
+  document.body.innerHTML = '<main></main><div data-aionui-preview-col></div><div data-aionui-explorer-col></div>'
+  const dispose = mountPanels({} as never, vi.fn(), () => true)
+  try {
+    await vi.waitFor(() => expect(document.querySelector('[data-preview-probe]')).toBeTruthy())
+    const main = document.querySelector('main')!
+    const query = vi.spyOn(document, 'querySelector')
+    for (let index = 0; index < 30; index++) {
+      main.textContent = 'message ' + index
+      await Promise.resolve()
+    }
+    expect(query).not.toHaveBeenCalledWith('[data-aionui-preview-col]')
+    expect(query).not.toHaveBeenCalledWith('[data-aionui-explorer-col]')
+  } finally { dispose() }
+})

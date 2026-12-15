@@ -7,17 +7,30 @@ const result = (id = 'configured') => ({ ok: true, value: { groups: [{ id, model
 const disposers: (() => void)[] = []
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.useRealTimers() })
 
-function fixture(request = vi.fn().mockResolvedValue(result())) {
+function fixture(request = vi.fn().mockResolvedValue(result()), legacy = false) {
+  const models = legacy ? undefined : { catalog: request }
+  const session = { modelCatalog: legacy ? request : vi.fn() }
   const listeners = new Map<string, () => void>()
   const subscribe = (name: string, fn: () => void) => { listeners.set(name, fn); return () => { listeners.delete(name) } }
   const ctx = {
     on: subscribe,
-    remote: { session: { modelCatalog: request }, $on: subscribe },
-    get: () => ({ generation: { subscribe: (fn: () => void) => subscribe('generation', fn) } }),
+    remote: { models, session, $on: subscribe },
+    get: (name: string) => name === 'remote.models' ? models
+      : { generation: { subscribe: (fn: () => void) => subscribe('generation', fn) } },
     effect: (fn: () => () => void) => { disposers.push(fn()) },
   }
-  return { load: createModelCatalogLoader(ctx as never, key => zh[key]), request, listeners }
+  return { load: createModelCatalogLoader(ctx as never, key => zh[key]), request, listeners, session }
 }
+
+it('uses the legacy catalog only when the models service is absent', async () => {
+  const legacy = fixture(undefined, true)
+  expect(await legacy.load()).toEqual(result().value)
+  expect(legacy.session.modelCatalog).toHaveBeenCalledOnce()
+  const denied = fixture(vi.fn().mockResolvedValue({ ok: false, error: { message: 'denied' } }))
+  await expect(denied.load()).rejects.toThrow('denied')
+  expect(denied.request).toHaveBeenCalledOnce()
+  expect(denied.session.modelCatalog).not.toHaveBeenCalled()
+})
 
 it('refreshes a successful stale catalog immediately and only suggests a compatible same-provider route', async () => {
   const f = fixture()

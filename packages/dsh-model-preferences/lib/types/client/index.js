@@ -39,9 +39,11 @@ function currentConfig(scope) {
 }
 function catalogLoader(ctx) {
     return async () => {
-        // DSH 0.1.5 exposes the shared Host-generation catalog through the typed
-        // Remote service, the same public seam used by the official model picker.
-        const response = await ctx.remote.session.modelCatalog();
+        // Resolve the optional Cordis service at read time so older hosts can still mount.
+        const models = ctx.get('remote.models');
+        const response = await (models?.catalog
+            ? models.catalog()
+            : ctx.remote.session.modelCatalog());
         if (!response.ok)
             throw new Error(response.error?.message || 'model catalog request failed');
         return {

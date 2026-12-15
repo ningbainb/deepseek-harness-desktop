@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 import { expandSidebarTools } from './sidebar-tools-fixture.mjs'
 import { dismissVisibleStarPrompt, OPEN_STAR_PROMPT_SELECTOR } from './dismiss-onboarding-fixture.mjs'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { createCodexGrantFixture } from './model-catalog-fixture.mjs'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -69,6 +71,9 @@ async function dismissFirstRunSurfaces(page) {
 }
 
 try {
+  // The SDK only lists providers with a grant. Keep the visibility check isolated.
+  await mkdir(resolve(temporary, 'dsh-home'), { recursive: true })
+  await writeFile(resolve(temporary, 'dsh-home', '.credentials.yaml'), JSON.stringify(createCodexGrantFixture()), { mode: 0o600 })
   electronApp = await electron.launch({
     executablePath: packagedExecutable || electronPath,
     args: packagedExecutable ? [] : [resolve(appDir, 'src', 'main.mjs')],
@@ -92,6 +97,7 @@ try {
     state: 'attached',
     timeout: runtimeReadyTimeoutMs,
   })
+  await dismissFirstRunModelChooserWhenShown(page)
   await dismissFirstRunSurfaces(page)
 
   const chatGptAuth = await page.evaluate(async () => {
@@ -180,8 +186,19 @@ try {
   const directoryDialog = page.getByRole('dialog', { name: /^(选择工作区|Choose workspace)$/iu })
   await directoryDialog.waitFor({ state: 'visible' })
   await directoryDialog.getByRole('button', { name: /点击选择项目文件夹|Choose a project folder/iu }).click()
-  await page.waitForFunction(() => document.querySelector('[data-dsh-project-dialog] input')?.value === 'discovery-workspace')
+  await page.waitForFunction(() => document.querySelector('[data-dsh-project-dialog] form input')?.value === 'discovery-workspace')
   await directoryDialog.getByRole('button', { name: /^(创建项目|Create project)$/iu }).click()
+  await directoryDialog.waitFor({ state: 'hidden' })
+
+  await selectWorkspace.click()
+  const search = directoryDialog.locator('[data-dsh-project-search]')
+  await search.fill('discovery-workspace')
+  await search.press('ArrowDown')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-dsh-project-dialog] section button')
+    && document.activeElement.textContent.includes('discovery-workspace'))
+  await page.keyboard.press('Escape')
+  assert.equal(await search.inputValue(), '')
+  await search.press('Escape')
   await directoryDialog.waitFor({ state: 'hidden' })
 
   const modelTrigger = page.locator('[data-slot="conversation.input.model"] button').first()
@@ -248,8 +265,13 @@ try {
   })
   assert.equal(dockEntryGeometry.wide, 'wide', JSON.stringify(dockEntryGeometry))
   assert.match(dockEntryGeometry.text ?? '', /打开拓展坞|Open Extension Dock/u)
-  const footerActions = dockEntryGeometry.ancestry.find(ancestor => /footerActions/u.test(String(ancestor.className)))
+  const actionSlot = dockEntryGeometry.ancestry.find(ancestor => /footerActions/u.test(String(ancestor.className)))
+  assert.ok(actionSlot, JSON.stringify(dockEntryGeometry))
+  // A display:contents slot has no box. Check the containing footer in both axes.
+  const footerActions = actionSlot.display === 'contents'
+    ? dockEntryGeometry.ancestry.find(ancestor => /footArea/u.test(String(ancestor.className))) : actionSlot
   assert.ok(footerActions, JSON.stringify(dockEntryGeometry))
+  assert.ok(dockEntryGeometry.top >= footerActions.top && dockEntryGeometry.bottom <= footerActions.bottom, JSON.stringify(dockEntryGeometry))
   assert.ok(dockEntryGeometry.left >= footerActions.left, JSON.stringify(dockEntryGeometry))
   assert.ok(dockEntryGeometry.right <= footerActions.right, JSON.stringify(dockEntryGeometry))
   assert.ok(dockEntryGeometry.icon, JSON.stringify(dockEntryGeometry))
@@ -257,14 +279,25 @@ try {
   assert.ok(dockEntryGeometry.icon.right <= dockEntryGeometry.right, JSON.stringify(dockEntryGeometry))
   await page.screenshot({ path: output })
 
+  const nativeManagement = await page.locator('html[data-dsh-model-settings="ready"]').count() === 1
+  const openPlugins = async () => {
+    await pluginManagementTrigger.click()
+    if (!nativeManagement) return
+    const panel = page.locator('[data-plugin-panel]')
+    await panel.waitFor({ state: 'visible' })
+    await panel.getByText(/^(已安装|Installed)$/u).first().waitFor()
+    await panel.getByText(/^(发现|Discover)$/u).first().waitFor()
+    await dockEntryTrigger.click()
+  }
   const extensionWindowPromise = electronApp.waitForEvent('window', {
     predicate: candidate => candidate.url().includes('extensions.html'),
     timeout: 10_000,
   }).catch(() => electronApp.windows().find(candidate => candidate.url().includes('extensions.html')))
-  await pluginManagementTrigger.click()
+  await openPlugins()
   extensionWindow = await extensionWindowPromise
   assert.ok(extensionWindow, 'plugin-management shortcut did not open extensions.html')
-  await extensionWindow.locator('#plugins').waitFor({ state: 'visible' })
+  if (nativeManagement) await extensionWindow.locator('#plugins-hub-tab').click()
+  await extensionWindow.locator(nativeManagement ? '#plugins-home' : '#plugins').waitFor({ state: 'visible' })
   await extensionWindow.waitForFunction(() => document.querySelector('#plugins-hub-tab')?.getAttribute('aria-selected') === 'true')
   assert.equal(await extensionWindow.locator('#plugins-hub-tab').getAttribute('aria-selected'), 'true')
   if (pluginDockOutput) await extensionWindow.screenshot({ path: pluginDockOutput })
@@ -282,8 +315,10 @@ try {
   if (skillDockOutput) await extensionWindow.screenshot({ path: skillDockOutput })
 
   await page.bringToFront()
-  await pluginManagementTrigger.click()
-  await extensionWindow.locator('#plugins').waitFor({ state: 'visible' })
+  if (nativeManagement) await dockEntryTrigger.click()
+  else await pluginManagementTrigger.click()
+  if (nativeManagement) await extensionWindow.locator('#plugins-hub-tab').click()
+  await extensionWindow.locator(nativeManagement ? '#plugins-home' : '#plugins').waitFor({ state: 'visible' })
   assert.equal(await extensionWindow.locator('#plugins-hub-tab').getAttribute('aria-selected'), 'true')
 
   let installedMarketPlugin

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { apply, makeStatusRoute } from '../src/index.ts'
+import { ASSET_PATH, RECORD_PATH } from '../src/core/island.ts'
 import { assessPlugin, PLUGIN_IDS, STATUS_PATH } from '../src/core/contracts.ts'
 
 describe('authenticated prerequisite route', () => {
@@ -33,7 +34,10 @@ describe('authenticated prerequisite route', () => {
       effect(execute: () => (() => unknown)) { disposers.push(execute()) },
     }
     apply(ctx as never)
-    expect([...routes.keys()]).toEqual([STATUS_PATH])
+    expect([...routes.keys()]).toEqual([STATUS_PATH, ASSET_PATH, RECORD_PATH])
+    expect(routes.get(STATUS_PATH)?.methods).toEqual(['GET'])
+    expect(routes.get(ASSET_PATH)?.methods).toEqual(['GET'])
+    expect(routes.get(RECORD_PATH)?.methods).toEqual(['GET', 'POST'])
     const read = async () => (await (await routes.get(STATUS_PATH)!.fetch(new Request('http://localhost' + STATUS_PATH))).json()).plugins[2]
     expect(await read()).toMatchObject({ status: 'waiting', missing: ['browser.registerBrowserProvider'] })
     services.browser = { registerBrowserProvider() {} }

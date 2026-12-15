@@ -36,7 +36,9 @@ import {
 import { createRuntimeEventStreamDrain } from './runtime-stream-drain.mjs'
 import { consumeRuntimeReviewDeviceGate } from './runtime-review-device-gate.mjs'
 import { createRuntimeStartupTiming } from './runtime-startup-timing.mjs'
-import { installStartupSources } from './runtime-startup-sources.mjs'
+import { installStartupDirectoryResolver } from './runtime-startup-directories.mjs'
+import { installStartupManifests } from './runtime-startup-manifests.mjs'
+import { claimStartupSources } from './runtime-startup-sources.mjs'
 import { createDesktopFrontendFetch } from './runtime-frontend-assets.mjs'
 import {
   captureRelocationSessionCatalog, finalizeRuntimeReadiness, readRelocationCatalogExpectation,
@@ -51,6 +53,7 @@ import { installDesktopProfileComposition } from './runtime-profile-composition.
 import { adaptDesktopRemoteWebPatches } from './runtime-remote-web-patches.mjs'
 import { adaptRuntimeAgentTeamPatches } from './runtime-agent-team-migration.mjs'
 import { adaptDesktopBrowserComponentPatches } from './runtime-browser-component-patches.mjs'
+import { adaptComputerUseEntries, installComputerUseHandoff } from './runtime-computer-use-patches.mjs'
 import { adaptRuntimeOptionalContextSafety } from './runtime-optional-context-safety.mjs'
 import { adaptDesktopPrivacyPatches, initializeRuntimePrivacyPolicy, loadPrivacyLaunchEnvironment, readProjectedPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { createDesktopPrivacyService } from './runtime-privacy-service.mjs'
@@ -77,13 +80,18 @@ const PROFILE_ROOT_CONFIG = '# Electron-owned DSH profile root; composition is s
 const require = createRequire(import.meta.url)
 const defaultInstallAnchor = require.resolve('@deepseek-ai/dsh/package.json')
 
+function adaptPreparedDesktopPatches(patches) {
+  return adaptRuntimeOptionalContextSafety(patches).map(patch => Array.isArray(patch.insert)
+    ? { ...patch, insert: adaptComputerUseEntries(patch.insert) } : patch)
+}
+
 async function reloadDesktopProfile(ctx, rootConfig, compose) {
   const loader = ctx.get('loader')
   const rootUrl = pathToFileURL(rootConfig).href
   const entry = [...loader.entries()].find(candidate =>
     candidate.options.name === 'cordis:include' && candidate.options.config?.path === rootUrl)
   if (!entry) throw new Error('live desktop patch reload could not find the root Include entry')
-  const patches = adaptRuntimeOptionalContextSafety(prepareProfilePatches(ctx, compose(), pathToFileURL(dirname(rootConfig)).href + '/', NAME))
+  const patches = adaptPreparedDesktopPatches(prepareProfilePatches(ctx, compose(), pathToFileURL(dirname(rootConfig)).href + '/', NAME))
   const { patches: _oldPatches, ...config } = entry.options.config
   await entry.update({ config: { ...config, patches } })
 }
@@ -220,6 +228,8 @@ function createReadySignal() {
   }
 }
 
+let restoreManifests
+
 async function run() {
   // Node executes the material launcher, including during config dumps and
   // profile preparation before the Cordis context has been constructed.
@@ -261,6 +271,9 @@ async function run() {
   const adaptPrivacy = patches => adaptDesktopPrivacyPatches(patches, privacy?.getConfig() ?? initialPrivacy.config, composeEntries, launchBaseline)
   const disposeProxy = async () => { await privacy?.close(); releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
   markStartup('environment')
+  const packagedWindows = process.platform === 'win32' && basename(appRoot) === 'app.asar.unpacked'
+  // The SDK walks the installation closure while creating the profile resolution.
+  if (packagedWindows && !invocation.dumpConfig) restoreManifests = installStartupManifests(appRoot)
   const profileDir = desktopProfileDirectory(dshHome, invocation.profile)
   const installAnchor = resolveInstallAnchor(invocation.dshCliPath)
   const runtimeManifest = JSON.parse(readFileSync(installAnchor, 'utf8'))
@@ -303,7 +316,7 @@ async function run() {
   const configurationGuard = createDesktopConfigurationGuard()
   markStartup('patches')
   if (invocation.dumpConfig) {
-    process.stdout.write(stringify(composeEntries(adaptPrivacy(allPatches))))
+    process.stdout.write(stringify(adaptComputerUseEntries(composeEntries(adaptPrivacy(allPatches)))))
     await disposeProxy()
     return
   }
@@ -401,8 +414,9 @@ async function run() {
 
   // Only serve verified bytes while the shipped plugin graph is booting.
   // Runtime reloads and subsequent imports keep using the normal loader.
-  let releaseStartupSources = process.platform === 'win32' && basename(appRoot) === 'app.asar.unpacked'
-    ? installStartupSources(appRoot) : undefined
+  let releaseStartupSources = packagedWindows ? claimStartupSources(appRoot) : undefined
+  const restoreDirectories = packagedWindows
+    ? installStartupDirectoryResolver(appRoot, profile.dir) : undefined
   try {
     const ready = createReadySignal()
     ctx = await boot(NAME, rootConfig, startupPatches, async hostCtx => {
@@ -427,9 +441,10 @@ async function run() {
       installDesktopProfileComposition(hostCtx, {
         rootUrl: pathToFileURL(rootConfig).href,
         compose: () => migrationCommitted ? composeLive() : startupPatches,
-        prepare: patches => adaptRuntimeOptionalContextSafety(prepareProfilePatches(hostCtx, patches, pathToFileURL(dirname(rootConfig)).href + '/', NAME)),
-        acceptPreparedBoot: adaptRuntimeOptionalContextSafety,
+        prepare: patches => adaptPreparedDesktopPatches(prepareProfilePatches(hostCtx, patches, pathToFileURL(dirname(rootConfig)).href + '/', NAME)),
+        acceptPreparedBoot: adaptPreparedDesktopPatches,
       })
+      installComputerUseHandoff(hostCtx, pathToFileURL(rootConfig).href)
       provideCmdline(hostCtx, {
         args: invocation.args,
         exit: code => { void shutdown(code) },
@@ -522,6 +537,8 @@ async function run() {
     if (!migrationCommitted) await legacySettings.rollback()
     await disposeProxy()
     throw error
+  } finally {
+    restoreDirectories?.()
   }
 }
 
@@ -531,4 +548,9 @@ try {
   // After cleanup, the parent needs the child exit to finish startup recovery.
   const diagnostic = error instanceof Error ? error.stack ?? error.message : String(error)
   process.stderr.write(`${NAME}: ${diagnostic}\n`, () => process.exit(1))
+} finally {
+  // Release an unclaimed preload on an early return or setup failure.
+  claimStartupSources()
+  const hits = restoreManifests?.()
+  if (hits) process.stdout.write(`[runtime-manifests] reused=${hits} archived=${restoreManifests.archived}\n`)
 }

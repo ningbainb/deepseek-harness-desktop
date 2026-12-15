@@ -253,7 +253,8 @@ test('window chrome Tools IPC exposes only fixed Desktop tool surfaces', () => {
   assert.equal(normalizeToolAction('extensions'), 'extensions')
   assert.equal(normalizeToolAction('terminal'), 'terminal')
   assert.equal(normalizeToolAction('conversation-import'), 'conversation-import')
-  for (const action of ['run-command', 'open-url', '', 42]) {
+  for (const action of ['whale-game', 'whale-guide', 'whale-studio']) assert.equal(normalizeToolAction(action), action)
+  for (const action of ['run-command', 'open-url', '', 42, 'whale-settings', 'whale-../game']) {
     assert.throws(() => normalizeToolAction(action), /Tools action/)
   }
 })

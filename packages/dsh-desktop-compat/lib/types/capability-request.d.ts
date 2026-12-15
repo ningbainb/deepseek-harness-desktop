@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
+import { type ScopeKey } from '@deepseek-ai/dsh-scope';
 import { type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { ConnectorRegistryService } from './connectors/connector-registry-service.ts';
 import { tencentDocsDefinitions } from './connectors/scoped-tencent-docs.ts';
@@ -9,7 +10,7 @@ type ToolAgent = NonNullable<ToolRunContext['agent']>;
 type Registry = Pick<ConnectorRegistryService, 'conversationConnector' | 'conversationConnectorAuthorization'>;
 interface LocalRegistration {
     names: string[];
-    definitions: ToolDefinition[];
+    scope?: ScopeKey;
     approved: WeakSet<ToolAgent>;
     dispose(): void;
 }
@@ -28,7 +29,7 @@ export declare function createCapabilityBridge(ctx: Context, registry: Registry,
         service: {
             register: (id: string, definitions: readonly ToolDefinition[], producer?: Context) => () => void;
         };
-        get(id: string, agent: ToolAgent): LocalRegistration | undefined;
+        get: (id: string, agent: ToolAgent) => LocalRegistration | undefined;
         isManaged: (tool: ToolDefinition) => boolean;
         dispose(): void;
     };

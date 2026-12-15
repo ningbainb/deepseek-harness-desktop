@@ -52,7 +52,7 @@ for (const scenario of ['complete', 'missing-file', 'corrupt-file', 'corrupt-man
         await writeFile(join(root, target), value)
         completeFiles.push({ target, size: Buffer.byteLength(value), sha256: sha(value) })
       }
-      const manifest = { schemaVersion: 2, payloadKind: 'external-browser', electronVersion: '44.7.0', completeFiles }
+      const manifest = { schemaVersion: 2, payloadKind: 'external-browser', electronVersion: '44.11.5', completeFiles }
       if (scenario === 'missing-file') await rm(join(root, externalTargets[0]))
       if (scenario === 'corrupt-file') await writeFile(join(root, externalTargets[0]), 'damaged')
       if (scenario === 'same-size-bad-hash') await writeFile(join(root, externalTargets[0]), 'x'.repeat(completeFiles[0].size))
@@ -61,7 +61,7 @@ for (const scenario of ['complete', 'missing-file', 'corrupt-file', 'corrupt-man
       if (scenario === 'duplicate-target') completeFiles[3] = { ...completeFiles[2] }
       if (scenario === 'traversal') completeFiles[0].target = 'resources/../DeepSeek Harness Desktop.exe'
       if (scenario === 'wrong-kind') manifest.payloadKind = 'full-runtime'
-      if (scenario === 'wrong-version') manifest.electronVersion = '44.7.1'
+      if (scenario === 'wrong-version') manifest.electronVersion = '44.11.6'
       if (scenario === 'wrong-schema') manifest.schemaVersion = 3
       if (scenario === 'invalid-size') completeFiles[0].size = -1
       if (scenario === 'string-size') completeFiles[0].size = String(completeFiles[0].size)

@@ -43,7 +43,7 @@ export function TaskReviewSettings({ tasks, onOpenTask }: {
   const [saving, setSaving] = useState(false)
   const [draftTask, setDraftTask] = useState<DraftSelection>()
   const draftForm = useRef<HTMLFormElement>(null)
-  const draftRequest = useRef<DraftRequest>()
+  const draftRequest = useRef<DraftRequest>(undefined)
   const [loadingDraft, setLoadingDraft] = useState<DraftRequest>()
   const generationNoticeId = useId()
   const [historyOpen, setHistoryOpen] = useState(false)

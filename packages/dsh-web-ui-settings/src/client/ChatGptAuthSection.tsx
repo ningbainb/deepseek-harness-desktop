@@ -68,7 +68,7 @@ export function ChatGptAuthSection({ close, t }: ChatGptAuthSectionProps): React
   const generation = useRef(0)
   const operationPending = useRef(false)
   const viewed = useRef(false)
-  const loginAttempt = useRef<ChatGptLoginMode>()
+  const loginAttempt = useRef<ChatGptLoginMode>(undefined)
 
   useEffect(() => {
     mounted.current = true

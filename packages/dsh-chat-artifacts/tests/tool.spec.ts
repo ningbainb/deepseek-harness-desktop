@@ -3,20 +3,20 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
-import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import {
+  FixtureSessionData, SessionStore, enterFixtureSession, NativeToolRegistry, SessionProjections, SystemPrompt, ToolRuntime,
+} from './tool-sdk-adapter.ts'
 import * as artifact from '../src/index.ts'
 
 async function setup(): Promise<Context> {
   const ctx = new Context()
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(artifact)
   return ctx
 }
@@ -49,7 +49,7 @@ function textContent(result: { content: readonly { type: string; text?: string }
 describe('render_artifact registration', () => {
   it('publishes the expected schema and generic fallback intent', async () => {
     const ctx = await setup()
-    const schema = ctx.tools.schemas().find(value => value.name === 'render_artifact')
+    const schema = ctx.tools.getAll().find(value => value.name === 'render_artifact')
     expect(schema).toBeDefined()
     const properties = (schema?.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(properties).sort()).toEqual(['description', 'height', 'html', 'kind', 'mode', 'title'])
@@ -92,8 +92,8 @@ describe('render_artifact registration', () => {
 
   it('exposes only recent committed diagram identifiers in their owning session context', async () => {
     const ctx = await setup()
-    const original = ctx.sessions.create()
-    const other = ctx.sessions.create()
+    const original = enterFixtureSession(ctx)
+    const other = enterFixtureSession(ctx)
     const diagram = await renderArtifact(ctx, { title: 'First diagram', kind: 'architecture', html: '<p>Details</p>' }, original)
     if (diagram.isError || !artifact.isArtifactRecord(diagram.meta)) throw new Error('expected committed diagram')
     const firstId = diagram.meta.artifactId
@@ -113,7 +113,7 @@ describe('render_artifact registration', () => {
 describe('create_docx execution and replay', () => {
   it('keeps the editable draft in the owning conversation and returns a short model result', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create()
+    const session = enterFixtureSession(ctx)
     const body = '## 决定\r\n\r\nReview the original notes & confirm the owner.'
     const result = await renderArtifact(ctx, { title: '  会议纪要  ', body }, session, 'create_docx')
 
@@ -125,7 +125,7 @@ describe('create_docx execution and replay', () => {
 
   it('rejects empty or oversized drafts and invalid XML characters', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create()
+    const session = enterFixtureSession(ctx)
     for (const body of [' \r\n ', '审'.repeat(22_000), 'Draft\u0000text']) {
       const result = await renderArtifact(ctx, { title: 'Review notes', body }, session, 'create_docx')
       expect(result.isError).toBe(true)
@@ -144,7 +144,7 @@ describe('create_docx execution and replay', () => {
 describe('patch_artifact version history', () => {
   it('applies a patch to a restored legacy snapshot and persists a full then-current version', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create()
+    const session = enterFixtureSession(ctx)
     const prior = await renderArtifact(ctx, { title: 'Original', kind: 'flow', html: '<p>One</p>' }, session)
     expect(prior.isError).toBe(false)
     const meta: unknown = prior.meta
@@ -166,7 +166,7 @@ describe('patch_artifact version history', () => {
         turn: 1, step: 1, message: createToolResultMessage({ callId: ToolCallId('render-old'), content: [], isError: false }), meta: legacyRecord,
       } },
     ]
-    const resumed = restored.sessions.create(session.id, { seed })
+    const resumed = enterFixtureSession(restored, session.id, { seed })
     const patched = await renderArtifact(restored, {
       artifactId: legacyRecord.artifactId,
       edits: [{ oldString: 'One', newString: 'Two' }],
@@ -187,8 +187,8 @@ describe('patch_artifact version history', () => {
 
   it('refuses foreign artifacts and leaves the committed version intact after a rejected patch', async () => {
     const ctx = await setup()
-    const owning = ctx.sessions.create()
-    const other = ctx.sessions.create()
+    const owning = enterFixtureSession(ctx)
+    const other = enterFixtureSession(ctx)
     const original = await renderArtifact(ctx, { title: 'Example', kind: 'report', html: '<p>Safe</p>' }, owning)
     if (original.isError || !artifact.isArtifactRecord(original.meta)) throw new Error('expected render snapshot')
     const artifactId = original.meta.artifactId
@@ -205,7 +205,7 @@ describe('patch_artifact version history', () => {
 
   it('serializes competing updates against committed snapshots', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create()
+    const session = enterFixtureSession(ctx)
     const original = await renderArtifact(ctx, { title: 'Start', kind: 'flow', html: '<p>One</p>' }, session)
     if (!artifact.isArtifactRecord(original.meta)) throw new Error('expected render snapshot')
     const artifactId = original.meta.artifactId
@@ -284,7 +284,7 @@ describe('render_artifact execution and replay payload', () => {
 describe('editable spreadsheet tool delivery', () => {
   it('stores workbook cells only in presentation metadata', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create()
+    const session = enterFixtureSession(ctx)
     const rows = [[{ text: 'Private budget' }, { formula: '=sum(1,2)' }, { number: 5 }]]
     const result = await renderArtifact(ctx, { title: 'Workbook', rows }, session, 'create_xlsx')
     expect(result.isError).toBe(false)

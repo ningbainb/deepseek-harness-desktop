@@ -1,4 +1,13 @@
-import type { ModelCatalogModel, ModelReasoning, ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
+import type {
+  ModelCatalog,
+  ModelCatalogFailure,
+  ModelCatalogModel,
+  ModelProviderGroup,
+  ModelReasoning,
+} from '@deepseek-ai/dsh-api-settings-controller/types'
+
+export type { ModelCatalog, ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup }
 
 /** Retain the current effort for the same route. A new route starts at the catalog default. */
 export function selectionForModel(

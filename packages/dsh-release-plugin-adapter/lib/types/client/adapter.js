@@ -6,6 +6,7 @@ import { VISIBILITY_KEY, readVisible, writeVisible, installVisibility, companion
 import { openPluginSettings } from "./settings-navigation.js";
 import { installDafeiyuClearance } from "./dafeiyu-clearance.js";
 import { bindNativeFeatureSwitches } from "./native-feature-switches.js";
+import { installIsland } from "./whale-island/install.js";
 import css from './adapter.module.css';
 /** The existing suggestion marker controls CSS visibility within this session. */
 function PredictionShortcut({ t }) {
@@ -50,11 +51,25 @@ export function apply(ctx) {
     const display = installVisibility(document.documentElement, effectiveVisible());
     notifyCompanionLifecycle(window, effectiveVisible());
     const listeners = new Set();
+    let islandActive = false;
+    let island;
     const syncDisplay = () => {
         const active = effectiveVisible();
-        display.set(active);
-        notifyCompanionLifecycle(window, active);
+        // The original pet interprets a "false" lifecycle event as permission to start.
+        // Reserve the floating layer for the whole visit, suspending the full-body widget separately.
+        const reserve = active || islandActive;
+        document.documentElement.toggleAttribute('data-dsh-whale-island-active', islandActive);
+        display.set(reserve);
+        island?.showCompanion(active && !islandActive);
+        notifyCompanionLifecycle(window, reserve);
     };
+    if (!isDockSettingsDoc) {
+        island = installIsland(ctx, active => {
+            islandActive = active;
+            syncDisplay();
+        });
+        island.showCompanion(effectiveVisible());
+    }
     const update = (next) => {
         visible = next;
         syncDisplay();
@@ -70,7 +85,13 @@ export function apply(ctx) {
         const onStorage = (event) => { if (event.key === VISIBILITY_KEY || event.key === null)
             update(readVisible(storage)); };
         window.addEventListener('storage', onStorage);
-        return () => { window.removeEventListener('storage', onStorage); notifyCompanionLifecycle(window, false); display.dispose(); listeners.clear(); };
+        return () => {
+            window.removeEventListener('storage', onStorage);
+            document.documentElement.removeAttribute('data-dsh-whale-island-active');
+            notifyCompanionLifecycle(window, false);
+            display.dispose();
+            listeners.clear();
+        };
     }, 'release plugins: companion display');
     let notifyPackageSnapshot;
     if (!isDockSettingsDoc) {
@@ -90,16 +111,7 @@ export function apply(ctx) {
                     return;
                 loading = true;
                 try {
-                    const response = await fetch(DAFEIYU_WIDGET_SRC, { cache: 'no-store' });
-                    if (disposed || !hostActive || dafeiyuWindow.DafeiyuDesktopLifecycle)
-                        return;
-                    if (!response.ok) {
-                        if (attempt < 10) {
-                            clearRetry();
-                            retryTimer = setTimeout(() => { void ensureWidgetLoaded(attempt + 1); }, Math.min(2000, 350 * (attempt + 1)));
-                        }
-                        return;
-                    }
+                    // STATUS_PATH already verified the capability. Load the script once without fetching another copy first.
                     const parent = document.body ?? document.head ?? document.documentElement;
                     if (!parent || disposed || !hostActive || dafeiyuWindow.DafeiyuDesktopLifecycle)
                         return;
@@ -108,15 +120,13 @@ export function apply(ctx) {
                     const script = document.createElement('script');
                     script.src = `${DAFEIYU_WIDGET_SRC}?t=${Date.now()}`;
                     script.dataset.dshDafeiyuHotload = '1';
-                    script.onload = () => { if (!disposed)
-                        syncDisplay(); };
-                    script.onerror = () => {
-                        if (!disposed && hostActive && attempt < 6) {
-                            clearRetry();
-                            retryTimer = setTimeout(() => { void ensureWidgetLoaded(attempt + 1); }, 700);
-                        }
-                    };
-                    parent.appendChild(script);
+                    await new Promise((resolve, reject) => {
+                        script.onload = () => resolve();
+                        script.onerror = () => reject(new Error('Widget unavailable'));
+                        parent.appendChild(script);
+                    });
+                    if (!disposed)
+                        syncDisplay();
                 }
                 catch {
                     if (!disposed && hostActive && attempt < 10) {

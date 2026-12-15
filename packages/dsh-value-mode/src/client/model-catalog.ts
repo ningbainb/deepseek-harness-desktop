@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalogFailure, ModelProviderGroup } from './model-sdk-adapter.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { ValueModeLocaleKey } from './locales.ts'
 
@@ -64,7 +65,11 @@ export function createModelCatalogLoader(ctx: Context, translate: (key: ValueMod
     })
     const operation = Promise.race([
       Promise.resolve().then(async () => {
-        const response = await ctx.remote.session.modelCatalog()
+        // Resolve the optional Cordis service at read time so older hosts can still mount.
+        const models = ctx.get('remote.models') as typeof ctx.remote.models | undefined
+        const response = await (models?.catalog
+          ? models.catalog()
+          : (ctx.remote.session as typeof ctx.remote.session & { modelCatalog: typeof ctx.remote.models.catalog }).modelCatalog())
         if (!response.ok) throw new Error(response.error.message || translate('catalogLoadFailed'))
         return { groups: response.value.groups ?? [], failures: response.value.failures ?? [] }
       }),

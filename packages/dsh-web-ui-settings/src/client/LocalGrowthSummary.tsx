@@ -515,6 +515,9 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
   const [growthError, setGrowthError] = useState<'dockGrowthConversationConflict' | 'dockGrowthConversationSaveFailed'>()
   const growthMutation = useRef<AbortController | undefined>(undefined)
   const [refresh, setRefresh] = useState(0)
+  // The report reads all sources itself. Late summary GETs must not discard
+  // its timestamp or cancel a period the user just selected.
+  const [reportRevision, setReportRevision] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -565,11 +568,10 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
       const payload = record(await response.json())
       const current = parse(payload)
       if (controller.signal.aborted) return
-      if (response.status === 409 && current) {
+      if ((response.status === 409 || response.ok) && current) {
         update(current)
-        setGrowthError('dockGrowthConversationConflict')
-      } else if (response.ok && current) {
-        update(current)
+        setReportRevision(value => value + 1)
+        if (response.status === 409) setGrowthError('dockGrowthConversationConflict')
       } else {
         setGrowthError('dockGrowthConversationSaveFailed')
       }
@@ -831,7 +833,7 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
       </section>
     </div>
     {skills && <SkillActivity skills={skills} t={t} />}
-    <GrowthReportDisclosure t={t} snapshot={`${refresh}:${conversation?.revision ?? ''}:${memory?.revision ?? ''}:${tasks?.revision ?? ''}`} />
+    <GrowthReportDisclosure t={t} snapshot={`${refresh}:${reportRevision}`} />
   </>
 }
 

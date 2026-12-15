@@ -7,6 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { zstdCompressSync } from 'node:zlib'
+import { PersistedSessionDataService, Session } from './fixtures/session-sdk-adapter.mjs'
+import { restoreFixtureHistory } from '../scripts/conversation-history-fixture.mjs'
 
 import { createRuntimePipeIdentity, createRuntimePipeServer, RuntimePipeClient } from '../src/runtime-pipe.mjs'
 import { MAX_FRAME_BYTES } from '../src/runtime-pipe-framing.mjs'
@@ -20,7 +22,7 @@ const catalogRequire = createRequire(catalogPath)
 const JsonlSessionPersistence = await import(pathToFileURL(backendPath))
 const { Context } = await import(pathToFileURL(baseRequire.resolve('@deepseek-ai/cordis')))
 const { createMessage, createUserMessage } = await import(pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-llm')))
-const { Session, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } = await import(
+const { SessionLogOffset, SESSION_FORMAT_VERSION } = await import(
   pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-session')),
 )
 const { releasedV3SessionFormatCodec: releasedV3Codec } = await import(
@@ -94,16 +96,15 @@ function assertDense(events) {
   events.forEach((event, index) => assert.equal(event.seq, index, `gap or duplicate at event ${index}`))
 }
 
-function assertHistory(header, inheritedEventCount, result, expectedEvents, expectedMessages) {
+function assertHistory(header, inheritedEventCount, result, expectedEvents, expectedMessages, writableData) {
   assert.equal(header.version, 4)
   assert.equal(inheritedEventCount, 0)
   assertDense(result.events)
   assert.deepEqual(result.events, expectedEvents, 'all events, coordinates, streams and identities must survive')
   assert.equal(digest(stableJson(result.events)), digest(stableJson(expectedEvents)), 'full event hash mismatch')
-  const session = Session.fromRestore(
-    SessionId(header.id), result.events, header, inheritedEventCount, result.eventState,
-    currentSessionMessageProjections,
-  )
+  const session = writableData
+    ? Session.fromData(writableData, { mode: 'restore', projections: currentSessionMessageProjections })
+    : restoreFixtureHistory(header, inheritedEventCount, result, currentSessionMessageProjections)
   const messages = session.deriveMessages()
   assert.deepEqual(messages, expectedMessages, 'derived user and assistant messages must be complete and ordered')
   assert.equal(digest(stableJson(messages)), digest(stableJson(expectedMessages)), 'full message hash mismatch')
@@ -123,7 +124,7 @@ function assertHistory(header, inheritedEventCount, result, expectedEvents, expe
 test('strict official V3 migration preserves 5MiB history through write, fresh reopen and real duplex snapshots', {
   timeout: 60_000,
 }, async context => {
-  assert.equal(SESSION_FORMAT_VERSION, 4, 'this regression fixture targets the installed rc.2 v4 reader')
+  assert.equal(SESSION_FORMAT_VERSION, 4, 'this regression fixture targets the installed RC1 v4 reader')
   assert.equal(MAX_FRAME_BYTES, 512 * 1024)
   const temporaryRoot = resolve(tmpdir())
   const root = await mkdtemp(join(temporaryRoot, fixturePrefix))
@@ -132,6 +133,7 @@ test('strict official V3 migration preserves 5MiB history through write, fresh r
   let server
   try {
     await initialContext.plugin(JsonlSessionPersistence, { root, compression: 'zstd' })
+    await initialContext.plugin(PersistedSessionDataService)
     const backend = initialContext.sessionPersistence
     const header = {
       version: 3, id: 'fixture-616-large-v3', createdAt: 1,
@@ -173,10 +175,10 @@ test('strict official V3 migration preserves 5MiB history through write, fresh r
 
     let expectedReopenedEvents
     let expectedReopenedMessages
-    const writer = await backend.open(header.id, 'write')
+    const writer = await initialContext.sessionData.open(header.id, { mode: 'write' })
     try {
-      const initial = await writer.read()
-      const session = assertHistory(writer.header, writer.inheritedEventCount, initial, expected.events, sourceMessages)
+      const initial = { events: await writer.readEvents() }
+      const session = assertHistory(writer.header, writer.inheritedEventCount, initial, expected.events, sourceMessages, writer)
       const turn = ASSISTANT_COUNT + 1
       const tailText = 'fixture-616 durable write after V3 migration'
       const user = createUserMessage({
@@ -195,15 +197,19 @@ test('strict official V3 migration preserves 5MiB history through write, fresh r
       }, { surfaceOp: 'append' })
       session.append('step/end', { turn, step: 1 })
       session.append('turn/end', { turn, reason: { kind: 'completed' } })
-      expectedReopenedEvents = session.snapshotEvents()
+      expectedReopenedEvents = await session.readEvents()
       expectedReopenedMessages = [...sourceMessages, user, assistant]
       const appended = expectedReopenedEvents.slice(initial.events.length)
       assert.equal(appended.length, 7, 'only the official resume marker and one complete new turn may be appended')
       assert.equal(appended[0].type, 'session/end-seed')
-      await writer.append(appended)
+      // Session.fromData and append already buffered the resume marker and
+      // new turn. A second explicit append would duplicate this suffix.
       await writer.flush()
-      assertHistory(writer.header, writer.inheritedEventCount, await writer.read(), expectedReopenedEvents, expectedReopenedMessages)
     } finally { await writer.close() }
+    const committed = await backend.open(header.id, 'read')
+    try {
+      assertHistory(committed.header, committed.inheritedEventCount, await committed.read(), expectedReopenedEvents, expectedReopenedMessages)
+    } finally { await committed.close() }
     await assertUnchangedSource()
     assert.ok((await readFile(currentPath)).length > 0, 'write and flush must materialize the current generation')
     await initialContext.fiber.dispose()

@@ -1,9 +1,9 @@
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
   ModelCatalogFailure,
+  ModelCatalogModel,
   ModelProviderGroup,
-  ModelSelection,
-} from '@deepseek-ai/dsh-api-remotes/client'
-import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-session-controller/types'
+} from './model-selection.ts'
 export { selectionForModel } from './model-selection.ts'
 
 /** Settings namespace registered by the Host half. */

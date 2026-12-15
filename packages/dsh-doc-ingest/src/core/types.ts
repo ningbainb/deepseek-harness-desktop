@@ -37,6 +37,7 @@ export interface RenderedPdf {
 }
 
 export type ParseRequest =
+  | { kind: 'compare'; before: DocumentResult; after: DocumentResult }
   | { kind: 'document'; format: DocumentFormat; bytes: Uint8Array<ArrayBuffer>; selection: DocumentSelection; inspect: boolean }
   | { kind: 'pdf-vision'; bytes: Uint8Array<ArrayBuffer>; pages: string }
   | { kind: 'web'; html: string; url: string }

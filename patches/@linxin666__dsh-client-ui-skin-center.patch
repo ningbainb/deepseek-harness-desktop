@@ -269,7 +269,8 @@ index f7e437a..5019158 100644
  		}
  		/** Converge on an announced skin id, re-reading the catalog when it is new. */
  		async function convergeOnSkin(store, id) {
-@@ -5431,11 +5494,13 @@ window.__ModuleLoader__.load({
+@@ -5430,12 +5493,13 @@ window.__ModuleLoader__.load({
+-			let applied;
  			let timer = null;
  			let stopped = false;
  			const tick = async () => {
@@ -281,9 +282,9 @@ index f7e437a..5019158 100644
 -				applied = next;
 -				await convergeOnSelection(store, next);
 +				if (stopped || store.controller.busy || store.controller.getState().previewing || store.controller.revision !== revision || next === void 0) return;
-+				if (next === applied && store.controller.active === next) return;
++				// A local switch may finish between polls. Re-adopting it would load and replace both links again.
++				if (store.controller.active === next) return;
 +				await convergeOnSelection(store, next, revision);
-+				if (!stopped && store.controller.active === next) applied = next;
  			};
  			const stopTimer = () => {
  				if (timer !== null) store.window.clearInterval(timer);

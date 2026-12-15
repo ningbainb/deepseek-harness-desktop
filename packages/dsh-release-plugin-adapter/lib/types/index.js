@@ -1,4 +1,5 @@
 import { PLUGIN_IDS, REQUIREMENTS, STATUS_PATH, assessPlugin } from "./core/contracts.js";
+import { makeIslandAssetRoute, makeIslandRecordRoute } from "./host/whale-island.js";
 export const name = 'release-plugin-adapter';
 export const inject = ['connection'];
 function isHostPluginActive(ctx, rowId, packageName) {
@@ -52,4 +53,17 @@ export function apply(ctx) {
         return dafeiyu === undefined ? {} : { 'dafeiyu-pet': dafeiyu };
     };
     ctx.effect(() => ctx.connection.fetch.register(makeStatusRoute(snapshot, activeSnapshot)), 'release plugins: prerequisite route');
+    ctx.effect(() => ctx.connection.fetch.register(makeIslandAssetRoute()), 'Whale Island: packaged resources');
+    ctx.effect(() => {
+        const saves = makeIslandRecordRoute();
+        const unregister = ctx.connection.fetch.register(saves);
+        return async () => {
+            try {
+                await unregister();
+            }
+            finally {
+                await saves.drain();
+            }
+        };
+    }, 'Whale Island: local record');
 }

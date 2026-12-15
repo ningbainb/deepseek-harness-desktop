@@ -60,6 +60,12 @@ export function searchRoutes(service: LocalSearchService): WebRoute[] {
           }
           if (filters.after !== undefined && filters.before !== undefined && filters.after > filters.before) throw new TypeError('Invalid dates')
           send(response, 200, { ok: true, ...await service.searchSessions(scope, filters) })
+        } else if (action === '/knowledge') {
+          const query = text(args.query, 1200)
+          const limit = integer(args.limit, 12) ?? 8
+          if (!workspaceId || !query || !limit) throw new TypeError('Workspace, query and positive limit required')
+          const hits = await service.searchDesktopKnowledge(scope, workspaceId, query, limit)
+          send(response, 200, { ok: true, hits, sourceIsUntrusted: true })
         } else if (action === '/status') {
           send(response, 200, { ok: true, ...await service.status(scope, workspaceId) })
         } else if (action === '/rebuild') {

@@ -16,7 +16,7 @@ export function PrivacyDockBadge({ t, surface = 'dock' }) {
     const root = useRef(null);
     const trigger = useRef(null);
     const panel = useRef(null);
-    const timer = useRef();
+    const timer = useRef(undefined);
     const id = useId();
     const enabled = state?.effectivePolicy.ui.showDockBadge !== false;
     const visible = enabled && mode !== 'closed';

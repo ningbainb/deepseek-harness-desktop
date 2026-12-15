@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
-import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection';
+import type { ConnectionFetchRoute } from './host/sdk-adapter.ts';
 import { type PluginAssessment } from './core/contracts.ts';
 export declare const name = "release-plugin-adapter";
 export declare const inject: string[];

@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ModePreset } from './mode-controller.ts'
 import { sessionPreset } from './session-preset.ts'

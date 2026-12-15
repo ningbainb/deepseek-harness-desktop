@@ -29,7 +29,14 @@ export declare const zh: {
     readonly 'search.reason.pinned': "置顶";
     readonly 'search.score': "相关性得分";
     readonly 'search.quickOpen': "搜索历史对话";
-    readonly 'search.quickHint': "Ctrl+K 搜索全部分组对话与知识库";
+    readonly 'search.quickHint': "搜索所有工作区的对话，选择工作区还可查找知识库资料。";
+    readonly 'search.quickScope': "选择工作区可同时搜索知识库";
+    readonly 'search.quickScopedHint': "输入关键词，查找此工作区的对话和知识库资料。";
+    readonly 'search.knowledgeError': "暂时无法搜索此工作区的知识库。";
+    readonly 'search.knowledgeEmpty': "此工作区没有匹配的知识库片段。";
+    readonly 'search.copyCitation': "复制摘录和来源";
+    readonly 'search.copied': "已复制";
+    readonly 'search.copyError': "复制失败，请手动选择文字复制。";
     readonly 'search.quickPlaceholder': "输入关键词、文件名或代码标识符...";
     readonly 'search.kbSectionTitle': "工作区知识库";
     readonly 'search.kbAddCurrentDir': "加入知识库";

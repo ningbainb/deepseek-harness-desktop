@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { t, taskBoardLanguage } from '../locales.ts'
 import styles from './ScheduleTiming.module.css'
+import { useTaskEdit } from './WhaleTask.tsx'
 
 const weekdays = {
   zh: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'],
@@ -27,6 +28,7 @@ export function ScheduleTiming({ cron, onChange }: { cron: string; onChange(cron
   const timing = simpleTiming(cron)
   const [draft, setDraft] = useState<string>()
   useEffect(() => setDraft(undefined), [cron])
+  useTaskEdit(draft !== undefined && draft !== timing?.time)
   if (!timing) return null
   const { time, minute, hour, weekday, repeat } = timing
   const language = taskBoardLanguage()

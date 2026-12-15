@@ -38,7 +38,18 @@ test('isolates index and knowledge source catalogs even when two principals shar
     await service.changePath(a, 'workspace', 'notes.md', 'add')
     const notes = await service.searchKnowledge(agentA, 'sql')
     expect(notes[0]?.excerpt).toContain(marker + ' example')
+    const combined = 'AcpAgentManager 的工作区迁移'
+    await writeFile(join(workspace, 'plan.md'), '工作区 ' + 'other '.repeat(120) + combined)
+    await service.changePath(a, 'workspace', 'plan.md', 'add')
+    const plans = await service.searchKnowledge(agentA, '工作区 AcpAgentManager', 1)
+    expect(plans[0]).toMatchObject({ path: 'plan.md', excerpt: expect.stringContaining(combined) })
+    const desktop = await service.searchDesktopKnowledge(a, 'workspace', '工作区 AcpAgentManager', 1)
+    expect(desktop[0]).toMatchObject({ path: 'plan.md', excerpt: expect.stringContaining(combined) })
+    await expect(service.searchDesktopKnowledge(a, 'unknown', '工作区', 1)).rejects.toBeInstanceOf(SearchAccessError)
+    const pending = service.searchDesktopKnowledge(a, 'workspace', '工作区', 1)
     current = b
+    await expect(pending).rejects.toBeInstanceOf(SearchAccessError)
+    expect(await service.searchDesktopKnowledge(b, 'workspace', '工作区', 1)).toEqual([])
     expect((await service.status(b, 'workspace')).sources).toEqual([])
     expect(await service.searchKnowledge(agentB, '量化向量')).toEqual([])
     await expect(service.readKnowledge(agentB, matches[0]!.id)).rejects.toBeInstanceOf(SearchAccessError)
@@ -80,6 +91,11 @@ test('rejects and reconciles derived chunks after the authoritative source is re
     try { await catalog.changeKnowledge('remove', { kind: 'path', workspaceId: 'workspace', path: 'retired.md' }) }
     finally { await catalog.close() }
     expect((await service.searchKnowledge(agent, 'volatileIndexFixture', 1)).map(hit => hit.path)).toEqual(['current.md'])
+    const spy = vi.spyOn(globalThis, 'fetch')
+    const desktop = await service.searchDesktopKnowledge(scope, 'workspace', 'volatileIndexFixture', 8)
+    expect(desktop.map(hit => hit.path)).toEqual(['current.md'])
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
     await expect(service.readKnowledge(agent, orphan.id)).rejects.toBeInstanceOf(SearchAccessError)
     await service.dispose()
     service = openService()
@@ -220,6 +236,8 @@ test('returns the original accented passage for a history keyword match', async 
       const { hits } = await service.searchSessions(scope, { query })
       expect(hits[0]).toMatchObject({ seq: 7, excerpt: expect.stringContaining(passage) })
     }
+    const compact = await service.searchSessions(scope, { query: 'resume cafe' })
+    expect(compact.hits[0]?.excerpt).toContain(passage)
     const exact = await service.searchSessions(scope, { query: 'résumé details' })
     expect(exact.hits[0]?.excerpt).toContain('résumé details')
   } finally {

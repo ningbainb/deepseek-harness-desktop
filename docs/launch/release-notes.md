@@ -64,6 +64,8 @@
 - **聚合模型中转（bai）一键接入** 支持登录前预览 Claude / GPT / Gemini / DeepSeek 系列，完成授权回到原窗口选默认模型，限流或超时时可快速切换继续对话。
 - **切换性价比模式，查看实际用量与缓存** 在空白会话切换性价比模式后下一条请求即刻生效；底部用量卡片与悬停明细可查看消费、Token 及缓存命中/写入。
 - **运行中随时插话或排队** 空闲时直接发送；Agent 运行中可把补充要求插入后续步骤，或排入下一轮自动执行，也可随时停止检查队列。
+- **处理待确认事项后回到原会话** 当前工作区有其他会话等你处理时，点击会话上方的「待确认」。多条请求可用方向键选择，按 Esc 关闭。处理完点击「返回原会话」，接着编辑草稿。
+- **暂存旁问，保留办公草稿** 侧栏会标记有草稿的会话。在空白新会话点「继续草稿」，回到当前工作区上次编辑的会话。旁问关闭后在本窗口保留 20 分钟，可随时清空。办公模板追加到已有草稿前会先请你确认。
 - **主任务旁独立提问（/side 与 /btw）** 从输入栏旁问菜单或指令发起 /side 多轮旁问、/btw 单次快问，只读可见上下文而不打断主任务执行。
 - **选中文字直接「问这段」** 选中任意消息片段点击「问这段」，可在桌面输入框旁或手机底部面板补充追问、移除引用并随时返回主对话。
 - **专业模式 / 办公模式与八款办公连接器** 侧边栏一键切换专业模式与办公模式；办公模式可连接飞书、钉钉、企微等八款办公应用，工具栏按模式精简显示。
@@ -123,6 +125,7 @@
 - **支持 PAM 键盘交互认证与私钥自动解析** 密码主机可按需回退 PAM 键盘交互认证，导入支持带引号的 IdentityFile、Windows 用户目录及同目录默认私钥。
 - **SSH 主机密钥核对与系统级凭据保护** 匹配 known_hosts 哈希记录并在首次连接核对 SHA-256 指纹，密钥变更或撤销即阻断；使用操作系统加密保护 SSH 与 IM 凭据。
 - **拓展坞统一目录、插件归属与创意工坊** 在拓展坞一站管理内置组件、查看插件来源归属、发现创意工坊扩展并支持场景预设包快速导入，新旧包名均可搜索。
+- **大肥鱼、鲸屿捉虫与 3D 工作室** 从大肥鱼或「工具」菜单进入，也可以输入 /whale。图鉴和衣橱无需加载 3D 模型。在岛上按 G 选择待办或记录交接，按 M 看地图、E 挥网、R 查看待确认会话、Esc 暂停。
 - **15 套主题皮肤、粒子效果与内置终端** 内置皮肤中心提供 15 套风格皮肤与可选动态粒子背景；支持 Ctrl+Alt+T 唤起内置终端，并可在拓展坞迁移数据目录。
 - **内置自研插件默认启用并记忆选择** 自研功能插件默认随桌面加载，在原生设置关闭支持切换的组件后重启仍记忆你的选择；涉及设备与受保护操作仍按需授权。
 - **鼠标侧键导航与托盘驻留直觉** 鼠标侧键在工作台历史内安全前进后退；点最小化停留在任务栏，点关闭优雅驻留托盘；帮助菜单可随时回顾本指南。
@@ -151,15 +154,22 @@
 
 ### 验证
 
-Windows 本机验收使用隔离的 Electron 测试资料和本地模型夹具。正式发布须通过 Windows、macOS、Linux 原生任务及资产校验。测试夹具的计量数据仅供核对算法。
+Windows 本机的 80 组 Electron 源码回归中，首轮通过 62 组，其余 18 组在修复后逐组复验通过。另用隔离配置验证了旧工作区恢复、跨内核版本续聊和再次启动。测试模型的用量数据仅供核对计算逻辑。
+
+正式发布须通过 Windows x64、macOS arm64 和 Linux x64 的原生构建、启动检查与发布资产校验。可在[三端发布工作流](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml)查看各平台记录。
 
 ### 下载与校验
 
-8.0.0 正在进行发布准备。[7.0.0 正式版](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0)提供已发布安装包和校验文件。
+- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。若未检测到更新，可下载 8.0.0 安装包覆盖安装，无需先卸载或清空数据。
+- **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。Linux 用户请选择与现有安装方式相同的 AppImage 或 deb。
+- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.0 或下载中断，请使用 [GitHub 8.0.0 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.0)。
+- **文件校验** 将安装包的 SHA-256 与 GitHub 同版的 `SHA256SUMS.txt` 中对应文件名的记录比对。Windows 可用 PowerShell 的 `Get-FileHash` 计算。实际签名状态见 `release-manifest.json`。校验不符时请勿运行。
 
 ### 说明
 
-沿用 7.1.0 的账本兼容路径和官方 DSH 0.2.3-alpha.2。启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行会产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
+桌面版 8.0.0 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+
+启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
 ## English
 
@@ -225,6 +235,8 @@ In model settings, refresh the catalog to select a replacement from the same pro
 - **Multi-Model Relay (bai) quick onboarding** Preview Claude, GPT, Gemini and DeepSeek families before sign-in, authorize and return to choose a default model, with fast fallback on rate limits or timeouts.
 - **Switch Value Mode and inspect usage & cache** Switch Value Mode in a blank chat so the next turn follows the preset. Inspect spend, tokens, and cache read/write breakdowns in usage surfaces.
 - **Steer a running task or queue the next one** Send immediately when idle. While an agent works, add guidance to its next step or queue a separate turn, and inspect the queue anytime.
+- **Return to your draft after a review** Choose Needs review above a conversation to open a waiting chat in the same workspace. Use the arrow keys to choose from several chats or Esc to dismiss the list. Choose Back to chat to continue editing.
+- **Keep an unsent question or office draft** Look for Draft in the sidebar or choose Resume draft in a blank chat to reopen the last draft in this workspace. Side questions stay in this window for 20 minutes after you close them. You can clear them at any time. Office templates ask before adding text to your draft.
 - **Ask alongside a running task (/side & /btw)** Use the composer aside menu or /side and /btw for quick side questions using visible chat context without interrupting the main task.
 - **Ask about selected text** Select text in any message and choose Ask about this to refine your follow-up beside the desktop composer or in the mobile sheet.
 - **Pro / Office modes & office app connectors** Switch between Pro and Office modes in the sidebar; connect Feishu and seven other office apps in Office mode while keeping the composer focused.
@@ -284,6 +296,7 @@ In model settings, refresh the catalog to select a replacement from the same pro
 - **SSH keyboard-interactive auth & key discovery** Fall back to PAM keyboard-interactive authentication and parse quoted IdentityFile paths, Windows home paths and default keys cleanly.
 - **SSH host-key verification & OS credential storage** Verify hashed known_hosts entries and SHA-256 fingerprints on connect, blocking changed keys, with OS-protected storage for SSH and IM credentials.
 - **Extension Dock, plugin attribution & Workshop** Browse built-in components, inspect plugin maintainers, discover Creative Workshop extensions and import scene presets from one dock.
+- **Dafeiyu, Whale Island and the 3D studio** Open Whale Island from the companion menu, Tools or /whale. The guide and wardrobe load without 3D models. Press G to pick a task or add a handoff, M for the map, E to catch, R to review waiting chats, and Esc to pause.
 - **15 built-in skins, particle themes & terminal** Choose from 15 built-in skins and optional particle effects, open the built-in terminal with Ctrl+Alt+T, and migrate your data directory safely.
 - **First-party plugins enabled by default** First-party functional plugins load out of the box and persist your toggle preferences across restarts while preserving permission prompts.
 - **Mouse side-button navigation & tray behavior** Navigate workbench history with mouse Back/Forward; minimize stays on taskbar while close rests cleanly in the tray.
@@ -312,12 +325,19 @@ In model settings, refresh the catalog to select a replacement from the same pro
 
 ### Verification
 
-Local Windows checks use isolated Electron profiles and local model fixtures. Publication requires native Windows, macOS and Linux jobs and asset verification. Fixture usage is for testing calculations only.
+Of 80 local Windows Electron source regression suites, 62 passed on the first run. The other 18 passed targeted reruns after fixes. Separate checks with isolated profiles covered restoring a workspace, continuing a conversation across runtime versions and restarting again. Usage figures from test models only verify calculation logic.
+
+Publication requires native builds, launch checks and release asset verification for Windows x64, macOS arm64 and Linux x64. See the [three-platform release workflow](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for each platform's results.
 
 ### Download and verification
 
-Desktop 8.0.0 is in release preparation. Published installers and checksums remain available on the [7.0.0 release page](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0).
+- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the update does not appear, run the 8.0.0 installer over your existing installation. You can leave your data in place.
+- **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. On Linux, choose AppImage or deb to match your existing installation.
+- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.0 is missing or a download stops, use the [GitHub 8.0.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.0).
+- **File verification** Compare the installer's SHA-256 with the matching filename in `SHA256SUMS.txt` from the same GitHub release. On Windows, use PowerShell's `Get-FileHash`. See `release-manifest.json` for signature status. Do not run a file whose checksum differs.
 
 ### Notice
 
-This build retains the 7.1.0 ledger compatibility paths and official DSH 0.2.3-alpha.2 runtime. With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.
+Desktop 8.0.0 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+
+With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

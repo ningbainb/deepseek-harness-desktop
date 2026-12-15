@@ -100,9 +100,9 @@ try {
   await page.keyboard.press('Escape')
   await usageSettings.waitFor({ state: 'hidden' })
   const amount = page.locator('[data-dsh-balance-amount]')
-  const catalogRequest = { type: 'client-request', rpcId: 'selected-balance-catalog', method: 'session/modelCatalog', payload: { args: {} } }
+  const catalogRequest = { type: 'client-request', rpcId: 'selected-balance-catalog', method: 'models/catalog', payload: { args: {} } }
   const catalogResponse = await page.evaluate(async request => {
-    const response = await fetch('/api/session/modelCatalog', {
+    const response = await fetch('/api/models/catalog', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request),
     })
     if (!response.ok) throw new Error(`model catalog: HTTP ${response.status}`)

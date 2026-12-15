@@ -87,7 +87,7 @@ export class ParseWorkerPool {
         options.signal?.addEventListener('abort', abort, { once: true })
         if (options.signal?.aborted) abort()
         else {
-          const transfer = request.kind === 'web' ? [] : request.kind === 'media'
+          const transfer = request.kind === 'web' || request.kind === 'compare' ? [] : request.kind === 'media'
             ? request.job.inputs.map(input => input.bytes.buffer) : [request.bytes.buffer]
           worker.postMessage(request, transfer)
         }

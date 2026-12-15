@@ -1,11 +1,12 @@
-import type { Context } from '@deepseek-ai/cordis'
-import type { ToolDefinition, ToolRegistrationOptions, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { describe, expect, it, vi } from 'vitest'
+import { Context, createScope } from './session-sdk-fixture.ts'
+import type { ToolDefinition, ToolRegistry, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { capabilityIndex, createCapabilityBridge } from '../src/capability-request.ts'
 import type { ConversationConnector } from '../src/connectors/conversation-connector.ts'
 import { tencentDocsDefinitions, type withTencentDocsClient } from '../src/connectors/scoped-tencent-docs.ts'
 
-type Entry = { tool: ToolDefinition; options?: ToolRegistrationOptions }
+type Source = Pick<ToolRegistry, 'get' | 'getAll'>
+type Entry = { tool: ToolDefinition; source?: Source }
 
 const simpleTool = (name: string): ToolDefinition => ({
   name, description: 'fixture', parameters: { type: 'object' },
@@ -27,15 +28,22 @@ function fixture() {
     visibleSessions: vi.fn(() => [session, other].map(({ id }) => ({ sessionId: id, createdByPrincipalId: 'local' }))),
   }
   const approval = { request: vi.fn(async (_request: unknown): Promise<string> => 'allowed-once') }
-  const services = { userScope: authority, approval }
-  function register(table: Map<string, Entry>, tool: ToolDefinition, options?: ToolRegistrationOptions) {
-    if (table.has(tool.name)) throw new Error('duplicate')
-    table.set(tool.name, { tool, options })
-    return () => { table.delete(tool.name) }
+  const agents = new Map<string, object>()
+  const services = { userScope: authority, approval, agents: { get: (id: string) => agents.get(id) } }
+  function include(table: Map<string, Entry>, source: Source) {
+    const definitions = source.getAll()
+    for (const tool of definitions) {
+      if (table.has(tool.name)) throw new Error('duplicate')
+      table.set(tool.name, { tool, source })
+    }
+    return () => { for (const tool of definitions) table.delete(tool.name) }
   }
   const tools = {
-    register: (tool: ToolDefinition, options?: ToolRegistrationOptions) => register(global, tool, options),
-    get: (name: string, owner?: { scoped: Map<string, Entry> }) => owner?.scoped.get(name)?.tool ?? global.get(name)?.tool,
+    include: (source: Source) => include(global, source),
+    get(name: string, owner?: { scoped: Map<string, Entry> }) {
+      const entry = owner?.scoped.get(name) ?? global.get(name)
+      return entry?.source ? entry.source.get(name, owner) : entry?.tool
+    },
   }
   const ctx = {
     tools, sessions: { get: (id: string) => [session, other].find(value => value.id === id) },
@@ -43,7 +51,14 @@ function fixture() {
   } as unknown as Context
   function agentFor(ownSession: typeof session) {
     const scoped = new Map<string, Entry>()
-    return { session: ownSession, scoped, ctx: { tools: { register: (tool: ToolDefinition, options?: ToolRegistrationOptions) => register(scoped, tool, options) } } }
+    const parent = new Context()
+    parent.provide('tools', { include: (source: Source) => include(scoped, source) } as never)
+    parent.provide('agents', services.agents as never)
+    const agent = { id: ownSession.id, session: ownSession, scoped, ctx: parent }
+    agent.ctx = createScope(parent, agent).ctx
+    agents.set(agent.id, agent)
+    onTestFinished(async () => { await parent.fiber.dispose() })
+    return agent
   }
   const a = agentFor(session), b = agentFor(other)
   const execFor = (agent: typeof a, signal = new AbortController().signal) => ({
@@ -58,7 +73,7 @@ function fixture() {
   const connectorTool = simpleTool('mcp__connector_tencent-docs__search_doc')
   const prepare = vi.fn(async (..._args: unknown[]) => [connectorTool])
   const bridge = createCapabilityBridge(ctx, registry, prepare)
-  return { bridge, tool: bridge.tool, exec, execFor, second, global, a, b, authority, approval, item, registry, prepare, connectorTool }
+  return { bridge, tool: bridge.tool, exec, execFor, second, global, a, b, authority, approval, item, registry, prepare, connectorTool, agents }
 }
 
 describe('Desktop conversation capability request', () => {
@@ -93,6 +108,8 @@ describe('Desktop conversation capability request', () => {
     expect(approval.request).toHaveBeenLastCalledWith(expect.objectContaining({ callId: 'fixture-call', agent: a }))
     expect(prepare.mock.calls[0]?.slice(0, 3)).toEqual([a.ctx, a, 'first'])
     expect(a.scoped.get(connectorTool.name)?.tool).toBe(connectorTool)
+    expect(a.scoped.get(connectorTool.name)?.source?.get(connectorTool.name, a)).toBe(connectorTool)
+    expect(a.scoped.get(connectorTool.name)?.source?.getAll(b)).toEqual([])
     expect(b.scoped.size).toBe(0)
     await expect(tool.execute({ capability: 'tencent-docs', action: 'status' }, second)).resolves.toMatchObject({ state: 'available' })
     bridge.release(exec.agent!)
@@ -124,21 +141,27 @@ describe('Desktop conversation capability request', () => {
   })
 
   it('hot-enables locally registered tools for the next step of just the approved conversation', async () => {
-    const { bridge, tool, exec, second, global, approval } = fixture()
+    const { bridge, tool, exec, second, global, approval, agents, authority } = fixture()
     const pdf = simpleTool('pdf_process')
     const stop = bridge.local.service.register('pdf-image', [pdf])
     const registered = global.get(pdf.name)!
-    const step = (execution: ToolRunContext) => ({ agent: execution.agent, signal: execution.signal }) as never
-    expect(registered.options?.when?.(step(exec))).toBe(false)
+    const visible = (execution: ToolRunContext) => registered.source!.get(pdf.name, execution.agent) === registered.tool
+    expect(visible(exec)).toBe(false)
+    expect(registered.source!.getAll(exec.agent)).toEqual([])
     await expect(registered.tool.execute({}, exec)).rejects.toThrow('needs approval')
     await expect(tool.execute({ capability: 'pdf-image', action: 'enable' }, exec)).resolves.toEqual({
       capability: 'pdf-image', state: 'connected', tools: ['pdf_process'],
     })
     expect(approval.request).toHaveBeenCalledOnce()
-    expect(registered.options?.when?.(step(exec))).toBe(true)
-    expect(registered.options?.when?.(step(second))).toBe(false)
+    expect(visible(exec)).toBe(true)
+    expect(registered.source!.getAll(exec.agent)).toEqual([registered.tool])
+    expect(visible(second)).toBe(false)
+    authority.currentScope.mockReturnValueOnce({ source: 'remote', principalId: 'local' })
+    expect(visible(exec)).toBe(false)
     await expect(registered.tool.execute({}, exec)).resolves.toBe('ran')
     await expect(registered.tool.execute({}, second)).rejects.toThrow('needs approval')
+    agents.set(exec.agent!.id, { ...exec.agent })
+    expect(visible(exec)).toBe(false)
     stop()
     expect(global.has(pdf.name)).toBe(false)
   })

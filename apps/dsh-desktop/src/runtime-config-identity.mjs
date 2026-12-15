@@ -118,12 +118,23 @@ export function createDesktopConfigEditor(ConfigEditor) {
         return facade
       }
       this.entries = () => super.entries().map(project)
-      this.edit = async (entry, change) => {
+      // RC1 synchronizes the entry before each write. All entry-based methods
+      // must use the exact facade returned by entries(), including inactive rows.
+      // Let the SDK itself reject stale handles rather than matching them by ID.
+      const targetFor = entry => {
         const actual = facadeToActual.get(entry) ?? entry
-        const target = super.entries().includes(actual) ? project(actual) : entry
-        const providerEdit = actual.options.id === 'llm-pi-ai' && actual.options.name === '@deepseek-ai/dsh-llm-pi-ai'
-        return super.edit(target, providerEdit ? retainCatalogReset(change) : change)
+        return super.entries().includes(actual) ? project(actual) : entry
       }
+      const update = (method, entry, change) => {
+        const target = targetFor(entry)
+        const providerEdit = target.options.id === 'llm-pi-ai' && target.options.name === '@deepseek-ai/dsh-llm-pi-ai'
+        return method.call(this, target, providerEdit ? retainCatalogReset(change) : change)
+      }
+      this.edit = async (entry, change) => update(super.edit, entry, change)
+      if (typeof super.editRow === 'function') {
+        this.editRow = async (entry, change) => update(super.editRow, entry, change)
+      }
+      if (typeof super.remove === 'function') this.remove = async entry => super.remove(targetFor(entry))
     }
   }
 }

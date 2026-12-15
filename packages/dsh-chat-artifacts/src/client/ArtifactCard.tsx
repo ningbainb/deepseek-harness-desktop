@@ -47,7 +47,7 @@ function artifactFileBase(title: string, t: Translate): string {
 }
 
 function ResizeHandle({ height, onHeight, t }: { height: number; onHeight: (height?: number) => void; t: Translate }) {
-  const drag = useRef<{ top: number; height: number }>()
+  const drag = useRef<{ top: number; height: number }>(undefined)
   const move = (next: number) => onHeight(Math.min(MAX_PREVIEW_HEIGHT, Math.max(MIN_PREVIEW_HEIGHT, next)))
   return <div role="separator" aria-label={t('card.resize')} aria-orientation="horizontal"
     aria-valuemin={MIN_PREVIEW_HEIGHT} aria-valuemax={MAX_PREVIEW_HEIGHT} aria-valuenow={height}
@@ -93,7 +93,7 @@ function ArtifactContents({ artifact, t, inputActions, expanded = false, onFulls
   const [diagram, setDiagram] = useState<string>()
   const [diagramBusy, setDiagramBusy] = useState(false)
   const [status, setStatus] = useState<'copied' | 'copyFailed' | 'inserted' | 'insertFailed' | 'exportFailed' | 'diagramUnavailable' | 'graphicExportFailed'>()
-  const statusTimer = useRef<ReturnType<typeof setTimeout>>()
+  const statusTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const currentHeight = height ?? automaticHeight
   const mermaid = artifact.mode !== 'interactive' ? findMermaidBlock(artifact.html) : undefined
   const mindmapMarkup = artifact.kind === 'mindmap' ? extractMindmapMarkup(artifact.html) : undefined

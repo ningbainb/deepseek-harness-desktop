@@ -1,5 +1,5 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
-import { bundlePictographPlugin } from '../../shared/bundle-pictographs.ts'
+import { bundlePictographPlugin, escapeTemplateLineEnds } from '../../shared/bundle-pictographs.ts'
 
 const renderers = ['markmap', 'echarts', 'excalidraw'] as const
 // The iframe bundles are self-contained. Audit their transitive imports so a
@@ -66,6 +66,9 @@ const offlineExcalidraw = {
   },
   generateBundle(_options: unknown, bundle: Record<string, { type: string; code?: string }>) {
     const renderer = bundle['excalidraw-renderer.js']
+    if (renderer?.type === 'chunk' && renderer.code) {
+      renderer.code = escapeTemplateLineEnds(renderer.code, 'excalidraw-renderer.js')
+    }
     if (renderer?.type === 'chunk' && /VITE_APP_FIREBASE_CONFIG|\bAIza[A-Za-z0-9_-]{35}\b/u.test(renderer.code ?? '')) {
       throw new Error('Offline diagram renderer contains an upstream Firebase configuration')
     }

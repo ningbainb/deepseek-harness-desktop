@@ -17,7 +17,7 @@ function fakeSettingsScope() {
 }
 
 describe('model preference client registration', () => {
-  it('uses the public /model decoration, the official Models page extension, and a lower-priority composer seat', async () => {
+  it.each(['models', 'legacy'])('uses the public /model decoration, the official Models page extension, and a lower-priority composer seat (%s)', async source => {
     const settingsScope = fakeSettingsScope()
     const locale = {
       register: vi.fn(),
@@ -80,12 +80,15 @@ describe('model preference client registration', () => {
       }
       return { slots, modelDirectories: models, sessions, get: (name: string) => name === 'modelDirectories' ? models : undefined }
     }
+    const legacyCatalog = source === 'legacy' ? modelCatalog : vi.fn()
+    const modelsService = source === 'models' ? { catalog: modelCatalog } : undefined
     const ctx: any = {
       locale,
       settingsScope,
-      remote: { session: { modelCatalog }, $on: subscribeRemote },
+      remote: { models: modelsService, session: { modelCatalog: legacyCatalog }, $on: subscribeRemote },
       effect: (effect: () => unknown) => effect(),
-      get: (name: string) => name === 'webUiSettings' ? { bind: vi.fn(() => settingsScope) } : undefined,
+      get: (name: string) => name === 'webUiSettings' ? { bind: vi.fn(() => settingsScope) }
+        : name === 'remote.models' ? modelsService : undefined,
       inject: (dependencies: string[], callback: (scope: unknown) => unknown) => {
         dependencySets.push(dependencies)
         return callback(scopeFor(dependencies))
@@ -112,6 +115,7 @@ describe('model preference client registration', () => {
       failures: [],
     })
     expect(modelCatalog).toHaveBeenCalledOnce()
+    if (source === 'models') expect(legacyCatalog).not.toHaveBeenCalled()
     const onCatalogChanged = vi.fn()
     expect(settingsContribution.inject().subscribeCatalogChanges(onCatalogChanged)).toBe(stopCatalogChanges)
     expect(subscribeRemote).toHaveBeenCalledWith('credentials/record-updated', expect.any(Function))

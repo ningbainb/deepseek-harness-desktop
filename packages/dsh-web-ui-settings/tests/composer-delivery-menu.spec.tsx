@@ -1,10 +1,157 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { ComposerAsideDock, ComposerDeliveryMenu, registerComposerDelivery } from '../src/client/ComposerDeliveryMenu.tsx'
+import { StrictMode } from 'react'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { ComposerAsideDock, ComposerDeliveryMenu, createAsideDrafts, registerComposerDelivery } from '../src/client/ComposerDeliveryMenu.tsx'
 import { en, zh, type WebUIPluginsKey } from '../src/client/locales.ts'
 import { openSessionAside } from '../src/client/SessionAside.tsx'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
+
+function asideFixture(strict = false) {
+  type Dock = Parameters<typeof ComposerAsideDock>[0]
+  const drafts = createAsideDrafts()
+  const focusComposer = vi.fn()
+  const remember = vi.fn()
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const dock = (id: string) => <ComposerAsideDock sessionId={id as Dock['sessionId']} drafts={drafts} t={key => en[key]}
+    history={() => [{ role: 'user', text: 'prior context' }]} remember={remember} focusComposer={focusComposer} />
+  const view = render(strict ? <StrictMode>{dock('a')}</StrictMode> : dock('a'))
+  onTestFinished(() => { drafts.dispose() })
+  function open(sessionId: string, mode: 'side' | 'btw', question = '', quote?: string) {
+    let accepted = false
+    act(() => { accepted = openSessionAside(sessionId, { mode, question, quote }) })
+    return accepted
+  }
+  const input = () => screen.getByRole('textbox', { name: en['aside.question'] }) as HTMLTextAreaElement
+  const close = () => fireEvent.click(screen.getByRole('button', { name: en['aside.close'] }))
+  const ask = () => fireEvent.click(screen.getByRole('button', { name: en['aside.ask'] }))
+  return { open, input, close, ask, remember, fetch, focusComposer, select: (id: string) => view.rerender(dock(id)) }
+}
+
+it('restores separate unsent drafts per conversation and mode after close, Escape and a session switch', () => {
+  const f = asideFixture()
+  expect(f.open('a', 'side')).toBe(true)
+  fireEvent.change(f.input(), { target: { value: 'working draft' } })
+  fireEvent.keyDown(f.input(), { key: 'Escape', isComposing: true, keyCode: 229 })
+  expect(f.input().value).toBe('working draft')
+  fireEvent.keyDown(f.input(), { key: 'Escape' })
+  expect(f.focusComposer).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('region')).toBeNull()
+  expect(f.open('a', 'btw')).toBe(true)
+  expect(f.input().value).toBe('')
+  fireEvent.change(f.input(), { target: { value: 'quick draft' } })
+  f.close()
+  expect(f.open('a', 'side')).toBe(true)
+  expect(screen.getByRole('status').textContent).toBe(en['aside.restored'])
+  expect(f.input().value).toBe('working draft')
+  fireEvent.change(f.input(), { target: { value: 'edited before switch' } })
+  f.select('b')
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(f.open('b', 'side')).toBe(true)
+  expect(f.input().value).toBe('')
+  f.select('a')
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(f.open('a', 'side')).toBe(true)
+  expect(f.input().value).toBe('edited before switch')
+  fireEvent.click(screen.getByRole('button', { name: en['aside.clearDraft'] }))
+  expect(document.activeElement).toBe(f.input())
+  f.close()
+  expect(f.open('a', 'side')).toBe(true)
+  expect(f.input().value).toBe('')
+  f.close()
+  expect(f.open('a', 'btw')).toBe(true)
+  expect(f.input().value).toBe('quick draft')
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('does not recover an earlier cleared question after a Strict Mode effect remount', () => {
+  const f = asideFixture(true)
+  expect(f.open('a', 'side', 'earlier', 'original quote')).toBe(true)
+  fireEvent.change(f.input(), { target: { value: 'newer' } })
+  f.close()
+  expect(f.open('a', 'side')).toBe(true)
+  expect(f.input().value).toBe('newer')
+  fireEvent.click(screen.getByRole('button', { name: en['aside.clearDraft'] }))
+  expect(f.open('a', 'side', 'fresh question')).toBe(true)
+  expect(f.input().value).toBe('fresh question')
+  expect(document.querySelector('[data-dsh-aside-quote]')).toBeNull()
+})
+
+it('refuses a new command or selection instead of merging it into a saved draft', () => {
+  const f = asideFixture()
+  expect(f.open('a', 'side', 'original', 'attached passage')).toBe(true)
+  f.close()
+  expect(f.open('a', 'side', 'different', 'unrelated passage')).toBe(false)
+  expect(f.input().value).toBe('original')
+  expect(screen.getByText('attached passage')).toBeTruthy()
+  expect(screen.queryByText('unrelated passage')).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe(en['aside.finishDraft'])
+  fireEvent.click(screen.getByRole('button', { name: en['aside.removeQuote'] }))
+  f.close()
+  expect(f.open('a', 'side', '', 'unrelated passage')).toBe(false)
+  expect(f.input().value).toBe('original')
+  expect(document.querySelector('[data-dsh-aside-quote]')).toBeNull()
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('preserves privacy review and the question-only decision, and forgets the draft on success', async () => {
+  const f = asideFixture()
+  f.fetch.mockResolvedValueOnce(Response.json({ code: 'aside-privacy-review' }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ text: 'answer' }))
+  f.open('a', 'side', 'my question', 'sensitive passage')
+  f.ask()
+  expect((await screen.findByRole('alert')).textContent).toBe(en['aside.review'])
+  fireEvent.click(screen.getByRole('checkbox'))
+  f.close()
+  f.open('a', 'side')
+  expect(f.fetch).toHaveBeenCalledOnce()
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByText('sensitive passage')).toBeNull()
+  f.ask()
+  await screen.findByText('answer')
+  expect(JSON.parse(f.fetch.mock.calls[1]![1].body)).toEqual({
+    sessionId: 'a', mode: 'side', question: 'my question', context: 'question-only', history: [],
+  })
+  f.close()
+  f.open('a', 'side')
+  expect(f.input().value).toBe('')
+  expect(screen.queryByRole('button', { name: en['aside.clearDraft'] })).toBeNull()
+})
+
+it('aborts a dismissed request before a late answer can replace the reopened draft', async () => {
+  const f = asideFixture()
+  let finish!: (response: Response) => void
+  f.fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+  f.open('a', 'side', 'pending')
+  f.ask()
+  const signal = f.fetch.mock.calls[0]![1].signal
+  f.close()
+  expect(signal.aborted).toBe(true)
+  f.open('a', 'side')
+  fireEvent.change(f.input(), { target: { value: 'revised' } })
+  await act(async () => { finish(Response.json({ text: 'late response' })) })
+  expect(f.input().value).toBe('revised')
+  expect(f.remember).not.toHaveBeenCalled()
+  expect(f.fetch).toHaveBeenCalledOnce()
+})
+
+it('bounds retained drafts to the current renderer, evicts old entries and drops them on teardown', () => {
+  vi.useFakeTimers()
+  const book = createAsideDrafts()
+  const draft = { question: 'private', quote: undefined, onlyQuestion: false, error: undefined }
+  for (let i = 0; i < 17; i++) book.keep(String(i), 'side', draft)
+  expect(book.take('0', 'side')).toBeUndefined()
+  expect(book.take('1', 'side')).toEqual(draft)
+  expect(createAsideDrafts().take('2', 'side')).toBeUndefined()
+  vi.advanceTimersByTime(20 * 60_000)
+  expect(book.take('2', 'side')).toBeUndefined()
+  book.keep('3', 'btw', draft)
+  book.dispose()
+  book.keep('3', 'btw', draft)
+  expect(book.take('3', 'btw')).toBeUndefined()
+  expect(vi.getTimerCount()).toBe(0)
+})
 
 it('leaves a request for the visible composer when the SDK keeps a hidden fallback mounted', async () => {
   type Dock = Parameters<typeof ComposerAsideDock>[0]

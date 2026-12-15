@@ -23,6 +23,30 @@ function skillResponse(payload: unknown) {
     : new Response(null, { status: 404 }))
 }
 
+it('keeps the open report when a slow summary finishes its initial read', async () => {
+  const asOf = Date.parse('2026-12-09T12:05:00Z')
+  let finish!: (response: Response) => void
+  const summary = new Promise<Response>(resolve => { finish = resolve })
+  let reports = 0
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/dsh-memory/review-stats') return summary
+    if (!path.startsWith(GROWTH_REPORT_PATH + '?')) return new Response(null, { status: 404 })
+    reports++
+    return Response.json({ window: growthReportWindow('day', asOf),
+      memory: { decisions: { confirmed: 16, dismissed: 0 } } })
+  })
+  openSummary()
+  const title = await screen.findByText('Growth report', { selector: 'summary' })
+  fireEvent.click(title)
+  const timestamp = await within(title.closest('details')!).findByText('2026-12-09 12:05:00 UTC')
+  await act(async () => {
+    finish(Response.json({ ok: true, review: { mode: 'off', confirmed: 16, dismissed: 0, revision: 1 } }))
+    await summary
+  })
+  expect(timestamp.isConnected).toBe(true)
+  expect(reports).toBe(1)
+})
+
 it('loads the daily report on demand and discards a late daily reply after changing to this week', async () => {
   const asOf = Date.parse('2026-12-09T12:05:00Z')
   let finishDaily!: (response: Response) => void

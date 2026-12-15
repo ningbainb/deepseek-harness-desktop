@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { installVisualPreview } from '../../packages/dsh-desktop-compat/src/ningbaiuse-visual.ts'
+import { NativeToolRegistry, ToolStep } from '../../packages/dsh-desktop-compat/src/ningbaiuse-registry.ts'
 
 assert.ok(process.argv[2], 'Specify an output directory for this local synthetic fixture')
 const output = resolve(process.argv[2])
@@ -25,10 +26,12 @@ const ctx = new Context()
 const store = new LocalAttachmentStore(ctx, { dshHome: scratch })
 const signal = AbortSignal.timeout(120_000)
 const session = { requestHeader: () => ({ config: { provider: 'synthetic', model: 'fixture' } }) }
-const agent = { session, options: { provider: 'synthetic', model: 'fixture' } }
-let helper, definition, when
+const agent = { session, options: session.requestHeader().config, model: { current: () => session.requestHeader().config } }
+const tools = new NativeToolRegistry()
+let removeNative
 const llm = { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) }
-Object.assign(ctx, { tools: { definitions: () => [definition], register(def, options) { helper = def; when = options.when }, checkGuards: () => undefined }, llm })
+Object.assign(ctx, { tools: Object.assign(tools, { checkGuards: () => undefined }), llm })
+ctx.provide('agents', { list: () => [agent] })
 installVisualPreview(ctx)
 const message = { source: { kind: 'user' }, content: [{ type: 'text', text: 'Visual preview' }] }
 const report = { platform: process.platform, samples: [] }
@@ -37,7 +40,7 @@ async function capture(surface, prefix, spec, invoke, ids = {}) {
   const rawName = spec.name
   const bridge = { get: service => ({ attachments: store, llm })[service] }
   let rawMeta
-  definition = createMcpToolDefinition(bridge, { name: prefix + rawName, rawName, description: spec.description,
+  const definition = createMcpToolDefinition(bridge, { name: prefix + rawName, rawName, description: spec.description,
     inputSchema: spec.inputSchema, outputSchema: spec.outputSchema,
     call: async args => {
       const result = await invoke(args)
@@ -52,13 +55,21 @@ async function capture(surface, prefix, spec, invoke, ids = {}) {
       }
       return result
     } })
+  removeNative?.()
+  removeNative = tools.register(definition)
+  ctx.emit('tools/change')
+  ctx.emit(ctx, 'agent/inbox/inserted', { agent, message })
+  await Promise.resolve()
+  ctx.emit(ctx, 'agent/inbox/claimed', { agent, message, turn: 1 })
+  const toolStep = ToolStep.capture(tools, agent)
+  const helper = tools.get('ningbaiuse_preview', agent)
+  assert.ok(helper && toolStep.declares(helper) && toolStep.declares(definition))
   ctx.emit(ctx, 'session/event', session, { type: 'user/message', data: message })
-  assert.equal(await when({ agent, signal, modelSelection: agent.options }), true)
-  const instruction = await helper.execute({ surface, ...ids }, { agent, signal })
+  const instruction = await helper.execute({ surface, ...ids }, { agent, signal, toolStep, definition: helper })
   const plan = /^Next call (\S+) with (\{.*\})\.$/u.exec(instruction)
   assert.equal(plan?.[1], definition.name)
   const args = JSON.parse(plan[2])
-  const exec = { agent, name: definition.name, token: Symbol(), signal, arguments: args }
+  const exec = { agent, name: definition.name, token: Symbol(), signal, arguments: args, definition, toolStep }
   const value = await ctx.waterfall(ctx, 'tools/execute', exec, () => definition.execute(args, exec))
   const native = { value, isError: false, content: definition.output.render(args, value) }
   native.content = definition.projectContent(exec, native) ?? native.content

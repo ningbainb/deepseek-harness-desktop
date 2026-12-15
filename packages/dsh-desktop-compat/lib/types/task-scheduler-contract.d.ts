@@ -10,6 +10,8 @@ export declare const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED = "PERSONAL_RO
 export declare const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE = "PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE";
 export interface RoutineModelRequest {
     id: string;
+    /** Mutually exclusive reviewer claims for the first admission of a delivery run. */
+    deliveryClaimIds?: readonly string[];
     executionKey: string;
     sessionId: string;
     provider: string;

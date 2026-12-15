@@ -13,6 +13,8 @@ export const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE = 'PERSONAL_ROUTINE_
 
 export interface RoutineModelRequest {
   id: string
+  /** Mutually exclusive reviewer claims for the first admission of a delivery run. */
+  deliveryClaimIds?: readonly string[]
   executionKey: string
   sessionId: string
   provider: string

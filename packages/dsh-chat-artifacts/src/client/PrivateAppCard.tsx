@@ -44,6 +44,7 @@ export function PrivateAppCard({ initial, t, locked = false, onPending }: {
   const [revision, setRevision] = useState<string | null>(null)
   const [pinned, setPinned] = useState(false)
   const [pending, setPending] = useState(false)
+  const [pendingCheck, setPendingCheck] = useState<{ item: Entry; checked: boolean }>()
   const [ready, setReady] = useState(false)
   const [readOnly, setReadOnly] = useState(false)
   const [notice, setNotice] = useState<ChatArtifactsKey>()
@@ -200,6 +201,18 @@ export function PrivateAppCard({ initial, t, locked = false, onPending }: {
     })
   }
 
+  async function toggleCheck(item: Entry, checked: boolean) {
+    if (disabled) return
+    // Reflect the click immediately. Only a confirmed write changes the
+    // stored state, so a conflict or failed write reveals the latest version.
+    setPendingCheck({ item, checked })
+    try {
+      await save(updateEntry(state, item.id, checked ? 1 : 0, app.kind))
+    } finally {
+      setPendingCheck(undefined)
+    }
+  }
+
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
@@ -286,8 +299,8 @@ export function PrivateAppCard({ initial, t, locked = false, onPending }: {
       {app.kind === 'flashcards' && ready && !readOnly && rows.length === 0 && <p>{t('private.noDue')}</p>}
       {rows.length > 0 && <ul className={css.privateItems}>{rows.map(item => <li key={item.id}>
         {app.kind === 'checklist' ? <label>
-          <input type="checkbox" checked={item.stage === 1} disabled={disabled}
-            onChange={() => void save(updateEntry(state, item.id, item.stage === 1 ? 0 : 1, app.kind))} />
+          <input type="checkbox" checked={pendingCheck?.item === item ? pendingCheck.checked : item.stage === 1} disabled={disabled}
+            onChange={event => void toggleCheck(item, event.currentTarget.checked)} />
           {item.text}
         </label> : <span>{item.text}</span>}
         {app.kind === 'ledger' && <span>{((item.cents ?? 0) / 100).toFixed(2)} {item.currency}</span>}

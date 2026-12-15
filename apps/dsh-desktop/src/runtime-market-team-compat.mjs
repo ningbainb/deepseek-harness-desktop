@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { PERSONA_PREFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
 import { readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 const ROLE_TOOL = 'spawn_teammate_role'
 const MARKET_ENTRY = /\/node_modules\/dsh-agent-plugins-market\/lib\/index\.js$/u
@@ -56,14 +56,27 @@ export function wrapSidebarTeamContext(ctx) {
   } })
 }
 
-/** Project the retired Team identity/creation seam onto the official rc3 tree.
- * Identity is independent of the root's Team-mode selection, just as in rc3.
+function roleBinding(agent) {
+  const messages = agent.session.snapshotEvents().flatMap(event => event.type === 'user/message' ? [event.data]
+    : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
+  const bindings = new Map(messages.filter(message => message.source?.kind === 'teammate-role-binding')
+    .map(message => [message.id, message.source.binding]))
+  if (bindings.size !== 1) throw new Error('market role requires one durable role binding')
+  const binding = [...bindings.values()][0]
+  if (binding.version !== 1 || binding.childId !== agent.id || typeof binding.persona !== 'string'
+    || !binding.route?.provider || !binding.route?.model) throw new Error('market role has an invalid durable binding')
+  return binding
+}
+
+/** Project the retired Team identity/creation seam onto the official subagent tree.
+ * Identity is independent of the root's Team-mode selection.
  * Only the market subtree sees this facade; the official services stay intact.
  */
 export function wrapMarketTeamContext(context) {
   const contexts = new WeakMap()
   const pending = new AsyncLocalStorage()
   const activations = new Map()
+  const rolePreparations = new WeakMap()
   context.on('agent/disposed', ({ agent }) => {
     if (activations.get(agent.id)?.agent === agent) activations.delete(agent.id)
   })
@@ -74,7 +87,7 @@ export function wrapMarketTeamContext(context) {
       const offPersona = prompt.section({ name: PERSONA_PREFIX_SECTION, order: prompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: record.binding.persona, interpolate: false })
       Object.assign(agent.options, record.binding.route)
       if (record.binding.route.reasoningEffort === undefined) delete agent.options.reasoningEffort
-      const offModel = installModelSelection(agent.ctx, { current: record.binding.route, assembled: undefined })
+      const offModel = installModelSelection(agent.ctx)
       record.release = () => {
         offModel()
         offPersona()
@@ -91,8 +104,8 @@ export function wrapMarketTeamContext(context) {
     const membership = agent => {
       if (!agent || service('agents').get(agent.id) !== agent) throw new Error('Team membership requires the exact live agent')
       const creation = pending.getStore()
-      // rc3 announces the new Agent before publishing its activation. The
-      // provider's public prepareContinuable request binds this one startup.
+      // The new Agent is announced before its activation is published. Only
+      // the child ID reserved for this in-flight role may use its identity.
       if (creation?.childId === agent.id && service('agents').get(creation.parent.id) === creation.parent
         && agent.session.header.parentSession === creation.parent.id) {
         return { root: creation.parent, role: 'member', name: creation.name }
@@ -108,6 +121,7 @@ export function wrapMarketTeamContext(context) {
       }
     }
     const enabled = agent => tryMembership(agent) !== undefined && service('agentTeams').isEnabled(agent)
+    const canCreateRole = agent => tryMembership(agent)?.role === 'lead' && service('agentTeams').isEnabled(agent)
     const facade = (target, overrides) => new Proxy(target, { get(object, key) {
       if (Object.hasOwn(overrides, key)) return overrides[key]
       const value = Reflect.get(object, key, object)
@@ -120,9 +134,21 @@ export function wrapMarketTeamContext(context) {
         if (!enabled(parent)) throw new Error('Agent Teams must be enabled to create role teammates')
         if (request.context !== 'fresh') throw new Error('market role teammates require fresh context')
         request.signal.throwIfAborted()
-        const creation = { parent, name: request.name }
-        const activation = await pending.run(creation, () => service('subagents').startActivation({
-          parent, provider: request.provider, name: request.name, label: request.description,
+        const host = service('subagents')
+        const provider = host.getProvider(request.provider)
+        const prepare = rolePreparations.get(provider)
+        if (!prepare) throw new Error('market role provider is unavailable')
+        // RC1 lets local providers reserve childId but no longer invokes their
+        // prepareContinuable hook. Bind the vendor's one pending role to that ID.
+        const childId = randomUUID()
+        await prepare({ parent, sessionId: childId, signal: request.signal })
+        request.signal.throwIfAborted()
+        if (host.getProvider(request.provider) !== provider || !canCreateRole(parent)) {
+          throw new Error('market role creation is no longer available')
+        }
+        const creation = { parent, childId, name: request.name }
+        const activation = await pending.run(creation, () => host.startActivation({
+          parent, childId, provider: request.provider, name: request.name, label: request.description,
           prompt: request.prompt, signal: request.signal, delivery: 'parent',
         }))
         activations.set(activation.childId, { parent, activation, agent: service('agents').get(activation.childId) })
@@ -138,11 +164,7 @@ export function wrapMarketTeamContext(context) {
           if (!agent) continue
           if (owned?.parent !== parent || owned.agent !== agent) {
             if (membership(agent).root !== parent || agent.session.header.parentSession !== parent.id) throw new Error('role cleanup cannot cross the live parent tree')
-            const messages = agent.session.snapshotEvents().flatMap(event => event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
-            const bindings = new Map(messages.filter(message => message.source?.kind === 'teammate-role-binding').map(message => [message.id, message.source.binding]))
-            if (bindings.size !== 1) throw new Error('resumed role cleanup requires one durable role binding')
-            const binding = [...bindings.values()][0]
-            if (binding.version !== 1 || binding.childId !== agent.id || typeof binding.persona !== 'string' || !binding.route?.provider || !binding.route?.model) throw new Error('resumed role cleanup has an invalid durable binding')
+            const binding = roleBinding(agent)
             retainedRoles.set(agent, { parent, binding, restored: false })
             service('subagents').interrupt(id, { kind: 'ancestor', agent: parent })
             await agent.whenIdle()
@@ -154,21 +176,31 @@ export function wrapMarketTeamContext(context) {
       },
       registerProvider(provider) {
         if (provider.name !== 'market-role-team' || !provider.prepareContinuable) return service('subagents').registerProvider(provider)
-        return service('subagents').registerProvider({ ...provider, prepareContinuable(request) {
-          const creation = pending.getStore()
-          if (creation?.parent === request.parent) creation.childId = request.sessionId
-          return provider.prepareContinuable(request)
-        } })
+        const { name, capabilities } = provider
+        const local = { name, capabilities, continuable: true, inheritsParentContext: false }
+        rolePreparations.set(local, provider.prepareContinuable.bind(provider))
+        return service('subagents').registerProvider(local)
       },
     })
     const tools = () => facade(service('tools'), {
       register(definition, options = {}) {
-        if (definition.name !== ROLE_TOOL) return service('tools').register(definition, options)
-        return service('tools').register(definition, { ...options, when: async input =>
-          enabled(input.agent) && membership(input.agent).role === 'lead' && (!options.when || await options.when(input)) })
+        const host = service('tools')
+        if (definition.name !== ROLE_TOOL) return host.register(definition, options)
+        if (typeof host.include !== 'function') {
+          return host.register(definition, { ...options, when: async input =>
+            canCreateRole(input.agent) && (!options.when || await options.when(input)) })
+        }
+        // The reviewed vendor registers this exact definition without a condition.
+        // Preserve its identity for the role catalog. Read only Team state here,
+        // since the root calls this registry during both step capture and dispatch.
+        if (options.when) throw new Error('Unexpected market role activation condition')
+        return host.include({
+          get: (name, agent) => name === ROLE_TOOL && canCreateRole(agent) ? definition : undefined,
+          getAll: agent => canCreateRole(agent) ? [definition] : [],
+        })
       },
       get(name, agent) {
-        if (name === ROLE_TOOL && agent && (!enabled(agent) || membership(agent).role !== 'lead')) return undefined
+        if (name === ROLE_TOOL && !canCreateRole(agent)) return undefined
         return service('tools').get(name, agent)
       },
     })
@@ -178,7 +210,28 @@ export function wrapMarketTeamContext(context) {
         return service('systemPrompt').section({ ...section, text: input => enabled(input.scope ?? input.agent) ? section.text(input) : '' })
       },
     })
-    const projected = { agentTeams: teams, subagents, tools, systemPrompt: prompt }
+    const sessions = () => {
+      const host = service('sessions')
+      const creation = pending.getStore()
+      if (!host || !creation || creation.selected) return host
+      return facade(host, {
+        flush(session) {
+          if (!creation.selected && session.id === creation.childId) {
+            const agent = service('agents').get(creation.childId)
+            if (agent?.session !== session || session.header.parentSession !== creation.parent.id || !canCreateRole(creation.parent)) {
+              throw new Error('market role lost its live Team binding')
+            }
+            // RC1 records the inherited model before agent/created. Set the role
+            // selection in the same durable flush as the vendor's fresh binding.
+            // A resumed child keeps its own subsequent model selections.
+            agent.model.select(roleBinding(agent).route)
+            creation.selected = true
+          }
+          return host.flush(session)
+        },
+      })
+    }
+    const projected = { agentTeams: teams, subagents, tools, sessions, systemPrompt: prompt }
     const proxy = facade(ctx, {
       get(name, ...args) { return projected[name] ? projected[name]() : ctx.get(name, ...args) },
       inject(dependencies, callback) { return ctx.inject(dependencies, (child, ...args) => callback(wrap(child), ...args)) },

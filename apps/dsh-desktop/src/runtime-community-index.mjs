@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
-import { createDesktopDisplayLookup } from './runtime-community-display.mjs'
+import { createDesktopDisplayLookup, createSourceDisplayLookup } from './runtime-community-display.mjs'
 import { presentWorkbenchBundles } from './workbench-bundle-presentation.mjs'
 
 export { DESKTOP_COMMUNITY_INDEX_URL }
@@ -102,6 +102,9 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
   const context = new AsyncLocalStorage()
   const metaOf = packages.metaOf
   const packaged = createDesktopDisplayLookup(packages, nodeModulesRoot)
+  const source = packaged ? undefined : createSourceDisplayLookup(packages, nodeModulesRoot)
+  const display = packaged ?? source?.lookup
+  let disposed = false
   let recent
   let expiry
   function invalidate() {
@@ -116,17 +119,27 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
     if (!request?.active || !scan || scan !== recent || scan.resolution !== packages.resolution || rest.length
       || typeof name !== 'string' || typeof base !== 'string') return metaOf.call(this, name, parent, ...rest)
     const key = JSON.stringify([base, name])
-    // In packaged builds every distinct listing rechecks the selected directory
+    // For an indexed build every distinct listing rechecks the selected directory
     // and resources. Profile plugins and negative lookups are request-local.
-    const rows = packaged ? request.rows : scan.rows
+    const rows = display ? request.rows : scan.rows
     if (rows.has(key)) return structuredClone(rows.get(key))
-    const value = packaged?.(name, base, scan.resolution) ?? metaOf.call(this, name, parent)
-    if (rows.size < 512 && ((value && !value.error && typeof value.then !== 'function') || (packaged && value === undefined))) {
+    const value = display?.(name, base, scan.resolution) ?? metaOf.call(this, name, parent)
+    if (rows.size < 512 && ((value && !value.error && typeof value.then !== 'function') || (display && value === undefined))) {
       try { rows.set(key, structuredClone(value)) } catch { /* Unknown SDK metadata stays uncached. */ }
     }
     return value
   })
-  async function read(operation) {
+  async function read(operation, fullListing = true) {
+    // Changing resolution releases the previous worker's waiters. Join the
+    // replacement before scanning, so an old caller cannot block its messages.
+    while (!disposed && source && fullListing && getRevision() !== undefined) {
+      const generation = packages.resolution
+      const pending = source.prepare(generation)
+      if (!pending) break
+      await pending
+      if (disposed || generation === packages.resolution) break
+    }
+    if (disposed) throw new DOMException('Desktop plugin listing cancelled', 'AbortError')
     const resolution = packages.resolution
     const revision = getRevision()
     if (revision === undefined || !resolution) {
@@ -159,11 +172,14 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
     const original = service?.[key]
     if (typeof original !== 'function') return () => {}
     return overrideServiceMethod(service, key, function (...args) {
-      return read(() => original.apply(this, args))
+      // RC2 reads the full Host inventory during client startup, before
+      // listPlugins. Prepare only display resources off the Host thread.
+      // The SDK still reads live entries and mutation preconditions each time.
+      return read(() => original.apply(this, args), key === 'listPlugins' || key === 'list')
     })
   }
   return { read, attach, invalidate, get resolution() { return packages.resolution },
-    dispose() { invalidate(); restore(); context.disable() } }
+    dispose() { disposed = true; source?.dispose(); invalidate(); restore(); context.disable() } }
 }
 
 // Official Discover decorates each entry from the same bundle inventory that
@@ -174,7 +190,19 @@ export function bindDesktopBundleInventory(manager, getRevision, now = Date.now,
   const readBundles = manager.listBundles
   let recent
   const invalidate = () => { recent = undefined }
+  function completeListing(args) {
+    if (!args.length) return true
+    const [options] = args
+    if (args.length !== 1 || !options || typeof options !== 'object') return false
+    const proto = Object.getPrototypeOf(options)
+    return (proto === Object.prototype || proto === null) && !('names' in options) && !Reflect.ownKeys(options).length
+  }
   const listBundles = function (...args) {
+    const load = () => readBundles.apply(this, args)
+    const read = (full = true) => Promise.resolve(metadata ? metadata.read(load, full) : load()).then(presentWorkbenchBundles)
+    // RC1 Market requests just the current page's package names. Even an empty
+    // names list is a filter. Keep filtered and future options out of the full scan.
+    if (!completeListing(args)) return read(false)
     const revision = getRevision()
     const resolution = metadata?.resolution
     if (workshopRead.getStore() && revision !== undefined && recent?.revision === revision && recent.resolution === resolution) {
@@ -184,8 +212,7 @@ export function bindDesktopBundleInventory(manager, getRevision, now = Date.now,
       if (elapsed >= 0 && elapsed <= 5_000) return recent.result
     }
     invalidate()
-    const load = () => readBundles.apply(this, args)
-    const result = Promise.resolve(metadata ? metadata.read(load) : load()).then(presentWorkbenchBundles)
+    const result = read()
     if (revision !== undefined && getRevision() === revision) {
       const record = { revision, resolution, at: undefined, result }
       recent = record

@@ -182,7 +182,7 @@ function Journal({ task, controller, snapshot, draft, drafts, identity }: {
         }}>{t('work.remove')}</button>
     </div>
   </div>
-  return <div className={styles.journal} data-dsh-work-journal="">
+  return <div className={styles.journal} data-dsh-work-journal={task.id}>
     <div className={styles.composerRow}>
       <strong>{t(edit ? 'work.editNote' : 'work.journal')}</strong>
       <form className={styles.composer} onSubmit={event => { event.preventDefault(); if (!composing.current) commit() }}
@@ -245,15 +245,16 @@ function NoteMatches({ tasks, query, controller, open }: {
   </div>
 }
 
-export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope, filter, clearFilter }: {
+export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope, filter, clearFilter, id, setId, remembered }: {
+  remembered: Map<string, string>
+  id: string; setId(id: string): void
   controller: BoardController; snapshot: ControllerSnapshot; draft: Draft; drafts: WorkDrafts
   scope: string; setScope(scope: string): void
   filter: string; clearFilter(): void
 }) {
   const home = useRef<HTMLElement>(null)
-  const jump = useRef<{ id: string; note: JournalEntry }>()
+  const jump = useRef<{ id: string; note: JournalEntry }>(undefined)
   const query = useDeferredValue(snapshot.boardOpen ? filter.trim() : '')
-  const [id, setId] = useState('')
   const [stats, setStats] = useState<TaskReviewStats>()
   const [notice, setNotice] = useState<TaskBoardKey>()
   const tasks = useMemo(() => snapshot.tasks.filter(row => row.personalRoutineOwner === undefined)
@@ -276,7 +277,11 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
     if (index !== undefined && index >= 0) home.current?.querySelector<HTMLElement>(`[data-dsh-work-journal] [data-dsh-note="${index}"]`)?.focus()
   }, [query, task, workspace])
   // An unrelated completion can move a row to the top while the user is editing this project.
-  useEffect(() => { if (task) setId(task.id) }, [task?.id])
+  useEffect(() => {
+    if (!task) return
+    remembered.set(scope, task.id)
+    if (id !== task.id) setId(task.id)
+  }, [scope, task?.id, id, remembered, setId])
   useEffect(() => {
     if (!drafts.notes.size && !drafts.templates.size) return
     // A task can acquire a new workspace, or have none during session startup.
@@ -286,6 +291,12 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
       for (const [key, entry] of collection) if (!live.has(entry.taskId)) collection.delete(key)
     }
   }, [tasks, drafts])
+  useEffect(() => {
+    // Do not accumulate project IDs once their tasks leave this board.
+    if (remembered.size <= 1) return
+    const active = new Set(projects)
+    for (const key of remembered.keys()) if (key && !active.has(key)) remembered.delete(key)
+  }, [projects, remembered])
   const session = task?.executions.at(-1)?.sessionId
   const pendingLabel = t('work.pending')
   const choices = useMemo(() => {
@@ -320,7 +331,11 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
     <div className={`${styles.row} ${styles.toolbar}`}>
       <strong className={styles.brand}>ningbainb</strong>
       <select className={styles.project} aria-label={t('work.project')} value={scope}
-        title={scope ? controller.workspaceTitle(scope) : t('work.all')} onChange={e => { setScope(e.target.value); setId('') }}>
+        title={scope ? controller.workspaceTitle(scope) : t('work.all')} onChange={e => {
+          setScope(e.target.value)
+          setId(remembered.get(e.target.value) ?? '')
+          setNotice(undefined)
+        }}>
         <option value="">{t('work.all')}</option>
         {missingProject && <option value={scope}>{controller.workspaceTitle(scope)}</option>}
         {projects.map(key => <option key={key} value={key}>{controller.workspaceTitle(key)}</option>)}
@@ -336,7 +351,7 @@ export function WorkHome({ controller, snapshot, draft, drafts, scope, setScope,
       </>}
     </div>
     {notice && <span role="status">{t(notice)}</span>}
-    {query && snapshot.boardOpen && <NoteMatches key={JSON.stringify([scope, query])} tasks={visible} query={query} controller={controller}
+    {query && query === filter.trim() && snapshot.boardOpen && <NoteMatches key={JSON.stringify([scope, query])} tasks={visible} query={query} controller={controller}
       open={(row, note) => { jump.current = { id: row.id, note }; setId(row.id); clearFilter() }}/>}
     {stats?.rhythms?.map(item => {
       const row = visibleById.get(item.taskId)

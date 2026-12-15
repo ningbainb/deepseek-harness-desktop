@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; base-uri 'none'">
+  <title>大肥鱼 · 桌宠工作室</title>
+  <style>/* css */</style>
+</head>
+<body>
+  <main>
+    <article>
+      <div id="stage">
+        <canvas tabindex="0" aria-label="拖动旋转，滚轮缩放，按住 Shift 拖动平移。方向键旋转，加减键缩放，Home 复位。" data-en-aria-label="Drag or use arrow keys to rotate. Scroll or press plus or minus to zoom. Shift-drag to pan. Home to reset."></canvas>
+        <div class="downloads">
+          <button id="snap" aria-label="拍照" data-en-aria-label="Capture" disabled data-icon="camera" title="保存当前姿势的透明背景 PNG" data-en-title="Save this pose as a transparent PNG"><span data-en="Capture">拍照</span></button>
+          <button id="save" aria-label="导出 GLB" data-en-aria-label="Export GLB" disabled data-icon="save" title="导出当前配色的 GLB 模型和全部动作" data-en-title="Export a GLB model with these colors and all motions"><span data-en="Export GLB">导出 GLB</span></button>
+        </div>
+        <div class="display" role="group" aria-label="显示选项" data-en-aria-label="Display options">
+          <button id="light" data-icon="light" aria-label="打光" data-en-aria-label="Light" title="打光" data-en-title="Light"><span data-en="Light">打光</span></button>
+          <button id="outline" data-icon="outline" aria-label="描边" data-en-aria-label="Outline" title="描边" data-en-title="Outline"><span data-en="Outline">描边</span></button>
+          <button id="bones" data-icon="bones" aria-label="骨骼" data-en-aria-label="Bones" title="显示骨骼" data-en-title="Show skeleton"><span data-en="Bones">骨骼</span></button>
+          <button id="wire" data-icon="wire" aria-label="线框" data-en-aria-label="Wireframe" title="显示网格线框" data-en-title="Show wireframe"><span data-en="Wireframe">线框</span></button>
+        </div>
+        <div class="view">
+          <nav aria-label="视角" data-en-aria-label="View">
+            <button data-angle="0" data-en="Front">正面</button><button data-angle="45" data-en="45°">斜侧</button>
+            <button data-angle="90" data-en="Side">侧面</button><button data-angle="180" data-en="Back">背面</button>
+          </nav>
+          <button id="reset" aria-label="复位" data-en-aria-label="Reset" title="恢复初始视角和缩放" data-en-title="Reset angle and zoom" data-icon="reset"></button>
+        </div>
+        <div id="message" role="status" data-en="Loading model">正在载入模型</div>
+      </div>
+      <div class="transport">
+        <button id="play" aria-label="播放" data-en-aria-label="Play"></button>
+        <div class="scrubber">
+          <div class="readout"><strong id="now"></strong><span id="elapsed"></span></div>
+          <input id="time" type="range" min="0" step="0.001" value="0" aria-label="动作进度" data-en-aria-label="Motion timeline">
+        </div>
+        <select id="speed" aria-label="播放速度" data-en-aria-label="Playback speed">
+          <option value=".25">0.25×</option><option value=".5">0.5×</option><option value=".75">0.75×</option>
+          <option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+        </select>
+      </div>
+    </article>
+    <aside>
+      <section>
+        <div class="caption"><h2 data-icon="shirt" data-en="Outfits">服饰</h2><span id="look"></span></div>
+        <div class="choices" id="looks"></div>
+        <div id="wardrobe-message" role="status"></div>
+        <div id="tints" hidden>
+          <div class="channels">
+            <label><input type="color" id="main" aria-label="主色" data-en-aria-label="Main"><span data-en="Main">主色</span></label>
+            <label><input type="color" id="accent" aria-label="配色" data-en-aria-label="Accent"><span data-en="Accent">配色</span></label>
+            <label><input type="color" id="trim" aria-label="滚边" data-en-aria-label="Trim"><span data-en="Trim">滚边</span></label>
+            <button id="original" data-icon="reset" data-en="Reset">还原</button>
+          </div>
+          <div class="presets"></div>
+        </div>
+      </section>
+      <section>
+        <div class="caption"><h2 data-icon="motion" data-en="Motion">动作</h2><span id="motionInfo"></span></div>
+        <div class="choices" id="motions"></div>
+      </section>
+      <section>
+        <div class="caption"><h2 data-icon="mood" data-en="Expression">表情</h2><span id="faceInfo"></span></div>
+        <div class="choices" id="faces"></div>
+        <label id="intensity" hidden><span data-en="Strength">表情强度</span><input id="strength" type="range" min="0" max="100" step="1" value="100"><output for="strength">100%</output></label>
+      </section>
+      <div class="hint" data-en="Drag to rotate · Scroll to zoom · Shift-drag to pan">拖动旋转 · 滚轮缩放 · Shift 拖动平移</div>
+    </aside>
+  </main>
+  <!-- license -->
+  <script type="application/json" id="whale-config">__DSH_WHALE_CONFIG__</script>
+  <script>/* application */</script>
+</body>
+</html>

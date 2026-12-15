@@ -419,7 +419,7 @@ export class PrincipalIndex {
       }
       if (key) lists.tags = corpus.filter(row => isExact(row, key)).sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
       if (vector) lists.vector = bestVectors(quantizedCandidates(corpus), vector)
-      return fuse(lists, filter)
+      return fuse(lists, filter, query)
     }
     const { clause, args } = where(filter)
     const expression = matchExpression(query)
@@ -455,7 +455,7 @@ export class PrincipalIndex {
       lists.tags = rows.map(row => readRow(row as unknown as DocumentRow)).filter(row => isExact(row, key))
     }
     if (vector) lists.vector = this.queryVectors(db, clause, args, vector)
-    return fuse(lists, filter)
+    return fuse(lists, filter, query)
   }
 
   searchAtRevision(query: string, filter: IndexFilter, source: string, revisions: readonly string[]): SearchHit[] | undefined {

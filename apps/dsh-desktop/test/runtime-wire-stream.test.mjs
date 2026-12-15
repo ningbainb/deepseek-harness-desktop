@@ -19,7 +19,13 @@ test('private API dispatch passes the same SDK-owned browser Peer and refuses a 
   assert.throws(() => desktopConnection.fetchDesktopConnectionApi({ connection: {} }, api, request), /Connection peer/u)
 })
 
-test('the native shared model catalog tracks the Codex OAuth grant without changing saved selections', async () => {
+function testModelCatalogRoutes(title, verify) {
+  for (const path of ['/api/models/catalog', '/api/session/modelCatalog']) {
+    test(`${title} (${path})`, () => verify(`http://dsh.internal${path}`))
+  }
+}
+
+testModelCatalogRoutes('the native shared model catalog tracks the Codex OAuth grant without changing saved selections', async route => {
   const codex = 'openai-codex'
   const compatible = 'project-openai'
   const groups = [
@@ -47,7 +53,7 @@ test('the native shared model catalog tracks the Codex OAuth grant without chang
       }
     },
   }
-  const request = new Request('http://dsh.internal/api/session/modelCatalog', { method: 'POST' })
+  const request = new Request(route, { method: 'POST' })
   const fetchCatalog = () => desktopConnection.fetchDesktopConnectionApi(ctx, {
     fetch: () => Response.json(envelope, { headers: { 'x-test-metadata': 'kept', 'content-length': '10' } }),
   }, request)
@@ -72,12 +78,11 @@ test('the native shared model catalog tracks the Codex OAuth grant without chang
   assert.deepEqual(catalog.groups.map(group => group.id), [codex, compatible])
 })
 
-test('model catalog projection preserves official RPC failures and ignores unrelated routes', async () => {
+testModelCatalogRoutes('model catalog projection preserves official RPC failures and ignores unrelated routes', async route => {
   const ctx = {
     connection: { browserPeer: {} },
     get() { assert.fail('non-catalog requests must not touch the credential service') },
   }
-  const route = 'http://dsh.internal/api/session/modelCatalog'
   const failure = Response.json({ type: 'server-response', rpcId: 'refused', result: { ok: false, error: {} } })
   const read = (url, method, response) => desktopConnection.fetchDesktopConnectionApi(
     ctx, { fetch: async () => response }, new Request(url, { method }),

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { PersistedSessionDataService, Session, SessionId } from '../fixtures/session-sdk-adapter.mjs'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
 import { IMPORT_LIMITS } from '../../src/conversation-import/schema.mjs'
@@ -490,6 +490,7 @@ test('overlapping previews of the same transcript publish one seed to durable se
   const ctx = new Context()
   try {
     await ctx.plugin(jsonl, { root: join(home, 'stored'), compression: 'zstd' })
+    await ctx.plugin(PersistedSessionDataService)
     const claudeRootDir = join(home, 'claude'), project = join(claudeRootDir, 'projects', 'example')
     await mkdir(project, { recursive: true })
     const sessionRef = join(project, 'same.jsonl')
@@ -502,10 +503,11 @@ test('overlapping previews of the same transcript publish one seed to durable se
       fetchImpl: async (_url, init) => {
         const { sessionId, seed, projectCwd } = JSON.parse(init.body)
         offered.push(sessionId)
-        const session = Session.create(SessionId(sessionId), seed)
-        const handle = await ctx.sessionPersistence.create({ ...session.header, cwd: projectCwd })
-        try { await handle.append(session.snapshotEvents()); await handle.flush() }
-        finally { await handle.close() }
+        const data = await ctx.sessionData.create(SessionId(sessionId), { cwd: projectCwd }, { seed })
+        try {
+          Session.fromData(data, { mode: 'create' })
+          await data.flush()
+        } finally { await data.close() }
         return Response.json({ ok: true, workspaceId: 'workspace', sessionId })
       },
     })

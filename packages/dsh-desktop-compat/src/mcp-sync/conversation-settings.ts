@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { includeConversationTools } from '../conversation-tool-registry.ts'
 import { approveOnce, localConversationOwner, requireLocalOwner } from './authorization.ts'
 
 const TOOL = 'desktop_conversation_settings'
@@ -122,5 +123,5 @@ export function createConversationSettingsTool(ctx: Context) {
 }
 
 export function registerConversationSettingsTool(ctx: Context): () => void {
-  return ctx.tools.register(createConversationSettingsTool(ctx), { when: ({ agent }) => Boolean(localConversationOwner(ctx, agent)) })
+  return includeConversationTools(ctx, [createConversationSettingsTool(ctx)], agent => Boolean(localConversationOwner(ctx, agent)))
 }

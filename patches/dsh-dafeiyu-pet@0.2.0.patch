@@ -191,40 +191,194 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 +  const { window, document, navigator, Promise, fetch, Image, FileReader, MutationObserver, AbortSignal,
 +    setTimeout, setInterval, clearTimeout, clearInterval, requestAnimationFrame, cancelAnimationFrame } = scope;
  (function(){
-@@ -214,5 +402,7 @@
+@@ -135,2 +323,14 @@
+   }
++  // One frame chain during interaction, one deadline while resting, neither when hidden.
++  const REST_MS=6000,SLEEP_MS=90000;
++  let sleepTimer=0;
++  function stopFrames(){
++   if(raf){cancelAnimationFrame(raf);raf=0;}
++   if(sleepTimer){clearTimeout(sleepTimer);sleepTimer=0;}
++  }
++  function requestTick(){
++   if(raf||disposed||!enabled||document.hidden)return;
++   if(sleepTimer){clearTimeout(sleepTimer);sleepTimer=0;}
++   raf=requestAnimationFrame(tick);
++  }
+   function activity(){
+@@ -138,8 +338,8 @@
+    if(enabled&&state==='sleeping'&&cuteEnabled){action={state:'waking',effect:'stretch',until:now+1400};emit('wake');}
+-   lastActivity=now;
++   lastActivity=now;requestTick();
+   }
+   on(select,'change',()=>{activity();previewAction=select.value==='auto'?null:{state:select.value,until:performance.now()+6000};since=performance.now();lastPaint='';if(select.value==='cuddle')emit('hearts');if(select.value==='jumping')emit('stars');});
+-  on(pause,'change',()=>{manualPaused=pause.checked;localStorage.setItem('dfy-animation-paused',pause.checked?'1':'0');lastPaint='';if(manualPaused)clearParticles();});
+-  on(cute,'change',()=>{cuteEnabled=cute.checked;localStorage.setItem('dfy-cute-enabled',cuteEnabled?'1':'0');lastTap=null;if(!cuteEnabled)clearParticles();});
+-  if(media.addEventListener)on(media,'change',()=>{if(media.matches)clearParticles();});
++  on(pause,'change',()=>{manualPaused=pause.checked;localStorage.setItem('dfy-animation-paused',pause.checked?'1':'0');lastPaint='';if(manualPaused)clearParticles();activity();});
++  on(cute,'change',()=>{cuteEnabled=cute.checked;localStorage.setItem('dfy-cute-enabled',cuteEnabled?'1':'0');lastTap=null;if(!cuteEnabled)clearParticles();activity();});
++  if(media.addEventListener)on(media,'change',()=>{if(media.matches)clearParticles();requestTick();});
+   function renderCell(row,col){
+@@ -164,4 +364,4 @@
+    enabled=next;root.dataset.dafeiyuSprite=String(enabled);lastPaint='';current=null;
+-   if(!enabled){img.style.clipPath='';img.style.webkitClipPath='';img.dataset.cuteMotion='none';clearParticles();}
+-   else {since=performance.now();paint(0,0);}
++   if(!enabled){stopFrames();img.style.clipPath='';img.style.webkitClipPath='';img.dataset.cuteMotion='none';clearParticles();}
++   else {lastActivity=since=performance.now();paint(0,0);requestTick();}
+   }
+@@ -197,3 +397,3 @@
+    if(snapshot.state==='running')return 'running';
+-   if(now-lastActivity>90000&&snapshot.state==='idle')return 'sleeping';
++   if(now-lastActivity>=SLEEP_MS&&snapshot.state==='idle')return 'sleeping';
+    if(mouse&&now-mouse.at<1400){
+@@ -206,2 +406,3 @@
+   function tick(now){
++   raf=0;
+    if(disposed)return;
+@@ -214,8 +415,13 @@
      const effect=now<landingUntil?'landing':action&&now<action.until?action.effect:null;
 -    img.dataset.cuteMotion=motionFor(state,effect,dragging,{paused:manualPaused,reduced:media.matches,cute:cuteEnabled});
-+    const nextMotion=motionFor(state,effect,dragging,{paused:manualPaused,reduced:media.matches,cute:cuteEnabled});
++    const resting=!preview&&!previewAction&&!dragging&&!effect&&
++      (state==='sleeping'||(state==='idle'&&now-lastActivity>=REST_MS));
++    const nextMotion=resting?'none':motionFor(state,effect,dragging,{paused:manualPaused,reduced:media.matches,cute:cuteEnabled});
 +    if(img.dataset.cuteMotion!==nextMotion)img.dataset.cuteMotion=nextMotion;
      const display=state.startsWith('look:')?'look':state;
 -    status.textContent='大肥鱼 · '+LABELS[display]+(snapshot.workingCount?' · '+snapshot.workingCount+' 个任务':'')+(!connected&&!preview?' · 正在重连':'');
 +    const nextStatus='大肥鱼 · '+LABELS[display]+(snapshot.workingCount?' · '+snapshot.workingCount+' 个任务':'')+(!connected&&!preview?' · 正在重连':'');
 +    if(status.textContent!==nextStatus)status.textContent=nextStatus;
      if(state==='sleeping'){
-@@ -260,3 +450,3 @@
+      if(lastPaint!=='sleeping'){img.src=base+'/sleeping.png';img.style.clipPath='';img.style.webkitClipPath='';current=null;lastPaint='sleeping';img.dataset.spriteCell='sleeping';}
+-    }else if(state==='cuddle'){paint(0,3);}
++    }else if(resting){paint(0,0);}
++    else if(state==='cuddle'){paint(0,3);}
+     else if(state==='waking'){const f=frameAt('waving',manualPaused||media.matches?0:now-since,false);paint(f.row,f.col);}
+@@ -223,4 +429,5 @@
+     else{const frame=frameAt(state,manualPaused||media.matches?0:now-since,!['waving','jumping','review'].includes(state));paint(frame.row,frame.col);}
++    if(!resting)raf=requestAnimationFrame(tick);
++    else if(state==='idle')sleepTimer=setTimeout(requestTick,Math.ceil(SLEEP_MS-(now-lastActivity)));
+    }
+-   raf=requestAnimationFrame(tick);
+   }
+@@ -240,4 +447,8 @@
+   }
+-  on(document,'pointerdown',activity,{passive:true});
+-  on(document,'visibilitychange',()=>{since=performance.now();lastPaint='';if(document.hidden){clearParticles();img.dataset.cuteMotion='none';}});
++  on(document,'pointerdown',activity,{passive:true,capture:true});
++  on(document,'visibilitychange',()=>{
++   since=performance.now();lastPaint='';
++   if(document.hidden){stopFrames();clearParticles();img.dataset.cuteMotion='none';}
++   else requestTick();
++  });
+   function accept(data){
+@@ -249,3 +460,4 @@
+       (data.state==='running'||data.state==='waiting'||(data.state==='idle'&&!notice)))action=null;
+-   if(!baseline&&notice&&Number(notice.seq)>seenSeq){
++   const announced=!baseline&&notice&&Number(notice.seq)>seenSeq;
++   if(announced){
+     if(data.state==='jumping'){action={state:'jumping',effect:'boing',until:performance.now()+1600};emit('stars');}
+@@ -254,9 +466,14 @@
+    if(notice)seenSeq=Math.max(seenSeq,Number(notice.seq)||0);
+-   snapshot={...data,state:['running','waiting'].includes(data.state)?data.state:'idle'};
++   const next=['running','waiting'].includes(data.state)?data.state:'idle';
++   const changed=next!==snapshot.state||(data.workingCount||0)!==(snapshot.workingCount||0)||
++     (data.waitingCount||0)!==(snapshot.waitingCount||0);
++   snapshot={...data,state:next};
+    hostGeneration=generation;
+    hadSnapshot=true;connected=true;
+-   if(data.state==='running'||data.state==='waiting')activity();
++   if(changed&&next!=='idle')activity();
++   else if(changed||announced){lastActivity=performance.now();requestTick();}
++   else if(baseline)requestTick();
+   }
    async function poll(){
 -   if(inflight||disposed)return;
 +   if(inflight||disposed||!scope.isAlive())return;
     inflight=true;const id=++requestId,controller=new AbortController();requestController=controller;
-@@ -268,5 +458,5 @@
+@@ -268,5 +485,8 @@
      ]);
 -    if(!disposed&&id===requestId)accept(data);
 +    if(scope.isAlive()&&!disposed&&id===requestId)accept(data);
     }catch{
 -    if(!disposed&&id===requestId){connected=false;hadSnapshot=false;seenSeq=0;hostGeneration=null;action=null;snapshot={state:'idle',workingCount:0};}
-+    if(scope.isAlive()&&!disposed&&id===requestId){connected=false;hadSnapshot=false;seenSeq=0;hostGeneration=null;action=null;snapshot={state:'idle',workingCount:0};}
++    if(scope.isAlive()&&!disposed&&id===requestId){
++     if(connected)requestTick();
++     connected=false;hadSnapshot=false;seenSeq=0;hostGeneration=null;action=null;snapshot={state:'idle',workingCount:0};
++    }
     }finally{clearTimeout(timeout);if(id===requestId){inflight=false;requestController=null;}}
-@@ -15620,3 +15810,3 @@
+@@ -280,4 +500,3 @@
+   timers.push(setInterval(()=>setEnabled(getDefault()),300));
+-  raf=requestAnimationFrame(tick);
+-  function dispose(){if(disposed)return;disposed=true;requestId++;requestController?.abort();cancelAnimationFrame(raf);timers.forEach(clearInterval);listeners.forEach(off=>off());clearParticles();line.remove();style.remove();cache.clear();}
++  function dispose(){if(disposed)return;disposed=true;requestId++;requestController?.abort();stopFrames();timers.forEach(clearInterval);listeners.forEach(off=>off());clearParticles();line.remove();style.remove();cache.clear();}
+   on(window,'pagehide',dispose);
+@@ -2192,4 +2411,5 @@
+ function bubbleSessionLabel(max) {
+-  var s = String(waitSessionName || '').trim()
+-  if (!s) s = '当前对话'
++  var waiting = bubbleScene?.kind === 'wait'
++  var s = waiting ? waitSessionName : ''
++  if (!s) s = waiting ? '待处理会话' : '当前对话'
+   var n = Number(max)
+@@ -15620,3 +15840,3 @@
      cv.height = FRAME_SAFE_SH
 -    var ctx = cv.getContext ? cv.getContext('2d') : null
 +    var ctx = cv.getContext ? cv.getContext('2d', { willReadFrequently: true }) : null
      if (!ctx) return { safe: null, why: '取不到画布（无法测量）' }
-@@ -15819,3 +16009,3 @@
+@@ -15819,3 +16039,3 @@
          cv.height = ch
 -        var cx = cv.getContext('2d')
 +        var cx = cv.getContext('2d', { willReadFrequently: true })
          cx.drawImage(im, 0, 0, cw, ch)
-@@ -19356,3 +19546,6 @@
+@@ -19130,3 +19350,4 @@
+       if (whaleSysItem && whaleSysItem.kind === 'wait') {
+-        if (whaleSysItem.waitKind === item.waitKind) return true // 已在显示同一类：内容无需重渲染
++        if (whaleSysItem.waitKind === item.waitKind && whaleSysItem.pendingId === item.pendingId
++          && whaleSysItem.waitTitle === item.waitTitle) return true
+         whaleSysItem = item
+@@ -19232,3 +19453,3 @@
+     if (!bubbleBox || !textBox) return false
+-    var pid = (p && p.id) ? String(p.id) : ''
++    var pid = waitPendingId
+     // "正显示等待泡泡"看**场景**（权威）或已占位的队列项（次之）—— 二者取或，避免状态半同步时漏判
+@@ -19236,7 +19457,4 @@
+     if (showingWait) {
+-      // 同一类：幂等丢弃（内容一样）。只是 pendingId 变了就顺手更新，便于排查。
+-      if (whaleSysItem && whaleSysItem.kind === 'wait' && whaleSysItem.waitKind === k) {
+-        if (pid) whaleSysItem.pendingId = pid
+-        return false
+-      }
++      if (whaleSysItem?.kind === 'wait' && whaleSysItem.waitKind === k
++        && whaleSysItem.pendingId === pid && whaleSysItem.waitTitle === waitSessionName) return false
+       // 不同类（或状态半同步）：**原地替换** —— 不动 waitShown、不置空 whaleSysItem、不往队列塞，
+@@ -19244,3 +19462,3 @@
+       whaleSysQueue = whaleSysQueue.filter(function (q) { return !(q && q.kind === 'wait') })
+-      whaleSysItem = { kind: 'wait', waitKind: k, rank: 4, ttlMs: 0, pendingId: pid }
++      whaleSysItem = { kind: 'wait', waitKind: k, rank: 4, ttlMs: 0, pendingId: pid, waitTitle: waitSessionName }
+       sceneOpen('wait', function () { bubbleRenderWaitMods(k) }, 0)
+@@ -19253,3 +19471,3 @@
+     // 否则一次消耗提醒会被常驻的等待泡泡永久挡在队里。既有 30ms 合批排序逻辑不用改。
+-    return whaleSysPush({ kind: 'wait', waitKind: k, rank: 4, ttlMs: 0, pendingId: pid })
++    return whaleSysPush({ kind: 'wait', waitKind: k, rank: 4, ttlMs: 0, pendingId: pid, waitTitle: waitSessionName })
+   } catch (err) { return false }
+@@ -19260,2 +19478,3 @@
+ function hideWaitBubble() {
++  waitSessionName = ''
+   try {
+@@ -19268,2 +19487,3 @@
+     if (showingWait) {
++      bubbleClearModuleRows()
+       if (whaleSysSwapNext()) return // 队列里还有别的项 → 淡切过去（waitShown 由渲染侧重算）
+@@ -19290,3 +19510,3 @@
+ //     所以必须记住"用户把这条点掉了、别再自动弹回"，否则关掉后 1 秒内又回来 = 看起来根本关不掉。
+-var waitDismissedId = '' // 被用户点掉的挂起 id（'' = 没有）
++var waitDismissed = new Set()
+ var waitPendingId = '' // 宿主最近一次上报的挂起 id（用于"点掉的就是当前这条"）
+@@ -19298,3 +19518,3 @@
+   try {
+-    if (waitPendingId) waitDismissedId = waitPendingId
++    if (waitPendingId) rememberWait(waitDismissed, waitPendingId)
+     hideWaitBubble()
+@@ -19356,3 +19576,6 @@
    var amount, hint
 -  if (state.status === 'error') {
 +  if (state.status === 'unconfigured') {
@@ -232,11 +386,11 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 +    hint = '未配置账号或 API key'
 +  } else if (state.status === 'error') {
      amount = shown !== null ? fmt(shown, state.currency) : '--'
-@@ -19378,3 +19571,2 @@
+@@ -19378,3 +19601,2 @@
    root.style.bottom = 'auto'
 -  root.style.left = state.left + 'px'
    // v785：最后一道保险 —— 所有"写 state.top"的路径最终都会走到这里，统一把顶边夹出"窗口控件带"
-@@ -19383,5 +19575,17 @@
+@@ -19383,5 +19605,17 @@
    state.top = clampWidgetTop(state.top)
 -  root.style.top = state.top + 'px'
 +  var displayed = { left: state.left, top: state.top }
@@ -255,66 +409,66 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
  }
 +window.addEventListener('dsh-dafeiyu-clearance-refresh', express)
  function settle() {
-@@ -19577,2 +19781,6 @@
+@@ -19577,2 +19811,6 @@
          }
 +      } else if (data && data.unconfigured === true) {
 +        state.status = 'unconfigured'
 +        state.message = String(data.error || '未配置账号或 API key')
 +        render()
        } else {
-@@ -19839,4 +20047,4 @@
+@@ -19839,4 +20077,4 @@
    // its corner while scaling.
 -  var fx = state.flip ? rect.left : rect.right
 -  var fy = rect.bottom
 +  var fx = state.flip ? state.left : state.left + rect.width
 +  var fy = state.top + rect.height
    state.scale = next
-@@ -19845,3 +20053,2 @@
+@@ -19845,3 +20083,2 @@
    scaleNumber.value = String(scaleToDisplay(next))
 -  saveConfig()
    // keep the corner fixed while resizing; the position correction applies
-@@ -19857,2 +20064,3 @@
+@@ -19857,2 +20094,3 @@
    express()
 +  saveConfig()
    // 恢复过渡必须延迟到下一帧：本帧 left/top 已在 none 下设置并提交，
-@@ -20189,3 +20397,3 @@
+@@ -20189,3 +20427,3 @@
    var w = rect.width, h = rect.height
 -  var left = rect.left, top = rect.top
 +  var left = state.left, top = state.top
    // 判定点：左右吸附/翻转 = 图像中心 x，下吸附 = 图像中心 y，上吸附 = 挂件盒中心 y
-@@ -21836,3 +22044,3 @@
+@@ -21836,3 +22074,3 @@
        try {
 -        var ctx = hitCanvas.getContext('2d')
 +        var ctx = hitCanvas.getContext('2d', { willReadFrequently: true })
          // 按 object-fit:contain + object-position:right bottom 的实际几何绘制，
-@@ -21918,3 +22126,3 @@
+@@ -21918,3 +22156,3 @@
    try {
 -    var c = hitCanvas && hitCanvas.getContext ? hitCanvas.getContext('2d') : null
 +    var c = hitCanvas && hitCanvas.getContext ? hitCanvas.getContext('2d', { willReadFrequently: true }) : null
      if (!c) return ''
-@@ -21943,2 +22151,5 @@
+@@ -21943,2 +22181,5 @@
  function isWhaleHit(e) {
 +  // The visible sprite receives pointer events. Coordinates alone can also land
 +  // on a foreground host control, including a browser top-layer popover.
 +  if (e.target && !root.contains(e.target)) return false
    if (typeof dafeiyuPet !== "undefined" && dafeiyuPet && dafeiyuPet.enabled) return dafeiyuPet.hit(e)
-@@ -21959,3 +22170,3 @@
+@@ -21959,3 +22200,3 @@
      try {
 -      data = hitCanvas.getContext('2d').getImageData(Math.floor(lx), Math.floor(ly), 1, 1).data
 +      data = hitCanvas.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(lx), Math.floor(ly), 1, 1).data
      } catch (err) {
-@@ -22004,3 +22215,4 @@
+@@ -22004,3 +22245,4 @@
    var rect = root.getBoundingClientRect()
 -  drag = { active: true, startX: e.clientX, startY: e.clientY, origLeft: rect.left, origTop: rect.top, w: rect.width, h: rect.height, moved: false, vp: vp }
 +  drag = { active: true, startX: e.clientX, startY: e.clientY, rawLeft: state.left, rawTop: state.top, origLeft: rect.left, origTop: rect.top, w: rect.width, h: rect.height, moved: false, vp: vp }
 +  state.left = rect.left; state.top = rect.top
    root.classList.add('dfy-dragging')
-@@ -22119,3 +22331,3 @@
+@@ -22119,3 +22361,3 @@
      var t = e.touches[0]
 -    if (!isWhaleHit({ clientX: t.clientX, clientY: t.clientY })) return
 +    if (!isWhaleHit({ target: e.target, clientX: t.clientX, clientY: t.clientY })) return
      touchDrag = { id: t.identifier }
-@@ -22258,5 +22470,5 @@
+@@ -22258,5 +22500,5 @@
    if (cancelled || noCoord || zeroBoth) {
 -    try { state.left = drag.origLeft; state.top = drag.origTop } catch (err) {}
 +    try { state.left = drag.rawLeft; state.top = drag.rawTop } catch (err) {}
@@ -322,12 +476,107 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 -    settle()
 +    express()
      return
-@@ -22265,2 +22477,4 @@
+@@ -22265,2 +22507,4 @@
    if (clickAllowed && !drag.moved) {
 +    state.left = drag.rawLeft; state.top = drag.rawTop
 +    express()
      // 长按刚唤出菜单:这次抬手不再当作点击(避免顺带弹出余额泡)
-@@ -22615 +22829,39 @@
+@@ -22523,2 +22767,32 @@
+ var waitSeenId = ''
++var waitActive = null
++var waitIssued = 0
++var waitApplied = 0
++var waitAnnounced = new Set()
++function rememberWait(set, key) {
++  if (set.size >= 64) set.delete(set.values().next().value)
++  set.add(key)
++}
++function waitTitle(p) {
++  try {
++    if (!p.session || typeof p.session !== 'string') return ''
++    var verified = window.__dshDafeiyuWaitScope?.(p.session, p.kind)
++    var title = typeof verified?.title === 'string' ? verified.title.trim() : ''
++    return title && title !== p.session ? title.slice(0, 120) : ''
++  } catch (err) { return '' }
++}
++function syncWaitBubble(scopeOnly) {
++  if (!waitActive || !scope.isAlive()) return
++  var ev = waitEventCfg(waitActive.kind)
++  if (waitDismissed.has(waitPendingId) || !bubbleOn || ev.on === false || ev.bubbleOn === false) {
++    if (waitShown || whaleSysItem?.kind === 'wait' || bubbleScene?.kind === 'wait') hideWaitBubble()
++    return
++  }
++  var title = waitTitle(waitActive)
++  if (scopeOnly && title === waitSessionName) return
++  waitSessionName = title
++  showWaitBubble(waitActive.kind, waitActive)
++}
++// Workspace changes only re-check the existing display. No fetch, sound or timer.
++scope.refreshWaitScope = function () { if (waitActive) syncWaitBubble(true) }
+ function waitEventCfg(kind) {
+@@ -22527,2 +22801,3 @@
+ function pollWaitState() {
++  var ticket = ++waitIssued
+   try {
+@@ -22531,10 +22806,12 @@
+       .then(function (d) {
+-        if (!d || !d.ok) return
+-        if (typeof d.sessionName === 'string') waitSessionName = d.sessionName
+-        var p = d.pending || null
+-        if (!p || !p.kind) {
+-          // 挂起已解除：收起泡泡，并允许下一次挂起照常响
++        if (!d || !d.ok || ticket <= waitApplied) return
++        waitApplied = ticket
++        var p = d.pending
++        if (!p || (p.kind !== 'question' && p.kind !== 'approval')) {
++          waitActive = null
++          waitSessionName = ''
+           waitSeenId = ''
+-          waitPendingId = '' // v777：挂起解除 ⇒ "被点掉"的标记一并作废（下一次挂起照常冒泡）
+-          waitDismissedId = ''
++          waitPendingId = ''
++          waitDismissed.clear()
++          waitAnnounced.clear()
+           if (typeof hideWaitBubble === 'function') hideWaitBubble()
+@@ -22542,25 +22819,18 @@
+         }
+-        var kind = p.kind === 'approval' ? 'approval' : 'question'
++        var kind = p.kind
+         var ev = waitEventCfg(kind)
+-        // v777：这条挂起已经被用户点掉了 ⇒ 不再自动弹回（但仍然照常响铃判定与去重；回答/批准后
+-        // 上面的 !p 分支会把标记清掉，所以"下一次新的提问/授权"照常冒泡）。
+-        waitPendingId = String(p.id || '')
+-        if (waitPendingId && waitPendingId === waitDismissedId) {
+-          // 什么都不做：既不显示，也不清 waitSeenId（同一挂起不重复响）
+-        } else {
+-          if (ev.bubbleOn !== false && typeof showWaitBubble === 'function') showWaitBubble(kind, p)
+-        }
+-        // v771：**每秒都把泡泡与宿主的挂起状态对齐一次**（showWaitBubble 幂等：同类直接返回 false，
+-        // 不会重渲染）。旧实现只在"新 id"时才调显示，于是一旦出现瞬时不同步（换类型 / 泡泡被别的
+-        // 场景顶掉 / 某次渲染失败），泡泡就会卡在那个状态再也回不来 —— 这正是真机那次卡死的另一半原因。
+-        // 现在任何不同步都会在 1 秒内自愈：该换内容就换、该收就收（收在下面 !p 分支）。
+-        // 门控照旧：该事件的「冒泡提示」关掉就不冒泡（与声音各自独立判）。
+-        // v777：显示那一步已上移到"被点掉的挂起"判定里（见上面的 waitDismissedId 分支），这里不再重复调用。
+-        // 声音：同一个未回答的挂起只响一次（刷新页面也不重复响）
+-        var key = kind + ':' + String(p.id || '')
++        waitActive = p
++        // Process-local opaque generation + request number, never a title or a
++        // Session id in storage. Distinguish equal tool call ids across chats.
++        waitPendingId = p.token || JSON.stringify([p.session, kind, p.id, p.ts])
++        syncWaitBubble(false)
++        var key = kind + ':' + String(p.token || p.id || '')
++        if (key === waitSeenId) return
+         var remembered = ''
+         try { remembered = localStorage.getItem(WAIT_SOUND_KEY) || '' } catch (err) {}
+-        if (key === waitSeenId || key === remembered) return
+         waitSeenId = key
+-        try { localStorage.setItem(WAIT_SOUND_KEY, key) } catch (err) {}
++        var silent = key === remembered || waitAnnounced.has(key)
++        if (!waitAnnounced.has(key)) rememberWait(waitAnnounced, key)
++        if (key !== remembered) { try { localStorage.setItem(WAIT_SOUND_KEY, key) } catch (err) {} }
++        if (silent) return
+         var on = ev.on !== false
+@@ -22615 +22885,39 @@
  })()
 +
 +}
@@ -349,7 +598,7 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 +    if (attribute !== null) visible = attribute === 'true';
 +    if (typeof override === 'boolean') visible = override;
 +  }
-+  visible = visible && !settings;
++  visible = visible && !settings && !hostDocument.documentElement.hasAttribute('data-dsh-whale-island-active');
 +  if (!visible) { scope?.dispose(); scope = null; return; }
 +  if (scope) return;
 +  scope = createWidgetScope(hostWindow, hostDocument);
@@ -363,25 +612,311 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 +  hostWindow.removeEventListener(eventName, changed); hostWindow.removeEventListener('storage', stored); hostWindow.removeEventListener('pagehide', dispose);
 +  delete hostWindow.DafeiyuDesktopLifecycle;
 +}
-+hostWindow.DafeiyuDesktopLifecycle = { setVisible: reconcile, dispose };
++hostWindow.DafeiyuDesktopLifecycle = { setVisible: reconcile, dispose, refreshWaitScope() { scope?.refreshWaitScope?.(); } };
 +hostWindow.addEventListener(eventName, changed); hostWindow.addEventListener('storage', stored); hostWindow.addEventListener('pagehide', dispose);
 +reconcile();
 +})(window, document);
 diff --git a/lib/index.js b/lib/index.js
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -1227,3 +1227,4 @@
+@@ -6,3 +6,3 @@
+ import { fileURLToPath } from 'node:url'
+-import { createHash } from 'node:crypto'
++import { createHash, randomUUID } from 'node:crypto'
+ import https from 'node:https'
+@@ -879,5 +879,5 @@
+       const wrapped = Object.assign({}, route, {
+-        handler: async (req, res) => {
++        handler: async (req, res, peer) => {
+           if (rejected(req, res)) return
+-          return inner(req, res)
++          return inner(req, res, peer)
+         },
+@@ -886,2 +886,39 @@
+     }
++    // WebServer admits a live Peer even for the private Desktop pipe. A paired
++    // request can also carry a narrower userScope through an owner transport.
++    // Consult both authorities on this read, never a header or a cached grant.
++    const ownerSessions = () => true
++    const noSessions = () => false
++    function sessionAccess(peer, action) {
++      try {
++        const principal = peer?.principal
++        if (!principal?.kind || peer.signal?.aborted) return noSessions
++        const owner = principal.kind === 'owner'
++        const authority = ctx.get('userScope', false)
++        const scope = authority?.currentScope()
++        if (scope !== undefined) {
++          if ((scope.source !== 'remote' && scope.source !== 'desktop')
++            || authority.canAccess(scope, { kind: 'principal', principalId: scope.principalId })?.allowed !== true) return noSessions
++          if (scope.source === 'desktop' && !owner) return noSessions
++        }
++        if (owner && scope?.source !== 'remote') return ownerSessions
++        const policy = owner ? undefined : ctx.get('remoteAccess')
++        // Mirror the SDK's global list gate and its per-item check. allows()
++        // alone is not an authorization check outside a Remote invocation.
++        if (!owner && policy?.decide({
++          principal, action: 'session/list', resources: [{ kind: 'global' }], args: { _request: {} },
++        })?.kind !== 'allow') return noSessions
++        return sessionId => {
++          if (!sessionId || typeof sessionId !== 'string') return false
++          try {
++            if (scope && authority.canAccess(scope, { kind: 'session', sessionId })?.allowed !== true) return false
++            if (owner) return true
++            const resources = [{ kind: 'session', id: sessionId }]
++            if (policy.decide({ principal, action: 'session/list', resources })?.kind !== 'allow') return false
++            const request = action === 'session/state' ? { sessionId } : { address: { kind: 'session', sessionId } }
++            return policy.decide({ principal, action, resources, args: { request } })?.kind === 'allow'
++          } catch { return false }
++        }
++      } catch { return noSessions }
++    }
+     let imageBytes = null
+@@ -895,2 +932,14 @@
+     let lastTurnSeq = 0
++    // Keep the original owner sequence. Only a remote reader needs a small
++    // window of completed sessions so a newer unrelated turn cannot replace
++    // its own. Recheck visibility after every revocation, including for old rows.
++    let recentTurns
++    function visibleLastTurn(peer) {
++      if (!lastTurn) return
++      const visible = sessionAccess(peer, 'session/follow')
++      if (visible === noSessions) return
++      if (visible === ownerSessions) return { ...lastTurn, seq: lastTurnSeq }
++      recentTurns ??= lastTurn.muted ? [] : [lastTurn]
++      return recentTurns.find(turn => visible(turn.sessionId))
++    }
+     const disposers = []
+@@ -922,4 +971,9 @@
+         const isSub = subagentSessions.has(String(sessionId || '')) && subagentMuteOn()
+-        lastTurn = { turn: agg.turn, amount: agg.cost, tokens: agg.tokens, ts: agg.lastTs }
++        lastTurn = { turn: agg.turn, amount: agg.cost, tokens: agg.tokens, ts: agg.lastTs,
++          sessionId, muted: isSub, seq: Math.max(Date.now(), (lastTurn?.seq ?? 0) + 1) }
+         if (!isSub) {
++          if (recentTurns) {
++            recentTurns.unshift(lastTurn)
++            if (recentTurns.length > 32) recentTurns.pop()
++          }
+           lastTurnSeq++
+@@ -994,33 +1048,43 @@
+ 
+-    // v761（issue #161 / 全局音效设置）：**等待用户交互**的挂起状态。
+-    // 为什么需要它：`ask_user_question` 是一次**挂起**的工具调用 —— 模型发出后 DSH 追加 `tool/call`
+-    // 然后等你点，等待期间 `last-turn.json` 的 `seq` 不变、`turn/end` 也不会来，所以「任务结束音」
+-    // 覆盖不到这两个时刻；`turn/end.reason` 里也没有可用信号（`blocked` 是 agent-loop preStep 被 reject，
+-    // 与用户提问无关）。只保留**最新**一条挂起，不做多会话队列（子代理不允许提问，授权并发极少）。
+-    const waitState = { pending: null, sessionName: "" }
+-    const WAIT_QUESTION_TOOL = 'ask_user_question'
+-    // v761：对话名的**权威来源** —— DSH 的 `sessionTitle` 服务。
+-    // `sessionTitle.get(session)` 是「折叠会话日志」得来的（其文档原话：Read the latest folded title
+-    // from one live or replayed session）⇒ **对本插件启动之前就已写入的标题同样有效**，
+-    // 而只监听 `session/title` 事件只能拿到"启动之后新增/更新"的标题。
+-    // 全程判空 + try/catch：老宿主没有这个服务时静默回落，绝不因此影响挂起跟踪。
+-    function titleFromService(session) {
+-      try {
+-        const svc = typeof ctx.get === 'function' ? ctx.get('sessionTitle') : null
+-        if (!svc || typeof svc.get !== 'function' || !session) return ''
+-        const snap = svc.get(session)
+-        const ti = typeof snap === 'string' ? snap : (snap && (snap.title || snap.text))
+-        return String(ti == null ? '' : ti).trim().slice(0, 120)
+-      } catch (err) { return '' }
+-    }
+-
+-    function pickSessionName(session) {
+-      try {
+-        if (!session || typeof session !== 'object') return ''
+-        const cands = [session.name, session.title, session.label,
+-          session.summary && session.summary.title, session.summary && session.summary.name,
+-          session.meta && session.meta.title, session.meta && session.meta.name]
+-        for (const c of cands) { const s = String(c == null ? '' : c).trim(); if (s) return s.slice(0, 120) }
+-      } catch (err) {}
+-      return ''
++    // Keep only live requests. Titles belong to a particular window and never
++    // travel through this process-wide endpoint or the accounting event stream.
++    const waitRows = new Map()
++    const waitTurns = new Map()
++    let waitSerial = 0
++    function latestWait(peer) {
++      if (!waitRows.size) return null
++      const visible = sessionAccess(peer, 'session/state')
++      if (visible === noSessions) return null
++      let current
++      for (const [sid, rows] of waitRows) {
++        if (!visible(sid)) continue
++        for (const row of rows.values()) if (!current || row.serial > current.serial) current = row
++      }
++      if (!current) return null
++      if (visible === ownerSessions) return current.value
++      // A passive state reader needs a stable dismissal key, not a raw tool
++      // call id or the Host counter shared with unrelated sessions.
++      const token = current.alias ??= randomUUID()
++      return { ...current.value, id: token, token }
++    }
++    function petSnapshot(peer) {
++      const state = petSessions.snapshot()
++      if (!waitRows.size && !state.workingCount && !state.waitingCount && !state.notice) return state
++      const visible = sessionAccess(peer, 'session/state')
++      // The original animation tracker holds just one pending item per Session
++      // and predates approval/decided. Count distinct visible Sessions instead.
++      let workingCount = 0, waitingCount = 0, notice = null
++      if (visible !== noSessions) {
++        for (const sid of waitRows.keys()) if (!subagentSessions.has(sid) && visible(sid)) ++waitingCount
++        if (visible === ownerSessions) {
++          if (waitingCount === state.waitingCount) return state
++          workingCount = state.workingCount
++          notice = state.notice
++        } else {
++          for (const [id, row] of petSessions.sessions) if (row.working && visible(id)) ++workingCount
++          if (state.notice && visible(petSessions.notice?.session)) notice = { ...state.notice, seq: state.notice.at }
++        }
++      }
++      return { ...state, workingCount, waitingCount, notice,
++        state: waitingCount ? 'waiting' : workingCount ? 'running' : notice?.state || 'idle' }
+     }
+@@ -1031,2 +1095,3 @@
+         const msg = d.message || {}
++        if (msg.callId || d.callId) return String(msg.callId || d.callId)
+         const list = Array.isArray(msg.content) ? msg.content : []
+@@ -1040,7 +1105,8 @@
+     }
+-    function notePendingEvent(sid, event, session) {
++    function notePendingEvent(sid, event) {
+       try {
+-        const type = String((event && event.type) || '')
++        const type = event?.type
++        if (typeof type !== 'string' || (type !== 'turn/start' && type !== 'turn/end'
++          && type !== 'tool/call' && type !== 'tool/result' && !type.startsWith('approval/'))) return
+         const data = (event && event.data) || {}
+-        const now = Date.now()
+         // v761：**对话名**有两个来源 —— ① `session/title` 事件（DSH 会话标题本身就是一条日志事件：
+@@ -1051,38 +1117,38 @@
+         //   抛 ReferenceError 后被外层 try/catch 静默吞掉 ⇒ 整个挂起跟踪失效（本批真踩过）。
+-        if (type === 'session/title') {
+-          const ti = String(data.title == null ? '' : data.title).trim()
+-          if (ti) waitState.sessionName = ti.slice(0, 120)
+-          return
+-        }
+-        // 三个来源，按可靠性排序：① sessionTitle 服务（可折叠日志，含启动前的标题）
+-        // ② session/title 事件（启动后新增/更新）③ session 对象字段（版本相关，兜底）
+-        const svcName = titleFromService(session)
+-        if (svcName) waitState.sessionName = svcName
+-        else {
+-          const name = pickSessionName(session)
+-          if (name) waitState.sessionName = name
+-        }
+-        if (type === 'tool/call' && String(data.name || data.toolName || '') === WAIT_QUESTION_TOOL) {
+-          waitState.pending = { kind: 'question', id: eventCallId(event) || ('q' + now), ts: now, session: sid }
+-          return
+-        }
+-        if (type === 'tool/result') {
+-          if (waitState.pending && waitState.pending.kind === 'question') {
+-            const cid = eventCallId(event)
+-            if (!cid || cid === waitState.pending.id) waitState.pending = null
+-          }
++        // Desktop deliberately omits all three title sources. Only the client
++        // has the active workspace and can verify this request's owner.
++        if (!sid || typeof sid !== 'string') return
++        const turn = Number.isSafeInteger(data.turn) ? data.turn : undefined
++        const active = waitTurns.get(sid)
++        if (type === 'turn/start') {
++          if (turn !== undefined && active !== undefined && turn <= active) return
++          waitTurns.set(sid, turn)
++          waitRows.delete(sid)
+           return
+         }
+-        if (type === 'approval/asked') {
+-          waitState.pending = { kind: 'approval', id: String(data.id || ('a' + now)), ts: now, session: sid }
++        if (turn !== undefined && active !== undefined && turn !== active) return
++        if (type === 'turn/end') {
++          waitRows.delete(sid)
++          waitTurns.delete(sid)
+           return
+         }
+-        if (type.indexOf('approval/') === 0) {
+-          if (waitState.pending && waitState.pending.kind === 'approval') {
+-            const id2 = String(data.id || '')
+-            if (!id2 || id2 === waitState.pending.id) waitState.pending = null
+-          }
++        const approval = type.startsWith('approval/')
++        const opening = type === 'tool/call' || type === 'approval/asked'
++        if (type === 'tool/call' && !['ask_user_question', 'request_user_input'].includes(data.name || data.toolName)) return
++        let rows = waitRows.get(sid)
++        if (!opening && !rows) return
++        const kind = approval ? 'approval' : 'question'
++        const id = approval ? String(data.id ?? '') : eventCallId(event)
++        const key = kind + ':' + id
++        if (!opening) {
++          // A legacy result without an id only pairs with an anonymous request.
++          rows.delete(key)
++          if (rows.size === 0) waitRows.delete(sid)
+           return
+         }
+-        if (type === 'turn/end' || type === 'turn/start') waitState.pending = null
++        if (!rows) waitRows.set(sid, rows = new Map())
++        if (rows.has(key)) return
++        const serial = ++waitSerial
++        const token = petSessions.generation + '.' + serial
++        rows.set(key, { serial, value: { kind, id: id || token, ts: Date.now(), session: sid, token } })
+       } catch (err) {}
+@@ -1132,3 +1198,2 @@
+       handleSessionEvent(sid, event)
+-      notePendingEvent(sid, event, session)
+     }))
+@@ -1136,6 +1201,7 @@
+       const sid = session && session.id
++      notePendingEvent(sid, event)
+       if (sid && !subagentSessions.has(String(sid))) petSessions.accept(sid, event)
+     }, { global: true }))
+-    disposers.push(registerRoute({ kind: 'exact', path: '/dafeiyu-pet/pet-state.json', handler: (req, res) => {
+-      res.writeHead(200, JSON_HEADERS); res.end(JSON.stringify(petSessions.snapshot()))
++    disposers.push(registerRoute({ kind: 'exact', path: '/dafeiyu-pet/pet-state.json', handler: (req, res, peer) => {
++      res.writeHead(200, JSON_HEADERS); res.end(JSON.stringify(petSnapshot(peer)))
+     }}))
+@@ -1149,4 +1215,7 @@
+     disposers.push(ctx.on('session/disposed', (session) => {
+-      if (session && session.id) { turnAggs.delete(session.id); petSessions.remove(session.id) }
+-    }))
++      if (session && session.id) {
++        waitRows.delete(session.id); waitTurns.delete(session.id)
++        turnAggs.delete(session.id); petSessions.remove(session.id)
++      }
++    }, { global: true }))
+ 
+@@ -1227,3 +1296,4 @@
        //   以前只有一个笼统的"账号余额不可用"，用户/支持方分不清"没登录"和"接口失败"。
 -      if (!result) { accountDiag = '未登录 DeepSeek 账号（没有账号凭据）'; return null }
 +      if (result === null) { accountDiag = '未登录 DeepSeek 账号（没有账号凭据）'; return { ok: false, unconfigured: true } }
 +      if (!result) { accountDiag = '账号余额接口未返回状态'; return null }
        if (result.status !== 'ready') { accountDiag = '账号余额接口未就绪（' + String(result.status || 'unknown') + '）'; return null }
-@@ -1291,3 +1292,3 @@
+@@ -1291,3 +1361,3 @@
        }
 -      if (acc) return acc
 +      if (acc && acc.ok) return acc
        const keyPart = keyErr
-@@ -1298,2 +1299,3 @@
+@@ -1298,2 +1368,3 @@
          code: keyErr ? 'BOTH_FAILED' : 'NO_KEY',
 +        ...(!keyErr && acc && acc.unconfigured === true ? { unconfigured: true } : {}),
          error: keyPart + '；账号登录路：' + (accountDiag || '拿不到余额'),
+@@ -3636,6 +3707,7 @@
+       path: '/dafeiyu-pet/last-turn.json',
+-      handler: (req, res) => {
++      handler: (req, res, peer) => {
+         // 返回最近一轮已完成的对话消耗；seq 递增供前端判断「新的一轮」
+-        const payload = lastTurn
+-          ? { ok: true, seq: lastTurnSeq, turn: lastTurn.turn, amount: lastTurn.amount, tokens: lastTurn.tokens, ts: lastTurn.ts }
++        const turn = visibleLastTurn(peer)
++        const payload = turn
++          ? { ok: true, seq: turn.seq, turn: turn.turn, amount: turn.amount, tokens: turn.tokens, ts: turn.ts }
+           : { ok: true, seq: 0, turn: null, amount: null, tokens: null, ts: null }
+@@ -3712,3 +3784,3 @@
+       path: '/dafeiyu-pet/wait.json',
+-      handler: (req, res) => {
++      handler: (req, res, peer) => {
+         // v761（issue #161）：等待用户交互的挂起状态（提问 / 授权）。
+@@ -3718,4 +3790,4 @@
+           ok: true,
+-          pending: waitState.pending,
+-          sessionName: waitState.sessionName || '',
++          pending: latestWait(peer),
++          sessionName: '',
+         }))

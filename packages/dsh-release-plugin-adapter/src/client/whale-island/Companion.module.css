@@ -1,0 +1,126 @@
+/* The widget writes inline anchors every time it opens. Keep its size and subview
+   transitions, but allow all rows to scroll into reach in compact windows. */
+.menu:global(.dfy-menu-open) {
+  padding: 10px 12px 4px;
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  color: var(--dsw-alias-label-primary, #1d2942);
+  border: 1px solid var(--dsw-alias-border-l1, #d2d9e5);
+  border-radius: 15px;
+  box-shadow: 0 8px 30px rgb(18 32 60 / 15%), 0 1px 4px #0001;
+  inset: var(--island-top, 12px) auto auto var(--island-left, 12px) !important;
+  max-height: var(--island-limit, calc(100dvh - 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.launcher { margin-block-end: 6px; }
+.work {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.work:hover, .work:focus-visible { background: var(--dsw-alias-interactive-bg-hover, #edf2fc); }
+.work:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #3155a9); }
+.work svg { color: var(--dsw-alias-brand-primary, #3155a9); }
+.menu:has(:global(.dfy-usage-area .dfy-menuview)) .launcher { display: none; }
+.menu :global(select[aria-label="大肥鱼动作预览"]) {
+  box-sizing: border-box;
+  font: inherit;
+  padding: 6px 8px !important;
+  border: 1px solid var(--dsw-alias-border-l1, #dae0ef);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, #fff);
+  color: inherit;
+}
+.menu :global(.dfy-menu-row) { color: var(--dsw-alias-label-secondary, #203170); }
+.menu input { accent-color: var(--dsw-alias-brand-primary, #3155a9); }
+.toggle:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+.entries {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: min(222px, calc(100vw - 64px));
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--dsw-alias-interactive-bg-hover, #edf2fc);
+  color: var(--dsw-alias-label-primary, #203170);
+}
+.entries button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  border: none;
+  padding: 6px 2px;
+  background: transparent;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.entries svg { color: var(--dsw-alias-button-info-fill, #3155a9); }
+.entries button:hover, .entries button:focus-visible {
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  box-shadow: 0 1px 4px #0001;
+}
+.entries button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #3155a9); outline-offset: -2px; }
+
+/* V3 thumbnails are 136 x 160. Align their feet and centerline with the
+   192 x 208 sprite inside its 59.45% square. The original hit map stays live.
+   Custom roles, task poses, sleep, gestures and dragging keep their own frames. */
+.outfit {
+  display: none;
+  position: absolute;
+  right: 2.4%;
+  bottom: 0;
+  width: 50.1%;
+  height: 50.1%;
+  object-fit: contain;
+  object-position: center bottom;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: center 92%;
+}
+:global(.dfy-root.dfy-left) .outfit { transform: scaleX(-1); }
+:global(.dfy-root[data-dafeiyu-sprite=true]:not(.dfy-dragging) .dfy-img:is([data-sprite-cell^="0:"],[data-sprite-cell^="9:"],[data-sprite-cell^="10:"]):not([data-cute-motion=cuddle])) ~ .outfit[data-ready] {
+  display: block;
+}
+:global(.dfy-root[data-dafeiyu-sprite=true]:not(.dfy-dragging) .dfy-img[data-sprite-cell^="0:"]:not([data-cute-motion=cuddle])):has(~ .outfit[data-ready]) {
+  opacity: 0;
+}
+/* The head follows the pointer and blinks in the vendor frames. Blend at the
+   collar during those poses so a glance doesn't change the entire outfit. */
+:global(.dfy-root[data-dafeiyu-sprite=true]:not(.dfy-dragging) .dfy-img:is([data-sprite-cell^="9:"],[data-sprite-cell^="10:"],[data-sprite-cell="0:2"],[data-sprite-cell="0:3"]):not([data-cute-motion=cuddle])):has(~ .outfit[data-ready]) {
+  opacity: 1;
+  mask-image: linear-gradient(#000 60%, transparent 62%);
+}
+:global(.dfy-img:is([data-sprite-cell^="9:"],[data-sprite-cell^="10:"],[data-sprite-cell="0:2"],[data-sprite-cell="0:3"])) ~ .outfit {
+  mask-image: linear-gradient(transparent 50%, #000 53%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :global(.dfy-img[data-cute-motion=breathe]) ~ .outfit { animation: breathe 4s ease-in-out infinite; }
+}
+@keyframes breathe {
+  0%, 100% { translate: 0 0; rotate: -.4deg; }
+  50% { translate: 0 -1.5px; rotate: .4deg; }
+}

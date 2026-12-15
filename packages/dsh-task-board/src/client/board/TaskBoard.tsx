@@ -46,10 +46,22 @@ const STATUS_KEY: Record<TaskStatus, TaskBoardKey> = {
   failed: 'board.status.failed',
 }
 
-/** Case-insensitive title/description match. */
-function matchesFilter(task: TaskRecord, needle: string): boolean {
-  if (!needle) return true
-  return task.title.toLowerCase().includes(needle) || task.description.toLowerCase().includes(needle)
+// Records are immutable. Reuse folded text between keystrokes without retaining
+// deleted tasks or their contents after a session changes.
+const searchable = new WeakMap<TaskRecord, { title: string; description?: string }>()
+function matchesFilter(task: TaskRecord, words: readonly string[]): boolean {
+  if (!words.length) return true
+  let text = searchable.get(task)
+  if (!text) {
+    text = { title: task.title.normalize('NFKC').toLowerCase() }
+    searchable.set(task, text)
+  }
+  for (const word of words) {
+    if (text.title.includes(word)) continue
+    text.description ??= task.description.normalize('NFKC').toLowerCase()
+    if (!text.description.includes(word)) return false
+  }
+  return true
 }
 
 /** Leave Tab and Enter native. Arrows move between cards without opening them. */
@@ -110,13 +122,27 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   }, [controller])
   const [filter, setFilter] = useState('')
   const search = useRef<HTMLInputElement>(null)
-  const createdId = useRef<string>()
-  const needle = filter.trim().toLowerCase()
+  const createdId = useRef<string>(undefined)
+  const board = useRef<HTMLDivElement>(null)
+  const cardGrid = useRef<HTMLDivElement>(null)
+  const needle = filter.normalize('NFKC').trim().toLowerCase()
+  const words = useMemo(() => needle ? [...new Set(needle.split(/\s+/u))] : [], [needle])
   const [showNew, setShowNew] = useState(false)
   const [draft, setDraft] = useState<NewTaskInput>()
   const [home, setHome] = useState(false)
   const [scope, setScope] = useState('')
   const workspace = home ? scope : ''
+  const [homeTask, setHomeTask] = useState('')
+  const remembered = useMemo(() => new Map<string, string>(), [controller])
+  const journalTarget = useRef<string>(undefined)
+  useEffect(() => {
+    if (!journalTarget.current) return
+    const target = journalTarget.current
+    journalTarget.current = undefined
+    if (!snapshot.boardOpen || !home || snapshot.selectedTaskId || showNew) return
+    const journal = board.current?.querySelector<HTMLElement>('[data-dsh-work-journal]')
+    if (journal?.dataset.dshWorkJournal === target) journal.querySelector('input')?.focus()
+  }, [home, homeTask, snapshot.selectedTaskId, snapshot.boardOpen, showNew])
   // Unfinished notes and template edits stay in this board's memory.
   const drafts = useMemo<WorkDrafts>(() => ({ notes: new Map(), templates: new Map() }), [controller])
   const [approvalError, setApprovalError] = useState(false)
@@ -242,6 +268,16 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
     }
   }
   const selected = selectedTaskOf(snapshot)
+  const approvalTasks = useMemo(() => {
+    if (!wfState.pendingApprovals.length) return
+    const ids = new Set(wfState.pendingApprovals.map(item => item.workflowId))
+    const tasks = new Map<string, string>()
+    for (const task of snapshot.tasks) {
+      const key = 'task:' + task.id
+      if (ids.has(key)) tasks.set(key, task.id)
+    }
+    return tasks
+  }, [snapshot.tasks, wfState.pendingApprovals])
   const selectedWfId = selected ? `task:${selected.id}` : undefined
   const selectedWorkflowRuntime = selectedWfId ? wfState.workflows.find(item => item.id === selectedWfId) : undefined
   const selectedWorkflowTriggers = selectedWfId ? wfState.recentTriggers.filter(item => item.workflowId === selectedWfId) : []
@@ -254,10 +290,10 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
     const result = new Map(COLUMNS.map(column => [column.status, [] as ReactElement[]]))
     if (showCards) for (const task of snapshot.tasks) {
       if (workspace && taskWorkspace(task) !== workspace) continue
-      if (matchesFilter(task, needle)) result.get(task.status)?.push(<MemoTaskCard key={task.id} task={task} onOpen={openTask} />)
+      if (matchesFilter(task, words)) result.get(task.status)?.push(<MemoTaskCard key={task.id} task={task} onOpen={openTask} />)
     }
     return result
-  }, [snapshot.tasks, showCards, needle, workspace, openTask])
+  }, [snapshot.tasks, showCards, words, workspace, openTask])
   const matches = needle ? [...columns.values()].reduce((sum, cards) => sum + cards.length, 0) : 0
   useEffect(() => {
     if (showNew || !snapshot.boardOpen || !createdId.current) return
@@ -269,12 +305,23 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   // Keep editors mounted across navigation. A direct task selection can also precede the board-open notification.
   if (!snapshot.boardOpen && !selected && !showNew && !home) return null
   return (
-    <div className={css.board} data-dsh-taskboard-board="">
+    <div ref={board} className={css.board} data-dsh-taskboard-board="" onKeyDown={event => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const target = event.target
+      if (!(target instanceof HTMLButtonElement) || !target.closest('[data-dsh-note-results]')) return
+      const next = event.key === 'ArrowDown' ? target.nextElementSibling
+        : event.key === 'ArrowUp' ? target.previousElementSibling : null
+      if (event.key !== 'Escape' && !(next instanceof HTMLButtonElement)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (next instanceof HTMLButtonElement) next.focus()
+      else search.current?.focus()
+    }}>
       <header className={css.boardHeader}>
         <div className={css.boardViews}>
           <h2 className={css.boardTitle}>{t('board.title')}</h2>
           <button type="button" className={css.ghostButton} aria-expanded={home} data-dsh-work-toggle=""
-            onClick={() => { setHome(!home); setScope('') }}>
+            onClick={() => setHome(!home)}>
             {t('work.home')}
             <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
               <path d={home ? 'M2 8l4-4 4 4' : 'M2 4l4 4 4-4'} />
@@ -293,15 +340,27 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
             value={filter}
             onChange={event => { setFilter(event.target.value) }}
             onKeyDown={event => {
-              if (event.key === 'Escape' && filter && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+              if (event.key === 'ArrowDown' || (event.key === 'ArrowUp' && home && needle)
+                || (event.key === 'Enter' && needle && !event.repeat)) {
+                const card = event.key === 'ArrowUp' || (needle && !matches)
+                  ? null : cardGrid.current?.querySelector<HTMLButtonElement>('button[data-status]')
+                const first = card ?? board.current?.querySelector<HTMLButtonElement>('[data-dsh-note-results] button')
+                if (!first) return
+                event.preventDefault()
+                event.stopPropagation()
+                const unique = card ? matches === 1 : !first.nextElementSibling
+                if (event.key === 'Enter' && unique) first.click()
+                else first.focus()
+              } else if (event.key === 'Escape' && filter) {
                 event.preventDefault()
                 event.stopPropagation()
                 setFilter('')
               }
             }}
             aria-label={t('board.search')}
-            aria-description={home ? t('work.search') : undefined}
-            title={home ? t('work.search') : undefined}
+            aria-description={home ? t('work.search') + ' ' + t('work.searchHint') : t('board.searchHint')}
+            title={home ? t('work.searchHint') : t('board.searchHint')}
           />
           {filter && <button type="button" className={css.iconButton} aria-label={t('board.clearSearch')}
             title={t('board.clearSearch')} onClick={() => { setFilter(''); search.current?.focus() }}>×</button>}
@@ -329,10 +388,14 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
             <strong>{t('workflow.pendingApprovals.title', { count: String(wfState.pendingApprovals.length) })}</strong>
           </div>
           <ul className={css.workflowApprovalsList}>
-            {wfState.pendingApprovals.map(item => (
-              <li key={item.approvalId ?? item.workflowId} tabIndex={-1} className={css.workflowApprovalRow}>
+            {wfState.pendingApprovals.map(item => {
+              const taskId = approvalTasks?.get(item.workflowId)
+              return <li key={item.approvalId ?? item.workflowId} tabIndex={-1} className={css.workflowApprovalRow}>
                 <div className={css.workflowApprovalMeta}>
-                  <span className={css.workflowApprovalTitle}>{item.title}</span>
+                  <span className={css.workflowApprovalTitle}>{item.title}
+                    {taskId && <> <button type="button" className={css.linkButton} aria-haspopup="dialog"
+                      data-dsh-approval-task="" onClick={() => openTask(taskId)}>{t('work.details')}</button></>}
+                  </span>
                   <span className={css.workflowApprovalDetail}>
                     {t('workflow.pendingApprovals.triggeredAt', { time: formatTime(item.at) })}
                     {item.detail ? ` · ${item.detail}` : ''}
@@ -357,12 +420,12 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
                   </button>
                 </div>
               </li>
-            ))}
+            })}
           </ul>
         </section>
       )}
 
-      {home && <WorkHome controller={controller} snapshot={snapshot} drafts={drafts} scope={scope} setScope={setScope}
+      {home && <WorkHome id={homeTask} setId={setHomeTask} remembered={remembered} controller={controller} snapshot={snapshot} drafts={drafts} scope={scope} setScope={setScope}
         filter={filter} clearFilter={() => setFilter('')}
         draft={input => { setDraft(input); setShowNew(true) }}/>}
       {snapshot.tasks.length === 0 && wfState.pendingApprovals.length === 0 && (
@@ -381,7 +444,13 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       {needle && <div className={css.matchCount} role="status">
         {matches ? t('board.matchCount', { count: String(matches) }) : t('board.noMatches')}
       </div>}
-      <div className={css.columns} onKeyDown={focusAdjacentTask}>
+      <div ref={cardGrid} className={css.columns} onKeyDown={event => {
+        if (event.key === 'Escape' && needle && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+          event.preventDefault()
+          event.stopPropagation()
+          search.current?.focus()
+        } else focusAdjacentTask(event)
+      }}>
         {COLUMNS.map(column => {
           const cards = columns.get(column.status)!
           return (
@@ -406,6 +475,13 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
           active={snapshot.boardOpen && !showNew}
           controller={controller}
           task={selected}
+          onHandoff={() => {
+            journalTarget.current = selected.id
+            if (scope && taskWorkspace(selected) !== scope) setScope(taskWorkspace(selected) ?? '')
+            setHomeTask(selected.id)
+            setHome(true)
+            controller.closeTask()
+          }}
           evidence={controller.getLatestEvidence(selected.id)}
           persistence={snapshot.persistence}
           workflowRuntime={selectedWorkflowRuntime}
@@ -426,7 +502,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
                 workflowSync.sync(created, created.workflow.trigger.kind !== 'cron' || !!created.schedule?.enabled)
               }
               if (workspace && taskWorkspace(created) !== workspace) setScope('')
-              if (!matchesFilter(created, needle)) setFilter('')
+              if (!matchesFilter(created, words)) setFilter('')
             }
             setDraft(undefined)
             setShowNew(false)

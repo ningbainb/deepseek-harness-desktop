@@ -132,6 +132,25 @@ describe('model selector lifecycle', () => {
     await waitFor(() => expect(nextSessionLoad).toHaveBeenCalledTimes(1))
   })
 
+  it('opens native settings from an empty catalog without choosing a provider', () => {
+    const open = vi.fn()
+    document.documentElement.dataset.dshModelSettings = 'ready'
+    window.addEventListener('dsh-model-preferences:open-settings', open)
+    try {
+      const props = createProps(vi.fn())
+      const view = render(<ModelSelect {...props as never} />)
+      fireEvent.click(view.getByRole('button', { name: 'trigger.fallback' }))
+      fireEvent.click(view.getByRole('menuitem', { name: /menu.models/ }))
+      fireEvent.click(view.getByRole('menuitem', { name: 'action.configureModels' }))
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(props.select).not.toHaveBeenCalled()
+      expect(view.queryByRole('menu')).toBeNull()
+    } finally {
+      delete document.documentElement.dataset.dshModelSettings
+      window.removeEventListener('dsh-model-preferences:open-settings', open)
+    }
+  })
+
   it('shows unauthenticated relay showcase entries in model menu and hides once relay models exist', async () => {
     const relayRoot = document.createElement('div')
     relayRoot.dataset.dshRelayAccessRoot = 'true'

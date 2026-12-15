@@ -293,6 +293,26 @@ try {
       await setCollapsed(false)
       stage = `${prefix}-expanded`
       const controls = await capture(stage)
+      if (skin === null && size.width === 1280) {
+        const compact = await main.evaluate(() => {
+          const sidebar = document.querySelector('[data-pane="sidebar"]')
+          const rect = selector => sidebar.querySelector(selector).getBoundingClientRect()
+          const apps = rect('[data-private-app-sidebar]')
+          const dock = rect('[data-dsh-extension-dock-entry] button')
+          const mode = rect('[data-dsh-mode-switcher-host]')
+          const tools = rect('[data-dsh-tools-toggle]')
+          const footer = rect('[class*="footArea"]')
+          return {
+            paired: Math.abs(apps.top - dock.top) <= 1 && apps.right <= dock.left,
+            toolbar: Math.abs(mode.top - tools.top) <= 1 && mode.right <= tools.left,
+            footerHeight: footer.height,
+          }
+        })
+        assert.equal(compact.paired, true, 'Apps and Dock share one row without overlap')
+        assert.equal(compact.toolbar, true, 'Mode and tools share one row without overlap')
+        assert.ok(compact.footerHeight <= 155, 'Keep room for the session tree')
+        report.checks.push({ name: 'compact-default-sidebar', passed: true, ...compact })
+      }
       stage = `${prefix}-caption`
       const caption = await main.evaluate(inspectSkinCaption)
       assertSkinCaption(caption, skin)

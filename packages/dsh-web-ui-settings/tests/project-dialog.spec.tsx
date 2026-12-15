@@ -12,6 +12,32 @@ function services(items: unknown[] = []) {
     sessions: {},
   }
 }
+it('opens one named project dialog from the native Add button and leaves browser clicks with the host', async () => {
+  const api = services()
+  const add = document.createElement('button')
+  add.setAttribute('aria-label', '添加工作区')
+  const hostClick = vi.fn()
+  add.addEventListener('click', hostClick)
+  document.body.append(add)
+  const pickProjectDirectory = vi.fn(async () => undefined)
+  const dispose = installProjectDialog(api as never)
+  try {
+    fireEvent.click(add)
+    expect(hostClick).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    vi.stubGlobal('dshDesktop', { pickProjectDirectory })
+    add.focus()
+    fireEvent.click(add)
+    const dialog = await screen.findByRole('dialog', { name: '创建项目' })
+    expect(hostClick).toHaveBeenCalledTimes(1)
+    expect(pickProjectDirectory).not.toHaveBeenCalled()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(add)
+    expect(api.workspaces.create).not.toHaveBeenCalled()
+    expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  } finally { dispose(); vi.unstubAllGlobals(); add.remove() }
+})
 it('chooses a folder, seeds its name, registers and enters a real workspace', async () => {
   const telemetry = vi.fn().mockRejectedValue(new Error('offline'))
   vi.stubGlobal('dshDesktop', { recordFeatureEvent: telemetry })
@@ -43,6 +69,48 @@ it('keeps an edited name and opens duplicate folders without renaming them', asy
   await waitFor(() => expect(api.uiWorkspace.openSession).toHaveBeenCalled())
   expect(api.workspaces.create).not.toHaveBeenCalled(); expect(api.workspaces.rename).not.toHaveBeenCalled()
 })
+it('filters projects across path separators and opens a unique result with Enter without renaming', async () => {
+  const api = services([{ workspaceId: 'one', path: 'D:\\客户\\Alpha', title: 'January' }, { workspaceId: 'two', path: 'D:/other', title: 'February' }])
+  const close = vi.fn()
+  render(<ProjectDialog services={api as never} chooseExisting onClose={close} />)
+  const search = screen.getByRole('searchbox')
+  expect(document.activeElement).toBe(search)
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  expect(document.activeElement?.textContent).toContain('January')
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+  expect(document.activeElement?.textContent).toContain('February')
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(search)
+  fireEvent.change(search, { target: { value: 'missing' } })
+  expect(screen.getByText('没有匹配的项目')).toBeTruthy()
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(close).not.toHaveBeenCalled()
+  fireEvent.change(search, { target: { value: 'jan 客户/alpha' } })
+  expect(screen.queryByText('February')).toBeNull()
+  fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  fireEvent.keyDown(search, { key: 'Enter' })
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(api.uiWorkspace.connectWorkspace).toHaveBeenCalledExactlyOnceWith('one')
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+})
+
+it('rejects a project moved after selection and keeps a custom new project name intact', async () => {
+  const items = [{ workspaceId: 'x', path: 'D:/example', title: 'Existing' }]
+  const api = services(items)
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: 'Custom' } })
+  fireEvent.click(screen.getByRole('button', { name: /点击选择/ }))
+  const submit = await screen.findByRole('button', { name: '打开已有项目' })
+  items[0] = { workspaceId: 'x', path: 'D:/changed', title: 'Existing' }
+  fireEvent.click(submit)
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('Custom')
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+})
+
 it('retains the registered workspace on a rename failure and safely retries', async () => {
   const api = services(), close = vi.fn()
   api.workspaces.rename.mockRejectedValueOnce(new Error('offline'))

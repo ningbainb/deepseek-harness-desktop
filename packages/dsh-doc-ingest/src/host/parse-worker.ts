@@ -1,3 +1,4 @@
+import { compareDocuments } from './compare-documents.ts'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -333,6 +334,7 @@ async function readWeb(request: WebRequest): Promise<DocumentResult> {
 }
 
 async function parse(request: ParseRequest): Promise<DocumentResult | RenderedPdf | MediaTransformation> {
+  if (request.kind === 'compare') return compareDocuments(request.before, request.after)
   if (request.kind === 'media') return (await import('./media-dispatch.ts')).transformMedia(request.job)
   if (request.kind === 'web') return readWeb(request)
   if (request.kind === 'pdf-vision') {

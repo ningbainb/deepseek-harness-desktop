@@ -6,10 +6,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import {
+  FixtureSessionData, NativeToolRegistry, SessionProjections, SystemPrompt, ToolRuntime,
+} from './tool-sdk-adapter.ts'
 
 import * as tool from '../src/index.ts'
 import { chatReply, FakeWebServer, jsonReply, PNG_BYTES, startMockServer } from './mock-server.ts'
@@ -47,10 +46,11 @@ async function tempPng(): Promise<string> {
 
 async function boot(ctx: Context, baseURL: string): Promise<void> {
   await ctx.plugin(FakeWebServer)
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionProjections)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(tool, { baseURL, model: 'vision-1', apiKey: 'sk-inline' })
 }
 

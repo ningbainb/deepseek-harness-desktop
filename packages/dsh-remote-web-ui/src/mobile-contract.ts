@@ -1,13 +1,12 @@
 /** Browser-safe mobile contract owned by this plugin. */
 
 import type {
-  ModelCatalogFailure,
-  ModelProviderGroup,
   ModelSelection,
   SessionProjectionBaseline,
   SessionSummary,
   SessionWireEvent,
 } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalogFailure, ModelProviderGroup } from './mobile/model-selection.ts'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/types'
 
 export type { SessionSummary, WorkspaceView }

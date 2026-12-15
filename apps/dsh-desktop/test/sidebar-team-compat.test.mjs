@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url)
 const baseRequire = createRequire(require.resolve('@deepseek-ai/dsh-base'))
 const load = name => import(pathToFileURL(baseRequire.resolve(`@deepseek-ai/${name}`)).href)
 
-test('actual sidebar Team write routes use the rc3 Host without weakening Team mode, revision or member authority', { timeout: 30_000 }, async t => {
+test('actual sidebar Team write routes use the RC1 Host without weakening Team mode, revision or member authority', { timeout: 30_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-sidebar-team-'))
   const { Context } = await load('cordis')
   const ctx = new Context()
@@ -24,8 +24,8 @@ test('actual sidebar Team write routes use the rc3 Host without weakening Team m
     await ctx.fiber.dispose()
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
-  for (const name of ['dsh-fs-local', 'dsh-session', 'dsh-session-projection', 'dsh-session-query',
-    'dsh-session-persistence-jsonl', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-executor-native',
+  for (const name of ['dsh-fs-local', 'dsh-session-store', 'dsh-session-persistence-jsonl', 'dsh-session-data-persisted',
+    'dsh-session-projection', 'dsh-session-query', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native',
     'dsh-agent', 'dsh-agent-loop', 'dsh-working-directory', 'dsh-subagent', 'dsh-agent-team']) {
     const plugin = await load(name)
     await ctx.plugin(plugin.default ?? plugin, name === 'dsh-session-persistence-jsonl' ? { root: home } : {})
@@ -77,7 +77,7 @@ test('actual sidebar Team write routes use the rc3 Host without weakening Team m
   await ctx.agentTeams.setEnabled(lead, true)
   assert.equal(wrapSidebarTeamContext(ctx).agentTeams.tryMembership({ id: lead.id, session: lead.session }), undefined, 'same-id objects cannot borrow live authority')
   // Positive-control the regression itself with the unchanged vendor entry:
-  // both real HTTP handlers fail on rc3 until the scoped projection is used.
+  // both real HTTP handlers fail until the scoped projection is used.
   const adaptedApi = api
   const start = routes.length
   const originalUrl = pathToFileURL(require.resolve('dsh-better-sidebar'))
@@ -109,7 +109,7 @@ test('actual sidebar Team write routes use the rc3 Host without weakening Team m
   const { LlmAdapter } = await load('dsh-llm')
   const memberStarted = Promise.withResolvers()
   class Adapter extends LlmAdapter { async *stream(request) {
-    // A completed rc3 activation is naturally released after its journal
+    // A completed activation is naturally released after its journal
     // flush. Keep this actual member running while HTTP authority is tested,
     // then stop it through the exact activation disposal capability.
     memberStarted.resolve()
@@ -121,7 +121,7 @@ test('actual sidebar Team write routes use the rc3 Host without weakening Team m
     yield { type: 'finish', reason: { kind: 'stop' } }
   } }
   ctx.llm.registerAdapter(['sidebar-fixture'], new Adapter())
-  ctx.subagents.registerProvider({ name: 'sidebar-native-child', inheritsParentContext: false, capabilities: {}, prepareContinuable: async () => ({}) })
+  ctx.subagents.registerProvider({ name: 'sidebar-native-child', inheritsParentContext: false, capabilities: {}, continuable: true })
   const { agent: routedLead } = await ctx.agents.create({ sessionId: 'sidebar-routed-lead', meta: { cwd: home }, agentOptions: { provider: 'sidebar-fixture', model: 'fixture' } })
   await ctx.agentTeams.setEnabled(routedLead, true)
   const activation = await ctx.subagents.startActivation({ parent: routedLead, provider: 'sidebar-native-child', name: 'member', label: 'member', prompt: [{ type: 'text', text: 'done' }], signal: new AbortController().signal, delivery: 'parent' })

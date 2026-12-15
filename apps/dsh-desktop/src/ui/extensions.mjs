@@ -619,8 +619,8 @@ const NATIVE_PLUGINS = [
   {
     id: 'dafeiyu-pet', name: '大肥鱼挂件', packageName: 'dsh-dafeiyu-pet',
     settingsOwner: '@ningbainb/dsh-release-plugin-adapter', category: 'ui', categoryLabel: '界面主题',
-    description: '可选的角色、动作和任务联动挂件；默认不显示，与原有桌宠独立设置。',
-    features: ['默认关闭', '角色与动作', '独立显示开关'], icon: 'smile',
+    description: '大肥鱼跟随任务切换动作。打开挂件菜单可去鲸屿捉虫、查看图鉴或在 3D 工作室试穿。关闭挂件后仍可从「工具」进入。',
+    features: ['鲸屿捉虫', '图鉴与衣橱', '3D 工作室', '角色与动作', '独立显示开关'], icon: 'smile',
   },
   {
     id: 'builtin-browser', name: '共享浏览器', packageName: 'dsh-builtin-browser',
@@ -1754,7 +1754,7 @@ const searchEntries = [
   ['已安装插件', '社区扩展 更新 卸载 本地目录 办公连接器 隐私防护 私人小应用', 'plugins-tab'],
   ['创意工坊', '创意工坊 插件市场 社区 群友作品 发现', 'market-tab'],
   ['插件设置', '自动更新 未知兼容 开发者 内置能力 维护', 'plugin-settings-tab'],
-  ['插件自带配置', '插件选项 参数 原生设置 隐私 桌宠 鲸鱼 桌面宠物 智能下一句', 'plugin-options-tab'],
+  ['插件自带配置', '插件选项 参数 原生设置 隐私 桌宠 鲸鱼 桌面宠物 大肥鱼 鲸屿 捉虫 图鉴 衣橱 3D 工作室 智能下一句', 'plugin-options-tab'],
   ['本地技能', '技能中心 导入技能 Skill 工作包', 'skills-local-tab'],
   ['技能市场', 'Skills MCP Hooks 套件 来源', 'skill-market-tab'],
   ['QQ 机器人', '绑定 扫码 私聊 群聊', 'qqbot-tab'],

@@ -100,9 +100,10 @@ it('starts a fresh catalog read on manual retry when a revision outlives the pic
     if (event === 'settings/document-updated') invalidate = callback
     return () => {}
   }
+  const models = { catalog: modelCatalog }
   const ctx = {
-    remote: { session: { modelCatalog }, $on: subscribe }, on: subscribe,
-    get: () => ({ generation: { subscribe: () => () => {} } }), effect: () => {},
+    remote: { models, session: {}, $on: subscribe }, on: subscribe,
+    get: (name: string) => name === 'remote.models' ? models : { generation: { subscribe: () => () => {} } }, effect: () => {},
   }
   const fetchModels = createModelCatalogLoader(ctx as never, key => zh[key])
   const root = createRoot(document.body.appendChild(document.createElement('div')))

@@ -9,6 +9,7 @@ import { verifiedWindowText } from './ningbaiuse-window.ts'
 import { nativeStatusChecks, requestedStatus } from './ningbaiuse-verification.ts'
 import { recordingGoal, semanticReplay } from './ningbaiuse-replay.ts'
 import { playId } from './ningbaiuse-play-store.ts'
+import { admittedTools, registerAgentTool, rootTools } from './ningbaiuse-registry.ts'
 
 const snapshots = {
   browser: ['mcp__playwright-mcp__browser_snapshot', 'mcp__chrome-devtools-mcp__take_snapshot',
@@ -75,6 +76,13 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
   // parse for that claim only; a different admitted message is parsed independently.
   const claims = new WeakMap<object, { goal: string; plan: GoalPlan }>()
   const automaticOnly = new WeakSet<object>()
+  function setAutomatic(session: NonNullable<ToolExecution['agent']>['session'], automatic: boolean, claim = false) {
+    // A native provider may have changed its per-Agent entries without a tools/change event.
+    if (!claim && automatic === automaticOnly.has(session)) return
+    if (automatic) automaticOnly.add(session)
+    else automaticOnly.delete(session)
+    availability.refresh(session)
+  }
   const reading = new WeakMap<NonNullable<ToolExecution['agent']>, { token: ToolExecutionToken; goal: string }>()
   const targets = targetEvidence()
   const status = nativeStatusChecks()
@@ -93,22 +101,27 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
     const plan = goal && planGoal(goal)
     if (goal && plan && plan.kind !== 'blocked') claims.set(agent.session, { goal, plan })
     else claims.delete(agent.session)
-    if (goal && (!plan || plan.kind !== 'planned')) automaticOnly.add(agent.session)
-    else automaticOnly.delete(agent.session)
+    setAutomatic(agent.session, !!goal && (!plan || plan.kind !== 'planned'), true)
   })
   ctx.on('session/event', (session, event) => {
-    if (['permission/preset'].includes(event.type)) plays.clear(session)
+    if (['permission/preset'].includes(event.type)) {
+      plays.clear(session)
+      availability.refresh(session)
+    }
     if (event.type !== 'turn/start' && event.type !== 'turn/end'
       && (event.type !== 'user/message' || event.data.source.kind !== 'user')) return
     const claim = claims.get(session)
     intents.delete(session)
     if (claim) claims.delete(session)
-    automaticOnly.delete(session)
     targets.revoke(session)
     status.clear(session)
     plays.clear(session)
-    if (event.type !== 'user/message') return
+    if (event.type !== 'user/message') {
+      setAutomatic(session, false)
+      return
+    }
     const goal = nativeRequest(event.data)
+    if (!goal) setAutomatic(session, false)
     const blocks = event.data.content
     const userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text.trim() : ''
     if (goal) {
@@ -117,7 +130,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
         && /^(?:(?:please\s+)?(?:click|tap|press|type|enter|fill|set|select|choose)\b|(?:请)?(?:点击|按下|在|向|将|把))/iu.test(goal)
       const recordSteps = plan?.kind === 'ordered' && goal.length <= 4096 ? plan.steps.length : single ? 1 : undefined
       if (recordSteps) plays.admit(session, userText, recordSteps, requestedStatus(goal))
-      if (plan?.kind !== 'planned') automaticOnly.add(session)
+      setAutomatic(session, plan?.kind !== 'planned')
       if (plan) {
         if (plan.kind === 'ordered') plan.steps = plan.steps.map(detachObservationText)
         else if (plan.kind === 'planned') plan.goal = detachObservationText(plan.goal)
@@ -134,7 +147,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
     return reason ? { kind: 'deny', reason } : next()
   }, { prepend: true })
 
-  ctx.tools.register(defineTool({
+  const availability = registerAgentTool(ctx, defineTool({
     name: 'ningbaiuse',
     description: 'Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For CUA use get_window_state with query and include_screenshot=false directly. Refresh after actions or window changes and use the new refs. Explicit user workflows with a verified visible status can save a local replay automatically. To replay, the user sends /dshplay replay ID followed by a newline and JSON rows of replacement values in action order. For desktop, append window WINDOW_ID:PID to the first line. Call this tool with surface and play set to that ID.',
     parameters: {
@@ -162,7 +175,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_OBSERVATION_ROWS)) {
         throw new Error(`limit must be between 1 and ${MAX_OBSERVATION_ROWS}.`)
       }
-      const visible = ctx.tools.definitions(agent, exec.toolSet)
+      const visible = admittedTools(ctx, exec)
       const names: readonly string[] = snapshots[surface]
       const candidates = names.flatMap(name => visible.filter(def => def.name.toLowerCase() === name))
       const selected = tool === undefined ? candidates[0] : candidates.find(candidate => candidate.name === tool)
@@ -174,8 +187,8 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
       const other = alternatives.length ? ' Other available observations: ' + alternatives.map(candidate => candidate.name).join(', ') + '.' : ''
       return nativeCallHint(selected, options, !!currentGoal(intents.get(agent.session))) + other
     },
-  }), { when: ({ agent, signal }) => !signal.aborted && !automaticOnly.has(agent.session)
-    && ctx.tools.definitions(agent).some(def => allSnapshots.has(def.name.toLowerCase())) })
+  }), agent => !automaticOnly.has(agent.session)
+    && rootTools(ctx, agent).some(def => allSnapshots.has(def.name.toLowerCase())))
 
   // Claim by invocation token at dispatch, after normal approval and guards. Parallel observations cannot share a query.
   ctx.on('tools/execute', async (exec, next) => {
@@ -254,7 +267,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
     const scopeKey = windowState ? 'query' : exec.name === 'mcp__playwright-mcp__browser_snapshot' ? 'target' : undefined
     if (goal && scopeKey && exec.arguments && typeof exec.arguments === 'object' && Reflect.get(exec.arguments, scopeKey)) {
       targets.finish(exec, { state: 'none', refs: [], selectors: [] })
-      automaticOnly.delete(agent.session)
+      setAutomatic(agent.session, false)
       if (result.content.some(block => hasNativeNotice(block.text))) return decision
       return { ...decision, content: [{ type: 'text', text: NO_SELECTION + '. Read the current page or window without a target or query.' }] }
     }
@@ -267,7 +280,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
       }
     }
     if (!options && !goal && allSnapshots.has(exec.name.toLowerCase()) && result.content.some(block => block.text.length > 1200)) {
-      automaticOnly.delete(agent.session)
+      setAutomatic(agent.session, false)
     }
     if (!options && !goal && !windowState) {
       if (allSnapshots.has(exec.name.toLowerCase())) targets.finish(exec)
@@ -289,7 +302,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
       return { ...block, text }
     })
     if (allSnapshots.has(exec.name.toLowerCase())) {
-      if (goal && selection?.state !== 'ready') automaticOnly.delete(agent.session)
+      if (goal && selection?.state !== 'ready') setAutomatic(agent.session, false)
       targets.finish(exec, selection ?? (goal || options?.query ? { state: 'none', refs: [], selectors: [] } : undefined), source, result.value)
       if (source !== undefined && result.content.length === 1) plays.observe(exec, selection, result.content[0]!.text, result.value)
     }
@@ -315,7 +328,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
     if (agent && request?.name === exec.name && (request.token === exec.token || (!request.token && result.isError))) requests.delete(agent)
     if (agent && result.isError && allSnapshots.has(exec.name.toLowerCase())) {
       targets.start(exec, false)
-      if (agent.session) automaticOnly.delete(agent.session)
+      if (agent.session) setAutomatic(agent.session, false)
     }
   })
 }

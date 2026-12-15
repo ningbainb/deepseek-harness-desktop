@@ -5,7 +5,15 @@ import type { AsideMessageKey } from './aside-messages.ts'
 export type AsideMode = 'side' | 'btw'
 export interface AsideRequest { mode: AsideMode; question: string; quote?: string | undefined }
 type ScopedAside = AsideRequest & { sessionId: string }
-type OpenAside = ScopedAside & { id: number; focusRequest: number; conflict: boolean }
+type AsideError = 'review' | 'unavailable' | 'failed'
+export interface AsideDraft {
+  question: string; quote: string | undefined; onlyQuestion: boolean; error: AsideError | undefined
+}
+export interface AsideDrafts {
+  take(sessionId: string, mode: AsideMode): AsideDraft | undefined
+  keep(sessionId: string, mode: AsideMode, draft: AsideDraft | undefined): (() => void) | undefined
+}
+type OpenAside = ScopedAside & { id: number; focusRequest: number; conflict: boolean; restored?: AsideDraft | undefined }
 export function parseAsideCommand(text: string): AsideRequest | undefined {
   const match = /^\/(side|btw)(?:\s+([\s\S]*))?$/.exec(text.trim())
   return match ? { mode: match[1] as AsideMode, question: match[2] ?? '' } : undefined
@@ -17,7 +25,7 @@ export function openSessionAside(sessionId: string, request: AsideRequest): bool
   }))
 }
 
-export function useAsideRequest(sessionId: string, canOpen?: () => boolean) {
+export function useAsideRequest(sessionId: string, canOpen?: () => boolean, drafts?: AsideDrafts) {
   const [request, renderRequest] = useState<OpenAside>()
   const active = useRef<OpenAside | undefined>(undefined)
   const editing = useRef(false)
@@ -33,13 +41,19 @@ export function useAsideRequest(sessionId: string, canOpen?: () => boolean) {
         accepted = resume
         next = { ...current, focusRequest: current.focusRequest + 1, conflict: !accepted }
       } else {
-        next = { ...incoming, id: ++nextId.current, focusRequest: 0, conflict: false }
+        const restored = drafts?.take(sessionId, incoming.mode)
+        // A refused slash command stays in the main composer. Never merge a
+        // new selection with text (or a privacy choice) from another request.
+        accepted = !restored || (!incoming.question && !incoming.quote)
+        next = { ...incoming, id: ++nextId.current, focusRequest: 0, conflict: !accepted, restored,
+          question: restored ? restored.question : incoming.question, quote: restored ? restored.quote : incoming.quote }
+        if (drafts) editing.current = Boolean(next.question || next.quote)
       }
     }
     active.current = next
     renderRequest(next)
     return accepted
-  }, [sessionId, canOpen])
+  }, [sessionId, canOpen, drafts])
   const setEditing = useCallback((value: boolean) => { editing.current = value }, [])
   useEffect(() => {
     const receive = (event: Event) => {
@@ -60,11 +74,12 @@ export function asideErrorKind(code: unknown): 'review' | 'unavailable' | 'faile
 
 export interface AsideLine { role: 'user' | 'assistant'; text: string }
 export function SessionAside({ mode, sessionId, answer, copy, initial, question = '', quote, remember, close, className, closeIcon,
-  inline = false, enterToSend = true, focusRequest = 0, conflict = false, onEditingChange }: {
+  inline = false, enterToSend = true, focusRequest = 0, conflict = false, onEditingChange, drafts, restored }: {
   className?: string | undefined; closeIcon?: ReactNode
   mode: AsideMode; sessionId: string; copy(key: AsideMessageKey): string
   inline?: boolean; enterToSend?: boolean; focusRequest?: number; conflict?: boolean
   quote?: string | undefined; onEditingChange?(editing: boolean): void
+  drafts?: AsideDrafts | undefined; restored?: AsideDraft | undefined
   answer(payload: { sessionId: string; mode: AsideMode; question: string; quote?: string; history: AsideLine[]; context?: 'question-only' }, signal: AbortSignal): Promise<{ text: string }>
   initial: AsideLine[]; question?: string; remember(lines: AsideLine[]): void; close(): void
 }) {
@@ -77,12 +92,31 @@ export function SessionAside({ mode, sessionId, answer, copy, initial, question 
   const [excerpt, setExcerpt] = useState(quote)
   const [lines, setLines] = useState<AsideLine[]>(mode === 'side' ? initial : [])
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState<'review' | 'unavailable' | 'failed'>()
-  const [onlyQuestion, setOnlyQuestion] = useState(false)
+  const [error, setError] = useState<AsideError | undefined>(restored?.error)
+  const [onlyQuestion, setOnlyQuestion] = useState(restored?.onlyQuestion ?? false)
+  const latest = useRef<AsideDraft | undefined>(undefined)
+  const hasDraft = Boolean(drafts && (draft || excerpt))
+  const unchanged = restored && draft === restored.question && excerpt === restored.quote && onlyQuestion === restored.onlyQuestion
+  // Commit only on close or unmount. Active typing never starts storage timers,
+  // and no earlier exchanges are copied into the draft.
+  useLayoutEffect(() => {
+    latest.current = hasDraft ? { question: draft, quote: excerpt, onlyQuestion, error } : undefined
+  }, [hasDraft, draft, excerpt, onlyQuestion, error])
+  const reclaim = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => {
+    // React can resume an existing editor after disconnecting its effects.
+    // Reclaim only the copy parked by this exact instance.
+    reclaim.current?.()
+    reclaim.current = undefined
+    return () => {
+      controller.current?.abort()
+      reclaim.current = drafts?.keep(sessionId, mode, latest.current)
+    }
+  }, [drafts, sessionId, mode])
   useEffect(() => {
     const el = dialog.current
     if (el && !el.open) el.showModal()
-    return () => { controller.current?.abort(); el?.close() }
+    return () => { el?.close() }
   }, [])
   useLayoutEffect(() => {
     onEditingChange?.(Boolean(draft || excerpt || pending))
@@ -93,6 +127,12 @@ export function SessionAside({ mode, sessionId, answer, copy, initial, question 
     const history = transcript.current
     if (history) history.scrollTop = history.scrollHeight
   }, [lines])
+  function clearDraft() {
+    latest.current = undefined
+    setDraft('')
+    setExcerpt(undefined)
+    setError(undefined)
+  }
   async function ask() {
     if (!draft.trim() || controller.current) return
     const attempt = new AbortController()
@@ -110,8 +150,7 @@ export function SessionAside({ mode, sessionId, answer, copy, initial, question 
       const next: AsideLine[] = [...(mode === 'side' ? lines : []).slice(-18), { role: 'user', text: userText }, { role: 'assistant', text: value.text }]
       setLines(next)
       if (mode === 'side') remember(next)
-      setDraft('')
-      setExcerpt(undefined)
+      clearDraft()
     } catch (cause) { if (!attempt.signal.aborted) setError(asideErrorKind(cause instanceof Error ? cause.message : undefined)) }
     finally { controller.current = null; if (!attempt.signal.aborted) setPending(false) }
   }
@@ -119,13 +158,19 @@ export function SessionAside({ mode, sessionId, answer, copy, initial, question 
     <header>
       <h2 id={titleId}>{copy(`aside.${mode}`)}</h2>
       <small>{copy(onlyQuestion ? 'aside.onlyQuestion' : 'aside.info')}</small>
-      <button type="button" aria-label={copy('aside.close')} title={copy('aside.close')} onClick={close}>{closeIcon ?? copy('aside.close')}</button>
+      {hasDraft && !pending && <div data-dsh-aside-draft="" title={copy('aside.keepDraft')}>
+        {!conflict && !error && <span role="status">{copy(unchanged ? 'aside.restored' : 'aside.keepDuration')}</span>}
+        <button type="button" onClick={() => { clearDraft(); questionInput.current?.focus({ preventScroll: true }) }}>
+          {copy('aside.clearDraft')}
+        </button>
+      </div>}
+      <button type="button" aria-label={copy('aside.close')} title={copy(hasDraft ? 'aside.keepDraft' : 'aside.close')} onClick={close}>{closeIcon ?? copy('aside.close')}</button>
     </header>
     <section ref={transcript} aria-live="polite" aria-relevant="additions">
       {lines.map((line, index) => <p key={index} data-role={line.role}>{line.text}</p>)}
     </section>
     {error && <p role="alert">{copy(`aside.${error}`)}</p>}
-    {conflict && !error && <p role="status">{copy('aside.finishDraft')}</p>}
+    {conflict && !error && (!drafts || hasDraft || pending) && <p role="status">{copy('aside.finishDraft')}</p>}
     {(error === 'review' || onlyQuestion) && <label>
       <input type="checkbox" checked={onlyQuestion} disabled={pending} onChange={event => setOnlyQuestion(event.target.checked)} />
       {copy('aside.onlyQuestion')}

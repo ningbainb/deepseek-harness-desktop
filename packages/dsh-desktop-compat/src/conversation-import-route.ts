@@ -1,13 +1,16 @@
 /** Loopback-only Host route for importing an external transcript as a DSH session. */
 
+import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId, SessionSeq, type Session, type SessionEvent, type SessionStore } from '@deepseek-ai/dsh-session'
+import type { SessionDataService } from '@deepseek-ai/dsh-session-data'
+import { validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { desktopJsonPost, writeJson } from './desktop-json-post.ts'
 import { isPlainRecord } from './plain-record.mjs'
@@ -55,50 +58,71 @@ type SessionTitleAuthority = {
   rename(session: unknown, title: string): { title?: string }
 }
 
-type ConversationImportContext = Pick<Context, 'sessions' | 'workspaceRegistry'> & {
+type ImportSessionOptions = { seed: readonly SessionEvent[]; meta: { cwd: string; createdAt?: number } }
+
+// Minimal, non-persistent embedders can still supply the pre-data-layer store.
+// A production route never falls back to an in-memory import.
+type LegacyStore = Pick<SessionStore, 'get' | 'flush'> & Partial<Pick<SessionStore, 'enter' | 'announce'>> & {
+  prepare?(id: SessionId | undefined, options: ImportSessionOptions): Session
+  create?(id: SessionId | undefined, options: ImportSessionOptions): Session
+}
+
+type ConversationImportContext = Pick<Context, 'workspaceRegistry'> & {
+  sessions: SessionStore | LegacyStore
   get?: (name: string, strict?: boolean) => unknown
   sessionTitle?: SessionTitleAuthority
   sessionPersistence?: SessionPersistence
+  sessionData?: Pick<SessionDataService, 'create'>
 }
 
-type ImportSessionStore = ConversationImportContext['sessions']
-type ImportSession = ReturnType<ImportSessionStore['prepare']>
-type ImportSessionOptions = Parameters<ImportSessionStore['prepare']>[1]
-
-/**
- * Publish an imported session without tying it to the route's Cordis fiber.
- * The route flushes the seed and then detaches this explicit lifecycle, leaving
- * a cold durable session that the normal model/agent API can resume. Minimal
- * test/Host adapters from older releases only expose create(), so keep the
- * compatibility fallback.
- */
-function createPreparedSession(
-  sessions: ImportSessionStore,
-  id: SessionId | undefined,
-  options: ImportSessionOptions,
-): { session: ImportSession; detach: (() => void) | undefined } {
-  if (
-    typeof sessions.prepare === 'function'
-    && typeof sessions.enter === 'function'
-    && typeof sessions.announce === 'function'
-  ) {
+function createLegacySession(sessions: LegacyStore, id: SessionId | undefined, options: ImportSessionOptions) {
+  if (sessions.prepare && sessions.enter && sessions.announce) {
     const session = sessions.prepare(id, options)
-    let detach: (() => void) | undefined
+    const detach = sessions.enter(session)
     try {
-      detach = sessions.enter(session)
       sessions.announce(session)
+      return { session, detach }
     } catch (error) {
-      try { detach?.() } catch {
-        // Preserve the publication error; cleanup is best-effort.
-      }
+      try { detach() } catch { /* Keep the publication error. */ }
       throw error
     }
-    return { session, detach }
   }
-  return {
-    session: sessions.create(id, options),
-    detach: undefined,
-  }
+  if (!sessions.create) throw new Error('session data is unavailable')
+  return { session: sessions.create(id, options), detach: undefined }
+}
+
+async function publishImport(
+  ctx: ConversationImportContext,
+  id: SessionId,
+  options: ImportSessionOptions,
+  title: string,
+) {
+  const sessions = ctx.sessions
+  const provider = (ctx.get ? ctx.get('sessionData', false) : ctx.sessionData) as ConversationImportContext['sessionData']
+  if (!provider || !('messageProjections' in sessions)) throw new Error('session data is unavailable')
+  const header = buildSessionHeader(id, options.meta)
+  // An imported empty transcript still needs an explicit boundary to distinguish
+  // a retry from a collision with an unrelated blank session. RC1 omits it for [].
+  const seed: readonly SessionEvent[] = options.seed.length ? options.seed : [
+    { type: 'session/end-seed', seq: SessionSeq(0), time: header.createdAt, data: {} },
+  ]
+  // The persisted provider claims a new log during create(). Validate the
+  // surface first so a malformed import cannot strand an empty history file.
+  validateSessionLog(header, seed, undefined, undefined, sessions.messageProjections)
+  const data = await provider.create(header, { seed })
+  try {
+    const session = sessions.prepare(data, { mode: 'create' })
+    await data.flush()
+    const detach = sessions.enter(session)
+    try {
+      sessions.announce(session)
+      const persistedTitle = persistSessionTitle(ctx, session, title)
+      // Once live, the store owns event persistence. Re-flushing data here
+      // would append an already committed title a second time.
+      await sessions.flush(session)
+      return { persistedTitle, eventCount: session.seq }
+    } finally { detach() }
+  } finally { await data.close() }
 }
 
 function failure(code: string, message: string): ImportFailure {
@@ -221,32 +245,21 @@ export async function importConversationIntoHost(
   let session
   try {
     const requestedSessionId = request.sessionId === undefined ? undefined : SessionId(request.sessionId)
+    const options: ImportSessionOptions = {
+      seed: request.seed,
+      meta: { cwd: canonicalCwd, ...(request.createdAt === undefined ? {} : { createdAt: request.createdAt }) },
+    }
     const persistence = (ctx.get ? ctx.get('sessionPersistence', false) : ctx.sessionPersistence) as SessionPersistence | undefined
     if (persistence) {
       const existing = requestedSessionId && await persistence.stat(requestedSessionId)
       if (existing && existing.header.cwd !== canonicalCwd) return failure('session-conflict', 'requested session belongs to a different project directory')
-      let id = requestedSessionId
+      const id = requestedSessionId ?? SessionId(randomUUID())
       let publishedLength = 0
-      if (!existing || !id) {
-        if (id && ctx.sessions.get(id)) return failure('session-conflict', 'requested session is already live')
-        const fresh = ctx.sessions.prepare(id, {
-          seed: [...request.seed], meta: { cwd: canonicalCwd, ...(request.createdAt === undefined ? {} : { createdAt: request.createdAt }) },
-        })
-        id = fresh.id
-        // The SDK routes live events only to a claimed writer. It does not
-        // implicitly create storage for a session published outside an agent.
-        const writer = await persistence.create(fresh.header, { inheritedEventCount: fresh.inheritedEventCount })
-        try {
-          await writer.append(fresh.snapshotEvents())
-          const detach = ctx.sessions.enter(fresh)
-          try {
-            ctx.sessions.announce(fresh)
-            persistedTitle = persistSessionTitle(ctx, fresh, effectiveTitle)
-            await ctx.sessions.flush(fresh)
-            await writer.flush()
-            publishedLength = fresh.seq
-          } finally { detach() }
-        } finally { await writer.close() }
+      if (!existing) {
+        if (ctx.sessions.get(id)) return failure('session-conflict', 'requested session is already live')
+        const published = await publishImport(ctx, id, options, effectiveTitle)
+        persistedTitle = published.persistedTitle
+        publishedLength = published.eventCount
       } else {
         const live = ctx.sessions.get(id)
         if (live) await ctx.sessions.flush(live)
@@ -286,13 +299,14 @@ export async function importConversationIntoHost(
       return failure('session-conflict', 'requested session belongs to a different project directory')
     }
     if (session === undefined) {
-      const created = createPreparedSession(ctx.sessions, requestedSessionId, {
-        seed: [...request.seed],
-        meta: {
-          cwd: canonicalCwd,
-          ...(request.createdAt === undefined ? {} : { createdAt: request.createdAt }),
-        },
-      })
+      if ('messageProjections' in ctx.sessions) {
+        const id = requestedSessionId ?? SessionId(randomUUID())
+        const published = await publishImport(ctx, id, options, effectiveTitle)
+        await workspace.attachSession(id)
+        return { ok: true, workspaceId: String(workspace.id), sessionId: String(id), projectCwd: canonicalCwd,
+          title: published.persistedTitle, seedEventCount: request.seed.length, eventCount: published.eventCount }
+      }
+      const created = createLegacySession(ctx.sessions, requestedSessionId, options)
       session = created.session
       detachSession = created.detach
     }

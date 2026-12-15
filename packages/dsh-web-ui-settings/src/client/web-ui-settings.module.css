@@ -570,7 +570,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(296px, calc(100vw - 24px));
+  width: min(288px, calc(100vw - 24px));
   box-sizing: border-box;
   padding: 10px 12px 10px 14px;
   border: 1px solid var(--dsw-alias-border-l2);
@@ -579,7 +579,7 @@
   background: var(--dsw-alias-bg-layer-2);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.28), 0 2px 8px -2px rgba(0, 0, 0, 0.12), var(--dsw-shadow-lv3);
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.12);
   font-size: 13px;
   line-height: 19px;
   transition: opacity 160ms ease, transform 160ms ease;
@@ -596,6 +596,12 @@
   background: var(--dsw-alias-bg-layer-2);
   content: '';
   transform: translateY(-5px) rotate(45deg);
+}
+
+.dockNudge[data-beside]::after {
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%) rotate(135deg);
 }
 
 .dockNudge span {

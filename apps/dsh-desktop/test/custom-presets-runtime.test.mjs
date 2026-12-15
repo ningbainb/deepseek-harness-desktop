@@ -9,6 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { FixtureSessionData } from '../../../shared/tests/session-fixture.ts'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import * as SubagentListCompatibility from '../src/runtime-subagent-list-compat.mjs'
 import { BoundedLogStore } from '../src/log-store.mjs'
@@ -19,9 +20,12 @@ async function createToolContext() {
   const ctx = new Context()
   const promptRoot = resolveRuntimePackages().get('@deepseek-ai/dsh-system-prompt')
   const { default: SystemPrompt } = await import(pathToFileURL(join(promptRoot, 'lib', 'index.js')).href)
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionProjections)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  const base = createRequire(import.meta.resolve('@deepseek-ai/dsh-base/package.json'))
+  await ctx.plugin(await import(pathToFileURL(base.resolve('@deepseek-ai/dsh-tool-registry-native')).href))
   return ctx
 }
 
@@ -67,7 +71,7 @@ test('legacy discovery rows retain the actual SDK control tools without duplicat
       assert.equal(legacy.state, 2)
     } })
     for (const name of ['list_agents', 'send_message', 'interrupt_agent']) {
-      assert.equal(ctx.tools.schemas(key).filter(tool => tool.name === name).length, 1)
+      assert.equal(ctx.tools.getAll(key).filter(tool => tool.name === name).length, 1)
       assert.equal(ctx.tools.get(name), undefined)
     }
   } finally {

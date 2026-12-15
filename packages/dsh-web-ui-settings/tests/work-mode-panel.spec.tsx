@@ -404,6 +404,72 @@ describe('Unified Office Apps Integration & Experience Mode Switcher', () => {
     dispose()
   })
 
+  it('navigates mode tabs without activating them and resets the tab stop on exit', async () => {
+    document.body.innerHTML = '<aside data-pane="sidebar"><button aria-label="新会话"></button></aside><input />'
+    const onEnterOfficeMode = vi.fn()
+    const dispose = installSidebarModeSwitcher(document, { onEnterOfficeMode, locale: () => 'zh' })
+    try {
+      const pro = screen.getByRole('tab', { name: '专业模式' })
+      const office = screen.getByRole('tab', { name: '办公模式' })
+      pro.focus()
+      fireEvent.keyDown(pro, { key: 'ArrowRight' })
+      expect(document.activeElement).toBe(office)
+      expect(office.tabIndex).toBe(0)
+      expect(pro.tabIndex).toBe(-1)
+      expect(onEnterOfficeMode).not.toHaveBeenCalled()
+      expect(officeAppsStore.getSnapshot().experienceMode).toBe('dev')
+      document.querySelector('input')!.focus()
+      expect(pro.tabIndex).toBe(0)
+      expect(office.tabIndex).toBe(-1)
+      document.querySelector('aside')!.setAttribute('data-sidebar-collapsed', '')
+      await waitFor(() => expect(screen.getByRole('tablist').getAttribute('aria-orientation')).toBe('vertical'))
+      pro.focus()
+      fireEvent.keyDown(pro, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(office)
+      fireEvent.keyDown(office, { key: 'Home' })
+      expect(document.activeElement).toBe(pro)
+      fireEvent.keyDown(pro, { key: 'End' })
+      expect(document.activeElement).toBe(office)
+      expect(onEnterOfficeMode).not.toHaveBeenCalled()
+    } finally { dispose() }
+  })
+
+  it('keeps focus and skips sidebar scans as rows stream in before and after the primary anchor mounts', async () => {
+    document.body.innerHTML = '<aside data-pane="sidebar"><section data-slot="sidebar.workspaces"></section></aside>'
+    const sidebar = document.querySelector('aside')!
+    const rows = sidebar.querySelector('section')!
+    const scan = vi.spyOn(sidebar, 'querySelectorAll')
+    const dispose = installSidebarModeSwitcher(document)
+    const host = sidebar.querySelector('[data-dsh-mode-switcher-host]')!
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    try {
+      const tab = host.querySelector<HTMLButtonElement>('[aria-selected="true"]')!
+      tab.focus()
+      for (const pass of [1, 2]) {
+        for (let i = 0; i < 100; i++) {
+          const button = document.createElement('button')
+          button.textContent = 'Session ' + i
+          rows.append(button)
+        }
+        await nextFrame()
+        await nextFrame()
+        expect(scan).toHaveBeenCalledTimes(pass)
+        expect(document.activeElement).toBe(tab)
+        if (pass === 1) {
+          const header = document.createElement('header')
+          header.innerHTML = '<button><span>新会话</span></button>'
+          sidebar.prepend(header)
+          await waitFor(() => expect(header.lastElementChild).toBe(host))
+        }
+      }
+      sidebar.querySelector('header')!.remove()
+      await waitFor(() => expect(rows.previousElementSibling).toBe(host))
+    } finally {
+      dispose()
+      scan.mockRestore()
+    }
+  })
+
   it('ignores streamed conversation mutations and remounts after sidebar replacement', async () => {
     document.body.innerHTML = `
       <aside data-pane="sidebar"><button>New chat</button></aside>

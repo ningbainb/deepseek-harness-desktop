@@ -1,3 +1,9 @@
+const expandedSidebar = '[data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"]'
+const wideFooter = expandedSidebar + ' [class*="footArea"]:has([data-dsh-extension-dock-entry][data-wide="wide"])'
+const expandedTools = '[data-pane="sidebar"]:not([data-sidebar-collapsed]) [data-sidebar-scrollport][data-dsh-tools-collapsed="false"] > nav[data-dsh-collapsible-tool]'
+const inlineToolbar = 'html:not([data-dsh-experience-mode="office"]) [data-pane="sidebar"]:not([data-sidebar-collapsed]) [data-sidebar-scrollport][data-dsh-tool-host]:has(> [data-dsh-mode-switcher-host] + [data-dsh-tools-toggle]):not(:has([data-mode-badge]:not([hidden]), [data-dsh-tools-pending]:not([hidden])))'
+const plainFooter = 'html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"]'
+
 export const SIDEBAR_TOOLS_CSS = `
 /* rc3's scrollport is a grid with a 4px leading gutter. Additive rows must
    join its content column in DOM order instead of reusing native fixed rows. */
@@ -144,46 +150,168 @@ export const SIDEBAR_TOOLS_CSS = `
 }
 [data-dsh-tools-pending][hidden] { display: none; }
 
-/* Cohesive 3-tier Desktop sidebar footer:
-   Tier 1 (Usage card) -> Tier 2 (Paired Dock & Private Apps quick-launch) -> Tier 3 (Settings + Update/Remote). */
-[data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] {
-  gap: 4px 6px;
+/* Keep the native scrollport, tab order, and virtualized session rows intact. */
+${expandedSidebar} [class*="logoRow"]:has([data-sidebar-toggle]) {
+  height: 44px;
+  padding-block: 4px;
 }
-html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] {
+${expandedSidebar} [class*="newSessionRow"] {
+  margin-bottom: 2px;
+}
+${expandedSidebar} [data-dsh-part="new-session"] {
+  height: 34px;
+  min-height: 34px;
+  padding-block: 5px;
+  border-radius: 9px;
+}
+${expandedSidebar} [data-dsh-part="new-session"] [class*="newSessionContent"] {
+  width: auto;
+  justify-content: flex-start;
+}
+${expandedSidebar} [data-dsh-part="new-session"] [class*="newSessionShortcut"] {
+  opacity: 1;
+  color: var(--dsw-alias-label-tertiary);
+}
+${expandedSidebar} [data-dsh-mode-switcher-host] {
+  margin-block: 0 4px;
+  padding: 2px;
+  border-radius: 8px;
+}
+${expandedSidebar} [data-mode-tab][aria-selected="true"] {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 9%);
+  border-radius: 6px;
+}
+${expandedSidebar} [data-dsh-tools-count] {
+  background: transparent;
+  padding-inline: 0;
+  min-width: 10px;
+}
+${expandedSidebar} [data-sidebar-workspace-header] [class*="sectionLabel"] {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+${expandedSidebar} [data-dsh-tool-host] > nav[data-dsh-collapsible-tool] {
+  margin-block: 0 4px;
+  padding-block: 2px;
+  background: transparent;
+}
+${wideFooter} {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 3px 6px;
   margin-top: 4px;
   padding-top: 6px;
-  border-top: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.14));
 }
-html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [data-dsh-usage-foot-card] [data-dsh-part="foot-card"] {
-  margin: 0;
-  border-radius: 10px;
-}
-[data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-dsh-extension-dock-entry][data-wide="wide"] {
-  flex: 1 1 116px;
-  width: auto;
+
+/* SDK slot items are display:contents wrappers, including on live reload. */
+${wideFooter} [data-slot="sidebar.footer.action"] :is([data-dsh-extension-dock-entry], [data-private-app-sidebar])[data-wide="wide"] {
   order: 1;
+  box-sizing: border-box;
+  flex: 1 1 112px;
   min-width: 0;
-}
-[data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-private-app-sidebar][data-wide="wide"] {
-  flex: 1 1 116px;
   width: auto;
-  order: 2;
-  min-width: 0;
-  height: 32px;
-  border-radius: 10px;
 }
-[data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-dsh-extension-dock-entry][data-wide="wide"] > button {
+${wideFooter} :is([data-private-app-sidebar][data-wide="wide"], [data-dsh-extension-dock-entry][data-wide="wide"] > button) {
   justify-content: center;
   height: 32px;
-  border-radius: 10px;
+  padding-inline: 5px;
+  border-radius: 7px;
+  font-size: 13px;
 }
-html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-dsh-extension-dock-entry][data-wide="wide"] > button,
-html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-private-app-sidebar][data-wide="wide"] {
+${wideFooter} [data-dsh-usage-foot-card] {
+  order: 2;
+  flex: 1 0 100%;
+  min-width: 0;
+}
+${wideFooter} [data-dsh-part="foot-card"] {
+  margin: 0;
+}
+${wideFooter} [data-dsh-part="foot-card-main"]:has([data-dsh-part="foot-card-usage"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 6px;
+  padding: 6px 9px;
+  text-align: start;
+  align-items: center;
+}
+${wideFooter} [data-dsh-part="foot-card-main"] [class*="footHead"] {
+  grid-column: 1 / -1;
+}
+${wideFooter} [data-dsh-part="foot-card-usage"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+${wideFooter} [class*="settingsArea"] {
+  order: 3;
+  flex: 1 1 118px;
+  min-width: 0;
+  width: auto;
+}
+${wideFooter} [data-slot="sidebar.footer.action"] [class*="entryRow"]:has([data-dsh-update-entry]) {
+  order: 4;
+  margin-inline-start: auto;
+}
+
+/* Two columns keep pinned tools in reach without pushing recent chats
+   below the fold. Keep a full line for the inbox when it carries a count. */
+@container (min-width: 260px) {
+  ${expandedTools} {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 4px;
+    padding-inline: 0;
+  }
+
+  ${expandedTools} > * { min-width: 0; }
+  ${expandedTools} [class*="panelRow"], ${expandedTools} [data-agent-inbox-entry] {
+    padding-inline: 7px;
+    gap: 5px;
+  }
+  ${expandedTools} [class*="panelTrailing"] { min-width: 0; }
+  ${expandedTools} > [data-agent-inbox-entry]:not([data-pending-count="0"]) {
+    grid-column: 1 / -1;
+  }
+  ${expandedTools} > [class*="moreAnchor"] {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+}
+
+/* The native scroll region supplies a size container. Keep separate rows for
+   narrow panes and long badges, without moving live controls. */
+@container (min-width: 254px) {
+  ${inlineToolbar} > [data-dsh-mode-switcher-host] {
+    grid-row: 2;
+    grid-column: 2;
+    margin-inline-end: 86px;
+  }
+  ${inlineToolbar} > [data-dsh-tools-toggle] {
+    grid-row: 2;
+    grid-column: 2;
+    justify-self: end;
+    align-self: start;
+    inline-size: 80px;
+    min-block-size: 32px;
+    gap: 6px;
+    padding-inline: 7px;
+  }
+}
+${plainFooter} {
+  border-top: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.14));
+}
+${plainFooter} [data-dsh-part="foot-card"] {
+  border-radius: 8px;
+  background: transparent;
+}
+${plainFooter} [data-dsh-part="foot-card-main"]:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+${plainFooter} :is([data-private-app-sidebar], [data-dsh-extension-dock-entry] > button):not(:hover) {
   background: color-mix(in srgb, currentColor 4%, transparent);
-}
-html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-dsh-extension-dock-entry][data-wide="wide"] > button:hover:not(:disabled),
-html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"] [class*="footerActions"] > [data-slot="sidebar.footer.action"] > [data-private-app-sidebar][data-wide="wide"]:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
 }
 @media (prefers-reduced-motion: reduce) {
   [data-dsh-tools-toggle],

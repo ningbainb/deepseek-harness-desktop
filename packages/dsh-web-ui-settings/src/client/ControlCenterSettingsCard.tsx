@@ -164,6 +164,7 @@ export function ControlCenterSettingsCard({ intro = zh.controlIntro }: { intro?:
         <label>运行引擎<select value={status.computer.provider} disabled={busy === 'computer' || status.computer.enabled} onChange={event => { void update('computer', false, event.target.value) }}>
           <option value="cua-native">Cua Driver Native（推荐）</option><option value="cua-mcp">外置 Cua Driver MCP（隔离回退）</option>
         </select></label>
+        <small>内核的电脑操控开启时优先使用内核。关闭后，恢复此处已启用的引擎。</small>
         <small>平台能力按当前系统和图形会话真实探测，不假定三端完全一致。</small>
         {status.computer.message && <small className={css.controlWarning}>{status.computer.message}</small>}
         <div className={css.controlActions}><button type="button" onClick={() => { void test('computer') }} disabled={Boolean(busy) || loading}>安全测试</button>{status.computer.state === 'permission-required' && <button type="button" onClick={() => { void api?.openControlPermissionSettings('computer') }}>打开系统权限</button>}<button type="button" className={css.switch} role="switch" aria-label="Computer Use" aria-checked={status.computer.enabled} disabled={Boolean(busy) || loading} onClick={() => { void update('computer', !status.computer.enabled, status.computer.provider) }}><span /></button></div>

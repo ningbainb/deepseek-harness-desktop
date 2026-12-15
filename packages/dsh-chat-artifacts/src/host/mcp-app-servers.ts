@@ -95,7 +95,7 @@ function registerTool(ctx: Context, bridge: McpAppsBridge, provider: McpAppProvi
 }
 
 async function openServer(ctx: Context, bridge: McpAppsBridge, server: string, config: AppServer, lifecycle: AbortSignal): Promise<RunningServer> {
-  if (isManagedServer(ctx, server) || ctx.tools.definitions().some(tool => tool.name.startsWith('mcp__' + server + '__'))) {
+  if (isManagedServer(ctx, server) || ctx.tools.getAll().some(tool => tool.name.startsWith('mcp__' + server + '__'))) {
     throw new Error('MCP App server name is already in use')
   }
   const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')

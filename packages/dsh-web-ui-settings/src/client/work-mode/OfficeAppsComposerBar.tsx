@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-import { IconDeliverDocRegular, Tooltip } from '../settings-sdk-adapter.ts'
+import { IconDeliverDocRegular, Tooltip, type OfficeDraftFeedback } from '../settings-sdk-adapter.ts'
 import { BriefcaseIcon } from './ConnectorIcon.tsx'
 import { OfficeAppsModal } from './OfficeAppsModal.tsx'
 import type { WorkModeLocaleKey } from './locales.ts'
@@ -15,6 +15,7 @@ export interface OfficeAppsComposerTriggerProps {
   t: (key: WorkModeLocaleKey) => string
   locale: 'zh' | 'en'
   isBlankSession?: boolean
+  draftFeedback?: OfficeDraftFeedback
   useSession?: (select: (session: StarterSession) => boolean) => boolean | undefined
   onOpenExtensions: () => void
   onOpenExternalUrl: (url: string) => void
@@ -25,6 +26,7 @@ export function OfficeAppsComposerTrigger({
   t,
   locale,
   isBlankSession = true,
+  draftFeedback,
   useSession = useNoSession,
   onOpenExtensions,
   onOpenExternalUrl,
@@ -36,9 +38,11 @@ export function OfficeAppsComposerTrigger({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [dockTarget, setDockTarget] = useState<Element | null>(null)
 
+  const cancelTemplate = draftFeedback?.cancelTemplate
   useEffect(() => {
     if (inOffice) officeAppsStore.ensureLoaded()
-  }, [inOffice])
+    else cancelTemplate?.()
+  }, [inOffice, cancelTemplate])
 
   useLayoutEffect(() => {
     const btn = triggerRef.current
@@ -65,14 +69,15 @@ export function OfficeAppsComposerTrigger({
     ? `${t('officeAppsButton')} · ${connected.map(c => c.entry.name[locale]).join(' / ')}`
     : accessibleName
 
-  const starterNode = (
+  const starterNode = <div className={css.starterGroup}>
+    {draftFeedback && <OfficeDraftBar feedback={draftFeedback} t={t} />}
     <OfficeStarterDock
       t={t}
       locale={locale}
       isBlankSession={showStarters}
       onRunPrompt={onRunPrompt}
     />
-  )
+  </div>
 
   return <>
     <Tooltip label={tooltipLabel} side="top" delayMs={450} portal>
@@ -100,6 +105,27 @@ export function OfficeAppsComposerTrigger({
       onRunPrompt={onRunPrompt}
     />
   </>
+}
+
+const draftMessages = {
+  existing: 'officeDraftExisting',
+  filled: 'officeDraftFilled',
+  busy: 'officeDraftBusy',
+  unavailable: 'officeDraftUnavailable',
+} as const
+
+function OfficeDraftBar({ feedback, t }: { feedback: OfficeDraftFeedback; t: OfficeAppsComposerTriggerProps['t'] }) {
+  const draft = useSyncExternalStore(feedback.subscribe, feedback.getSnapshot, feedback.getSnapshot)
+  if (!draft) return null
+  return <div className={css.draftBar} data-office-draft={draft.kind}>
+    <span role="status">{t(draftMessages[draft.kind])}</span>
+    {draft.append && <button type="button" className={css.starterPill} data-active="true"
+      onClick={draft.append}>{t('officeDraftAppend')}</button>}
+    {draft.back && <button type="button" className={css.starterPill}
+      onClick={draft.back}>{t('officeDraftBack')}</button>}
+    <button type="button" className={css.starterPill}
+      onClick={draft.dismiss}>{t(draft.append ? 'officeDraftEdit' : 'close')}</button>
+  </div>
 }
 
 export interface OfficeStarterDockProps {
@@ -154,6 +180,22 @@ export function OfficeStarterDock({
           <IconDeliverDocRegular size={14} />
         </span>
         <span>{t('localDocStarterChip')}</span>
+      </button>
+    </Tooltip>
+    <Tooltip label={t('compareDocStarterTip')} side="bottom" delayMs={350} maxWidth={260} portal>
+      <button
+        type="button"
+        className={css.starterPill}
+        data-starter-compare-doc="true"
+        onClick={() => onRunPrompt(t('compareDocStarterPrompt'))}
+      >
+        <span className={css.starterIcon} aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <rect x="1.5" y="2" width="13" height="12" rx="2" />
+            <path d="M8 2v12M3.5 8h2.5m4 0h2.5m-1.25-1.25v2.5" />
+          </svg>
+        </span>
+        <span>{t('compareDocStarterChip')}</span>
       </button>
     </Tooltip>
     <Tooltip label={connectedItems.length > 0 ? t('manageOfficeAppsTip') : t('connectOfficeAppsTip')} side="bottom" delayMs={350} maxWidth={260} portal>

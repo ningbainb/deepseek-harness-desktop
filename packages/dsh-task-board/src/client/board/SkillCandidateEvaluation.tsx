@@ -109,8 +109,8 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
   const [receipts, setReceipts] = useState<SkillEvaluationPage | null>()
   const pending = useRef<AbortController | undefined>(undefined)
   const retryRequest = useRef<{ id: string; approvalScope: string; automaticRevision?: number } | undefined>(undefined)
-  const optimizationRequest = useRef<string>()
-  const seenOptimization = useRef<string>()
+  const optimizationRequest = useRef<string>(undefined)
+  const seenOptimization = useRef<string>(undefined)
   const frozen = receipts?.holdout
   const reflection = receipts?.reflection
   const optimization = useSkillIdleOptimization(candidate.name, candidate.version, frozen?.grader === 'calendar-ics', reload)

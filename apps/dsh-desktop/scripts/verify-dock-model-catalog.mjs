@@ -10,6 +10,7 @@ import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { isValueModeCatalogInitiator } from './model-catalog-origin-fixture.mjs'
+import { isModelCatalogPath } from '../src/model-catalog-route.mjs'
 
 async function verifyValueModeSetup(page) {
   const preset = page.locator('button[aria-haspopup="menu"][title="选择新任务使用的 Agent 预设"]')
@@ -21,8 +22,9 @@ async function verifyValueModeSetup(page) {
     const remaining = deadline - performance.now()
     assert.ok(remaining > 0, 'Value Mode did not appear in the preset menu')
     const timeout = Math.min(2_500, remaining)
-    if (await preset.getAttribute('aria-expanded', { timeout }) !== 'true') await preset.click({ timeout })
     try {
+      // The preset seat can mount after the first-run chooser disappears.
+      if (await preset.getAttribute('aria-expanded', { timeout }) !== 'true') await preset.click({ timeout })
       await menuItem.click({ timeout })
       break
     } catch (error) {
@@ -68,7 +70,6 @@ const diagnosticOutput = process.env.DSH_DESKTOP_DOCK_CATALOG_DIAGNOSTICS
 let app
 let settings
 let failed = false
-const isCatalog = request => /modelCatalog|model.catalog/i.test(request.url() + ' ' + (request.postData() ?? ''))
 try {
   await Promise.all([mkdir(dshHome), mkdir(userData)])
   await writeFile(fetchGate, 'open')
@@ -102,13 +103,14 @@ try {
   await network.send('Debugger.enable')
   await network.send('Debugger.setAsyncCallStackDepth', { maxDepth: 32 })
   network.on('Network.requestWillBeSent', event => {
-    if (!isCatalog({ url: () => event.request.url, postData: () => event.request.postData })) return
+    const path = new URL(event.request.url).pathname
+    if (!isModelCatalogPath(path)) return
     let method
     try { method = JSON.parse(event.request.postData ?? '{}').method } catch {}
     const advisory = isValueModeCatalogInitiator(event.initiator.stack)
-    if (advisory) requests.push(new URL(event.request.url).pathname)
-    else nativeCatalogRequests.push(new URL(event.request.url).pathname)
-    catalogDiagnostics.push({ path: new URL(event.request.url).pathname, method, timestamp: event.timestamp,
+    if (advisory) requests.push(path)
+    else nativeCatalogRequests.push(path)
+    catalogDiagnostics.push({ path, method, timestamp: event.timestamp,
       advisory,
       initiator: event.initiator.type,
       frames: event.initiator.stack?.callFrames?.slice(0, diagnosticOutput ? 32 : 8).map(frame => ({ functionName: frame.functionName, url: frame.url, lineNumber: frame.lineNumber, ...(diagnosticOutput ? { columnNumber: frame.columnNumber } : {}) })),
@@ -144,6 +146,7 @@ try {
     settings: await readFile(join(dshHome, 'settings.yaml'), 'utf8'),
     patch: await readFile(join(dshHome, 'profiles/desktop/cordis.patch.yml'), 'utf8') })
   assert.ok(requests.length > 0, 'real native model catalog was requested')
+  assert.ok(requests.every(path => path === '/api/models/catalog'), 'Value Mode uses the SDK models endpoint')
   assert.equal(await picker.locator('[role="alert"]').count(), 0)
   const firstCount = requests.length
   await picker.getByRole('button', { name: '关闭模型选择器', exact: true }).click()

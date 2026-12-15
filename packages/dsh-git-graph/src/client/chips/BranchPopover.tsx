@@ -30,7 +30,7 @@ export interface BranchPopoverProps {
   t: Translate<GitGraphKey>
   /** Open downward from the official hero row (the default opens upward from the dock row). */
   hero?: boolean
-  anchorRef?: RefObject<HTMLButtonElement>
+  anchorRef?: RefObject<HTMLButtonElement | null>
 }
 
 /** How long the success notice stays before the popover closes itself. */

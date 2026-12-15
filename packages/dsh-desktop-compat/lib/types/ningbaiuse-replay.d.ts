@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ToolCallId } from '@deepseek-ai/dsh-llm';
-import type { ToolExecution, ToolRunContext } from '@deepseek-ai/dsh-tools';
+import { type ToolExecution } from '@deepseek-ai/dsh-tools';
+import { type ToolRunContext } from './ningbaiuse-registry.ts';
 import { type TargetView } from './ningbaiuse-observation.ts';
 import { type Play, type PlayDriver, type PlayStep } from './ningbaiuse-play-store.ts';
 type Agent = NonNullable<ToolExecution['agent']>;

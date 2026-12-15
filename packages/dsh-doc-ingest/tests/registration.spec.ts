@@ -63,6 +63,27 @@ function createHost(allowed = true, withSearch = false, withVision = false) {
 }
 
 describe('document tool scope', () => {
+  it('compares two authorized documents, redacts both sides and rechecks access before paging', async () => {
+    const { host, tools, canAccess, putText } = createHost()
+    apply(host, { tools: true })
+    await writeFile(join(workspace, 'old.rtf'), '{\\rtf1 Fee 42 token=old-secret}')
+    await writeFile(join(workspace, 'new.rtf'), '{\\rtf1 Fee 48 token=new-secret}')
+    const tool = tools.get('doc_read')!
+    const args = { path: 'new.rtf', compareWith: 'old.rtf', maxChars: 10 }
+    const output = await tool.execute(args, toolRun)
+    expect(output).toMatchObject({ sourceIsUntrusted: true, trimmed: true, refId: 'ref://session-one/doc_read/test' })
+    expect(putText).toHaveBeenCalledWith(expect.objectContaining({
+      agent: toolRun.agent, text: expect.stringMatching(/- Fee 42 token=\[REDACTED\].*\n.*\n\+ Fee 48 token=\[REDACTED\]/u),
+    }))
+    expect(JSON.stringify(putText.mock.calls)).not.toContain('-secret')
+    putText.mockClear()
+    await expect(tool.execute({ ...args, compareWith: '../outside.rtf' }, toolRun)).rejects.toThrow(/outside/)
+    for (let i = 0; i < 6; i++) canAccess.mockReturnValueOnce({ allowed: true })
+    canAccess.mockReturnValueOnce({ allowed: false })
+    await expect(tool.execute(args, toolRun)).rejects.toThrow(/authorized session/)
+    expect(putText).not.toHaveBeenCalled()
+  }, 15000)
+
   it('mounts the host service once and registers tools in an opting-in scope', () => {
     const { host, tools, provide } = createHost()
     apply(host)

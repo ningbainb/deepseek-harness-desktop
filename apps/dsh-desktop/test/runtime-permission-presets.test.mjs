@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url)
 const sdk = createRequire(require.resolve('@deepseek-ai/dsh-base/package.json'))
 const officialUrl = pathToFileURL(sdk.resolve('@deepseek-ai/dsh-permission-presets')).href
 const { default: OfficialPresets } = await import(officialUrl)
-const { default: SessionStore } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session')).href)
+const { FixtureSessionData, SessionStore } = await import('../../../shared/tests/session-fixture.ts')
 const { default: SessionProjections } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session-projection')).href)
 const { default: AgentRegistry } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-agent')).href)
 const sdkName = '@deepseek-ai/dsh-permission-presets'
@@ -28,6 +28,7 @@ async function activate(t, { sandbox = 'danger-full-access', unconfined = false,
   const registrations = []
   ctx.provide('shell', { sandboxMode: unconfined ? undefined : sandbox })
   ctx.provide('approval', { config: { policy } })
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
   await ctx.plugin(AgentRegistry)
@@ -171,6 +172,7 @@ test('official permission form preserves SDK identity through live reload and a 
       host.provide('desktopConfigurationGuard', guard)
       host.provide('shell', { sandboxMode: sandbox })
       host.provide('approval', { config: { policy: 'ask' } })
+      await host.plugin(FixtureSessionData)
       await host.plugin(SessionStore)
       await host.plugin(SessionProjections)
       await host.plugin(AgentRegistry)

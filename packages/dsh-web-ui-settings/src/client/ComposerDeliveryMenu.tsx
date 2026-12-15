@@ -5,7 +5,7 @@ import {
 } from './settings-sdk-adapter.ts'
 import type { WebUIPluginsKey } from './locales.ts'
 import css from './composer-delivery.module.css'
-import { openSessionAside, SessionAside, useAsideRequest, type AsideLine } from './SessionAside.tsx'
+import { openSessionAside, SessionAside, useAsideRequest, type AsideDraft, type AsideDrafts, type AsideLine } from './SessionAside.tsx'
 import { AskAboutSelection } from './AskAboutSelection.tsx'
 
 type Delivery = 'queue' | 'steer'
@@ -66,12 +66,56 @@ export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.inpu
   </>
 }
 
-export function ComposerAsideDock(props: Pick<PropsRuntime<'conversation.input.dock'>, 'sessionId'> & {
+// Owned by one desktop renderer's registration. A closed draft expires even
+// when the user never reopens that conversation.
+export function createAsideDrafts(): AsideDrafts & { dispose(): void } {
+  const entries = new Map<string, { draft: AsideDraft; expires: number; timer: number }>()
+  const lifetime = 20 * 60_000
+  let disposed = false
+  function remove(key: string) {
+    const entry = entries.get(key)
+    if (!entry) return
+    window.clearTimeout(entry.timer)
+    entries.delete(key)
+    return entry
+  }
+  return {
+    take(sessionId, mode) {
+      const entry = remove(mode + ':' + sessionId)
+      return entry && entry.expires > Date.now() ? entry.draft : undefined
+    },
+    keep(sessionId, mode, draft) {
+      if (disposed || !sessionId || !draft || (!draft.question && !draft.quote)) return
+      const key = mode + ':' + sessionId
+      const previous = entries.get(key)
+      if (previous && previous.expires > Date.now()) return
+      if (previous) remove(key)
+      if (entries.size >= 16) remove(entries.keys().next().value!)
+      const timer = window.setTimeout(() => { entries.delete(key) }, lifetime)
+      const entry = { draft, expires: Date.now() + lifetime, timer }
+      entries.set(key, entry)
+      return () => { if (entries.get(key) === entry) remove(key) }
+    },
+    dispose() {
+      disposed = true
+      for (const key of entries.keys()) remove(key)
+    },
+  }
+}
+
+type DockProps = Pick<PropsRuntime<'conversation.input.dock'>, 'sessionId'> & {
+  drafts?: AsideDrafts | undefined
   t(key: WebUIPluginsKey): string
   history(): AsideLine[]
   remember(lines: AsideLine[]): void
   focusComposer(): void
-}) {
+}
+
+export function ComposerAsideDock(props: DockProps) {
+  return <SessionDock key={props.sessionId} {...props} />
+}
+
+function SessionDock(props: DockProps) {
   const { sessionId } = props
   const seat = useRef<HTMLDivElement>(null)
   // A composer takeover can keep the SDK fallback mounted behind display:none.
@@ -79,11 +123,12 @@ export function ComposerAsideDock(props: Pick<PropsRuntime<'conversation.input.d
     const node = seat.current
     return !!node && !node.closest('[hidden], [inert]') && (node.checkVisibility?.({ visibilityProperty: true }) ?? true)
   }, [])
-  const [aside, setAside, setEditing] = useAsideRequest(sessionId, canOpen)
+  const [aside, setAside, setEditing] = useAsideRequest(sessionId, canOpen, props.drafts)
   return <div ref={seat} aria-hidden={aside ? undefined : true} className={aside ? css.frame : css.seat}>
     {aside && <SessionAside key={aside.id} inline className={css.aside} closeIcon={<IconCloseOutlineRegular size={16} />}
       sessionId={sessionId} mode={aside.mode} question={aside.question} quote={aside.quote} copy={props.t} initial={props.history()}
       focusRequest={aside.focusRequest} conflict={aside.conflict} onEditingChange={setEditing}
+      drafts={props.drafts} restored={aside.restored}
       remember={props.remember} close={() => { setAside(undefined); props.focusComposer() }}
       answer={async (payload, signal) => {
         const response = await fetch('/api/remote/session-aside', {
@@ -101,6 +146,7 @@ export function ComposerAsideDock(props: Pick<PropsRuntime<'conversation.input.d
 export function registerComposerDelivery(ctx: Context) {
   // Each Host composition owns its own short-lived side histories.
   const histories = new Map<string, AsideLine[]>()
+  const drafts = createAsideDrafts()
   const copy = ctx.locale.bind('web-ui-plugins')
   const menu = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'workbench-delivery', order: 90, locale: 'web-ui-plugins',
@@ -118,6 +164,7 @@ export function registerComposerDelivery(ctx: Context) {
   const dock = ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'workbench-aside', order: 90, locale: 'web-ui-plugins',
     inject: sessionId => ({
+      drafts,
       history: () => histories.get(sessionId) ?? [],
       remember(lines: AsideLine[]) {
         histories.delete(sessionId)
@@ -130,5 +177,5 @@ export function registerComposerDelivery(ctx: Context) {
       },
     }),
   }, ComposerAsideDock))
-  return () => { dock(); menu() }
+  return () => { drafts.dispose(); histories.clear(); dock(); menu() }
 }

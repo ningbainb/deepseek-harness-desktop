@@ -1689,6 +1689,7 @@ html[data-dsh-taskboard-active]:not([data-dsh-ssh-active]) [class*='centerCol'] 
 }
 
 .workflowApprovalTitle {
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);

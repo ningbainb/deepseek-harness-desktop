@@ -9,7 +9,7 @@ import type { ConfigForm as SettingsScope } from '@deepseek-ai/dsh-client-ui-set
 type SettingsScopeSpec<T> = { namespace: string; decode?: (section: unknown) => T | undefined }
 import type { CommandDecoration, CommandUiContract, CommandUiSpec } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { ModelDirectoryResolver } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -111,9 +111,11 @@ function currentConfig(scope: SettingsScope<ModelPreferencesConfig>): ModelPrefe
 
 function catalogLoader(ctx: ClientContext): () => Promise<ModelPreferenceCatalog> {
   return async () => {
-    // DSH 0.1.5 exposes the shared Host-generation catalog through the typed
-    // Remote service, the same public seam used by the official model picker.
-    const response = await ctx.remote.session.modelCatalog()
+    // Resolve the optional Cordis service at read time so older hosts can still mount.
+    const models = ctx.get('remote.models') as typeof ctx.remote.models | undefined
+    const response = await (models?.catalog
+      ? models.catalog()
+      : (ctx.remote.session as typeof ctx.remote.session & { modelCatalog: typeof ctx.remote.models.catalog }).modelCatalog())
     if (!response.ok) throw new Error(response.error?.message || 'model catalog request failed')
     return {
       groups: response.value.groups ?? [],

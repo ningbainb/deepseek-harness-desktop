@@ -812,7 +812,7 @@ function registerTool(ctx, bridge, provider, tool) {
 	return ctx.tools.register(definition);
 }
 async function openServer(ctx, bridge, server, config, lifecycle) {
-	if (isManagedServer(ctx, server) || ctx.tools.definitions().some((tool) => tool.name.startsWith("mcp__" + server + "__"))) throw new Error("MCP App server name is already in use");
+	if (isManagedServer(ctx, server) || ctx.tools.getAll().some((tool) => tool.name.startsWith("mcp__" + server + "__"))) throw new Error("MCP App server name is already in use");
 	const { Client, StreamableHTTPClientTransport } = await import("@modelcontextprotocol/client");
 	const transport = await serverTransport(config, StreamableHTTPClientTransport);
 	lifecycle.throwIfAborted();

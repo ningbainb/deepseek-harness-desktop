@@ -5,7 +5,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { AccessScope, SessionId, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { setImmediate as yieldToRuntime } from 'node:timers/promises'
 import type { SearchDocument, SearchHit } from '../core/search.ts'
-import { foldLatinAccents, tokenize } from '../core/search.ts'
+import { compactPassage, foldLatinAccents, passageTerms, tokenize } from '../core/search.ts'
 import { Embeddings, type EmbeddingConfig } from './embeddings.ts'
 import { digest } from './index-store.ts'
 import { buildKnowledgeSource, currentKnowledgeRevision, resolveSource } from './knowledge.ts'
@@ -412,11 +412,28 @@ export class LocalSearchService {
   }
 
   async searchKnowledge(agent: Agent, query: string, limit?: number) {
-    const access = this.agentWorkspace(agent)
+    return this.queryKnowledge(this.agentWorkspace(agent), query, limit, true)
+  }
+
+  async searchDesktopKnowledge(scope: AccessScope, workspaceId: string, query: string, limit: number) {
+    const root = this.workspace(scope, workspaceId).path
+    const allowed = () => this.desktopRequestScope()?.principalId === scope.principalId
+      && this.currentWorkspace(scope, workspaceId, root)
+    if (!allowed()) throw new SearchAccessError()
+    // Quick search runs as the owner types. Never send those new knowledge
+    // queries to an embedding provider or infer a workspace from a session.
+    const state = this.state(scope)
+    await state.loading
+    return this.serialize(state, () => this.queryKnowledge({ scope, workspaceId, root, allowed }, query, limit, false))
+  }
+
+  private async queryKnowledge(
+    access: ReturnType<LocalSearchService['agentWorkspace']>, query: string, limit: number | undefined, semantic: boolean,
+  ) {
     const state = this.state(access.scope)
     await state.loading
     if (!access.allowed()) throw new SearchAccessError()
-    const vector = await this.embeddings.query(query)
+    const vector = semantic ? await this.embeddings.query(query) : undefined
     const allowedSources = await this.visibleKnowledgeSources(access, state.index)
     if (!access.allowed()) throw new SearchAccessError()
     const rows = await state.index.search(query, { namespace: 'knowledge', workspaceId: access.workspaceId, allowedSources, vector, limit: Math.min(limit ?? 8, 12) })
@@ -458,7 +475,8 @@ function excerptPosition(value: string, query: string): number {
   if (exact >= 0) return originalOffset(value, exact, foldExcerpt)
   const folded = foldLatinAccents(normalized)
   const phraseAt = folded.indexOf(foldLatinAccents(phrase))
-  const matches = phraseAt >= 0 ? [phraseAt] : tokenize(query).map(term => folded.indexOf(foldLatinAccents(term))).filter(index => index >= 0)
+  const passage = phraseAt >= 0 ? phraseAt : compactPassage(folded, passageTerms(query))
+  const matches = passage >= 0 ? [passage] : tokenize(query).map(term => folded.indexOf(foldLatinAccents(term))).filter(index => index >= 0)
   return matches.length ? originalOffset(value, Math.min(...matches), text => foldLatinAccents(foldExcerpt(text))) : 0
 }
 

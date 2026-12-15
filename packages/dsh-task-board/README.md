@@ -22,6 +22,12 @@ A hot-pluggable DeepSeek Harness (DSH) client GUI plugin: it adds a **task board
 - **Worktree review**: Desktop 2.6 tasks can choose shared-workspace or Git Worktree. When the typed Runtime Provider exposes workspace/session observation capabilities, the Host creates a controlled Worktree and the detail view offers bounded Evidence plus Commit, Merge, Keep, and confirmed Discard; missing capabilities fall back explicitly to shared-workspace.
 - **System-prompt injection**: the host half (`src/index.ts`) registers a `plugin:task-board` section (order 200) via `SystemPrompt.section`, declaring this plugin's existence, capabilities, and limits to every agent — it is injected when the plugin is in the composition (after mount + DSH restart) and disappears when removed (after unmount + restart), so an agent needs no external docs to know how to work with this board.
 
+### Whale Island companion
+
+For a new manual to-do, choose Link to the current workspace if you want the task to run there later. Check the workspace name before saving. This option is off by default and leaves existing tasks unchanged.
+
+In a desktop window with Whale Island, open a backlog, to-do or running task assigned to the current workspace. Save any edits and choose Take to island. On confirmation, the island can create a to-do or append a next step. Review the latest note in task details. This action does not start a run, add a schedule or change the original task status.
+
 ## From handoff to execution
 
 - Press Enter to save a handoff in Work home, or Esc to cancel an edit. An unfinished new note stays with its task and workspace until the window closes. Follow-up drafts use only saved notes.

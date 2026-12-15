@@ -89,6 +89,8 @@ export async function materializeWorkspaceAliases(modulesRoot, aliases, outputRo
         // link from electron-builder's production graph. Pin its exact built
         // bytes in this ASAR input alongside the legacy forwarders.
         if (stageOriginals) await replaceFile(join(originalOutput, entry.name), bytes, mode)
+        // These private scenes are served by the canonical Host route, including through legacy JS forwarders.
+        if (canonical === '@ningbainb/dsh-release-plugin-adapter' && from === join(source, 'lib', 'whale-island')) continue
         const publicFile = relative(source, original)
         const specifier = relative(dirname(join(legacy, publicFile)), join(canonical, publicFile)).split(sep).join('/')
         const stub = original !== rawClient && forwarder(bytes, original, specifier, manifest.type)

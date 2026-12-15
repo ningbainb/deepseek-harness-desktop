@@ -22,6 +22,37 @@ import {
 const require = createRequire(new URL('../../../packages/dsh-web-ui-settings/package.json', import.meta.url))
 const { JSDOM } = require('jsdom')
 
+test('Whale Island tools use the mounted workbench even without the pet and restore focus', t => {
+  const dom = new JSDOM('<html lang="zh"><body></body></html>', {
+    url: 'dsh-runtime://app/', runScripts: 'outside-only', pretendToBeVisual: true,
+  })
+  t.after(() => dom.window.close())
+  const { window } = dom
+  const { document } = window
+  const actions = []
+  window.dshDesktop = { toolAction: action => actions.push(action) }
+  window.eval(createWindowChromeScript({ showToolsMenu: true }))
+  const button = document.querySelector('.dsh-window-chrome-tools > button')
+  button.click()
+  const tools = [...document.querySelectorAll('[role="menuitem"]')]
+  assert.equal(tools.length, 6)
+  assert.ok(tools.slice(0, 3).every(item => !item.disabled))
+  assert.ok(tools.slice(3).every(item => item.disabled))
+  button.click()
+  document.documentElement.dataset.dshWhaleIslandReady = 'true'
+  document.documentElement.dataset.desktopDafeiyuVisible = 'false'
+  for (const label of ['鲸屿捉虫', '图鉴与衣橱', '3D 工作室']) {
+    button.click()
+    tools.find(item => item.getAttribute('aria-label') === label).click()
+    assert.equal(document.activeElement, button)
+    assert.equal(button.getAttribute('aria-expanded'), 'false')
+  }
+  assert.deepEqual(actions, ['whale-game', 'whale-guide', 'whale-studio'])
+  dom.reconfigure({ url: 'dsh-runtime://app/?desktop-dock-setting=plugins' })
+  window.eval(createWindowChromeScript({ showToolsMenu: true }))
+  assert.equal(document.querySelectorAll('[role="menuitem"]').length, 3)
+})
+
 test('What’s New keeps unread state on failed launch and ignores a stale response after the guide opens', async (t) => {
   for (const lang of ['zh', 'en']) {
     const dom = new JSDOM('<html lang="' + lang + '"><body></body></html>', {

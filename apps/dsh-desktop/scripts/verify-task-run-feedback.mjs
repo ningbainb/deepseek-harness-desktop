@@ -326,14 +326,47 @@ async function launch() {
 async function showBoard(page) {
   const dock = await openDockTools(app, page)
   const board = page.locator('[data-dsh-taskboard-board]')
+  const history = []
+  const navigation = frame => { if (frame === page.mainFrame()) history.push(['navigation', Date.now()]) }
+  page.on('framenavigated', navigation)
+  const watch = await page.evaluateHandle(() => {
+    const changes = []
+    const read = () => changes.push([Math.round(performance.now()), document.documentElement.hasAttribute('data-dsh-taskboard-active'),
+      !!document.querySelector('[data-dsh-taskboard-view]'), !!document.querySelector('[data-conversation-session]')])
+    const observer = new MutationObserver(read)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dsh-taskboard-active'] })
+    read()
+    return { changes, stop: () => observer.disconnect() }
+  })
   await Promise.all([
-    board.waitFor(),
+    board.waitFor().catch(async error => {
+      console.error('Task board navigation diagnostics', JSON.stringify({
+        rendererErrors, history, changes: await watch.evaluate(state => state.changes).catch(() => null), main: await page.evaluate(() => {
+          const view = document.querySelector('[data-dsh-taskboard-view]')
+          return {
+            active: document.documentElement.hasAttribute('data-dsh-taskboard-active'),
+            view: view?.parentElement?.className, display: view && getComputedStyle(view).display,
+            children: view?.childElementCount, board: !!document.querySelector('[data-dsh-taskboard-board]'),
+            conversation: !!document.querySelector('[data-pane="conversation"]'),
+          }
+        }).catch(() => null),
+        dock: await dock.evaluate(() => ({
+          visibility: document.visibilityState, tool: document.querySelector('#task-board-tool')?.outerHTML,
+          notices: [...document.querySelectorAll('[role="alert"],[role="status"],#notice,#toast')].map(el => el.textContent?.slice(0, 160)),
+        })).catch(() => null),
+      }))
+      throw error
+    }),
     // The Dock hides when navigation succeeds. The native pointer call can
     // lose its acknowledgement as the window hides, after opening the board.
     dock.locator('#task-board-tool').click({ timeout: 8_000 }).catch(async error => {
       if (error.name !== 'TimeoutError' || !await board.isVisible()) throw error
     }),
-  ])
+  ]).finally(async () => {
+    page.off('framenavigated', navigation)
+    await watch.evaluate(state => state.stop()).catch(() => {})
+    await watch.dispose()
+  })
   return board
 }
 
@@ -493,16 +526,16 @@ async function setReviewMode(page, control, mode, revision, accepted, needsWork,
 
 async function assertGrowthReportPeriod(page, report, period, select, receipt, memoryReview) {
   const requestedAt = Date.now()
-  const [response] = await Promise.all([
+  const [{ response, body }] = await Promise.all([
     page.waitForResponse(item => {
       const url = new URL(item.url())
       return url.pathname === growthReportPath && url.searchParams.get('period') === period && item.request().method() === 'GET'
-    }),
+    }).then(async response => ({ response, body: await response.json() })),
     select(),
   ])
   assert.equal(response.status(), 200)
   assert.equal(await response.headerValue('cache-control'), 'no-store')
-  const { window: { period: returnedPeriod, startAt, asOf }, tasks, memory, trends, failureAttribution, ...otherSources } = await response.json()
+  const { window: { period: returnedPeriod, startAt, asOf }, tasks, memory, trends, failureAttribution, ...otherSources } = body
   assert.equal(returnedPeriod, period)
   assert.deepEqual(otherSources, {})
   assert.deepEqual(memory, memoryReview ? { decisions: { confirmed: 0, dismissed: 0 } } : undefined)

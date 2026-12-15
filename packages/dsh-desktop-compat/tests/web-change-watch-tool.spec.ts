@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, symbols } from '@deepseek-ai/cordis'
-import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRegistry, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { afterEach, expect, it, vi } from 'vitest'
 import { registerWebChangeWatcher, WEB_CHANGE_WATCH_TOOL } from '../src/web-change-watch-tool.ts'
 
@@ -39,15 +39,22 @@ it.each(['service', 'explicit'])('mounts the %s Host scheduler, binds consent to
   const traceable = <T extends object>(service: T) => ({ ...service, [symbols.tracker]: { property: 'ctx' } })
   for (const [key, service] of Object.entries(services)) runtime.provide(key as never, traceable(service))
   let tool!: ToolDefinition
+  let source!: Pick<ToolRegistry, 'get' | 'getAll'>
+  const agent = { id: 'session', session: { id: 'session' } }
+  runtime.provide('agents', { get: () => agent } as never)
   const unregister = vi.fn()
   const ctx = {
     get: (key: keyof typeof services) => runtime.get(key as never, false),
-    tools: { register: (definition: ToolDefinition) => { tool = definition; return unregister } },
+    tools: { include: (registry: typeof source) => { source = registry; tool = source.getAll()[0]!; return unregister } },
   } as unknown as Context
   const dispose = registerWebChangeWatcher(ctx, wiring === 'explicit' ? { fetcher: services.publicWebWatchFetch, ticks: services.taskBoardHostTicks } : undefined)
   disposers.push(dispose)
   expect(tool.name).toBe(WEB_CHANGE_WATCH_TOOL)
-  const execution = { agent: { session: { id: 'session' } }, callId: 'fixture', signal: new AbortController().signal } as unknown as ToolRunContext
+  expect(source.get(WEB_CHANGE_WATCH_TOOL, agent)).toBe(tool)
+  expect(source.getAll({ ...agent })).toEqual([])
+  currentScope.mockReturnValueOnce({ ...desktopScope, source: 'remote' })
+  expect(source.getAll(agent)).toEqual([])
+  const execution = { agent, callId: 'fixture', signal: new AbortController().signal } as unknown as ToolRunContext
   const url = 'https://status.example.test/current'
   const create = { action: 'create', url }
   currentScope.mockReturnValueOnce({ ...desktopScope, source: 'remote' })

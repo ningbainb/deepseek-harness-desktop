@@ -1241,7 +1241,7 @@ export function createReleaseGuideSurfaceScript({
     panel.className = 'dsh-rg-panel';
     panel.tabIndex = -1;
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-modal', 'true');
+    // A hidden guide must yield input to the native composer.
     panel.setAttribute('aria-labelledby', 'dsh-rg-title');
     panel.setAttribute('aria-describedby', 'dsh-rg-subtitle');
 
@@ -1391,6 +1391,7 @@ export function createReleaseGuideSurfaceScript({
     const hide = () => {
       if (root.dataset.open !== 'true') return;
       root.dataset.open = 'false';
+      panel.removeAttribute('aria-modal');
       root.inert = true;
       document.removeEventListener('keydown', handleKey);
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
@@ -1400,7 +1401,9 @@ export function createReleaseGuideSurfaceScript({
     };
     const show = () => {
       if (!root.isConnected || root.dataset.open === 'true') return;
+      clearTimeout(hideTimer);
       previousFocus = document.activeElement;
+      panel.setAttribute('aria-modal', 'true');
       root.hidden = false;
       root.inert = false;
       root.dataset.open = 'true';

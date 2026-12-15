@@ -16,10 +16,9 @@ import type {
   CredentialRef,
   ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
-import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import {
+  FixtureSessionData, NativeToolRegistry, SessionProjections, SystemPrompt, ToolRuntime,
+} from './tool-sdk-adapter.ts'
 
 import * as tool from '../src/index.ts'
 import { registerAttachmentRef } from '../src/attach-routes.ts'
@@ -139,10 +138,11 @@ async function setup(
   if (options.seed !== undefined) await ctx.plugin(FakeCredentials, options.seed)
   if (options.attachments === true) await ctx.plugin(FakeAttachments)
   await ctx.plugin(FakeWebServer)
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionProjections)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(tool, {
     ...BASE_CONFIG,
     ...options.noInlineKey === true ? {} : { apiKey: 'sk-inline' },
@@ -191,7 +191,7 @@ afterEach(async () => {
 describe('schema and call view', () => {
   it('registers describe_image with an image argument and an optional prompt', async () => {
     const ctx = await setup()
-    const schema = ctx.tools.schemas().find(s => s.name === 'describe_image')
+    const schema = ctx.tools.getAll().find(s => s.name === 'describe_image')
     expect(schema).toBeDefined()
     const props = (schema!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props).sort()).toEqual(['image', 'prompt'])

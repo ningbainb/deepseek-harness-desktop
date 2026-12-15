@@ -162,7 +162,7 @@ export async function prepareInstallerElectronPayload(appOutDir, { compactRuntim
   if (externalBrowserRuntime) {
     const artifacts = pkg.artifacts?.filter(artifact => artifact.platform === 'win32' && artifact.arch === 'x64')
     if (pkg.schemaVersion !== 1 || pkg.component !== 'browser-electron' || artifacts?.length !== 1
-      || artifacts[0].version !== '44.7.0' || !/^[a-f0-9]{64}$/u.test(artifacts[0].sha256)
+      || artifacts[0].version !== '44.11.5' || !/^[a-f0-9]{64}$/u.test(artifacts[0].sha256)
       || !Number.isSafeInteger(artifacts[0].size) || artifacts[0].size <= 0) throw new Error('Invalid Windows browser component manifest')
     electronVersion = artifacts[0].version
   }

@@ -1181,12 +1181,17 @@ function extractSchemaInfo(entry) {
 		parameters: entry.parameters
 	};
 }
-function collectBridgedCatalog(tools) {
-	if (!tools?.schemas) return [];
+function hostEntries(tools) {
 	try {
-		const raw = tools.schemas();
-		if (!Array.isArray(raw)) return [];
-		return raw.map(extractSchemaInfo).filter((item) => item !== null && isBridgedToolName(item.name)).sort((a, b) => a.name.localeCompare(b.name));
+		const entries = typeof tools?.getAll === "function" ? tools.getAll() : tools?.schemas?.();
+		return Array.isArray(entries) ? entries : null;
+	} catch {
+		return null;
+	}
+}
+function collectBridgedCatalog(tools) {
+	try {
+		return (hostEntries(tools) ?? []).map(extractSchemaInfo).filter((item) => item !== null && isBridgedToolName(item.name)).sort((a, b) => a.name.localeCompare(b.name));
 	} catch {
 		return [];
 	}
@@ -1292,16 +1297,10 @@ var WinControlGate = class {
 		return state.all || state.names.has(name);
 	}
 	denyListFor(agent) {
-		const tools = getHostService(this.ctx, "tools");
-		if (!tools?.schemas) return null;
-		let raw;
-		try {
-			raw = tools.schemas();
-		} catch {
-			return null;
-		}
-		if (!Array.isArray(raw)) return null;
 		const granted = this.isGrantedForAgent(agent);
+		if (!granted) this.revealed.delete(agent);
+		const raw = hostEntries(getHostService(this.ctx, "tools"));
+		if (!raw) return null;
 		const lazy = this.getSettings().plugin.lazyTools;
 		const deny = [];
 		for (const item of raw) {

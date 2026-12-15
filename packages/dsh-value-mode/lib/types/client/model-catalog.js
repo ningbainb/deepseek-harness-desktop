@@ -48,7 +48,11 @@ export function createModelCatalogLoader(ctx, translate) {
         });
         const operation = Promise.race([
             Promise.resolve().then(async () => {
-                const response = await ctx.remote.session.modelCatalog();
+                // Resolve the optional Cordis service at read time so older hosts can still mount.
+                const models = ctx.get('remote.models');
+                const response = await (models?.catalog
+                    ? models.catalog()
+                    : ctx.remote.session.modelCatalog());
                 if (!response.ok)
                     throw new Error(response.error.message || translate('catalogLoadFailed'));
                 return { groups: response.value.groups ?? [], failures: response.value.failures ?? [] };

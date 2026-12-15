@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { postLocalSearch, type IndexStatus, type SessionMatch } from './local-search-api.ts'
+import { postLocalSearch, type IndexStatus, type KnowledgeMatch, type SessionMatch } from './local-search-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
 
@@ -33,6 +33,67 @@ function SearchGlyph() {
       <circle cx="11" cy="11" r="7" />
       <path d="m20 20-3.5-3.5" />
     </svg>
+  )
+}
+
+function KnowledgeExcerpt({ t, hit }: { t: Translate; hit: KnowledgeMatch }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const source = [hit.path, ...(hit.headings?.length ? hit.headings : [hit.title])]
+    .filter((part, index, parts) => part && part !== parts[index - 1]).join(' / ')
+  useEffect(() => {
+    if (copyState !== 'copied') return
+    const timer = setTimeout(() => setCopyState('idle'), 1800)
+    return () => clearTimeout(timer)
+  }, [copyState])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(hit.excerpt + '\n\n' + source)
+      setCopyState('copied')
+    } catch {
+      setCopyState('failed')
+    }
+  }
+  return (
+    <li className={styles.knowledgeExcerpt}>
+      <div className={styles.citationRow}>
+        <strong>{source}</strong>
+        <button type="button" className={styles.button} onClick={() => void copy()} aria-live="polite">
+          {t(copyState === 'copied' ? 'search.copied' : 'search.copyCitation')}
+        </button>
+      </div>
+      <p className={styles.quickHitExcerpt}>{hit.excerpt}</p>
+      {copyState === 'failed' && <span className={styles.error} role="alert">{t('search.copyError')}</span>}
+    </li>
+  )
+}
+
+// This component is keyed by workspace and query so that a scope change
+// immediately removes old excerpts, even before the next request starts.
+function KnowledgeResults({ t, workspaceId, query }: { t: Translate; workspaceId: string; query: string }) {
+  const [hits, setHits] = useState<KnowledgeMatch[] | null>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(() => {
+      void postLocalSearch<{ hits: KnowledgeMatch[] }>('knowledge', { workspaceId, query, limit: 8 }, signal)
+        .then(result => { if (!signal.aborted) setHits(result.hits) })
+        .catch(() => { if (!signal.aborted) setHits(null) })
+    }, 160)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [workspaceId, query])
+  if (hits === null) return <p className={styles.error} role="alert">{t('search.knowledgeError')}</p>
+  if (!hits) return <p className={styles.muted} role="status">{t('search.kbSectionTitle')} · {t('settings.loading')}</p>
+  if (!hits.length) return <p className={styles.muted}>{t('search.knowledgeEmpty')}</p>
+  return (
+    <details className={styles.knowledgeGroup} open>
+      <summary>{t('search.kbSectionTitle')} · {hits.length}</summary>
+      <ul className={styles.searchHits} aria-label={t('search.kbSectionTitle')}>
+        {hits.map(hit => <KnowledgeExcerpt key={hit.id} hit={hit} t={t} />)}
+      </ul>
+    </details>
   )
 }
 
@@ -161,7 +222,10 @@ export function QuickSearchDialog({ t, onOpenSession }: {
       </div>
       <div className={styles.quickResults}>
         {error && <p className={styles.error} role="alert">{t('search.unavailable')}</p>}
-        {!query.trim() && <p className={styles.muted}>{t('search.quickHint')}</p>}
+        {!query.trim() && <p className={styles.muted}>{t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint')}</p>}
+        {query.trim() && (workspaceId
+          ? <KnowledgeResults key={JSON.stringify([workspaceId, query.trim()])} t={t} workspaceId={workspaceId} query={query.trim()} />
+          : <p className={styles.muted}>{t('search.quickScope')}</p>)}
         {progress !== 'idle' && <p className={styles.muted} role="status">{t(progress === 'indexing' ? 'search.indexing' : 'settings.loading')}</p>}
         {progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (
           <p className={styles.muted} role="status">{t('search.noMatches')}</p>

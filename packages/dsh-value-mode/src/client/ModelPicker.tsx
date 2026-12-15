@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalogFailure, ModelProviderGroup } from './model-sdk-adapter.ts'
 import { BAI_PROVIDER_ID, isPendingBaiModel, type ModelRouteSelection } from '../core/config.ts'
 import { currentValueModeDictionary } from './locales.ts'
 import { CODEX_MODEL_CATALOG_CHANGED, ModelCatalogChangedError, type ModelCatalogLoader, type ValueModeModelCatalog } from './model-catalog.ts'

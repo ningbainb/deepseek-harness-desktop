@@ -1,4 +1,4 @@
-/** Adapter from the 0.1.5 Typert Gateway to the plugin-owned mobile contract. */
+/** Adapter from the Typert Gateway to the plugin-owned mobile contract. */
 
 import type { TypertGateway } from '@deepseek-ai/dsh-api-gateway'
 import {
@@ -7,7 +7,6 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type {
-  ModelCatalog,
   ModelSelection,
   SessionControlFrame,
   SessionFollowFrame,
@@ -18,6 +17,7 @@ import type {
   SessionSummary,
   SessionWireEvent,
 } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from './mobile/model-selection.ts'
 import type { WorkspaceFollowFrame } from '@deepseek-ai/dsh-api-workspace-controller/types'
 import type {
   MobileApiProxy,
@@ -58,6 +58,17 @@ async function invoke<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return await gateway.invoke({ namespace, method, args, ...(signal === undefined ? {} : { signal }) }) as T
+}
+
+async function readModelCatalog(gateway: MobileGateway, signal?: AbortSignal): Promise<ModelCatalog> {
+  try {
+    return await invoke<ModelCatalog>(gateway, 'models', 'catalog', {}, signal)
+  } catch (error) {
+    // Older gateways have no models namespace. Never retry a denied or failed read.
+    if (signal?.aborted || !isRecord(error) || error.endpoint !== 'models/catalog'
+      || error.code !== 'gateway/invocation-unavailable') throw error
+    return invoke<ModelCatalog>(gateway, 'session', 'modelCatalog', {}, signal)
+  }
 }
 
 async function firstStreamValue<T>(
@@ -249,7 +260,7 @@ async function* controlFrames(
   }
 }
 
-/** Build the mobile compatibility surface over the supported 0.1.5 Gateway. */
+/** Build the mobile compatibility surface over the SDK Gateway. */
 export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayRequest['peer']): MobileApiProxy {
   const gateway: MobileGateway = {
     invoke: request => source.invoke({ ...request, peer }),
@@ -345,7 +356,7 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
         const payload = isRecord(request.payload) ? request.payload : {}
         const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : ''
         try {
-          const catalog = await invoke<ModelCatalog>(gateway, 'session', 'modelCatalog', {}, request.signal)
+          const catalog = await readModelCatalog(gateway, request.signal)
           if (!projections.has(sessionId)) await snapshot(sessionId, 1, request.signal)
           const current = selectionFrom(projections.get(sessionId), catalog.default)
           const value: SessionModels = {

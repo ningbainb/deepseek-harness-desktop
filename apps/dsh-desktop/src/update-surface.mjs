@@ -286,7 +286,8 @@ export function createUpdateSurfaceScript() {
     panel.className = 'dsh-update-panel';
     panel.tabIndex = -1;
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-modal', 'true');
+    // RC1 blocks file drops while any modal dialog is registered, even under
+    // a hidden ancestor. Only claim modal input while this surface is open.
     panel.setAttribute('aria-labelledby', 'dsh-update-title');
 
     const header = document.createElement('header');
@@ -383,6 +384,7 @@ export function createUpdateSurfaceScript() {
     const available = element => !element.closest('[hidden], [inert], [aria-hidden="true"]')
       && !element.matches(':disabled') && element.checkVisibility({ visibilityProperty: true });
     const hide = () => {
+      panel.removeAttribute('aria-modal');
       root.hidden = true;
       document.removeEventListener('keydown', recoverFocus);
       void api.dismissUpdate?.().catch(() => {});
@@ -392,6 +394,7 @@ export function createUpdateSurfaceScript() {
     const show = () => {
       if (!root.hidden) return;
       restoreFocus = document.activeElement;
+      panel.setAttribute('aria-modal', 'true');
       root.hidden = false;
       document.addEventListener('keydown', recoverFocus);
       close.focus({ preventScroll: true });
@@ -596,7 +599,7 @@ export function createDesktopUpdateTriggerGuardScript() {
       const previous = button.getAttribute('aria-label') || button.getAttribute('title') || '';
       const english = previous.startsWith('Check');
       const label = english ? 'Check for Desktop updates' : '检查桌面版更新';
-      button.setAttribute('${DESKTOP_UPDATE_TRIGGER_ATTRIBUTE}', 'true');
+      if (button.getAttribute('${DESKTOP_UPDATE_TRIGGER_ATTRIBUTE}') !== 'true') button.setAttribute('${DESKTOP_UPDATE_TRIGGER_ATTRIBUTE}', 'true');
       if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
       if (button.getAttribute('title') !== label) button.setAttribute('title', label);
       return true;
@@ -616,7 +619,19 @@ export function createDesktopUpdateTriggerGuardScript() {
       event.stopImmediatePropagation();
       void api.checkForUpdates().catch(() => {});
     };
-    const observer = new MutationObserver(claimAll);
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          if (record.target.matches(selector)) claim(record.target);
+          continue;
+        }
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element) || !node.isConnected) continue;
+          if (node.matches(selector)) claim(node);
+          if (node.childElementCount) node.querySelectorAll(selector).forEach(claim);
+        }
+      }
+    });
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,

@@ -9,9 +9,7 @@
  * plugin must not take the GUI down.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { ISessions, WorkspaceId } from './sdk-adapter.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ConfigForm as SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
 
@@ -32,6 +30,7 @@ import type { TaskStore } from '../core/store.ts'
 import { claimTaskboardApply, releaseTaskboardApply } from './apply-guard.ts'
 import { isDesktopMigrationProbe } from './migration-probe.ts'
 import { mountBoard } from './board-mount.tsx'
+import { workspaceTaskNotes } from './workspace-task-notes.ts'
 import { WorkEntry } from './board/WorkHome.tsx'
 import { selectPreferredTaskStore } from './host-store.ts'
 import { RemoteTaskStoreV3 } from './v3-host-store.ts'
@@ -126,6 +125,11 @@ export function apply(ctx: ClientContext): void {
     inject: () => settingsCard.inject(),
   }, TaskBoardSettingsCard))
 
+  // A dock settings WebContents stays alive after it is hidden. Keep its form
+  // registered, but leave scheduling, session reconciliation and notifications
+  // to the actual board window. Otherwise both can settle the same execution.
+  if (new URLSearchParams(globalThis.location?.search).has('desktop-dock-setting')) return
+
   // The sidebar entry and board view mount once the settings scope settles;
   // while the scope is still loading, the composition default is unknown, so
   // nothing mounts yet. Only an unavailable scope (no settings surface served)
@@ -148,10 +152,12 @@ export function apply(ctx: ClientContext): void {
       // the copy-first v2 migration; the old v2/local path remains the safe
       // fallback for older DSH web hosts.
       const v3Store = new RemoteTaskStoreV3()
+      let initialTasks: Awaited<ReturnType<RemoteTaskStoreV3['load']>> | undefined
       let store: TaskStore
       let evidenceStore: InMemoryEvidenceStore | RemoteTaskStoreV3
       try {
-        await v3Store.load()
+        // This read already validated the ledger and established its revision.
+        initialTasks = await v3Store.load()
         store = v3Store
         evidenceStore = v3Store
       } catch {
@@ -226,7 +232,10 @@ export function apply(ctx: ClientContext): void {
         reviewService: store === v3Store ? new EvidenceReviewService({ store: v3Store, worktrees: new RemoteWorktreeReviewClient() }) : undefined,
         sessions: {
           list: {
-            getSnapshot: () => ({ current: mainSessionId(sessions.list.getSnapshot()) }),
+            getSnapshot: () => {
+              const list = sessions.list.getSnapshot()
+              return { current: mainSessionId(list), readyIds: list.phase === 'ready' ? list.ids : undefined }
+            },
             subscribe: fn => sessions.list.subscribe(fn),
           },
           open: id => ctx.uiWorkspace.openSession(id as SessionId),
@@ -238,7 +247,7 @@ export function apply(ctx: ClientContext): void {
           return notifyDesktopExecutionSettled(desktop, event)
         },
       })
-      await controller.start()
+      await controller.start(initialTasks)
       if (generation !== mountGeneration || !desiredEnabled) {
         controller.dispose()
         return
@@ -313,7 +322,9 @@ export function apply(ctx: ClientContext): void {
       }
       try {
         disposers.push(mountSidebarEntry(controller))
-        disposers.push(mountBoard(controller))
+        const notes = workspaceTaskNotes(controller, sessions, workspaces.list)
+        disposers.push(notes.dispose)
+        disposers.push(mountBoard(controller, notes))
         disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
           name: 'conversation.hero.options', id: 'ningbainb-work-home', order: 90, locale: NS,
           inject: () => ({ open: () => {
@@ -365,6 +376,7 @@ export function apply(ctx: ClientContext): void {
             }
           }))
         }
+        disposers.push(ctx.provide('workspaceTaskNotes', notes.connect))
       } catch (error) {
         // DOM failures degrade the board, never the GUI.
         console.error('[dsh-task-board] mount failed:', error)
@@ -395,6 +407,12 @@ export function apply(ctx: ClientContext): void {
       uiDisposer?.()
     }
   }
-  settingsScope.subscribe(syncEnabled)
+  const stopSettings = settingsScope.subscribe(syncEnabled)
+  ctx.effect(() => () => {
+    stopSettings()
+    desiredEnabled = false
+    mountGeneration++
+    uiDisposer?.()
+  }, 'task-board: mounted UI')
   syncEnabled()
 }

@@ -1,4 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
+import { ToolStep, type ToolRunContext } from '../src/ningbaiuse-registry.ts'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,21 +19,25 @@ const snapshot = { window_id: 42, pid: 37, snapshot_id: 's00000001' }
 function fixture(playRoot?: string) {
   const ctx = new Context()
   const agent = { id: 'agent', session: { id: 'session', header: { cwd: playRoot } } }, sibling = { id: 'sibling', session: {} }
-  const admitted = {}
   const signal = new AbortController().signal
   const defs = [
     { name: browser, parameters: { properties: {} } },
     { name: computer, parameters: { required: ['window_id'], properties: { query: {}, include_screenshot: {}, max_elements: {} } } },
   ]
-  const register = vi.fn()
-  const definitions = vi.fn((owner, step) => owner === agent && (!step || step === admitted) ? defs : [])
+  const include = vi.fn()
   const guard = vi.fn()
-  const executable = vi.fn()
+  let ptc = false
+  const getAll = (owner: unknown) => ptc ? [{ name: 'run_code' }] : [
+    ...owner === agent ? defs : [],
+    ...include.mock.calls.flatMap(([entries]) => entries.getAll(owner)),
+  ]
+  const get = (name: string, owner: unknown) => getAll(owner).find(tool => tool.name === name)
   const checkGuards = (exec: unknown) => {
     const reason = guard.mock.calls[0]![0](exec)
     return reason ? { reason } : undefined
   }
-  Object.assign(ctx, { tools: { register, definitions, guard, executable, checkGuards } })
+  Object.assign(ctx, { tools: { include, getAll, get, guard, checkGuards } })
+  ctx.provide('agents' as never, { list: () => [agent, sibling] } as never)
   let workspaceAccess = true
   if (playRoot) {
     const owner = { principalId: 'owner', source: 'desktop' }
@@ -42,8 +47,12 @@ function fixture(playRoot?: string) {
       list: () => [{ id: 'workspace', path: playRoot, sessionIds: [agent.session.id] }] } as never)
   }
   installNingbaiuse(ctx, playRoot)
-  const [definition, activation] = register.mock.calls[0]!
-  const invocation = (name = browser, owner = agent, live = signal) => ({ name, agent: owner, toolSet: admitted, token: Symbol(), signal: live })
+  const [registry] = include.mock.calls[0]!
+  const definition = registry.get('ningbaiuse')
+  const available = (owner: object = agent) => !!registry.get('ningbaiuse', owner)
+  const invocation = (name = browser, owner: object = agent, live = signal) => ({
+    name, agent: owner, toolStep: ToolStep.capture(ctx.tools, owner as never), token: Symbol(), signal: live,
+  })
   const arm = (args = {}, exec = invocation('ningbaiuse')) => definition.execute({ surface: 'browser', query: 'Action 12', ...args }, exec)
   const run = (exec: ReturnType<typeof invocation>) => ctx.waterfall(ctx, 'tools/execute', exec as never, async () => ({ content: [text], isError: false }) as never)
   const post = (exec: ReturnType<typeof invocation>, result: unknown = { isError: false, content: [text] }, decision: unknown = accept) =>
@@ -53,7 +62,8 @@ function fixture(playRoot?: string) {
   } as never)
   const action = (name: string, args: unknown) => ({ ...invocation(name), arguments: args })
   const check = (call: ReturnType<typeof action>) => guard.mock.calls[0]![0](call)
-  return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal, user, action, check, executable, defs,
+  return { ctx, agent, sibling, invocation, arm, run, post, available, definition, signal, user, action, check, defs,
+    setProgramRoot: (value: boolean) => { ptc = value; ctx.emit('tools/change') },
     setWorkspaceAccess: (allowed: boolean) => { workspaceAccess = allowed } }
 }
 
@@ -68,14 +78,17 @@ function replayTransport(f: ReturnType<typeof fixture>, handle: (name: string, a
     return toolName === denied ? 'rejected' : 'allowed-once'
   }
   f.ctx.provide('approval' as never, { request: async ({ toolName }: { toolName: string }) => authorize(toolName) } as never)
-  f.executable.mockImplementation((name, owner, toolSet) => f.definitions(owner, toolSet).some(tool => tool.name === name) ? {
-    name, output: { schema: { type: 'object', additionalProperties: true }, render: (_args: unknown, value: { content: unknown }) => value.content },
-    execute: async (args: Record<string, unknown>, exec: { parent?: symbol }) => {
-      expect(typeof exec.parent).toBe('symbol')
-      const { value, content } = handle(name, args)
+  for (const definition of f.defs) Object.assign(definition, {
+    output: { schema: { type: 'object', additionalProperties: true }, render: (_args: unknown, value: { content: unknown }) => value.content },
+    execute: async (args: Record<string, unknown>, exec: ToolRunContext) => {
+      expect(typeof exec.parent?.token).toBe('symbol')
+      expect(exec.parent).toHaveProperty('host', undefined)
+      expect(exec.definition).toBe(definition)
+      expect(exec.toolStep?.declares(exec.definition!)).toBe(true)
+      const { value, content } = handle(definition.name, args)
       return { ...value, content }
     },
-  } : undefined)
+  })
   async function native(name: string, args: Record<string, unknown> = {}, callId?: string, signal = f.signal) {
     const exec = { ...f.action(name, args), callId, signal }
     const accepted = f.check(exec)
@@ -195,6 +208,21 @@ it.each([false, true])('records a verified browser workflow and replays fresh, h
     expect(await replay()).toMatch(/2\/2 rows verified/u)
     expect(calls.slice(start).filter(call => call.name === type).map(call => call.args))
       .toEqual(parameters.map(text => ({ target: 'e1', text })))
+
+    const beforeWithdrawal = calls.length
+    f.user(`/dshplay replay ${id}\n[["replaced"]]`)
+    const stale = f.invocation('ningbaiuse')
+    const slot = f.defs.findIndex(def => def.name === click)
+    const original = f.defs[slot]!
+    f.defs[slot] = { ...original }
+    await expect(f.definition.execute({ surface: 'browser', play: id }, stale)).rejects.toThrow(/unavailable in this step/)
+    f.defs[slot] = original
+    f.user(`/dshplay replay ${id}\n[["private binding"]]`)
+    const direct = f.invocation('ningbaiuse')
+    f.setProgramRoot(true)
+    await expect(f.definition.execute({ surface: 'browser', play: id }, direct)).rejects.toThrow(/unavailable in this step/)
+    f.setProgramRoot(false)
+    expect(calls).toHaveLength(beforeWithdrawal)
 
     interruptOnType = true
     const stop = calls.length
@@ -579,7 +607,7 @@ it('treats a driver-side subtree search as observation only for an automatically
 
 it('skips the manual tool declaration on the direct short-page route, and offers it after a miss or explicit request', async () => {
   const f = fixture()
-  const available = () => f.activation.when({ agent: f.agent, signal: f.signal })
+  const available = f.available
   // The SDK resolves the tool catalog between inbox claim and durable user/message admission.
   f.ctx.emit(f.ctx, 'agent/inbox/claimed', { agent: f.agent,
     message: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Click the Open button' }] } } as never)
@@ -617,7 +645,7 @@ it('invalidates prior evidence on new human input and keeps unsuccessful observa
 
 it('keeps the manual schema out of a general short-page question and exposes paging after a long normal read', async () => {
   const f = fixture()
-  const available = () => f.activation.when({ agent: f.agent, signal: f.signal })
+  const available = f.available
   f.user('What does this toolbar offer?')
   expect(available()).toBe(false)
   const first = f.invocation()
@@ -731,10 +759,11 @@ it('leaves other windows, invalid identifiers, refusals, replacements and images
 
 it('offers only currently scoped tools, checks step admission and never runs the capture itself', async () => {
   const f = fixture()
-  expect(f.activation.when({ agent: f.sibling, signal: f.signal })).toBe(false)
-  expect(f.activation.when({ agent: f.agent, signal: f.signal })).toBe(true)
-  expect(f.activation.when({ agent: f.agent, signal: AbortSignal.abort() })).toBe(false)
-  await expect(f.arm({}, { ...f.invocation('ningbaiuse'), toolSet: {} })).rejects.toThrow(/No matching/)
+  expect(f.available(f.sibling)).toBe(false)
+  expect(f.available()).toBe(true)
+  await expect(f.arm({}, f.invocation('ningbaiuse', f.agent, AbortSignal.abort()))).rejects.toThrow()
+  const empty = ToolStep.capture({ getAll: () => [] }, f.agent as never)
+  await expect(f.arm({}, { ...f.invocation('ningbaiuse'), toolStep: empty })).rejects.toThrow(/No matching/)
   await expect(f.arm({ tool: 'mcp__playwright-mcp__browser_click' })).rejects.toThrow(/No matching/)
   await expect(f.arm({ surface: 'computer', query: 'Save', limit: 8 })).resolves.toContain('Next call ' + computer)
   const hint = await f.arm({ surface: 'computer', query: 'Save' })
@@ -745,6 +774,26 @@ it('offers only currently scoped tools, checks step admission and never runs the
   const grouped = await f.arm({ surface: 'computer', query: 'Project Save' })
   expect(grouped).not.toMatch(/"query"|max_elements/)
   await expect(f.arm({ limit: 200 })).rejects.toThrow(/limit/)
+})
+
+it('withdraws the helper on root changes and refuses private, stale, or cross-Agent entries', async () => {
+  const f = fixture()
+  const prior = f.invocation('ningbaiuse')
+  f.setProgramRoot(true)
+  expect(f.available()).toBe(false)
+  await expect(f.arm({}, prior)).rejects.toThrow(/No matching/)
+  const program = f.invocation('ningbaiuse')
+  f.setProgramRoot(false)
+  expect(f.available()).toBe(true)
+  await expect(f.arm({}, program)).rejects.toThrow(/No matching/)
+  const nested = { ...prior, parent: { token: Symbol(), host: undefined } }
+  await expect(f.arm({}, nested)).rejects.toThrow(/No matching/)
+  const foreign = ToolStep.capture({ getAll: () => f.defs as never }, f.sibling as never)
+  await expect(f.arm({}, { ...prior, toolStep: foreign })).rejects.toThrow(/No matching/)
+  f.defs[0] = { ...f.defs[0]! }
+  await expect(f.arm({}, prior)).rejects.toThrow(/No matching/)
+  f.ctx.emit(f.ctx, 'agent/disposed', { agent: f.agent } as never)
+  expect(f.available()).toBe(false)
 })
 
 it('binds the projection to one started observation and one Agent even when calls settle out of order', async () => {

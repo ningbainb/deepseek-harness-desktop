@@ -168,10 +168,10 @@ async function configurePreferences(card) {
   const deepseekRow = providerRows(card).filter({ hasText: 'deepseek-official' }).first()
   const modelRows = openaiRow.locator('[class*="modelRow"]')
   const catalog = await card.page().evaluate(async rpcId => {
-    const response = await fetch('/api/session/modelCatalog', {
+    const response = await fetch('/api/models/catalog', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/modelCatalog', payload: { args: {} } }),
+      body: JSON.stringify({ type: 'client-request', rpcId, method: 'models/catalog', payload: { args: {} } }),
     })
     return { status: response.status, body: await response.json() }
   }, randomUUID())

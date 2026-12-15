@@ -53,7 +53,23 @@ export function installAccountRelayRecommendation(doc: Document): () => void {
       owned.set(official, [detail, node])
     }
   }
-  const observer = new MutationObserver(sync)
+  const observer = new MutationObserver(records => {
+    const candidate = '[data-signed-out="true"][aria-expanded="true"], [role="menu"]'
+    for (const [official, rows] of owned) {
+      if (!official.isConnected || rows.some(row => !row.isConnected)) return sync()
+    }
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        if (record.target instanceof Element && record.target.matches('[aria-haspopup="menu"]')) return sync()
+      } else {
+        if (record.target instanceof Element && record.target.closest('[role="menu"]')) return sync()
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches(candidate) || (node.childElementCount && node.querySelector(candidate)))) return sync()
+        }
+        if (owned.size && record.removedNodes.length && !doc.querySelector('[data-signed-out="true"][aria-expanded="true"][aria-haspopup="menu"]')) return sync()
+      }
+    }
+  })
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'data-signed-out'] })
   sync()
   return () => {

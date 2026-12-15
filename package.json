@@ -49,11 +49,11 @@
     "desktop:regression:e2e:full": "pnpm --filter @ningbainb/dsh-desktop test:regression:e2e:full"
   },
   "engines": {
-    "node": ">=24.9.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "packageManager": "pnpm@11.22.0",
   "devDependencies": {
-    "@deepseek-ai/dsh-error": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-error": "0.3.0-rc.2",
     "lightningcss": "^1.32.0",
     "playwright": "^1.62.1",
     "tsdown": "^0.22.2",

@@ -1017,7 +1017,7 @@ function Assert-CompleteRuntimePayload([string] $payloadRoot = $normalizedInstal
   $external = $manifest.schemaVersion -eq 2
   if ($external) {
     if ($manifest.schemaVersion -isnot [int] -or $manifest.payloadKind -cne 'external-browser' -or
-        $manifest.electronVersion -cne '44.7.0' -or $files.Count -ne 4) { throw 'invalid complete runtime manifest' }
+        $manifest.electronVersion -cne '44.11.5' -or $files.Count -ne 4) { throw 'invalid complete runtime manifest' }
     $required = @(
       'DeepSeek Harness Desktop.exe',
       'resources/app.asar',

@@ -28,7 +28,7 @@ for (const scenario of ['external-complete', 'external-missing-core', 'schema1-m
   await writeFile(join(payload, 'resources/app.asar.unpacked/package.json'), '{"name":"@linxin666/dsh-desktop","version":"5.3.0-rc.1"}')
   await writeFile(join(payload, 'resources/app.asar.unpacked/runtime-support/browser-component.json'), await readFile(join(desktop, 'runtime-support/browser-component.json')))
   const external = scenario.startsWith('external')
-  if (!external) { await mkdir(join(payload, 'resources/app.asar.unpacked/node_modules/electron/dist'), { recursive: true }); await writeFile(join(payload, 'resources/app.asar.unpacked/node_modules/electron/package.json'), '{"name":"electron","version":"44.7.0"}'); await writeFile(join(payload, 'resources/app.asar.unpacked/node_modules/electron/dist/electron.exe'), tinyPE()) }
+  if (!external) { await mkdir(join(payload, 'resources/app.asar.unpacked/node_modules/electron/dist'), { recursive: true }); await writeFile(join(payload, 'resources/app.asar.unpacked/node_modules/electron/package.json'), '{"name":"electron","version":"44.11.5"}'); await writeFile(join(payload, 'resources/app.asar.unpacked/node_modules/electron/dist/electron.exe'), tinyPE()) }
   staged = await prepareInstallerElectronPayload(payload, { compactRuntime: false, externalBrowserRuntime: external })
   const digest = sha256(await readFile(join(payload, 'resources/runtime-reconstruction/manifest.json')))
   if (scenario === 'external-missing-core') await rm(join(payload, 'resources/app.asar.unpacked/package.json'))

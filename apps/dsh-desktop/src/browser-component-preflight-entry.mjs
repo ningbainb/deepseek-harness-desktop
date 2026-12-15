@@ -2,7 +2,7 @@ import { prepareInstalledBrowserUpgrade } from './browser-upgrade-preflight.mjs'
 
 // Setup executes this helper in the previous Desktop before replacing its files.
 // The browser component itself is verified separately against its pinned manifest.
-const desktopCarrierVersions = new Set(['43.4.0', '44.0.0', '44.7.0'])
+const desktopCarrierVersions = new Set(['43.4.0', '44.0.0', '44.7.0', '44.11.5'])
 const allowed = new Set(['--probe', '--home', '--archive', '--parent-pid'])
 const options = {}
 for (const value of process.argv.slice(2)) {

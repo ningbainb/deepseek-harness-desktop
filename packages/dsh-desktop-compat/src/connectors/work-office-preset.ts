@@ -24,7 +24,7 @@ const WORK_OFFICE_PLUGINS = [
     name: '@deepseek-ai/dsh-agent-instructions',
     config: { maxBytes: 65536 },
   },
-  { id: 'tool-office', name: '@deepseek-ai/dsh-tool-office' },
+  { id: 'tool-document', name: '@deepseek-ai/dsh-tool-document' },
   { id: 'skill-office', name: '@deepseek-ai/dsh-skill-office' },
   { id: 'doc-ingest', name: '@ningbainb/dsh-doc-ingest', config: { tools: true } },
   { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', config: { timeoutMs: 300000 } },

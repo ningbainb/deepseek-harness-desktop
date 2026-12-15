@@ -1016,6 +1016,7 @@
 }
 
 .quickControls select {
+  max-width: 100%;
   height: 30px;
   padding: 0 8px;
   border: 1px solid var(--dsw-alias-border-l2);
@@ -1029,6 +1030,41 @@
 .quickResults {
   min-height: 0;
   overflow: auto;
+}
+
+.knowledgeGroup > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.knowledgeExcerpt {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.citationRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.citationRow > strong {
+  flex: 1 1 180px;
+  font-size: 12px;
+}
+
+.citationRow .button {
+  height: 28px;
+  padding-inline: 9px;
+  font-size: 12px;
 }
 
 .quickHitBtn {

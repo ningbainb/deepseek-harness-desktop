@@ -40,6 +40,16 @@ const cumulativeTopics = [
         en: ['Steer a running task or queue the next one', 'Send immediately when idle. While an agent works, add guidance to its next step or queue a separate turn, and inspect the queue anytime.'],
       },
       {
+        id: 'session-review',
+        zh: ['处理待确认事项后回到原会话', '当前工作区有其他会话等你处理时，点击会话上方的「待确认」。多条请求可用方向键选择，按 Esc 关闭。处理完点击「返回原会话」，接着编辑草稿。'],
+        en: ['Return to your draft after a review', 'Choose Needs review above a conversation to open a waiting chat in the same workspace. Use the arrow keys to choose from several chats or Esc to dismiss the list. Choose Back to chat to continue editing.'],
+      },
+      {
+        id: 'desktop-drafts',
+        zh: ['暂存旁问，保留办公草稿', '侧栏会标记有草稿的会话。在空白新会话点「继续草稿」，回到当前工作区上次编辑的会话。旁问关闭后在本窗口保留 20 分钟，可随时清空。办公模板追加到已有草稿前会先请你确认。'],
+        en: ['Keep an unsent question or office draft', 'Look for Draft in the sidebar or choose Resume draft in a blank chat to reopen the last draft in this workspace. Side questions stay in this window for 20 minutes after you close them. You can clear them at any time. Office templates ask before adding text to your draft.'],
+      },
+      {
         id: 'asides',
         zh: ['主任务旁独立提问（/side 与 /btw）', '从输入栏旁问菜单或指令发起 /side 多轮旁问、/btw 单次快问，只读可见上下文而不打断主任务执行。'],
         en: ['Ask alongside a running task (/side & /btw)', 'Use the composer aside menu or /side and /btw for quick side questions using visible chat context without interrupting the main task.'],
@@ -285,6 +295,11 @@ const cumulativeTopics = [
         id: 'suite',
         zh: ['拓展坞统一目录、插件归属与创意工坊', '在拓展坞一站管理内置组件、查看插件来源归属、发现创意工坊扩展并支持场景预设包快速导入，新旧包名均可搜索。'],
         en: ['Extension Dock, plugin attribution & Workshop', 'Browse built-in components, inspect plugin maintainers, discover Creative Workshop extensions and import scene presets from one dock.'],
+      },
+      {
+        id: 'whale-island',
+        zh: ['大肥鱼、鲸屿捉虫与 3D 工作室', '从大肥鱼或「工具」菜单进入，也可以输入 /whale。图鉴和衣橱无需加载 3D 模型。在岛上按 G 选择待办或记录交接，按 M 看地图、E 挥网、R 查看待确认会话、Esc 暂停。'],
+        en: ['Dafeiyu, Whale Island and the 3D studio', 'Open Whale Island from the companion menu, Tools or /whale. The guide and wardrobe load without 3D models. Press G to pick a task or add a handoff, M for the map, E to catch, R to review waiting chats, and Esc to pause.'],
       },
       {
         id: 'skins-and-terminal',

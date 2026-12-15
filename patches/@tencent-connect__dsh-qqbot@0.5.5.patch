@@ -1,0 +1,127 @@
+diff --git a/lib/host/adapter.js b/lib/host/adapter.js
+index f814ef9..8d4b888 100644
+--- a/lib/host/adapter.js
++++ b/lib/host/adapter.js
+@@ -98,7 +98,10 @@ export function createHostAdapter(ctx, logger) {
+             return (await persistence.stat(sessionId)) !== undefined;
+         },
+         async buildForkSeed(events, boundary) {
+-            const mod = await importModule('@deepseek-ai/dsh-session/fork', logger);
++            const session = await importModule('@deepseek-ai/dsh-session', logger);
++            const mod = typeof session?.buildForkSeed === 'function'
++                ? session
++                : await importModule('@deepseek-ai/dsh-session/fork', logger);
+             const fn = mod?.buildForkSeed;
+             if (typeof fn !== 'function')
+                 return undefined;
+diff --git a/lib/session/session-manager.js b/lib/session/session-manager.js
+index 86b1186..9d8f198 100644
+--- a/lib/session/session-manager.js
++++ b/lib/session/session-manager.js
+@@ -170,14 +170,18 @@ export class SessionManager {
+      */
+     async setModelOverride(scope, peerId, route) {
+         const key = this.sessionKey(scope, peerId);
+-        this.modelResolver.setOverride(key, route);
++        const opening = this.inflight.get(key);
++        if (opening)
++            await opening;
+         const record = this.sessions.get(key);
+         if (!record) {
++            this.modelResolver.setOverride(key, route);
+             this.logger.info(`model pref saved (no active session): key=${key} → ${route.provider}/${route.model}`);
+             return;
+         }
+         await this.rebuildSession(record, { route });
+-        this.logger.info(`model switched via fork: key=${key} → ${route.provider}/${route.model}`);
++        this.modelResolver.setOverride(key, route);
++        this.logger.info(`model switched: key=${key} → ${route.provider}/${route.model}`);
+     }
+     /**
+      * 切换指定 peer 的 agent preset（per-peer 覆盖）
+@@ -224,19 +228,30 @@ export class SessionManager {
+      */
+     async rebuildSession(record, options) {
+         const key = record.sessionKey;
++        const parent = record.agent;
++        if (parent.status !== 'idle')
++            throw new Error('当前会话仍在处理中，请稍后重试');
+         // 对齐宿主官方 fork（commands.fork）：buildForkSeed 产物原样作 seed，
+         // create 传 inheritedEventCount + isSeeded + parentSession
+         const events = this.host.sessionEvents(record.agent.session);
+         const boundary = latestCompletedPrefixBoundary(events);
+         if (boundary === undefined) {
++            if (typeof parent.model?.select === 'function') {
++                await this.selectModel(parent, options.route);
++                return;
++            }
+             this.logger.warn(`fork unavailable (no completed turn), fallback to dispose: key=${key}`);
+             this.sessions.delete(key);
+             record.agent.cancel({ kind: 'user' });
+             await record.handle.dispose().catch(() => { });
+             return;
+         }
++        if (boundary !== events.length - 1)
++            throw new Error('当前会话有待处理的输入，请稍后重试');
+         const seed = await this.host.buildForkSeed(events, boundary);
+         if (seed === undefined) {
++            if (typeof parent.model?.select === 'function')
++                throw new Error('无法复制当前会话的历史记录，已保留原会话');
+             this.logger.warn(`fork seed unavailable (old host), fallback to dispose: key=${key}`);
+             this.sessions.delete(key);
+             record.agent.cancel({ kind: 'user' });
+@@ -260,7 +275,17 @@ export class SessionManager {
+             ...(effectiveRoute ? { agentOptions: effectiveRoute } : {}),
+             ...(composed.setup ? { setup: composed.setup } : {}),
+         });
+-        this.modelResolver.setSessionId(key, childId);
++        try {
++            await this.selectModel(created.agent, effectiveRoute);
++            if (this.sessions.get(key) !== record || record.agent !== parent || parent.status !== 'idle'
++                || (parent.session.seq ?? this.host.sessionEvents(parent.session).length) !== events.length)
++                throw new Error('原会话已更新，已保留原会话，请重新切换模型');
++            this.modelResolver.setSessionId(key, childId);
++        }
++        catch (error) {
++            await created.dispose().catch(() => { });
++            throw error;
++        }
+         const oldHandle = record.handle;
+         record.sessionId = childId;
+         record.agent = created.agent;
+@@ -270,6 +295,19 @@ export class SessionManager {
+         void oldHandle.dispose().catch(() => { });
+         this.logger.info(`session rebuilt via fork: key=${key} preset=${composed.agentPreset ?? 'none'} sessionId=${childId}`);
+     }
++    // RC1 treats agentOptions as a fallback. A recorded choice or request
++    // inherited from the parent otherwise wins over the explicitly selected model.
++    async selectModel(agent, route) {
++        if (!route || typeof agent.model?.select !== 'function')
++            return;
++        const current = agent.model.current?.();
++        if (current?.provider === route.provider && current.model === route.model)
++            return;
++        agent.model.select(route);
++        if (this.host.globalService('sessionPersistence')
++            && !await this.host.globalService('sessions')?.flush(agent.session))
++            throw new Error('无法保存模型选择，请检查会话存储');
++    }
+     clearModelOverride(scope, peerId) {
+         const key = this.sessionKey(scope, peerId);
+         this.modelResolver.clearOverride(key);
+@@ -440,6 +478,15 @@ export class SessionManager {
+                     ...(resumeRoute ? { agentOptions: resumeRoute } : {}),
+                     ...(composed.setup ? { setup: composed.setup } : {}),
+                 });
++                if (this.modelResolver.hasOverride(key)) {
++                    try {
++                        await this.selectModel(resumed.agent, resumeRoute);
++                    }
++                    catch (error) {
++                        await resumed.dispose().catch(() => { });
++                        throw error;
++                    }
++                }
+                 agent = resumed.agent;
+                 handle = resumed;
+                 // 0.5.x 迁移：候选命中老会话，沿用并落盘

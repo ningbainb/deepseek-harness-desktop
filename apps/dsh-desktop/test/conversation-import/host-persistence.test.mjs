@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { PersistedSessionDataService, SessionStore } from '../fixtures/session-sdk-adapter.mjs'
 import { importConversationIntoHost, registerDesktopConversationImportRoute } from '../../../../packages/dsh-desktop-compat/src/conversation-import-route.ts'
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '../../../../packages/dsh-desktop-compat/src/workspace-file-open-policy.ts'
 
 const base = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-base/package.json'))
 const sdk = name => import(pathToFileURL(base.resolve('@deepseek-ai/' + name)))
 const { Context } = await sdk('cordis')
-const { SessionStore } = await sdk('dsh-session')
+const { buildSessionHeader } = await sdk('dsh-session')
 const { createUserMessage } = await sdk('dsh-llm')
 const jsonl = await sdk('dsh-session-persistence-jsonl')
 
@@ -23,6 +24,7 @@ test('the registered route sees a late storage service and preserves an incomple
   process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV] = token
   try {
     await ctx.plugin(SessionStore)
+    await ctx.plugin(PersistedSessionDataService)
     let route
     ctx.provide('webServer', { register(entry) { route = entry; return () => {} } })
     ctx.provide('workspaceRegistry', { create: async () => ({ id: 'ws', attachSession: async () => {} }) })
@@ -41,8 +43,8 @@ test('the registered route sees a late storage service and preserves an incomple
     assert.equal(missing.result.error.message, 'session storage is unavailable')
     await ctx.plugin(jsonl, { root: join(projectCwd, 'storage'), compression: 'zstd' })
     assert.equal((await invoke('late')).status, 200)
-    const session = ctx.sessions.prepare('incomplete', { seed: [], meta: { cwd: projectCwd } })
-    const writer = await ctx.sessionPersistence.create(session.header)
+    // A deliberately uncommitted import has a header but no seed boundary.
+    const writer = await ctx.sessionPersistence.create(buildSessionHeader('incomplete', { cwd: projectCwd }))
     try { await writer.flush() } finally { await writer.close() }
     const incomplete = await invoke('incomplete')
     assert.equal(incomplete.result.error.code, 'session-conflict')
@@ -64,7 +66,7 @@ test('Host import survives a fresh JSONL backend and a retry preserves later mes
     seed: [{ type: 'user/message', seq: 0, time: 11, surfaceOp: 'append',
       data: createUserMessage({ content: [{ type: 'text', text: 'Original transcript' }], source: { kind: 'user' } }) }] }
   const authority = ctx => ({
-    sessions: ctx.sessions, sessionPersistence: ctx.sessionPersistence,
+    sessions: ctx.sessions, sessionData: ctx.sessionData, sessionPersistence: ctx.sessionPersistence,
     workspaceRegistry: { create: async () => ({ id: 'workspace', attachSession: async () => {} }) },
     sessionTitle: { get: () => undefined, rename: (session, title) => {
       session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
@@ -74,6 +76,7 @@ test('Host import survives a fresh JSONL backend and a retry preserves later mes
   let ctx = new Context()
   try {
     await ctx.plugin(SessionStore)
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(jsonl, { root, compression: 'zstd' })
     const initial = await importConversationIntoHost(authority(ctx), request)
     assert.equal(initial.ok, true, JSON.stringify(initial))
@@ -81,6 +84,7 @@ test('Host import survives a fresh JSONL backend and a retry preserves later mes
     await ctx.fiber.dispose()
     ctx = new Context()
     await ctx.plugin(SessionStore)
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(jsonl, { root, compression: 'zstd' })
     const writer = await ctx.sessionPersistence.open(request.sessionId, 'write')
     let expected

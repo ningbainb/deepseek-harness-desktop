@@ -10,7 +10,7 @@ import { _electron as electron } from 'playwright'
 import { imageSize } from '../../../packages/dsh-doc-ingest/src/host/media-image.ts'
 import { pdfWithStreams, SCAN_IMAGE } from '../../../packages/dsh-doc-ingest/tests/pdf-fixture.ts'
 import { pdfDraftPrompt, pdfDraftReply, verifyPdfAttachmentDraft } from './pdf-attachment-fixture.mjs'
-import { monthlyWorkbook, verifyWorkbookResult, workbookFilename, workbookReadPrompt, workbookReadReply } from './workbook-read-fixture.mjs'
+import { previousWorkbook, verifyWorkbookDiff, monthlyWorkbook, verifyWorkbookResult, workbookFilename, workbookReadPrompt, workbookReadReply } from './workbook-read-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -25,6 +25,7 @@ const workbookOnly = process.argv.includes('--workbook-read-only')
 assert.ok(!(attachmentOnly && workbookOnly), 'Choose one focused E2E mode per run.')
 const workbookCallId = 'workbook-read-summary'
 let workbookResults = 0
+let compared = false
 const attachmentTurns = []
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -97,6 +98,14 @@ const server = createServer(async (req, res) => {
         const reply = body.messages.find(message => message.role === 'tool' && message.tool_call_id === workbookCallId)
         if (reply) {
           verifyWorkbookResult(reply.content)
+          const diff = body.messages.find(message => message.role === 'tool' && message.tool_call_id === 'compare-workbooks')
+          if (!diff) {
+            writeFixtureCompletion(res, { id: 'workbook-diff', model: body.model },
+              toolCall('doc_read', 'compare-workbooks', { path: workbookFilename, compareWith: 'previous.xlsx', sheet: 'Summary' }), 'tool_calls')
+            return
+          }
+          verifyWorkbookDiff(diff.content)
+          compared = true
           workbookResults++
           writeFixtureCompletion(res, { id: 'workbook-result', model: body.model }, { role: 'assistant', content: workbookReadReply }, 'stop')
         } else {
@@ -210,7 +219,10 @@ async function verifyDocx(conversation) {
 
 async function verify() {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(workspace)])
-  if (workbookOnly) await writeFile(join(workspace, workbookFilename), monthlyWorkbook())
+  if (workbookOnly) {
+    await writeFile(join(workspace, workbookFilename), monthlyWorkbook())
+    await writeFile(join(workspace, 'previous.xlsx'), previousWorkbook())
+  }
   else if (!attachmentOnly) await writeFile(join(workspace, filename), pdfWithStreams(['', SCAN_IMAGE]))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await seedPrimaryRuntimePermissionForTest({ userData })
@@ -270,10 +282,11 @@ async function verify() {
     await composer.getByRole('textbox').fill(workbookReadPrompt)
     await composer.getByRole('button', { name: /^(?:发送消息|Send message)$/iu }).click({ timeout })
     await waitForFixture(conversation.getByText(workbookReadReply, { exact: true }).waitFor({ timeout }))
+    assert.equal(compared, true)
     assert.equal(workbookResults, 1, 'the loopback model must receive the doc_read tool result')
     assert.deepEqual(failures, [])
     console.log(JSON.stringify({ passed: true, mode: executable ? 'packaged-electron' : 'source-electron',
-      workbookReadSummary: true, toolResults: workbookResults, visionRequests, mainVisionRequests }))
+      workbookReadSummary: true, compared, toolResults: workbookResults, visionRequests, mainVisionRequests }))
     return
   }
 

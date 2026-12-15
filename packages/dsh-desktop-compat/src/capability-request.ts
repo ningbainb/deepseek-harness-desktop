@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { scopeChainOf, scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
+import { defineTool, ToolRegistryUnavailableError, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { includeConversationTools } from './conversation-tool-registry.ts'
 import { TENCENT_DOCS_CAPABILITY, type ConversationConnector } from './connectors/conversation-connector.ts'
 import type { ConnectorRegistryService } from './connectors/connector-registry-service.ts'
 import { tencentDocsDefinitions } from './connectors/scoped-tencent-docs.ts'
@@ -40,7 +42,7 @@ type Prompt = {
 
 interface LocalRegistration {
   names: string[]
-  definitions: ToolDefinition[]
+  scope?: ScopeKey
   approved: WeakSet<ToolAgent>
   dispose(): void
 }
@@ -68,6 +70,15 @@ function localLabel(id: Capability) {
 function createLocalCatalog(ctx: Context) {
   const registered = new Map<string, Set<LocalRegistration>>()
   const managed = new WeakSet<ToolDefinition>()
+  function get(id: string, agent: ToolAgent) {
+    // An unapproved definition is intentionally absent from the model's root.
+    // Resolve the provider via the SDK's nearest-first scope chain instead.
+    const groups = registered.get(id)
+    if (!groups) return
+    for (const scope of [...scopeChainOf(agent), undefined]) {
+      for (const group of groups) if (group.scope === scope) return group
+    }
+  }
   const register: DesktopCapabilityService['register'] = (id, definitions, producer = ctx) => {
     if (!Object.hasOwn(localCatalog, id) || definitions.length === 0) {
       throw new Error('Invalid Desktop capability registration.')
@@ -77,7 +88,8 @@ function createLocalCatalog(ctx: Context) {
     const names = definitions.map(({ name }) => name)
     const approved = new WeakSet<ToolAgent>()
     let active = true
-    const eligible = (agent?: ToolAgent) => active && !!agent && approved.has(agent) && ownsConversation(ctx, agent)
+    const eligible = (agent?: ToolAgent) => active && !!agent && approved.has(agent)
+      && get(id, agent)?.approved === approved && ownsConversation(ctx, agent)
     const cleanups: Array<() => void> = []
     const wrappers: ToolDefinition[] = []
     function dispose() {
@@ -95,15 +107,15 @@ function createLocalCatalog(ctx: Context) {
         }
         wrappers.push(wrapper)
         managed.add(wrapper)
-        cleanups.push(producer.tools.register(wrapper, { when: ({ agent }) => eligible(agent) }))
       }
+      cleanups.push(includeConversationTools(producer, wrappers, eligible))
     } catch (error) {
       dispose()
       throw error
     }
     let registrations = registered.get(id)
     if (!registrations) { registrations = new Set(); registered.set(id, registrations) }
-    const registration = { names, definitions: wrappers, approved, dispose }
+    const registration = { names, scope: scopeOf(producer), approved, dispose }
     registrations.add(registration)
     return () => {
       if (!registrations.delete(registration)) return
@@ -113,11 +125,7 @@ function createLocalCatalog(ctx: Context) {
   }
   return {
     service: { register },
-    get(id: string, agent: ToolAgent) {
-      for (const group of registered.get(id) ?? []) {
-        if (group.definitions.every(tool => ctx.tools.get(tool.name, agent) === tool)) return group
-      }
-    },
+    get,
     isManaged: (tool: ToolDefinition) => managed.has(tool),
     dispose() {
       for (const registrations of registered.values()) {
@@ -157,10 +165,15 @@ export function createCapabilityBridge(ctx: Context, registry: Registry, prepare
   }
 
   function localTools(id: LocalCapability, agent: ToolAgent): string[] {
-    return localCatalog[id].tools.filter(name => {
-      const tool = ctx.tools?.get(name, agent)
-      return tool !== undefined && !local.isManaged(tool)
-    })
+    try {
+      return localCatalog[id].tools.filter(name => {
+        const tool = ctx.tools.get(name, agent)
+        return tool !== undefined && !local.isManaged(tool)
+      })
+    } catch (error) {
+      if (error instanceof ToolRegistryUnavailableError) return []
+      throw error
+    }
   }
 
   async function connectorState(agent: ToolAgent): Promise<ConversationConnector & { tools?: string[] }> {
@@ -230,11 +243,8 @@ export function createCapabilityBridge(ctx: Context, registry: Registry, prepare
         const current = await registry.conversationConnector()
         requireOwner(exec)
         if (current.state !== 'available' || current.revision !== revision) throw new Error('Tencent Docs authorization changed.')
-        for (const definition of definitions) {
-          cleanups.push(agent.ctx.tools.register(definition, {
-            when: ({ agent: candidate }) => candidate === agent && ownsConversation(ctx, candidate),
-          }))
-        }
+        cleanups.push(includeConversationTools(agent.ctx, definitions,
+          candidate => candidate === agent && ownsConversation(ctx, candidate)))
         const names = definitions.map(definition => definition.name)
         remote.set(agent, { revision, dispose, names })
         return result(id, 'connected', names)
@@ -289,7 +299,7 @@ export function registerCapabilityRequest(ctx: Context, registry: ConnectorRegis
   const prompt = ctx.get('systemPrompt' as never, false) as Prompt | undefined
   const bridge = createCapabilityBridge(ctx, registry)
   const unprovide = ctx.provide('desktopCapabilities', bridge.local.service)
-  const disposeTool = ctx.tools.register(bridge.tool, { when: ({ agent }) => ownsConversation(ctx, agent) })
+  const disposeTool = includeConversationTools(ctx, [bridge.tool], agent => ownsConversation(ctx, agent))
   const disposeAgent = ctx.on('agent/disposed', ({ agent }) => bridge.release(agent))
   const disposePrompt = prompt?.section({
     name: 'desktop:capability-index', order: 66, text: ({ agent }) => bridge.index(agent),

@@ -2,6 +2,7 @@
 export declare const zh: {
     readonly 'action.bai': "聚合中转（bai）：登录 / 充值";
     readonly 'action.baiCompact': "聚合中转 · 登录";
+    readonly 'action.configureModels': "配置模型与供应商";
     readonly 'command.description': "选择模型（支持自定义置顶和供应商排序）";
     readonly 'trigger.fallback': "选择模型";
     readonly 'trigger.baiPending': "聚合中转（登录解锁模型）";

@@ -58,6 +58,32 @@ function testTarget() {
   return { target, emit: frame => frames[0](frame), writes, cancelled, ended, NativeWebSocket }
 }
 
+test('RC2 event handshake precedes cold catalog reads and cancellation never opens a stale stream', async () => {
+  const { target } = testTarget()
+  const order = []
+  target.dshDesktop.openRuntimeStream = async endpoint => { order.push(endpoint); return endpoint }
+  installDesktopTransportBridge(target)
+  const { openStream } = target.__DSH_TRANSPORT__
+  const cancelled = new AbortController()
+  const stream = openStream('workspace/follow', {}, cancelled.signal)
+  cancelled.abort()
+  openStream('sessionStatus/follow', {})
+  openStream('$events', {})
+  await assert.rejects(stream[Symbol.asyncIterator]().next(), { name: 'AbortError' })
+  assert.deepEqual(order, ['$events', 'sessionStatus/follow'])
+  openStream('workspace/follow', {})
+  assert.equal(order.at(-1), 'workspace/follow')
+})
+
+test('catalog-only clients start without an event subscription', async () => {
+  const { target } = testTarget()
+  const opened = Promise.withResolvers()
+  target.dshDesktop.openRuntimeStream = async endpoint => { opened.resolve(endpoint); return endpoint }
+  installDesktopTransportBridge(target)
+  target.__DSH_TRANSPORT__.openStream('workspace/follow', {})
+  assert.equal(await opened.promise, 'workspace/follow')
+})
+
 test('account callback origin is available to official login without moving RPC off the pipe', async () => {
   const fixture = testTarget()
   const fetched = []

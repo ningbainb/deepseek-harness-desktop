@@ -112,6 +112,36 @@ async function writeBodyFrames(socket, type, value) {
   }
 }
 
+// A body producer may be waiting for its next chunk indefinitely. Releasing
+// the pipe alone cannot wake that read or free a file owned by the producer.
+async function forwardBody(socket, type, body, signal) {
+  const reader = body.getReader()
+  let total = 0
+  const cancel = () => { void reader.cancel(signal.reason).catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  socket.once('close', cancel)
+  try {
+    signal.throwIfAborted()
+    if (socket.destroyed) throw new RuntimePipeTransportError('transport/closed')
+    for (;;) {
+      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      if (socket.destroyed) throw new RuntimePipeTransportError('transport/closed')
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_BODY_BYTES) throw new Error('runtime pipe ' + (type === 'request-chunk' ? 'request' : 'response') + ' body exceeded the limit')
+      await writeBodyFrames(socket, type, value)
+    }
+  } catch (error) {
+    void reader.cancel(error).catch(() => {})
+    throw error
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    socket.removeListener('close', cancel)
+    reader.releaseLock()
+  }
+}
+
 function createValueQueue() {
   const values = []
   const waiters = []
@@ -194,15 +224,7 @@ export class RuntimePipeClient {
         headers: headersObject(request.headers),
       })
       if (request.body !== null) {
-        const reader = request.body.getReader()
-        let total = 0
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          total += value.byteLength
-          if (total > MAX_BODY_BYTES) throw new Error('runtime pipe request body exceeded the limit')
-          await writeBodyFrames(connection.socket, 'request-chunk', value)
-        }
+        await forwardBody(connection.socket, 'request-chunk', request.body, request.signal)
       }
       await writeFrame(connection.socket, { type: 'request-end' })
       for (;;) {
@@ -210,7 +232,7 @@ export class RuntimePipeClient {
         if (frame === undefined) throw new Error('runtime pipe closed before the response completed')
         if (frame.type === 'response-start') {
           if (!Number.isInteger(frame.status)) throw new Error('runtime pipe response metadata is missing')
-          if (request.method === 'HEAD' || frame.status === 204 || frame.status === 304) {
+          if (request.method === 'HEAD' || frame.status === 204 || frame.status === 205 || frame.status === 304) {
             for (;;) {
               const next = await connection.readFrame()
               if (next === undefined) throw new Error('runtime pipe closed before the response completed')
@@ -250,8 +272,9 @@ export class RuntimePipeClient {
               connection.dispose()
             },
           })
+          const response = new Response(stream, { status: frame.status, headers: frame.headers })
           handedOff = true
-          return new Response(stream, { status: frame.status, headers: frame.headers })
+          return response
         }
         if (frame.type === 'error') {
           throw new Error(typeof frame.message === 'string' ? frame.message : 'runtime pipe operation failed')
@@ -352,22 +375,21 @@ function reportSafeFailure(error) {
   console.error(`dsh desktop pipe: frame-too-large bytes=${actualBytes} limit=${limitBytes}`)
 }
 
-async function sendResponse(socket, response) {
-  await writeFrame(socket, {
-    type: 'response-start',
-    status: response.status,
-    headers: headersObject(response.headers),
-  })
-  if (response.body !== null) {
-    const reader = response.body.getReader()
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > MAX_BODY_BYTES) throw new Error('runtime pipe response body exceeded the limit')
-      await writeBodyFrames(socket, 'response-chunk', value)
-    }
+async function sendResponse(socket, response, signal, method) {
+  const body = response.body
+  try {
+    await writeFrame(socket, {
+      type: 'response-start',
+      status: response.status,
+      headers: headersObject(response.headers),
+    })
+  } catch (error) {
+    if (body) void body.cancel(error).catch(() => {})
+    throw error
+  }
+  if (body !== null) {
+    if (method === 'HEAD') void body.cancel().catch(() => {})
+    else await forwardBody(socket, 'response-chunk', body, signal)
   }
   await writeFrame(socket, { type: 'response-end' })
 }
@@ -449,7 +471,7 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
             ...(requestBody === undefined ? {} : { duplex: 'half' }),
             signal: abort.signal,
           }))
-          await sendResponse(socket, response)
+          await sendResponse(socket, response, abort.signal, start.method)
           complete()
           return
         }
@@ -487,6 +509,9 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
         }
         throw new Error('runtime pipe operation is invalid')
       } catch (error) {
+        // A cooperative producer rejects with this exact reason when the
+        // renderer leaves. Keep unrelated host errors and malformed frames visible.
+        if (abort.signal.aborted && error === abort.signal.reason) return
         const diagnostic = failureDiagnostic(error, operation, endpoint)
         try {
           if (typeof onFailure === 'function') onFailure(diagnostic)

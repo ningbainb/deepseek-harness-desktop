@@ -2,13 +2,14 @@
  * New-task modal: title + description + the prompt that execution will send,
  * plus an optional progressive-disclosure Pilot workflow rule section.
  */
-import { useId, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useRef, useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import type { NewTaskInput, TaskRecord, WorkflowDefinition } from '../../core/tasks.ts'
 import { compilePilotWorkflow } from '../../core/workflow-compiler.ts'
 import { t, taskBoardLanguage } from '../locales.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { useDialogFocus } from './dialog-focus.ts'
+import { TaskScope } from './WhaleTask.tsx'
 import {
   buildWorkflowFromDraft,
   validateWorkflowDraft,
@@ -18,6 +19,46 @@ import {
   type WorkflowDraftState,
 } from './WorkflowFields.tsx'
 import css from '../board.module.css'
+
+/** Only a fresh manual task may opt in. Keep a previous choice separate from
+ * the live session so that an open form never follows a workspace switch. */
+function useWorkspaceLink(eligible: boolean) {
+  const scope = useContext(TaskScope)
+  const [workspaceId, setWorkspaceId] = useState<string>()
+  const [choice, setChoice] = useState<{ id: string } | 'changed' | 'cleared'>()
+  const linked = typeof choice === 'object' ? choice.id : undefined
+
+  useEffect(() => {
+    if (!eligible) {
+      setWorkspaceId(undefined)
+      setChoice(previous => previous ? 'cleared' : undefined)
+      return
+    }
+    const sync = () => {
+      const id = scope?.connect?.()?.workspaceId
+      setWorkspaceId(id)
+      setChoice(previous => {
+        if (previous === 'cleared') return undefined
+        return typeof previous === 'object' && previous.id !== id ? 'changed' : previous
+      })
+    }
+    const release = scope?.subscribe(sync)
+    sync()
+    return release
+  }, [scope, eligible])
+
+  function verify() {
+    if (choice === 'changed') return false
+    if (!linked) return true
+    const id = eligible ? scope?.connect?.()?.workspaceId : undefined
+    if (id === linked) return true
+    setWorkspaceId(id)
+    setChoice(eligible ? 'changed' : 'cleared')
+    return false
+  }
+
+  return { workspaceId: eligible ? workspaceId : undefined, choice, linked, setChoice, verify }
+}
 
 /** New-task form overlay. */
 export function NewTaskModal({ controller, active = true, draft, onClose, worktreeAvailable = false, worktreeReason }: { controller: BoardController; active?: boolean; draft?: NewTaskInput; onClose: (created?: TaskRecord) => void; worktreeAvailable?: boolean; worktreeReason?: string }) {
@@ -35,11 +76,14 @@ export function NewTaskModal({ controller, active = true, draft, onClose, worktr
   const [ruleError, setRuleError] = useState<WorkflowDraftError>()
   const scheduled = wfDraft.triggerKind === 'cron'
   const pauseForApproval = scheduled && wfDraft.approvalMode !== 'auto'
+  const link = useWorkspaceLink(!draft && !workflowEnabled && wfDraft.triggerKind === 'manual' && isolationMode === 'shared-workspace')
+  const workspaceLabel = useId()
+  const workspaceHint = useId()
   const [error, setError] = useState<string | undefined>(undefined)
 
   const cancel = () => {
     const changed = title !== (draft?.title ?? '') || description !== (draft?.description ?? '') ||
-      prompt !== (draft?.prompt ?? '') || isolationMode !== 'shared-workspace' ||
+      prompt !== (draft?.prompt ?? '') || isolationMode !== 'shared-workspace' || !!link.linked || link.choice === 'changed' ||
       JSON.stringify(wfDraft) !== JSON.stringify(workflowDraftFromDefinition())
     if (changed) setDiscard(true)
     else onClose()
@@ -114,9 +158,11 @@ export function NewTaskModal({ controller, active = true, draft, onClose, worktr
       }
     }
     const workflow = buildWorkflow()
+    if (!link.verify()) return
+    const pinnedWorkspace = draft?.pinnedWorkspace ?? link.linked
     const task = controller.createTask({ title, description, prompt, isolationMode, workflow,
       suggestedCron: draft?.suggestedCron, hasJournalContext: draft?.hasJournalContext,
-      ...(draft?.pinnedWorkspace ? { pinnedWorkspace: draft.pinnedWorkspace } : {}) }, scheduled ? !pauseForApproval : undefined)
+      ...(pinnedWorkspace ? { pinnedWorkspace } : {}) }, scheduled ? !pauseForApproval : undefined)
     if (task === undefined) {
       if (scheduled) {
         setWorkflowEnabled(true)
@@ -212,6 +258,23 @@ export function NewTaskModal({ controller, active = true, draft, onClose, worktr
           )}
         </label>
 
+        {link.workspaceId && <label className={css.scheduleToggle}>
+          <input type="checkbox" data-dsh-current-workspace="" aria-labelledby={workspaceLabel} aria-describedby={workspaceHint}
+            checked={link.linked === link.workspaceId}
+            onChange={event => link.setChoice(event.target.checked && link.workspaceId ? { id: link.workspaceId } : undefined)} />
+          <span className={css.field}>
+            <span id={workspaceLabel}>{t('new.linkCurrent')} · <bdi>{controller.workspaceTitle(link.workspaceId)}</bdi></span>
+            <span className={css.fieldHint} id={workspaceHint}>
+              {t(document.documentElement.dataset.dshWhaleIslandReady === 'true' ? 'new.linkHint' : 'new.linkTarget')}
+            </span>
+          </span>
+        </label>}
+        {link.choice === 'changed' && <div role="alert" className={css.syncNotice}>
+          <span>{t('new.linkChanged')}</span>
+          <button type="button" className={css.ghostButton} onClick={() => link.setChoice(undefined)}>{t('new.linkSkip')}</button>
+        </div>}
+        {link.choice === 'cleared' && <span role="status" className={css.fieldHint}>{t('new.linkCleared')}</span>}
+
         {!draft && <details
           className={css.workflowAccordion}
           open={workflowEnabled}
@@ -256,7 +319,7 @@ export function NewTaskModal({ controller, active = true, draft, onClose, worktr
           <button type="button" className={css.ghostButton} onClick={cancel}>
             {t('new.cancel')}
           </button>
-          <button type="submit" className={css.primaryButton}>
+          <button type="submit" className={css.primaryButton} disabled={link.choice === 'changed'}>
             {t(pauseForApproval ? 'new.savePaused' : scheduled ? 'new.schedule' : 'new.submit')}
           </button>
         </footer>

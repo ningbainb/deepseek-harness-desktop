@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Session as SdkSession, SessionSeq, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '../src/host/sdk-adapter.ts'
+import { createFixtureSession } from '../../../shared/tests/session-fixture.ts'
+import { SessionSeq, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '../src/host/sdk-adapter.ts'
 import type { Session, SessionEvent } from '../src/host/sdk-adapter.ts'
 import { createActivity } from '../src/host/activity.ts'
 
@@ -88,17 +89,17 @@ describe('Host-scoped workbench', () => {
   it('separates forked SDK seeds from owned turns and reinstates authoritative lower sequences on reattach', async () => {
     const hub = createActivity(deps())
     const id = SessionId('source')
-    hub.restore(SdkSession.create(id, [start(0), end(1, 'completed')]))
+    hub.restore(createFixtureSession(id, [start(0), end(1, 'completed')]))
     const child = SessionId('child')
     const header = { id: child, createdAt: 0, version: SESSION_FORMAT_VERSION, isSeeded: true }
     const marker = { type: 'session/end-seed', seq: SessionSeq(1), time: 0, data: { inherited: true } } as const
-    hub.restore(SdkSession.create(child, [start(0), marker, end(2, 'forked')], header, SessionLogOffset(1)))
+    hub.restore(createFixtureSession(child, [start(0), marker, end(2, 'forked')], header, SessionLogOffset(1)))
     expect((await hub.service.snapshot()).rows.map(r => [r.sessionId, r.status])).toEqual([['source', 'completed']])
-    hub.restore(SdkSession.create(id, [start(0)]))
+    hub.restore(createFixtureSession(id, [start(0)]))
     expect((await hub.service.snapshot()).rows[0]).toMatchObject({ sessionId: id, status: 'running', sequence: 0 })
-    hub.restore(SdkSession.create(child, [start(0), marker, end(2, 'forked'), start(3), end(4, 'interrupted')], header, SessionLogOffset(1)))
+    hub.restore(createFixtureSession(child, [start(0), marker, end(2, 'forked'), start(3), end(4, 'interrupted')], header, SessionLogOffset(1)))
     expect((await hub.service.snapshot()).rows[0]).toMatchObject({ sessionId: child, status: 'interrupted', sequence: 4 })
-    hub.restore(SdkSession.create(id))
+    hub.restore(createFixtureSession(id))
     expect((await hub.service.snapshot()).rows.map(r => r.sessionId)).toEqual([child])
   })
   it('changes the cursor across plugin epochs even if the visible rows and Host ID match', async () => {

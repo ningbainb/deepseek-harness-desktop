@@ -23,7 +23,7 @@ export function Companion({ t, open, close, interval, change }: {
   open: boolean; close(): void; interval: Frequency; change(value: Frequency): void
 }) {
   const { snapshot, failed } = useActivity(read)
-  const previous = useRef<Set<string>>()
+  const previous = useRef<Set<string>>(undefined)
   const previousApprovals = useRef(0)
   const previousWorkflowApprovals = useRef(0)
   const previousGrowth = useRef(0)

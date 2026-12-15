@@ -444,6 +444,15 @@ describe('Desktop Extension Dock entry', () => {
     } finally { style.remove() }
   })
 
+  it('keeps the first-run hint beside the paired launch buttons when space permits', () => {
+    const box = calculateDockNudgePosition({
+      trigger: { left: 143, top: 618, width: 129 }, viewportWidth: 1280, viewportHeight: 752,
+    })
+    expect(box.beside).toBe(true)
+    expect(box.left).toBeGreaterThan(272)
+    expect(box.left + 288).toBeLessThan(1280)
+  })
+
   it('clamps the portaled hint inside a narrow viewport while pointing at the trigger', () => {
     expect(calculateDockNudgePosition({
       trigger: { left: -8, top: 580, width: 36 },

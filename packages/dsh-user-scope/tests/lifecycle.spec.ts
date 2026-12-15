@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId as DshSessionId } from '@deepseek-ai/dsh-session'
+import { SessionId as DshSessionId } from '@deepseek-ai/dsh-session'
+import { FixtureSessionData, SessionStore, enterFixtureSession } from '../../../shared/tests/session-fixture.ts'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -36,6 +37,7 @@ afterEach(async () => {
 
 async function fixture(): Promise<Fixture> {
   const ctx = new Context()
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionStore)
   const workspaces: WorkspaceRow[] = []
   ctx.provide('workspaceRegistry', {
@@ -73,8 +75,9 @@ describe('user-scope session lifecycle', () => {
 
   it('registers sessions that were already live when the authority mounts', async () => {
     const ctx = new Context()
+    await ctx.plugin(FixtureSessionData)
     await ctx.plugin(SessionStore)
-    const session = ctx.sessions.create(DshSessionId('session-before-scope'), { meta: { createdAt: 7 } })
+    const session = enterFixtureSession(ctx, DshSessionId('session-before-scope'), { meta: { createdAt: 7 } })
     const workspaces: WorkspaceRow[] = [{ id: 'workspace-before-scope', sessionIds: [String(session.id)] }]
     ctx.provide('workspaceRegistry', { list: () => workspaces } as unknown as WorkspaceRegistry)
     apply(ctx, { rootDir: root, now: () => 100 })
@@ -100,7 +103,7 @@ describe('user-scope session lifecycle', () => {
     const scope: AccessScope = { principalId: bound.principalId, deviceId: bound.deviceId, source: 'remote' }
 
     service.run(scope, () => {
-      ctx.sessions.create(DshSessionId(String(sessionId)), { meta: { createdAt: 9 } })
+      enterFixtureSession(ctx, DshSessionId(String(sessionId)), { meta: { createdAt: 9 } })
     })
 
     await eventually(() => service.snapshot().sessions.some(item => item.sessionId === sessionId))
@@ -118,7 +121,7 @@ describe('user-scope session lifecycle', () => {
     const scope: AccessScope = { principalId: bound.principalId, deviceId: bound.deviceId, source: 'remote' }
     const sessionId = asSessionId('session-without-workspace')!
 
-    service.run(scope, () => { ctx.sessions.create(DshSessionId(String(sessionId))) })
+    service.run(scope, () => { enterFixtureSession(ctx, DshSessionId(String(sessionId))) })
     await new Promise<void>(resolve => setTimeout(resolve, 25))
 
     expect(service.snapshot().sessions.some(item => item.sessionId === sessionId)).toBe(false)

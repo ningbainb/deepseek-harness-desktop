@@ -10,6 +10,8 @@
 
 `runtime-graph:check` 用 YAML 解析器读取锁文件，以 `packages` 段的非空 `resolution` 为运行时身份包的解析证据。`snapshots` 段描述已解析包的依赖关系，无法为缺失的包解析记录提供证据。冲突诊断从 `importers` 读取依赖章节、声明范围和已解析版本。
 
+8.0.0 开发版通过[桌面依赖清单](../../apps/dsh-desktop/package.json)锁定官方 npm 包 `@deepseek-ai/dsh@0.3.0-rc.2` 和 `@deepseek-ai/cordis@4.2.0`。桌面客户端使用 React 19。复现依赖时使用仓库的[锁文件](../../pnpm-lock.yaml)，避免 npm 标签变化影响解析结果。构建机与 Electron 使用的 Node.js 版本见 [Windows 构建环境](../windows-e-build-environment.md)。
+
 `runtime-deps:check` 将 Git 跟踪的 `lib` JavaScript 归到对应的插件清单，通过与架构图共用的语法树读取值导入。它检查静态、动态和字面量 CommonJS 引用，认可已声明的运行时依赖、可选依赖和 peer。两阶段构建的 `lib/types` 中间文件由运行时入口及相对导入决定是否计入检查。
 
 架构图、Candidate Matrix、Desktop 源码来源校验与运行时身份门禁通过 `pnpm -r list --depth -1 --json` 取得真实工作区，再用 `pnpm-workspace-projects.mjs` 加载清单。目录通配和排除规则由 pnpm 解析。架构图与来源校验共用显式工作区依赖解析，目录引用按真实路径匹配入选工作区。指向工作区之外的 `link:` 不参加工作区环和来源校验。来源校验仍核对实际安装路径和聚合包的运行时加载路径。运行时身份门禁从 Desktop 和入选的插件工作区读取必选及可选依赖，npm 别名按实际包名检查。插件家族扫描继续服务按目录发现发布输入的入口。

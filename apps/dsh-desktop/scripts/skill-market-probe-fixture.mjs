@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ensureDesktopProfile } from '../src/profile.mjs'
+import { skillMarketFixtureDescription } from './skill-market-safety-fixture.mjs'
 
 export async function prepareSkillMarketProbe({ home }) {
   await ensureDesktopProfile({ dshHome: home })
@@ -18,7 +19,7 @@ export async function prepareSkillMarketProbe({ home }) {
 import { installMarketTranslationProbe } from './translation-probe.mjs'
 export const inject = ['loader']
 export function apply(ctx) {
-  const translation = installMarketTranslationProbe()
+  const translation = installMarketTranslationProbe(${JSON.stringify(skillMarketFixtureDescription)})
   globalThis.desktopMarketTranslationProbe = translation
   ctx.effect(() => () => { translation.dispose(); delete globalThis.desktopMarketTranslationProbe })
   let samples = 0
@@ -53,7 +54,7 @@ export function apply(ctx) {
       if (request.method !== 'GET') { response.writeHead(405).end(); return }
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({
-        toolNames: ctx.tools.schemas().map(schema => schema.name),
+        toolNames: ctx.tools.getAll().map(schema => schema.name),
         settings: ctx.settings.get('dsh-agent-plugins-market'),
         translationRequests: globalThis.desktopMarketTranslationProbe?.requests,
       }))

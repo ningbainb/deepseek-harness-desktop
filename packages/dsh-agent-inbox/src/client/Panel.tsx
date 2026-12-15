@@ -268,7 +268,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   const approvalListId = useId()
   const activePoll = useRef(false)
   const approvalRevision = useRef(0)
-  const pendingCursor = useRef<string>()
+  const pendingCursor = useRef<string>(undefined)
   const [changesRevision, setChangesRevision] = useState(0)
   const [activityRevision, setActivityRevision] = useState(0)
 

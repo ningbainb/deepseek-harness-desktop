@@ -130,6 +130,31 @@ for (const useFacade of [false, true]) {
   })
 }
 
+test('RC1 row edits keep the declared SDK name, validate changes and remove only the inserted row', async testContext => {
+  const value = await fixture(testContext)
+  const editor = value.ctx.get('configEditor')
+  await editor.editRow(value.actual(), () => ({ pollIntervalMs: 1750 }))
+  assert.equal(value.ctx.get('configurationFixtureOwner').pollIntervalMs, 1750)
+  const saved = await readFile(value.patchPath, 'utf8')
+  assert.match(saved, /pollIntervalMs: 1750/u)
+  assert.match(saved, /@deepseek-ai\/dsh-client-hmr/u)
+  assert.doesNotMatch(saved, /@ningbainb\/dsh-desktop-client-hmr/u)
+  await assert.rejects(editor.editRow(value.actual(), () => ({ pollIntervalMs: 'invalid' })), /pollIntervalMs|number/u)
+  assert.equal(await readFile(value.patchPath, 'utf8'), saved)
+  const inserted = value.actual()
+  assert.equal(inserted.options.name, desktop)
+  assert.equal(value.ctx.get('configurationFixtureOwner').pollIntervalMs, 1750)
+  await editor.remove(inserted)
+  const after = await readFile(value.patchPath, 'utf8')
+  assert.doesNotMatch(after, /client-hmr|pollIntervalMs/u)
+  assert.match(after, /retained fixture comment/u)
+  assert.match(after, /cordis:group/u)
+  assert.equal(value.actual(), undefined)
+  await assert.rejects(editor.remove(inserted), /no longer available/u)
+  await assert.rejects(editor.editRow(inserted, () => ({ pollIntervalMs: 500 })), /no longer available/u)
+  assert.equal(await readFile(value.patchPath, 'utf8'), after)
+})
+
 test('stale actual and facade entries cannot rebind to a replacement with the same id', async testContext => {
   const value = await fixture(testContext)
   const editor = value.ctx.get('configEditor')

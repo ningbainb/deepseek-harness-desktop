@@ -140,7 +140,15 @@ export function installRemoteAccessHintEnhancer(
   const root = doc.body ?? doc.documentElement
   const Observer = doc.defaultView?.MutationObserver ?? globalThis.MutationObserver
   const observer = typeof Observer === 'function' && root !== null
-    ? new Observer(() => { scan() })
+    ? new Observer(records => {
+      for (const record of records) {
+        if (record.target instanceof Element && record.target.closest('[role="dialog"] [role="alert"]')) return scan()
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('[role="alert"]')
+            || (node.childElementCount && node.querySelector('[role="alert"]')))) return scan()
+        }
+      }
+    })
     : undefined
   observer?.observe(root, { childList: true, subtree: true })
 

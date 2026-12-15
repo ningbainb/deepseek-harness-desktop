@@ -61,7 +61,7 @@ export function McpAppCard({ app, t, inputActions, adapters, renderSlot }: {
   app: McpAppDescriptor; t: Translate; inputActions?: InputActions; adapters: AppAdapterDirectory; renderSlot: AppRenderSlot
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const teardown = useRef<Teardown>()
+  const teardown = useRef<Teardown>(undefined)
   const [fullscreen, setFullscreen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [visible, setVisible] = useState(true)
@@ -192,12 +192,12 @@ function McpAppView({ app, resource, network, fullscreen, setFullscreen, setColl
   inputActions?: InputActions
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
-  const bridge = useRef<ReturnType<typeof createMcpAppProtocol>>()
+  const bridge = useRef<ReturnType<typeof createMcpAppProtocol>>(undefined)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'rejected' | 'script-error'>('loading')
   const [diagnostic, setDiagnostic] = useState('')
   const [height, setHeight] = useState(420)
   const [pending, setPending] = useState<{ name: string; finish(allow: boolean): void }>()
-  const currentApproval = useRef<{ name: string; finish(allow: boolean): void }>()
+  const currentApproval = useRef<{ name: string; finish(allow: boolean): void }>(undefined)
   const theme = useArtifactTheme(true)
   const token = useMemo(() => window.crypto.randomUUID(), [])
   const source = useMemo(() => buildMcpAppDocument(resource, token, network), [network, resource, token])

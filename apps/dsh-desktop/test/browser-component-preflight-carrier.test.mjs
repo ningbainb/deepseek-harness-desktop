@@ -14,7 +14,7 @@ const exec = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
 const desktop = resolve(import.meta.dirname, '..')
 const carrier = process.env.DSH_RELEASED_BROWSER_CARRIER || join(desktop, 'node_modules/electron/dist/electron.exe')
-const expectedCarrierVersion = process.env.DSH_RELEASED_BROWSER_ELECTRON_VERSION || '44.7.0'
+const expectedCarrierVersion = process.env.DSH_RELEASED_BROWSER_ELECTRON_VERSION || '44.11.5'
 test('the released Electron carrier runs the standalone helper without desktop startup or daily Home access', { skip: process.platform !== 'win32', timeout: 60000 }, async t => {
  const root = await mkdtemp(join(tmpdir(), 'dsh-standalone-preflight-'))
  t.after(() => rm(root, { recursive: true, force: true }))
@@ -31,14 +31,14 @@ test('the released Electron carrier runs the standalone helper without desktop s
  const probe = JSON.parse((await run(['--probe'])).stdout.trim())
  assert.equal(probe.electron, expectedCarrierVersion); assert.equal(probe.runAsNode, true)
  assert.ok(probe.node)
- const archive = zipSync({ 'electron.exe': strToU8('isolated-browser-executable'), version: strToU8('44.7.0') })
+ const archive = zipSync({ 'electron.exe': strToU8('isolated-browser-executable'), version: strToU8('44.11.5') })
  const archivePath = join(root, 'fixture.zip'); await writeFile(archivePath, archive)
- const manifest = { schemaVersion: 1, artifacts: [{ version: '44.7.0', platform: 'win32', arch: 'x64', size: archive.length, sha256: sha(archive),
-  url: 'https://github.com/electron/electron/releases/download/v44.7.0/isolated-fixture.zip', executable: 'electron.exe', required: ['electron.exe', 'version'] }] }
+ const manifest = { schemaVersion: 1, artifacts: [{ version: '44.11.5', platform: 'win32', arch: 'x64', size: archive.length, sha256: sha(archive),
+  url: 'https://github.com/electron/electron/releases/download/v44.11.5/isolated-fixture.zip', executable: 'electron.exe', required: ['electron.exe', 'version'] }] }
  await writeFile(built.manifestPath, JSON.stringify(manifest))
  const result = await run([`--home=${home}`, `--archive=${archivePath}`])
  assert.match(result.stdout, /"phase":"ready"/u)
- assert.equal(await readFile(join(components, '44.7.0-win32-x64/electron.exe'), 'utf8'), 'isolated-browser-executable')
+ assert.equal(await readFile(join(components, '44.11.5-win32-x64/electron.exe'), 'utf8'), 'isolated-browser-executable')
  assert.equal(await readFile(join(home, 'profiles/desktop/package.json'), 'utf8'), profile)
  await assert.rejects(access(userdata), { code: 'ENOENT' })
  await assert.rejects(access(environment.APPDATA), { code: 'ENOENT' })

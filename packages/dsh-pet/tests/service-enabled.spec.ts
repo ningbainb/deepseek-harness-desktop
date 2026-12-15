@@ -12,7 +12,7 @@ import { PetService } from '../src/service.ts'
 // The former working-activity plugin extended the mergeable event map. Keep
 // that external declaration test-only so dsh-pet itself does not claim the
 // compatibility event as part of the current durable session vocabulary.
-declare module '@deepseek-ai/dsh-session' {
+declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     'activity/status': {
       phase: string

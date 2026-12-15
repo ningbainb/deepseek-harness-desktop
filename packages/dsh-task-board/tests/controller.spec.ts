@@ -21,11 +21,12 @@ const flush = (): Promise<void> => new Promise(resolve => { setTimeout(resolve, 
 
 /** Controllable sessions face (selection + open). */
 class FakeSessions {
+  readyIds: readonly string[] | undefined
   current: string | undefined = undefined
   openCalls: string[] = []
   private listeners = new Set<() => void>()
   list = {
-    getSnapshot: (): { current: string | undefined } => ({ current: this.current }),
+    getSnapshot: () => ({ current: this.current, readyIds: this.readyIds }),
     subscribe: (fn: () => void): (() => void) => {
       this.listeners.add(fn)
       return () => { this.listeners.delete(fn) }
@@ -206,6 +207,30 @@ describe('view state', () => {
     expect(controller.getSnapshot().boardOpen).toBe(false)
     controller.toggleBoard()
     expect(controller.getSnapshot().boardOpen).toBe(true)
+  })
+
+  it('keeps an early board open through initial catalog restoration only', () => {
+    const { controller, sessions } = makeController()
+    controller.openBoard()
+    sessions.readyIds = ['saved', 'another']
+    sessions.setCurrent(undefined)
+    sessions.setCurrent('saved')
+    expect(controller.getSnapshot().boardOpen).toBe(true)
+    sessions.setCurrent('another')
+    expect(controller.getSnapshot().boardOpen).toBe(false)
+    sessions.setCurrent(undefined)
+    controller.openBoard()
+    sessions.setCurrent('saved')
+    expect(controller.getSnapshot().boardOpen).toBe(false)
+  })
+
+  it('closes the board on creation even before any selection has settled', () => {
+    const { controller, sessions } = makeController()
+    sessions.readyIds = []
+    controller.openBoard()
+    sessions.readyIds = ['new']
+    sessions.setCurrent('new')
+    expect(controller.getSnapshot().boardOpen).toBe(false)
   })
 
   it('closes the board when the user navigates to a session', () => {

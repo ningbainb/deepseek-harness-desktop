@@ -10,9 +10,10 @@ const SETTINGS_DIALOG_CLASS = 'dsh-desktop-settings-window'
 const SETTINGS_LAYER_CLASS = 'dsh-desktop-settings-layer'
 
 export const SETTINGS_WINDOW_CSS = `
-/* Keep the body-portaled settings overlay in the desktop modal stack when
-   the SDK switches its narrow layout to absolute positioning. */
-body > .${SETTINGS_LAYER_CLASS} {
+/* Narrow SDK layouts switch the overlay to absolute positioning. RC1
+   wraps body portals in a display:contents element that owns no geometry. */
+body > .${SETTINGS_LAYER_CLASS},
+body > [data-document-portal] > .${SETTINGS_LAYER_CLASS} {
   position: fixed !important;
 }
 
@@ -165,6 +166,15 @@ body > .${SETTINGS_LAYER_CLASS} {
 .${SETTINGS_LAYER_CLASS} > [data-dsh-settings-resize="se"] { cursor: nwse-resize; }
 .${SETTINGS_LAYER_CLASS} > [data-dsh-settings-resize="sw"] { cursor: nesw-resize; }
 
+/* The browser-style narrow layout places all settings sections on one
+   scrolling row. The desktop rail's width cap would clip that row. */
+@media (max-width: 767px) {
+  html:not([data-windows-titlebar]):not([data-platform="darwin"]) .${SETTINGS_DIALOG_CLASS}[data-shortcut-modal="settings"] > nav {
+    max-width: 100% !important;
+    scrollbar-gutter: auto;
+  }
+}
+
 @container (max-width: 620px) {
   .${SETTINGS_DIALOG_CLASS} > nav {
     flex-basis: 132px !important;
@@ -316,11 +326,17 @@ export function createSettingsWindowScript() {
     const detachActive = () => {
       if (!active) return;
       stopGesture();
-      for (const handle of active.handles?.values?.() ?? []) handle.remove();
+      for (const handle of active.handles.values()) handle.remove();
+      const { dialog, layer, dragHandle, onDrag, title } = active;
+      dragHandle.removeEventListener?.('pointerdown', onDrag);
+      delete dragHandle.dataset.dshSettingsDragHandle;
+      dragHandle.title = title;
+      dialog.classList.remove?.(config.dialogClass);
+      layer.classList.remove?.(config.layerClass);
       active = undefined;
     };
     const attach = (dialog) => {
-      if (dialog.classList.contains(config.dialogClass)) return;
+      if (active || !dialog.isConnected || dialog.classList.contains(config.dialogClass)) return;
       const dragHandle = (${settingsWindowDragHandle.toString()})(dialog);
       const layer = dialog.parentElement;
       if (!dragHandle || !layer) return;
@@ -328,9 +344,11 @@ export function createSettingsWindowScript() {
       const layerBox = layer.getBoundingClientRect();
       dialog.classList.add(config.dialogClass);
       layer.classList.add(config.layerClass);
+      const title = dragHandle.title;
+      const onDrag = (event) => startGesture(event, 'move');
       dragHandle.dataset.dshSettingsDragHandle = 'true';
       dragHandle.title = '拖动设置窗口 / Drag settings window';
-      dragHandle.addEventListener('pointerdown', (event) => startGesture(event, 'move'));
+      dragHandle.addEventListener('pointerdown', onDrag);
       const handles = new Map();
       for (const edge of ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']) {
         const handle = document.createElement('span');
@@ -340,7 +358,7 @@ export function createSettingsWindowScript() {
         layer.append(handle);
         handles.set(edge, handle);
       }
-      active = { dialog, layer, handles, bounds: undefined };
+      active = { dialog, layer, dragHandle, onDrag, title, handles, bounds: undefined };
       void api.settingsOpened?.().catch(() => {});
       applyBounds(persistedBounds ?? {
         x: box.x - layerBox.x,
@@ -349,19 +367,39 @@ export function createSettingsWindowScript() {
         height: box.height,
       });
     };
-    const scan = () => {
-      if (active && !active.dialog.isConnected) detachActive();
-      document.querySelectorAll('[role="dialog"]').forEach(attach);
+    // A long streaming chat changes the DOM on every chunk. Inspect only
+    // inserted elements, never rescan the conversation for an open dialog.
+    const selector = '[role="dialog"]';
+    const scan = (records = []) => {
+      if (active) {
+        const { dialog, layer, dragHandle } = active;
+        if (dialog.isConnected && dialog.parentElement === layer && dragHandle.isConnected !== false) return;
+        detachActive();
+        if (dialog.isConnected) attach(dialog);
+      }
+      for (const record of records) {
+        if (active) break;
+        // A title or a legacy header can arrive after its empty shell.
+        const host = record.target.closest?.(selector);
+        if (host) attach(host);
+        for (const node of record.addedNodes) {
+          if (active) break;
+          if (node.nodeType !== 1 || !node.isConnected) continue;
+          if (node.matches(selector)) attach(node);
+          if (!active && node.childElementCount) node.querySelectorAll(selector).forEach(attach);
+        }
+      }
     };
     const observer = new MutationObserver(scan);
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['role', 'data-shortcut-modal', 'aria-labelledby'] });
     const onResize = () => { stopGesture(); if (active?.bounds) applyBounds(active.bounds); };
     window.addEventListener('resize', onResize);
     void api.getSettingsWindowBounds().then((bounds) => {
       if (bounds) persistedBounds = bounds;
       if (active && persistedBounds) applyBounds(persistedBounds);
     }).catch(() => {});
-    scan();
+    document.querySelectorAll(selector).forEach(attach);
     window[controllerKey] = {
       dispose: () => {
         stopGesture();

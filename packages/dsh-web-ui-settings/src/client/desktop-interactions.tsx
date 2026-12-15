@@ -40,7 +40,19 @@ export function installBrowserClose(document: Document): () => void {
     }
     for (const button of owned) if (!button.isConnected) owned.delete(button)
   }
-  const observer = new MutationObserver(scan)
+  const observer = new MutationObserver(records => {
+    for (const button of owned) if (!button.isConnected) owned.delete(button)
+    for (const record of records) {
+      if (record.target instanceof Element && record.target.closest('[data-dsh-panel-host]')) {
+        if (Array.from(record.addedNodes).some(node => node instanceof Element)
+          || Array.from(record.removedNodes).some(node => node instanceof Element)) return scan()
+      }
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && (node.matches('[data-dsh-panel-host]')
+          || (node.childElementCount && node.querySelector('[data-dsh-panel-host]')))) return scan()
+      }
+    }
+  })
   observer.observe(document.body, { childList: true, subtree: true })
   const onKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'w' || event.shiftKey || event.altKey) return

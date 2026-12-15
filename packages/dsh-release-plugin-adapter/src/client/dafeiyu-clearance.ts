@@ -32,7 +32,10 @@ export function projectDafeiyuPosition(position: DafeiyuPosition, viewport: Clea
   return best ? { left: best.left, top: best.top } : origin
 }
 
-const OBSTACLE = '[data-composer-card], [data-dsh-session-aside][role="region"], [data-pane="conversation"] nav[aria-label], '
+// The native question and approval takeovers can replace the composer card.
+// Reserve the whole interactive surface, not just its answer buttons.
+const OBSTACLE = '[data-composer-card], [data-question-key], [data-approval-key], [data-dsh-session-aside][role="region"], '
+  + '[data-pane="conversation"] nav[aria-label], '
   + '[data-pane="conversation"] button[aria-label="回到底部"], '
   + '[data-pane="conversation"] button[aria-label="Back to bottom"], '
   + '[data-pane="conversation"] button[aria-label="Scroll to bottom"]'
@@ -86,6 +89,7 @@ export function installDafeiyuClearance(host: Window & typeof globalThis, docume
       if (!target) continue
       if (record.type === 'attributes') {
         membersChanged ||= record.attributeName === 'data-composer-card' || record.attributeName === 'aria-label'
+          || record.attributeName === 'data-question-key' || record.attributeName === 'data-approval-key'
         relevant ||= composers.some(element => element.contains(target) || target.contains(element))
       } else {
         // History can move a same-size composer without resizing the card itself.
@@ -98,7 +102,8 @@ export function installDafeiyuClearance(host: Window & typeof globalThis, docume
     if (membersChanged || relevant) schedule(membersChanged)
   })
   mutation.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
-    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-composer-card', 'aria-label'] })
+    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-composer-card', 'aria-label',
+      'data-question-key', 'data-approval-key'] })
   const changed = () => schedule()
   host.addEventListener('resize', changed)
   host.visualViewport?.addEventListener('resize', changed)

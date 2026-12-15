@@ -47,13 +47,18 @@ export function isValidYamlBytes(bytes) {
   }
 }
 
-async function listSiblingBackups(targetPath) {
+async function listSiblingBackups(targetPath, listings) {
   const dir = dirname(targetPath)
   const base = basename(targetPath)
   let entries
   try {
-    entries = await readdir(dir, { withFileTypes: true })
+    // Share only this startup's missing-file discovery. Each candidate is
+    // independently checked again under the existing publication guard.
+    const pending = listings?.get(dir) ?? readdir(dir, { withFileTypes: true })
+    listings?.set(dir, pending)
+    entries = await pending
   } catch {
+    listings?.delete(dir)
     return []
   }
   const candidates = []
@@ -89,8 +94,8 @@ async function resolveExtraBackups(extraPaths) {
   return resolved
 }
 
-async function* recoveryCandidates(targetPath, extraBackupPaths) {
-  yield* await listSiblingBackups(targetPath)
+async function* recoveryCandidates(targetPath, extraBackupPaths, listings) {
+  yield* await listSiblingBackups(targetPath, listings)
   const paths = typeof extraBackupPaths === 'function' ? await extraBackupPaths() : extraBackupPaths
   yield* await resolveExtraBackups(paths)
 }
@@ -163,6 +168,7 @@ export async function recoverAtomicWriteBackup(targetPath, {
   onlyRecoverPowerLossBytes = false,
   canPublish,
   extraBackupPaths = [],
+  listings,
   now = Date.now,
 } = {}) {
   let currentFile
@@ -189,7 +195,7 @@ export async function recoverAtomicWriteBackup(targetPath, {
   }
 
   let verified
-  for await (const candidate of recoveryCandidates(targetPath, extraBackupPaths)) {
+  for await (const candidate of recoveryCandidates(targetPath, extraBackupPaths, currentFile ? undefined : listings)) {
     const bytes = await readSameFile(candidate.path, candidate.info).catch(() => undefined)
     if (bytes === undefined || !validate(bytes)) continue
     try {
@@ -342,24 +348,36 @@ export async function recoverPowerLossStartupState({
     }
   }
 
-  for (const target of targets) {
+  const listings = new Map()
+  const inspect = async target => {
     try {
-      const result = await recoverAtomicWriteBackup(target.path, {
+      return await recoverAtomicWriteBackup(target.path, {
         validate: target.validate,
         quarantineIfCorrupt: target.quarantineIfCorrupt,
         onlyRecoverPowerLossBytes: target.onlyRecoverPowerLossBytes,
         extraBackupPaths: target.extraBackupPaths,
-        now,
+        now, listings,
       })
+    } catch (error) {
+      return { action: 'skipped', name: error instanceof Error ? error.name : 'unknown' }
+    }
+  }
+  // Independent state files use separate transaction locks. Keep I/O bounded
+  // and publish the recovery report in its original deterministic order.
+  for (let offset = 0; offset < targets.length; offset += 4) {
+    const batch = targets.slice(offset, offset + 4)
+    const results = await Promise.all(batch.map(inspect))
+    for (const [index, result] of results.entries()) {
+      const target = batch[index]
       if (result.action === 'restored-backup') {
         restored.push(target.label)
         log(`[startup-recovery] restored ${target.label} from ${result.backup}`)
       } else if (result.action === 'quarantined') {
         quarantined.push(target.label)
         log(`[startup-recovery] quarantined power-loss-corrupt ${target.label}`)
+      } else if (result.action === 'skipped') {
+        log(`[startup-recovery] skipped ${target.label}: ${result.name}`)
       }
-    } catch (error) {
-      log(`[startup-recovery] skipped ${target.label}: ${error instanceof Error ? error.name : 'unknown'}`)
     }
   }
 

@@ -3,6 +3,16 @@ import { officeAppsStore } from './office-apps-store.ts'
 const STYLE_ID = 'dsh-work-mode-switcher-styles'
 const HOST_ATTR = 'data-dsh-mode-switcher-host'
 const SIDEBAR_SELECTOR = '[data-pane="sidebar"], [class*="sidebarCol"]'
+const TOOLS_SELECTOR = '[data-dsh-tools-toggle]'
+const WORKSPACES_SELECTOR = '[data-slot="sidebar.workspaces"]'
+const NEW_SESSION = /^(?:新会话|新对话|New chat|New session)$/iu
+
+function isNewSession(element: Element) {
+  // The native session action sits in a horizontal slot beside its shortcut.
+  // Mount in the scrollport above Tools instead of squeezing that action.
+  return element.localName === 'button' && !element.closest('[data-slot="sidebar.session.action"], [data-sidebar-list-area]') && (NEW_SESSION.test(element.textContent?.trim() ?? '')
+    || NEW_SESSION.test(element.getAttribute('aria-label')?.trim() ?? ''))
+}
 
 const SWITCHER_CSS = `
 [${HOST_ATTR}] {
@@ -186,21 +196,58 @@ export function installSidebarModeSwitcher(
   let disposed = false
   let frame: number | undefined
   let sidebar: Element | null = null
+  let anchor: Element | null = null
+  let afterSession = false
+  let lastLabels = ''
 
   const isEnglish = (): boolean => {
     const loc = options.locale?.() || doc.documentElement.lang || 'zh'
     return loc.toLowerCase().startsWith('en')
   }
 
+  const setTabStop = (button: HTMLButtonElement): void => {
+    devBtn.tabIndex = button === devBtn ? 0 : -1
+    officeBtn.tabIndex = button === officeBtn ? 0 : -1
+  }
+  const focusedTab = () => doc.activeElement === devBtn ? devBtn : doc.activeElement === officeBtn ? officeBtn : null
+
+  // Moving focus must not enter Office, load connectors or start a session.
+  // Enter and Space activate the focused button through its native click.
+  host.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+    const vertical = host.getAttribute('aria-orientation') === 'vertical'
+    const arrows = vertical ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight']
+    const next = event.key === 'Home' ? devBtn : event.key === 'End' ? officeBtn
+      : arrows.includes(event.key) ? (event.target === devBtn ? officeBtn : devBtn) : null
+    if (!next) return
+    event.preventDefault()
+    event.stopPropagation()
+    setTabStop(next)
+    next.focus({ preventScroll: true })
+  })
+  host.addEventListener('focusout', event => {
+    if (event.relatedTarget !== devBtn && event.relatedTarget !== officeBtn) {
+      setTabStop(officeAppsStore.getSnapshot().experienceMode === 'office' ? officeBtn : devBtn)
+    }
+  })
+
   const syncLabelsAndSelection = (): void => {
     const en = isEnglish()
     const snap = officeAppsStore.getSnapshot()
     const inOffice = snap.experienceMode === 'office'
     const connectedCount = snap.snapshot?.connectedCount ?? 0
+    const vertical = !!sidebar?.hasAttribute('data-sidebar-collapsed')
+    const labels = [en, inOffice, connectedCount, vertical].join('/')
+    if (labels === lastLabels) return
+    lastLabels = labels
 
     host.setAttribute('aria-label', en ? 'Experience mode' : '使用模式切换')
     const devText = en ? 'Pro' : '专业模式'
     const officeText = en ? 'Office' : '办公模式'
+    host.setAttribute('aria-orientation', vertical ? 'vertical' : 'horizontal')
+    devBtn.setAttribute('aria-label', devText)
+    officeBtn.setAttribute('aria-label', connectedCount > 0 ? officeText + ' ' + connectedCount : officeText)
+    setTabStop(focusedTab() ?? (inOffice ? officeBtn : devBtn))
     if (devLabel.textContent !== devText) devLabel.textContent = devText
     if (officeLabel.textContent !== officeText) officeLabel.textContent = officeText
     devBtn.title = en ? 'Full developer & agent tools' : '完整开发与全能工具模式（含办公能力）'
@@ -214,39 +261,63 @@ export function installSidebarModeSwitcher(
 
   devBtn.addEventListener('click', () => {
     officeAppsStore.setExperienceMode('dev')
-    syncLabelsAndSelection()
     options.onEnterDevMode?.()
   })
 
   officeBtn.addEventListener('click', () => {
     officeAppsStore.setExperienceMode('office')
     officeAppsStore.ensureLoaded()
-    syncLabelsAndSelection()
     options.onEnterOfficeMode?.()
   })
 
   const mountOrSync = (): void => {
     frame = undefined
     if (disposed) return
+    observer.disconnect()
     if (!sidebar?.isConnected) sidebar = doc.querySelector(SIDEBAR_SELECTOR)
-    if (!sidebar) return
+    if (!sidebar) {
+      anchor = null
+      observer.observe(doc.documentElement, { childList: true, subtree: true })
+      return
+    }
 
-    const newSessionBtn = [...sidebar.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
-      !host.contains(btn) && /^(?:新会话|新对话|New chat|New session)$/iu.test(btn.textContent?.trim() ?? ''),
-    )
-    const toolsToggle = sidebar.querySelector('[data-dsh-tools-toggle]')
-    const workspaces = sidebar.querySelector('[data-slot="sidebar.workspaces"]')
-    const anchor = newSessionBtn ?? toolsToggle ?? workspaces
+    anchor = null
+    for (const button of sidebar.querySelectorAll('button')) {
+      if (!host.contains(button) && isNewSession(button)) {
+        anchor = button
+        break
+      }
+    }
+    afterSession = !!anchor
+    anchor ??= sidebar.querySelector(TOOLS_SELECTOR) ?? sidebar.querySelector(WORKSPACES_SELECTOR)
 
     if (anchor && anchor.parentElement) {
       const parent = anchor.parentElement
-      if (newSessionBtn) {
-        if (newSessionBtn.nextElementSibling !== host) newSessionBtn.after(host)
+      const focused = focusedTab()
+      if (afterSession) {
+        if (anchor.nextElementSibling !== host) anchor.after(host)
       } else if (host.parentElement !== parent || host.nextElementSibling !== anchor) {
         parent.insertBefore(host, anchor)
       }
+      if (focused && doc.activeElement !== focused) {
+        setTabStop(focused)
+        focused.focus({ preventScroll: true })
+      }
     }
     syncLabelsAndSelection()
+
+    // Once the primary anchor is mounted, observe only its ancestors' direct
+    // children. Streamed content and session row updates never reach us.
+    if (afterSession && anchor) {
+      observer.observe(anchor, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label'] })
+    }
+    for (let node = afterSession ? anchor?.parentElement : sidebar; node; node = node.parentElement) {
+      const fallback = node === sidebar && !afterSession
+      observer.observe(node, {
+        childList: true, subtree: fallback, characterData: fallback,
+        ...(node === sidebar && { attributes: true, attributeFilter: ['data-sidebar-collapsed'] }),
+      })
+    }
   }
 
   const schedule = (): void => {
@@ -264,7 +335,29 @@ export function installSidebarModeSwitcher(
   const observer = new MutationObserver(records => {
     const currentSidebar = sidebar
     if (currentSidebar?.isConnected) {
-      if (records.some(({ target }) => currentSidebar.contains(target) && !host.contains(target))) schedule()
+      if (records.some(record => record.attributeName === 'data-sidebar-collapsed')) syncLabelsAndSelection()
+      if (anchor && (!currentSidebar.contains(anchor) || !currentSidebar.contains(host)
+        || (afterSession ? anchor.nextElementSibling !== host || !isNewSession(anchor) : host.nextElementSibling !== anchor))) {
+        schedule()
+        return
+      }
+      if (afterSession) return
+      // The tools/workspaces fallback can be mounted before the new-session
+      // button. Inspect only newly inserted subtrees until it arrives.
+      for (const record of records) {
+        if (!currentSidebar.contains(record.target) || host.contains(record.target)) continue
+        const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target as Element : record.target.parentElement
+        const button = target?.closest('button')
+        if (button && isNewSession(button)) return schedule()
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue
+          const element = node as Element
+          if (isNewSession(element) || (!anchor?.matches(TOOLS_SELECTOR)
+            && (element.matches(TOOLS_SELECTOR) || element.querySelector(TOOLS_SELECTOR)))
+            || (!anchor && (element.matches(WORKSPACES_SELECTOR) || element.querySelector(WORKSPACES_SELECTOR)))) return schedule()
+          for (const child of element.querySelectorAll('button')) if (isNewSession(child)) return schedule()
+        }
+      }
       return
     }
     if (currentSidebar || records.some(({ addedNodes }) => Array.from(addedNodes).some(node => {
@@ -275,7 +368,6 @@ export function installSidebarModeSwitcher(
   })
   const localeObserver = new MutationObserver(syncLabelsAndSelection)
   mountOrSync()
-  observer.observe(doc.documentElement, { childList: true, subtree: true })
   localeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['lang'] })
 
   return () => {

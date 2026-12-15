@@ -1,4 +1,7 @@
 ﻿import { createServer, request as httpRequest } from 'node:http'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AddressInfo, Server } from 'node:net'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -106,6 +109,35 @@ describe('Live stats balance & stats routes', () => {
       await server.close()
     }
   })
+})
+
+it('returns only the latest active UTC day from memory without computing costs', async () => {
+  const filePath = join(tmpdir(), `live-latest-${process.pid}-${Date.now()}.json`)
+  const ledger = new LedgerStore({ filePath })
+  const summary = vi.spyOn(ledger, 'getSummary')
+  const readDelegatedCost = vi.fn()
+  const server = await serve(makeLiveStatsRoutes({ service: new BalanceService(), ledger, readDelegatedCost }))
+  try {
+    const url = new URL(STATS_API_PATH + '?view=latest&delegatedCost=1', 'http://127.0.0.1:' + server.port)
+    expect(await (await fetch(url)).json()).toEqual({ ok: true, day: null })
+    const timestamp = Date.parse('2026-01-03T00:00:00Z')
+    ledger.recordUsage({ timestamp, inputTokens: 7, outputTokens: 3, cacheReadTokens: 11, cacheWriteTokens: 5 })
+    ledger.recordUsage({ timestamp, inputTokens: 2, outputTokens: 0, countTurn: false })
+    ledger.recordUsage({ timestamp: timestamp + 86400000, inputTokens: 1, outputTokens: 1, tokenSource: 'estimated', dedupeKey: 'retry' })
+    ledger.finishEstimate('retry', true)
+    ledger.recordUsage({ timestamp: timestamp - 1, inputTokens: 90, outputTokens: 10 })
+    await rm(filePath)
+    const response = await fetch(url)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toEqual({ ok: true, day: {
+      date: '2026-01-03', turns: 1, totalTokens: 28, inputTokens: 9, outputTokens: 3, cacheReadTokens: 11,
+    } })
+    expect(summary).not.toHaveBeenCalled()
+    expect(readDelegatedCost).not.toHaveBeenCalled()
+  } finally {
+    await server.close()
+    await rm(filePath, { force: true })
+  }
 })
 
 it('adds scoped cost estimates without changing the legacy stats response', async () => {

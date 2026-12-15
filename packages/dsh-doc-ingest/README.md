@@ -7,7 +7,7 @@ Read local office documents, PDFs, and approved public webpages as structured Ma
 ## What it does
 
 - `doc_inspect(path)` returns the format, table of contents, available pages or workbook sheets, and PDF text-layer status.
-- `doc_read(path, { pages?, sheet?, section?, maxChars? })` reads a page range, sheet name, or named heading. Longer Markdown uses a session-bound `ref://` reference readable with `fast_result`.
+- `doc_read(path, { pages?, sheet?, section?, compareWith?, maxChars? })` reads a page range, sheet name, or named heading. Longer Markdown uses a session-bound `ref://` reference readable with `fast_result`. Use `compareWith` for an older workspace file. The same selection applies to both versions. Results cite extracted Markdown lines and nearby headings. Comparison covers redacted text and extracted formulas only. It cannot verify layout, images or hidden content.
 - `doc_read_scan(path, { pages })` transcribes up to four explicitly selected PDF pages using the active visual model or the service configured under Image understanding. The tool names the receiving model or service before sending any page images.
 - `doc_extract_url(url)` extracts article text and metadata from an approved public URL, preserving the structure of tables, formulas, and code when present.
 - `doc_index_to_kb(path)` adds the extracted text to the authorized workspace's local knowledge index after approval. This tool is available when local search is installed.

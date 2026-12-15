@@ -15,6 +15,7 @@
 import { createRoot, type Root } from 'react-dom/client'
 import type { BoardController } from '../core/controller.ts'
 import { TaskBoard } from './board/TaskBoard.tsx'
+import { TaskScope, type TaskScopeValue } from './board/WhaleTask.tsx'
 import css from './board.module.css'
 
 /** The injected board container (kept in the DOM, hidden when inactive). */
@@ -39,7 +40,7 @@ function conversationColumn(): HTMLElement | undefined {
  * @param controller - the board controller driving the view.
  * @returns disposer unmounting the tree and restoring the column.
  */
-export function mountBoard(controller: BoardController): () => void {
+export function mountBoard(controller: BoardController, scope?: TaskScopeValue): () => void {
   let root: Root | undefined
   let container: HTMLDivElement | undefined
 
@@ -58,7 +59,7 @@ export function mountBoard(controller: BoardController): () => void {
     container.className = css.boardView
     column.appendChild(container)
     root = createRoot(container)
-    root.render(<TaskBoard controller={controller} />)
+    root.render(<TaskScope.Provider value={scope}><TaskBoard controller={controller} /></TaskScope.Provider>)
   }
 
   // The frame mounts after boot settlement; watch for the column's arrival.

@@ -404,6 +404,24 @@ export class LedgerStore {
     return true
   }
 
+  /** A single UTC day, without projecting model names, prices or the heatmap. */
+  public getLatestUsageDay(): Pick<DailyUsageRecord,
+    'date' | 'turns' | 'totalTokens' | 'inputTokens' | 'outputTokens' | 'cacheReadTokens'> | null {
+    let latest: DailyUsageRecord | undefined
+    const valid = (count: number) => Number.isSafeInteger(count) && count >= 0
+    for (const day of this.records.values()) {
+      // Retracted estimates leave empty days. Replayed steps arrive out of
+      // order and an auxiliary request can have tokens but no turns.
+      if (typeof day.date !== 'string' || (latest && day.date <= latest.date)) continue
+      if (!valid(day.totalTokens) || !day.totalTokens || !/^\d{4}-\d{2}-\d{2}$/u.test(day.date)) continue
+      if (!valid(day.turns) || !valid(day.inputTokens) || !valid(day.outputTokens) || !valid(day.cacheReadTokens)) continue
+      latest = day
+    }
+    if (!latest) return null
+    const { date, turns, totalTokens, inputTokens, outputTokens, cacheReadTokens } = latest
+    return { date, turns, totalTokens, inputTokens, outputTokens, cacheReadTokens }
+  }
+
   public getSummary(): UsageStatsSummary {
     const todayStr = new Date().toISOString().slice(0, 10)
     let totalTokens = 0

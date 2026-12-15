@@ -1,0 +1,307 @@
+diff --git a/client/client.js b/client/client.js
+index 80e93ea..1f06cae 100644
+--- a/client/client.js
++++ b/client/client.js
+@@ -9316,12 +9316,12 @@ function SkillsNavApp() {
+ }
+ function apply(ctx) {
+   ctx.effect(() => {
+-    ensureNavMount();
++    const releaseNavigation = ensureNavMount();
+     const holder = document.createElement("div");
+     const root = (0, import_client.createRoot)(holder);
+     root.render(/* @__PURE__ */ (0, import_jsx_runtime14.jsx)(SkillsNavApp, {}));
+     return () => {
+-      root.unmount();
++      try { root.unmount(); } finally { releaseNavigation(); }
+     };
+   }, "triad: skills nav entry");
+ }
+diff --git a/lib/index.js b/lib/index.js
+index 511c436..2acf08c 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -7441,7 +7441,7 @@ async function findProjectRoot(cwd) {
+   }
+ }
+ function launchCwd(ctx) {
+-  const fromProfile = ctx?.profileContext?.cwd;
++  const fromProfile = optionalService(ctx, "profileContext")?.cwd;
+   if (typeof fromProfile === "string" && fromProfile.trim() !== "") return resolve4(fromProfile);
+   return resolve4(process.cwd());
+ }
+@@ -9616,6 +9616,14 @@ function activeAgents(ctx) {
+     return [];
+   }
+ }
++// RC1 exposes the selected root via getAll(scope). Never mutate the Host registry.
++function desktopToolSchemas(tools, scope) {
++  if (typeof tools?.getAll !== "function") return tools?.schemas?.(scope) ?? [];
++  return tools.getAll(scope).map(({ name, description, parameters }) => ({ name, description, parameters }));
++}
++function desktopToolDefinitions(tools, scope) {
++  return typeof tools?.getAll === "function" ? tools.getAll(scope) : tools.definitions(scope);
++}
+ var knownToolNames = /* @__PURE__ */ new WeakMap();
+ function rememberToolNames(ctx, agent) {
+   let names = knownToolNames.get(agent);
+@@ -9625,7 +9633,7 @@ function rememberToolNames(ctx, agent) {
+   }
+   try {
+     const service = ctx.get?.("tools");
+-    const schemas = service?.schemas?.(agent) ?? agent?.ctx?.tools?.schemas?.(agent) ?? [];
++    const schemas = desktopToolSchemas(service ?? agent?.ctx?.tools, agent);
+     for (const tool of Array.isArray(schemas) ? schemas : []) {
+       if (typeof tool?.name === "string" && tool.name !== "") names.add(tool.name);
+     }
+@@ -9672,7 +9680,7 @@ function createPhaseToolVisibility({ ctx, readConfig, phaseOf: phaseOf2, presetO
+   };
+   const sync = (agent) => {
+     if (stopped || agent === null || typeof agent !== "object") return;
+-    const tools = agent.ctx?.tools ?? agent.ctx?.get?.("tools");
++    const tools = typeof agent.ctx?.get === "function" ? agent.ctx.get("tools") : agent.ctx?.tools;
+     if (typeof tools?.restrict !== "function") return;
+     let deny;
+     try {
+@@ -9939,7 +9947,7 @@ function sourceForEntry(ctx, value, { table, role: role2, presetId, agent, scope
+ }
+ function toolNamesAt(ctx, scope) {
+   try {
+-    const schemas = ctx?.tools?.schemas?.(scope) ?? [];
++    const schemas = desktopToolSchemas(ctx?.tools, scope);
+     return new Set((Array.isArray(schemas) ? schemas : []).map((tool) => String(tool?.name ?? "")).filter((name2) => name2 !== ""));
+   } catch {
+     return /* @__PURE__ */ new Set();
+@@ -9951,7 +9959,7 @@ function sourceForTool(ctx, name2, { role: role2, presetId, agent, presetScopeKe
+   const presetNames = presetScopeKey === void 0 ? /* @__PURE__ */ new Set() : toolNamesAt(ctx, presetScopeKey);
+   const presetOnlyNames = new Set([...presetNames].filter((item) => !globalNames.has(item)));
+   const agentNames = toolNamesAt(ctx, agent);
+-  const hasDefinitionLayer = typeof ctx?.tools?.definitions === "function";
++  const hasDefinitionLayer = typeof ctx?.tools?.getAll === "function" || typeof ctx?.tools?.definitions === "function";
+   if (!hasDefinitionLayer) {
+     const sameSets = presetNames.size === globalNames.size && [...presetNames].every((item) => globalNames.has(item));
+     if (role2 !== "agent") {
+@@ -10845,10 +10853,10 @@ async function acquireTarget(ctx, id) {
+ }
+ function toolSchemasOf(ctx, scopeKey, mergeGlobal = false) {
+   if (!mergeGlobal) {
+-    const scopes = scopeKey === void 0 ? [void 0] : [scopeKey, void 0];
++    const scopes = typeof ctx.tools?.getAll === "function" ? [scopeKey] : scopeKey === void 0 ? [void 0] : [scopeKey, void 0];
+     for (const scope of scopes) {
+       try {
+-        const schemas = ctx.tools?.schemas?.(scope) ?? [];
++        const schemas = desktopToolSchemas(ctx.tools, scope);
+         if (Array.isArray(schemas) && schemas.length > 0) return schemas;
+       } catch {
+       }
+@@ -10867,12 +10875,12 @@ function toolSchemasOf(ctx, scopeKey, mergeGlobal = false) {
+   };
+   if (scopeKey !== void 0) {
+     try {
+-      absorb(ctx.tools?.schemas?.(scopeKey));
++      absorb(desktopToolSchemas(ctx.tools, scopeKey));
+     } catch {
+     }
+   }
+   try {
+-    absorb(ctx.tools?.schemas?.(void 0));
++    absorb(desktopToolSchemas(ctx.tools));
+   } catch {
+   }
+   return order.map((name2) => byName.get(name2));
+@@ -10971,18 +10979,18 @@ async function ownMaskedToolNames(toolMask, presetId, names, cwd) {
+   }
+ }
+ function toolDefsOf(ctx, scopeKey, mergeGlobal = false) {
+-  if (typeof ctx.tools?.definitions !== "function") return null;
++  if (typeof ctx.tools?.getAll !== "function" && typeof ctx.tools?.definitions !== "function") return null;
+   const mapOf = (defs) => {
+     const map3 = /* @__PURE__ */ new Map();
+     for (const def of Array.isArray(defs) ? defs : []) if (def?.name !== void 0) map3.set(String(def.name), def);
+     return map3;
+   };
+   if (!mergeGlobal) {
+-    const scopes = scopeKey === void 0 ? [void 0] : [scopeKey, void 0];
++    const scopes = typeof ctx.tools?.getAll === "function" ? [scopeKey] : scopeKey === void 0 ? [void 0] : [scopeKey, void 0];
+     for (const scope of scopes) {
+       let defs = [];
+       try {
+-        defs = ctx.tools.definitions(scope) ?? [];
++        defs = desktopToolDefinitions(ctx.tools, scope) ?? [];
+       } catch {
+         defs = [];
+       }
+@@ -10994,7 +11002,7 @@ function toolDefsOf(ctx, scopeKey, mergeGlobal = false) {
+   const absorb = (scope, override) => {
+     let defs = [];
+     try {
+-      defs = ctx.tools.definitions(scope) ?? [];
++      defs = desktopToolDefinitions(ctx.tools, scope) ?? [];
+     } catch {
+       defs = [];
+     }
+@@ -15628,7 +15636,7 @@ function presetRowOf(ctx, presetId) {
+     } catch {
+     }
+   }
+-  const entries = ctx.loader?.entries?.();
++  const entries = optionalService(ctx, "loader")?.entries?.();
+   if (entries !== void 0) {
+     for (const entry of entries) {
+       if (presetIdOf(entry) !== presetId) continue;
+@@ -16068,7 +16076,7 @@ async function scanWorkspaceSkills(cwd, hidden) {
+   return views;
+ }
+ function launchCwd2(ctx) {
+-  const fromProfile = ctx?.profileContext?.cwd;
++  const fromProfile = optionalService(ctx, "profileContext")?.cwd;
+   if (typeof fromProfile === "string" && fromProfile.trim() !== "") return normalizeCwd(fromProfile);
+   return normalizeCwd(process.cwd());
+ }
+@@ -17409,7 +17417,7 @@ function installAssembleFilter(ctx) {
+   ), "triad: mcp tool disable filter");
+ }
+ function registeredToolsOf(ctx, serverName) {
+-  const schemas = ctx.tools?.schemas?.() ?? [];
++  const schemas = desktopToolSchemas(ctx.tools);
+   if (!Array.isArray(schemas)) return [];
+   return schemas.map((schema2) => typeof schema2?.name === "string" ? schema2.name : "").filter((name2) => name2 !== "" && toolBelongsToServer2(name2, serverName));
+ }
+@@ -17427,7 +17435,7 @@ function scopedToolsOf(ctx, presetId, serverName) {
+       agentPreset = void 0;
+     }
+     if (agentPreset !== presetId) continue;
+-    const schemas = agent.ctx?.get?.("tools")?.schemas?.() ?? [];
++    const schemas = desktopToolSchemas(agent.ctx?.get?.("tools"), agent);
+     for (const schema2 of Array.isArray(schemas) ? schemas : []) {
+       const name2 = typeof schema2?.name === "string" ? schema2.name : "";
+       if (name2 !== "" && toolBelongsToServer2(name2, serverName)) names.add(name2);
+@@ -17596,6 +17604,7 @@ function presetOf(ctx, agent) {
+   }
+ }
+ function releasePatches(state, agent) {
++  state.applied.delete(agent);
+   const patches = state.patches.get(agent);
+   if (patches === void 0) return;
+   state.patches.delete(agent);
+@@ -17613,19 +17622,28 @@ async function ownServerNames(ctx, presetId) {
+ async function installAgent(ctx, state, agent) {
+   const version = (state.versions.get(agent) ?? 0) + 1;
+   state.versions.set(agent, version);
+-  releasePatches(state, agent);
+   if (state.stopped) return;
++  const tools = agent.ctx.get?.("tools");
++  const scopedRegistry = typeof tools?.getAll === "function";
++  if (!scopedRegistry) releasePatches(state, agent);
+   const presetId = presetOf(ctx, agent);
+-  if (presetId === void 0) return;
+-  const masked = maskedServersOf(readMaskLedger(), presetId);
++  if (!scopedRegistry && presetId === void 0) return;
++  // RC1 builds model tools outside the prompt waterfall. Global masks must
++  // also reach agents that have no preset, through their own scoped registry.
++  const masked = presetId === void 0 ? new Set() : maskedServersOf(readMaskLedger(), presetId);
+   const toolLedger = readToolLedger();
+   const toolEntries = Object.keys(toolLedger.disabled).length + Object.keys(toolLedger.presets).length;
+-  if (masked.size === 0 && toolEntries === 0) return;
+-  const own = await ownServerNames(ctx, presetId);
+-  rememberPresetOwnServers(presetId, own);
++  if (masked.size === 0 && toolEntries === 0) {
++    releasePatches(state, agent);
++    agentOutcome.delete(agent.id);
++    return;
++  }
++  const own = presetId === void 0 ? new Set() : await ownServerNames(ctx, presetId);
++  if (presetId !== void 0) rememberPresetOwnServers(presetId, own);
+   if (state.stopped || state.versions.get(agent) !== version) return;
+-  const tools = agent.ctx.get?.("tools");
+-  const schemas = tools?.schemas?.() ?? [];
++  // Determine inherited deny names at the root. An agent's own filtered view
++  // already omits the very names this mask must continue to hide.
++  const schemas = desktopToolSchemas(scopedRegistry ? ctx.get("tools") : tools);
+   const globalNames = (Array.isArray(schemas) ? schemas : []).map((schema2) => typeof schema2?.name === "string" ? schema2.name : "").filter((name2) => name2 !== "");
+   const deny = [.../* @__PURE__ */ new Set([
+     ...computeDenyNames(globalNames, masked, own),
+@@ -17635,6 +17653,10 @@ async function installAgent(ctx, state, agent) {
+   ])];
+   const patches = [];
+   const hidden = [...masked].filter((serverName) => !own.has(serverName));
++  // Scoped restrict() emits tools/change. Never reapply an identical mask.
++  const key = JSON.stringify([presetId, deny, hidden]);
++  if (scopedRegistry && state.applied.get(agent) === key) return;
++  if (scopedRegistry) releasePatches(state, agent);
+   let restrictError = null;
+   if (deny.length > 0 && typeof tools?.restrict === "function") {
+     try {
+@@ -17681,7 +17703,11 @@ async function installAgent(ctx, state, agent) {
+     }
+     return;
+   }
+-  if (patches.length > 0) state.patches.set(agent, patches);
++  if (patches.length > 0) {
++    state.patches.set(agent, patches);
++    if (scopedRegistry && restrictError === null) state.applied.set(agent, key);
++  }
++  if (presetId === void 0) return;
+   agentOutcome.set(agent.id, {
+     presetId,
+     deny: deny.length,
+@@ -17700,7 +17726,7 @@ function reinstallAll(ctx, state, onlyPreset) {
+ }
+ async function applyMcpPresetMask(ctx) {
+   readMaskLedger(true);
+-  const state = { patches: /* @__PURE__ */ new Map(), versions: /* @__PURE__ */ new Map(), timer: void 0, stopped: false };
++  const state = { patches: /* @__PURE__ */ new Map(), applied: new WeakMap(), versions: /* @__PURE__ */ new Map(), timer: void 0, stopped: false };
+   ctx.effect(() => ctx.webServer.register({
+     kind: "prefix",
+     path: ROUTE_PREFIX6,
+@@ -17948,7 +17974,7 @@ function installAgentRestrictions(ctx) {
+   let timer;
+   const globalNames = () => {
+     try {
+-      const schemas = ctx?.tools?.schemas?.() ?? [];
++      const schemas = desktopToolSchemas(ctx?.tools);
+       return new Set((Array.isArray(schemas) ? schemas : []).map((tool) => typeof tool?.name === "string" ? tool.name : void 0).filter((name2) => name2 !== void 0));
+     } catch {
+       return /* @__PURE__ */ new Set();
+@@ -18911,7 +18937,7 @@ function collectPresetTools(ctx) {
+       presetId = void 0;
+     }
+     if (typeof presetId !== "string" || presetId === "") continue;
+-    const schemas = agent.ctx?.get?.("tools")?.schemas?.() ?? [];
++    const schemas = desktopToolSchemas(agent.ctx?.get?.("tools"), agent);
+     const seen = new Set(out.get(presetId)?.map((tool) => tool.name) ?? []);
+     const merged = out.get(presetId) ?? [];
+     for (const schema2 of Array.isArray(schemas) ? schemas : []) {
+@@ -18979,7 +19005,7 @@ async function collectMcpStatus(ctx) {
+   ];
+   rememberServerNames(candidates);
+   const groups = /* @__PURE__ */ new Map();
+-  for (const schema2 of ctx.tools.schemas()) {
++  for (const schema2 of desktopToolSchemas(ctx.tools)) {
+     if (typeof schema2.name !== "string" || !schema2.name.startsWith("mcp__")) continue;
+     const serverName = serverOfToolName(schema2.name, candidates);
+     if (serverName === void 0) continue;
+diff --git a/package.json b/package.json
+index da07c93..6af3382 100644
+--- a/package.json
++++ b/package.json
+@@ -70,14 +70,14 @@
+   },
+   "engines": {
+     "node": ">=24.9",
+-    "dsh": "^0.2.2-rc.1"
++    "dsh": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2"
+   },
+   "peerDependencies": {
+     "@deepseek-ai/cordis": "^4.0.4",
+-    "@deepseek-ai/dsh-client-locale": "^0.2.2-rc.1",
+-    "@deepseek-ai/dsh-settings": "^0.2.2-rc.1",
+-    "react": "^18.2.0",
+-    "react-dom": "^18.2.0"
++    "@deepseek-ai/dsh-client-locale": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-settings": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "react": "^18.2.0 || 19.3.1",
++    "react-dom": "^18.2.0 || 19.3.1"
+   },
+   "dependencies": {
+     "js-yaml": "^4.1.0",

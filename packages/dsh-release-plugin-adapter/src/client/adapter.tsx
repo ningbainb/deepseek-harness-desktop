@@ -1,10 +1,5 @@
 /** Desktop settings links and an independent companion display preference. */
-import type { Context } from '@deepseek-ai/cordis'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { Context, PropsLocale } from './sdk-adapter.ts'
 import { useState, useSyncExternalStore } from 'react'
 import { STATUS_PATH } from '../core/contracts.ts'
 import { NS, zh, en, type LocaleKey } from './locales.ts'
@@ -12,6 +7,7 @@ import { VISIBILITY_KEY, readVisible, writeVisible, installVisibility, companion
 import { openPluginSettings } from './settings-navigation.ts'
 import { installDafeiyuClearance } from './dafeiyu-clearance.ts'
 import { bindNativeFeatureSwitches, type FeatureInventory } from './native-feature-switches.ts'
+import { installIsland } from './whale-island/install.tsx'
 import css from './adapter.module.css'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -84,10 +80,24 @@ export function apply(ctx: Context): void {
   const display = installVisibility(document.documentElement, effectiveVisible())
   notifyCompanionLifecycle(window, effectiveVisible())
   const listeners = new Set<() => void>()
+  let islandActive = false
+  let island: ReturnType<typeof installIsland> | undefined
   const syncDisplay = () => {
     const active = effectiveVisible()
-    display.set(active)
-    notifyCompanionLifecycle(window, active)
+    // The original pet interprets a "false" lifecycle event as permission to start.
+    // Reserve the floating layer for the whole visit, suspending the full-body widget separately.
+    const reserve = active || islandActive
+    document.documentElement.toggleAttribute('data-dsh-whale-island-active', islandActive)
+    display.set(reserve)
+    island?.showCompanion(active && !islandActive)
+    notifyCompanionLifecycle(window, reserve)
+  }
+  if (!isDockSettingsDoc) {
+    island = installIsland(ctx, active => {
+      islandActive = active
+      syncDisplay()
+    })
+    island.showCompanion(effectiveVisible())
   }
   const update = (next: boolean) => {
     visible = next
@@ -102,7 +112,13 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const onStorage = (event: StorageEvent) => { if (event.key === VISIBILITY_KEY || event.key === null) update(readVisible(storage)) }
     window.addEventListener('storage', onStorage)
-    return () => { window.removeEventListener('storage', onStorage); notifyCompanionLifecycle(window, false); display.dispose(); listeners.clear() }
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      document.documentElement.removeAttribute('data-dsh-whale-island-active')
+      notifyCompanionLifecycle(window, false)
+      display.dispose()
+      listeners.clear()
+    }
   }, 'release plugins: companion display')
 
   let notifyPackageSnapshot: ((packages: readonly { name: string; enabled: boolean }[]) => void) | undefined
@@ -119,29 +135,19 @@ export function apply(ctx: Context): void {
         if (disposed || loading || !hostActive || dafeiyuWindow.DafeiyuDesktopLifecycle) return
         loading = true
         try {
-          const response = await fetch(DAFEIYU_WIDGET_SRC, { cache: 'no-store' })
-          if (disposed || !hostActive || dafeiyuWindow.DafeiyuDesktopLifecycle) return
-          if (!response.ok) {
-            if (attempt < 10) {
-              clearRetry()
-              retryTimer = setTimeout(() => { void ensureWidgetLoaded(attempt + 1) }, Math.min(2000, 350 * (attempt + 1)))
-            }
-            return
-          }
+          // STATUS_PATH already verified the capability. Load the script once without fetching another copy first.
           const parent = document.body ?? document.head ?? document.documentElement
           if (!parent || disposed || !hostActive || dafeiyuWindow.DafeiyuDesktopLifecycle) return
           for (const stale of document.querySelectorAll('script[data-dsh-dafeiyu-hotload]')) stale.remove()
           const script = document.createElement('script')
           script.src = `${DAFEIYU_WIDGET_SRC}?t=${Date.now()}`
           script.dataset.dshDafeiyuHotload = '1'
-          script.onload = () => { if (!disposed) syncDisplay() }
-          script.onerror = () => {
-            if (!disposed && hostActive && attempt < 6) {
-              clearRetry()
-              retryTimer = setTimeout(() => { void ensureWidgetLoaded(attempt + 1) }, 700)
-            }
-          }
-          parent.appendChild(script)
+          await new Promise<void>((resolve, reject) => {
+            script.onload = () => resolve()
+            script.onerror = () => reject(new Error('Widget unavailable'))
+            parent.appendChild(script)
+          })
+          if (!disposed) syncDisplay()
         } catch {
           if (!disposed && hostActive && attempt < 10) {
             clearRetry()

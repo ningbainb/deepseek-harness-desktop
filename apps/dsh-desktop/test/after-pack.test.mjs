@@ -22,6 +22,7 @@ const {
   restoreRequiredPackagedPeers,
   restoreWindowsAstPayload,
   verifyWindowsAstPayload,
+  verifyWindowsOfficePayload,
 } = afterPack
 
 const execFileAsync = promisify(execFile)
@@ -332,6 +333,45 @@ test('Windows pruning removes Office WASM only after validating the bundled nati
   assert.equal(await readFile(join(native, executable), 'utf8'), bytes)
 })
 
+test('Windows Office verifies independent kit and engine pins even when the SDK ships no WASM fallback', async t => {
+  const fixture = await mkdtemp(join(tmpdir(), 'dsh-office-version-'))
+  t.after(() => rm(fixture, { recursive: true, force: true }))
+  const root = join(fixture, 'node_modules')
+  const scope = join(root, '@deepseek-ai')
+  const kit = '@deepseek-ai/libreoffice-kit'
+  const native = 'libreoffice-kit-win32-x64'
+  const engine = join(scope, native)
+  const executable = 'bin/dsoffice.exe'
+  const bytes = 'native engine'
+  const manifest = async (name, version, fields = {}) => {
+    const dir = join(scope, name)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/' + name, version, ...fields }))
+  }
+  const pinNative = version => manifest('libreoffice-kit', '0.2.5', {
+    optionalDependencies: { ['@deepseek-ai/' + native]: version },
+  })
+  await manifest('dsh', '0.3.0-rc.1')
+  await manifest('dsh-office-kit', '0.3.0-rc.1', { dependencies: { [kit]: '0.2.5' } })
+  await pinNative('0.2.4')
+  await manifest(native, '0.2.4', { os: ['win32'], cpu: ['x64'] })
+  await mkdir(join(engine, 'bin'))
+  await mkdir(join(engine, 'program/program'), { recursive: true })
+  await writeFile(join(engine, 'program/program/bootstrap.ini'), 'fixture')
+  await writeFile(join(engine, executable), bytes)
+  await writeFile(join(engine, 'prebuilds.json'), JSON.stringify({
+    schemaVersion: 1, platform: 'win32-x64', version: '0.2.4', status: 'built',
+    engine: { kind: 'native', executable, programDirectory: 'program/program' },
+    files: { [executable]: createHash('sha256').update(bytes).digest('hex') },
+  }))
+  await verifyWindowsOfficePayload(root)
+  await pinNative('0.2.5')
+  await assert.rejects(verifyWindowsOfficePayload(root), /Invalid Windows Office native engine manifest/u)
+  await pinNative('0.2.4')
+  await manifest('dsh-office-kit', '0.3.0-rc.1', { dependencies: { [kit]: '0.2.4' } })
+  await assert.rejects(verifyWindowsOfficePayload(root), /Invalid Windows Office native engine manifest/u)
+})
+
 test('portable Office engine remains packaged for macOS and Linux', async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-office-engine-portable-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -472,7 +512,7 @@ test('release recovery restores Windows native optional bindings omitted by elec
       '@img',
       'sharp-win32-x64',
       'lib',
-      'sharp-win32-x64-0.35.3.node',
+      'sharp-win32-x64-0.35.5.node',
     ))
     await access(join(root, '@koromix', 'koffi-win32-x64', 'win32_x64', 'koffi.node'))
     await access(join(root, '@vscode', 'ripgrep-win32-x64', 'bin', 'rg.exe'))

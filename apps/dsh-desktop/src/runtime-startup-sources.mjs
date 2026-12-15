@@ -16,8 +16,14 @@ export const MAX_SOURCE_COUNT = 4096
 // Only small modules from the Windows startup graph, including nested copies.
 // Client bundles, worker programs, user packages and native binaries stay put.
 export function wantsSource(path) {
-  if (!/\.[cm]?js$/.test(path) || /(?:^|\/)(?:examples?|test|__tests__|fixtures?|locales?)\//i.test(path)) return false
+  if (!/\.[cm]?js$/.test(path) || /(?:^|\/)(?:examples?|test|__tests__|fixtures?)\//i.test(path)) return false
   const relative = path.split('node_modules/').at(-1)
+  // Zod statically imports its JS locale modules, even for a single UI
+  // language. Keep all other language assets and optional client code out.
+  if (/^zod\/v4\/locales\/[\w-]+\.js$/.test(relative)) return true
+  if (/(?:^|\/)locales?\//i.test(path)) return false
+  if (/^@(?:ningbainb|linxin666)\/dsh-[\w-]+\/lib\/index\.js$/.test(relative)) return true
+  if (/^(?:diff\/libesm|cross-spawn|picomatch|get-stream\/source|human-signals\/build\/src|cloudflared\/lib|@babel\/helper-validator-identifier\/lib|@deepseek-ai\/dsh-llm\/lib\/types)\//.test(relative)) return true
   return /^@deepseek-ai\/[^/]+\/lib\/(?!client|web|worker|typert\.|preview)[^/]+$/.test(relative) ||
     /^(?:yaml\/dist|zod\/v4|undici\/lib|semver|ws|execa|@mixmark-io\/domino\/lib|@opentelemetry\/[^/]+\/build\/src|@earendil-works\/pi-ai\/dist|http2-wrapper|got\/dist|diff\/lib|negotiator)\//.test(relative)
 }
@@ -59,7 +65,8 @@ export function unpackedDigest(entry) {
 function readSources(bytes) {
   // The transport contains only length-prefixed byte strings. It cannot
   // choose module names, paths, resolution order or a loader format.
-  const data = gunzipSync(bytes, { maxOutputLength: MAX_RAW_BYTES })
+  // Avoid hundreds of 16 KiB allocations for the multi-megabyte startup graph.
+  const data = gunzipSync(bytes, { chunkSize: 256 * 1024, maxOutputLength: MAX_RAW_BYTES })
   const sources = new Map()
   for (let offset = 0; offset < data.length;) {
     const length = data.readUInt32LE(offset)
@@ -74,7 +81,7 @@ function readSources(bytes) {
   return sources
 }
 
-export function installStartupSources(appRoot) {
+export function installStartupSources(appRoot, preload) {
   const fs = physicalFs()
   const archive = join(appRoot, 'runtime-support', STARTUP_ARCHIVE)
   const root = join(appRoot, 'node_modules')
@@ -88,6 +95,7 @@ export function installStartupSources(appRoot) {
     if (!sources?.size) return
     const modules = readPackagedModuleTree(appRoot)
     if (!modules?.files) return
+    if (preload) preload.modules = modules
     const hook = registerHooks({
       load(url, context, nextLoad) {
         const { format, conditions, importAttributes } = context
@@ -123,4 +131,28 @@ export function installStartupSources(appRoot) {
     // A missing, old, truncated or oversized optimization never blocks startup.
     return undefined
   }
+}
+
+// Static imports run before the launcher body. Transfer the preload's hook
+// once so boot does not decompress the archive or parse ASAR a second time.
+let primed
+
+export function primeStartupSources(root) {
+  if (primed) return
+  primed = { root }
+  primed.release = installStartupSources(root, primed)
+}
+
+// The manifest pass precedes the boot handoff. Reuse the same verified
+// installation table only while the matching preload is still active.
+export function startupModuleTree(root) {
+  return primed?.root === root && primed.modules ? primed.modules : readPackagedModuleTree(root)
+}
+
+export function claimStartupSources(root) {
+  const pending = primed
+  primed = undefined
+  if (pending?.root === root) return pending?.release
+  pending?.release?.()
+  if (root) return installStartupSources(root)
 }

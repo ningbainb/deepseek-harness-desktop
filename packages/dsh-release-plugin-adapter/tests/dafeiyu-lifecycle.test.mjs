@@ -371,6 +371,71 @@ test('unchanged full-body animation frames do not rewrite status or motion; real
   assert.ok(f.frames.size > 0)
 })
 
+test('the full sprite parks between activity and sleep without losing task, preview or visibility updates', async t => {
+  const f = browser(t, { visible: true, role: 'default' })
+  const { document, performance } = f.w
+  let now = 0, hidden = false
+  Object.defineProperty(document, 'hidden', { get: () => hidden })
+  Object.defineProperty(performance, 'now', { value: () => now })
+  await flush()
+  for (const image of [...f.images].reverse()) image.onload?.()
+  await flush()
+  const img = document.querySelector('.dfy-img')
+  const preview = document.querySelector('select[aria-label="大肥鱼动作预览"]')
+  const step = ms => {
+    now += ms
+    const batch = [...f.frames.values()]; f.frames.clear()
+    for (const frame of batch) frame(now)
+  }
+  const poll = async () => {
+    for (const timer of [...f.timers.values()]) if (timer.interval && [300, 800].includes(timer.ms)) timer.fn()
+    await flush()
+  }
+  step(6000)
+  assert.equal(img.dataset.spriteCell, '0:0')
+  assert.equal(img.dataset.cuteMotion, 'none')
+  assert.equal(f.frames.size, 0)
+  const deadline = [...f.timers].find(([, timer]) => !timer.interval && timer.ms === 84000)
+  assert.ok(deadline, 'Sleep must retain the original 90-second deadline')
+  const requests = () => f.requests.filter(r => r.url.endsWith('/pet-state.json')).length
+  const before = requests()
+  await poll(); await poll()
+  assert.equal(requests(), before + 2)
+  assert.equal(f.frames.size, 0, 'Identical snapshots and role checks must not restart the loop')
+  assert.ok(f.timers.delete(deadline[0]))
+  now += deadline[1].ms; deadline[1].fn(); step(0)
+  assert.equal(img.dataset.spriteCell, 'sleeping')
+  assert.equal(f.frames.size, 0)
+  document.dispatchEvent(new f.w.MouseEvent('pointerdown'))
+  step(16)
+  assert.equal(img.dataset.cuteMotion, 'stretch')
+  step(6000)
+  assert.equal(f.frames.size, 0)
+  preview.value = 'running'; preview.dispatchEvent(new f.w.Event('change'))
+  step(150)
+  assert.match(img.dataset.spriteCell, /^7:/u)
+  assert.equal(f.frames.size, 1)
+  step(6000)
+  assert.equal(preview.value, 'auto')
+  assert.equal(f.frames.size, 0)
+  const fetch = f.w.fetch
+  f.w.fetch = (url, options) => String(url).endsWith('/pet-state.json')
+    ? Promise.resolve({ ok: true, json: async () => ({ ok: true, state: 'running', workingCount: 1 }) })
+    : fetch(url, options)
+  await poll(); step(16); step(7000)
+  assert.match(preview.previousElementSibling.textContent, /认真工作 · 1 个任务/u)
+  assert.equal(f.frames.size, 1, 'Active work retains a single animation chain')
+  hidden = true; document.dispatchEvent(new f.w.Event('visibilitychange'))
+  assert.equal(f.frames.size, 0)
+  hidden = false; document.dispatchEvent(new f.w.Event('visibilitychange'))
+  assert.equal(f.frames.size, 1)
+  f.w.fetch = fetch
+  await poll(); step(6000)
+  assert.equal(f.frames.size, 0)
+  f.toggle(false)
+  assert.equal(f.timers.size, 0)
+})
+
 async function importAudioThroughWidget(f) {
   const input = f.w.document.querySelector('input[type="file"][accept="audio/*"]')
   assert.ok(input, 'the complete original widget retains its real audio import control')
@@ -479,6 +544,21 @@ test('Desktop off-first and independent settings never initialize widget resourc
     assert.equal(f.w.document.querySelector('.dfy-root'), null)
     assert.equal(f.requests.length, 0); assert.equal(f.timers.size, 0); assert.equal(f.frames.size, 0); assert.equal(f.readbacks.length, 0)
   }
+})
+
+test('island priority suppresses the original pet without starting a hidden full-body widget', async t => {
+  const f = browser(t)
+  f.w.document.documentElement.toggleAttribute('data-dsh-whale-island-active', true)
+  f.toggle(true)
+  await flush()
+  assert.equal(f.w.document.querySelector('.dfy-root'), null)
+  assert.equal(f.requests.length, 0)
+  assert.equal(f.timers.size, 0)
+  assert.equal(f.frames.size, 0)
+  f.w.document.documentElement.removeAttribute('data-dsh-whale-island-active')
+  f.toggle(true)
+  await flush()
+  assert.equal(f.w.document.querySelectorAll('.dfy-root').length, 1)
 })
 
 test('real widget on/off/on owns resources, fences late callbacks and preserves preferences and the original pet', async t => {

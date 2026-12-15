@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { parse } from 'yaml'
+import { resolveSourceElectronPath } from '../scripts/source-electron-path.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const readJson = path => JSON.parse(readFileSync(join(root, path), 'utf8'))
@@ -32,6 +37,18 @@ test('Desktop and workspace builds use one exact official DSH SDK cohort', () =>
     }
   }
   assert.equal(readJson('apps/dsh-desktop/runtime-support/builtin-plugin-adaptation.json').runtimeVersion, version)
+})
+
+test('the pinned Electron carrier can install the official DSH package resolver', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-carrier-probe-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const electron = resolveSourceElectronPath(createRequire(import.meta.url)('electron'))
+  const probe = join(import.meta.dirname, 'fixtures/runtime-carrier-probe.mjs')
+  const evidence = execFileSync(electron, [probe], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home },
+    encoding: 'utf8', timeout: 20_000, windowsHide: true,
+  })
+  assert.deepEqual(JSON.parse(evidence), { electron: desktop.devDependencies.electron, dsh: version })
 })
 
 test('runtime identity overrides match the reviewed official SDK cohort', () => {

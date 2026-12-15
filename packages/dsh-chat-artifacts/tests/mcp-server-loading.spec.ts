@@ -22,7 +22,7 @@ it('loads transports only for configured servers and reconnects on a fresh mount
     inject: (_keys: string[], install: (ctx: unknown) => void) => install(context),
     effect: (install: () => () => void) => { stop.push(install()) },
     webServer: { register: () => () => {} }, systemPrompt: { context: () => () => {} },
-    tools: { definitions: () => [], register(tool: { name: string }) {
+    tools: { getAll: () => [...tools].map(name => ({ name })), register(tool: { name: string }) {
       tools.add(tool.name)
       return () => tools.delete(tool.name)
     } },
@@ -34,6 +34,14 @@ it('loads transports only for configured servers and reconnects on a fresh mount
     mount({ broken: { transport: 'invalid' } })
     expect(loads).toEqual({ client: 0, stdio: 0 })
     dispose()
+
+    tools.add('mcp__occupied__existing')
+    mount({ occupied: { transport: 'streamable-http', url: 'http://untrusted.invalid' } })
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('did not connect'), 'occupied'))
+    expect(loads).toEqual({ client: 0, stdio: 0 })
+    dispose()
+    expect([...tools]).toEqual(['mcp__occupied__existing'])
+    tools.delete('mcp__occupied__existing')
 
     mount({ reader: { transport: 'streamable-http', url: 'http://untrusted.invalid' } })
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('did not connect'), 'reader'))

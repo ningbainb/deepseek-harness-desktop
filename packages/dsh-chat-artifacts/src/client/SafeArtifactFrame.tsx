@@ -65,12 +65,15 @@ export function SafeArtifactFrame({
   const [mounted, setMounted] = useState(true)
   const [previewHtml, setPreviewHtml] = useState(html)
   const latestHtml = useRef(html)
-  const [measured, setMeasured] = useState<{ token: string; height: number }>()
+  const [measured, setMeasured] = useState<{ revision: symbol; height: number }>()
   const theme = useArtifactTheme(mounted)
   const themeRef = useRef(theme)
   const callbacks = useRef({ onAction, onDiagnostic })
   const streaming = phase === 'streaming'
   const source = streaming ? previewHtml : html
+  // Keep the space of an offscreen report so reloading it cannot move the
+  // controls below it. Only geometry survives a remount, never the frame token.
+  const revision = useMemo(() => Symbol(), [mode, runNonce, source, streaming])
 
   useLayoutEffect(() => {
     latestHtml.current = html
@@ -119,7 +122,7 @@ export function SafeArtifactFrame({
       const message = readArtifactFrameMessage(event, sourceWindow, bridgeToken)
       if (message?.type === 'resize') {
         const next = Math.max(MIN_PREVIEW_HEIGHT, Math.min(MAX_PREVIEW_HEIGHT, message.height))
-        setMeasured(value => value?.token === bridgeToken && value.height === next ? value : { token: bridgeToken, height: next })
+        setMeasured(value => value?.revision === revision && value.height === next ? value : { revision, height: next })
       } else if (interactive && message?.type === 'diagnostic' && remainingDiagnostics > 0) {
         const { message: text, line, column } = message
         const key = JSON.stringify([text, line, column])
@@ -136,7 +139,7 @@ export function SafeArtifactFrame({
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [bridgeToken, interactive])
+  }, [bridgeToken, interactive, revision])
 
   useEffect(() => {
     const root = rootRef.current
@@ -155,11 +158,12 @@ export function SafeArtifactFrame({
     return () => observer?.disconnect()
   }, [])
 
-  const automatic = measured?.token === bridgeToken && measured !== undefined ? measured.height : height
+  const measuredHeight = measured?.revision === revision ? measured.height : undefined
+  const automatic = measuredHeight ?? height
   useEffect(() => { onAutoHeight?.(automatic) }, [automatic, onAutoHeight])
   const frameHeight = manualHeight !== undefined && Number.isFinite(manualHeight)
     ? Math.max(MIN_PREVIEW_HEIGHT, Math.min(MAX_PREVIEW_HEIGHT, manualHeight)) + 'px'
-    : expanded && bridgeToken === undefined ? 'min(' + automatic + 'px, 82vh)' : automatic + 'px'
+    : expanded && bridgeToken === undefined && measuredHeight === undefined ? 'min(' + automatic + 'px, 82vh)' : automatic + 'px'
 
   return (
     <div ref={rootRef} className={css.frameViewport} style={{ height: frameHeight }}>

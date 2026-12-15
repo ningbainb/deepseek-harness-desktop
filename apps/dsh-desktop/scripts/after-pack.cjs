@@ -6,6 +6,7 @@ const { dirname, extname, isAbsolute, join, relative, resolve, sep } = require('
 const { isDeepStrictEqual } = require('node:util')
 
 const sharp = require('sharp')
+const { windowsPayloadPlan, iconParser } = require('./windows-payload-plan.cjs')
 const { writeWindowsUpdateConfiguration } = require('./packaged-update-config.cjs')
 const { removeBundledClientKeys, verifyPrivateReleaseFiles } = require('./packaged-credential-hygiene.cjs')
 
@@ -270,6 +271,7 @@ function classifyPrunableFile(relativePath, target = DEFAULT_PACKING_TARGET) {
   const fileName = packageParts.at(-1) ?? ''
 
   if (/\.d\.(?:ts|mts|cts)$/u.test(fileName)) return 'type-declaration'
+  if (iconParser(normalized)) return undefined
   if (packageParts.some((part) => DEVELOPMENT_DIRECTORIES.has(part))) return 'development-material'
   // Keep LICENSE, LICENCE, COPYING, NOTICE and package manifests. General
   // package documentation is not read by the Runtime and creates hundreds of
@@ -281,6 +283,10 @@ function classifyPrunableFile(relativePath, target = DEFAULT_PACKING_TARGET) {
   // points live in lib/; preview images and manifests deliberately remain.
   if (packageName.startsWith('@linxin666/') || packageName.startsWith('@ningbainb/')) {
     if (FIRST_PARTY_SOURCE_DIRECTORIES.has(packageParts[0])) return 'first-party-source'
+    // Keep the private scene files only under the canonical adapter that serves them.
+    if (packageName.endsWith('/dsh-release-plugin-adapter') && fileName === 'build-whale-island.mjs') return 'development-material'
+    if (packageName === '@linxin666/dsh-release-plugin-adapter' && packageParts[0] === 'lib'
+      && packageParts[1] === 'whale-island') return 'forwarded-island-resources'
     if (fileName.endsWith('.map')) return 'source-map'
     if (FIRST_PARTY_BUILD_FILES.test(fileName)) return 'development-material'
   }
@@ -538,7 +544,9 @@ async function windowsOfficeGraph(nodeModulesRoot) {
   }
 
   const dsh = createRequire(await packagedPath(join(root, '@deepseek-ai', 'dsh', 'package.json')))
-  const dshOffice = createRequire(await packagedPath(dsh.resolve('@deepseek-ai/dsh-office-kit/package.json')))
+  const officeManifest = await packagedPath(dsh.resolve('@deepseek-ai/dsh-office-kit/package.json'))
+  const officePackage = JSON.parse(await readFile(officeManifest, 'utf8'))
+  const dshOffice = createRequire(officeManifest)
   const kitManifest = await packagedPath(dshOffice.resolve('@deepseek-ai/libreoffice-kit/package.json'))
   const kit = createRequire(kitManifest)
   const kitPackage = JSON.parse(await readFile(kitManifest, 'utf8'))
@@ -548,8 +556,13 @@ async function windowsOfficeGraph(nodeModulesRoot) {
   const { schemaVersion, version, platform, status, engine, files } = JSON.parse(await readFile(engineManifest, 'utf8'))
   const engineRoot = dirname(engineManifest)
   const executable = 'bin/dsoffice.exe'
-  if (schemaVersion !== 1 || version !== kitPackage.optionalDependencies?.[OFFICE_NATIVE_WINDOWS]
-    || version !== kitPackage.version || nativePackage.name !== OFFICE_NATIVE_WINDOWS || nativePackage.version !== version
+  // The JS kit and its native engine ship independently. Check each edge
+  // against its owner's exact pin. Older kits without a parent pin were lockstep.
+  const expectedKit = officePackage.dependencies?.['@deepseek-ai/libreoffice-kit'] ?? version
+  if (officePackage.name !== '@deepseek-ai/dsh-office-kit' || kitPackage.name !== '@deepseek-ai/libreoffice-kit'
+    || typeof expectedKit !== 'string' || kitPackage.version !== expectedKit
+    || schemaVersion !== 1 || typeof version !== 'string' || version !== kitPackage.optionalDependencies?.[OFFICE_NATIVE_WINDOWS]
+    || nativePackage.name !== OFFICE_NATIVE_WINDOWS || nativePackage.version !== version
     || engineRoot !== dirname(nativePackagePath) || platform !== 'win32-x64' || status !== 'built'
     || engine?.kind !== 'native' || engine.executable !== executable
     || engine.programDirectory !== 'program/program' || !/^[a-f0-9]{64}$/u.test(files?.[executable])) {
@@ -638,11 +651,12 @@ async function prunePackagedRuntime(nodeModulesRoot, target = { platform: 'win32
   await pruneForeignPlatformPackages(nodeModulesRoot, report, target)
   await pruneWindowsOfficeFallback(nodeModulesRoot, report, normalizePackingTarget(target))
   const files = await listFiles(nodeModulesRoot)
+  const variants = await windowsPayloadPlan(nodeModulesRoot, files, normalizePackingTarget(target))
   const grammarBuildFiles = await windowsAstGrammarBuildFiles(nodeModulesRoot, normalizePackingTarget(target))
 
   for (const path of files) {
     const relativePath = relative(nodeModulesRoot, path)
-    const category = grammarBuildFiles.get(path) ?? classifyPrunableFile(relativePath, target)
+    const category = variants.get(path) ?? grammarBuildFiles.get(path) ?? classifyPrunableFile(relativePath, target)
     if (category === undefined) continue
     const metadata = await stat(path)
     await rm(path, { force: true })
@@ -1239,6 +1253,8 @@ async function afterPack(context) {
   if (platform === 'win32') {
     const { writeStartupSources } = await import('./desktop-startup-sources.mjs')
     report.startupSources = await writeStartupSources(nodeModulesRoot)
+    const { writeStartupManifests } = await import('./desktop-startup-manifests.mjs')
+    report.startupManifests = await writeStartupManifests(nodeModulesRoot)
   }
   await verifyPrivateReleaseFiles(dirname(nodeModulesRoot))
   report.restoredPeers = restoredPeers

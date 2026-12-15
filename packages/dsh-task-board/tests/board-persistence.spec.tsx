@@ -179,6 +179,145 @@ it('only arms the reviewed workspace after explicit confirmation and a fresh con
   expect(home().querySelector('[data-dsh-work-rhythm]')).toBeNull()
 })
 
+it('locates mixed-width task terms without executing, returns to search and focuses the matching journal draft', async () => {
+  const a = createTask({ title: 'Q4 report', description: 'August', prompt: '', pinnedWorkspace: 'finance' }, 1, 'a')
+  const b = createTask({ title: 'Q4 budget', description: 'June', prompt: '', pinnedWorkspace: 'sales' }, 2, 'b')
+  const { container, store } = await mount(a)
+  vi.stubGlobal('fetch', async () => Response.json({ ok: true, pendingApprovals: [] }))
+  store.load = () => [a, b]
+  await act(async () => { await controller!.reloadSavedTasks(); controller!.closeTask(); controller!.openBoard() })
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  const input = async (field: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const press = async (key: string, isComposing = false) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, isComposing }))
+  })
+  search.focus()
+  await input(search, 'Ｑ４')
+  await press('Enter')
+  expect(document.activeElement).toBe(container.querySelector('button[data-status]'))
+  await press('Escape')
+  expect(document.activeElement).toBe(search)
+  await input(search, 'august Ｑ４')
+  await press('Enter', true)
+  expect(container.querySelector('[role="dialog"]')).toBeNull()
+  await press('Enter')
+  expect(container.querySelector('[role="dialog"] h2')?.textContent).toBe(a.title)
+  const handoff = async () => act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-task-handoff]')!.click() })
+  await handoff()
+  const note = () => container.querySelector<HTMLInputElement>('[data-dsh-work-journal] input')!
+  expect(document.activeElement).toBe(note())
+  expect(note().closest('[data-dsh-work-journal]')?.getAttribute('data-dsh-work-journal')).toBe(a.id)
+  await input(note(), 'rough draft')
+  await act(async () => { controller!.openTask(b.id) })
+  await handoff()
+  expect(note().value).toBe('')
+  await act(async () => { controller!.openTask(a.id) })
+  await handoff()
+  expect(note().value).toBe('rough draft')
+  expect(search.value).toBe('august Ｑ４')
+  expect(store.save).not.toHaveBeenCalled()
+})
+
+it('navigates note-only results from search and restores the selected draft per project', async () => {
+  const task = (id: string, project: string, at: number) => ({
+    ...createTask({ title: id, description: '', prompt: '', pinnedWorkspace: project }, at, id),
+    journal: [{ kind: 'next' as const, text: 'handoff ' + id, at, workspaceId: project }],
+  })
+  const first = task('first', 'sales', 1)
+  const recent = task('recent', 'sales', 2)
+  const other = task('other', 'finance', 3)
+  const { container, store } = await mount(first)
+  store.load = () => [first, recent, other]
+  vi.stubGlobal('fetch', async () => Response.json({ ok: true, pendingApprovals: [] }))
+  await act(async () => {
+    await controller!.reloadSavedTasks()
+    controller!.openBoard()
+    window.dispatchEvent(new Event('dsh:task-board:home'))
+  })
+  const project = container.querySelector<HTMLSelectElement>('[data-dsh-work-home] select')!
+  const change = (value: string) => act(async () => {
+    project.value = value
+    project.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const field = () => container.querySelector<HTMLInputElement>('[data-dsh-work-journal] input')!
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  const fill = (input: HTMLInputElement, text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const key = (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }))
+  })
+  await change('sales')
+  search.focus()
+  await fill(search, 'handoff')
+  expect(container.querySelector('button[data-status]')).toBeNull()
+  await key('ArrowUp')
+  expect(document.activeElement?.textContent).toContain('handoff recent')
+  await key('ArrowDown')
+  expect(document.activeElement?.textContent).toContain('handoff first')
+  await key('Escape')
+  expect(document.activeElement).toBe(search)
+  await fill(search, 'handoff first')
+  await key('Enter')
+  expect(document.activeElement?.textContent).toContain('handoff first')
+  expect(search.value).toBe('')
+  await fill(field(), 'sales draft')
+  await change('finance')
+  expect(field().value).toBe('')
+  await change('sales')
+  expect(field().value).toBe('sales draft')
+  expect(store.save).not.toHaveBeenCalled()
+})
+
+it('reuses normalized task text across queries and invalidates replaced records', async () => {
+  const records = Array.from({ length: 160 }, (_, index) => createTask({
+    title: 'Alpha item ' + index, description: 'Budget report', prompt: '',
+  }, index + 1, 'item-' + index))
+  const { container, store } = await mount(records[0])
+  store.load = () => records
+  vi.stubGlobal('fetch', async () => Response.json({ ok: true, pendingApprovals: [] }))
+  await act(async () => {
+    await controller!.reloadSavedTasks()
+    controller!.openBoard()
+    controller!.closeTask()
+  })
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  const fill = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await fill('alpha bud')
+  expect(container.querySelectorAll('button[data-status]')).toHaveLength(records.length)
+  const normalize = vi.spyOn(String.prototype, 'normalize')
+  await fill('alpha budget')
+  expect(normalize.mock.calls.length).toBeLessThan(10)
+  normalize.mockRestore()
+  store.load = () => [{ ...records[0]!, description: 'Replaced' }, ...records.slice(1)]
+  await act(async () => { await controller!.reloadSavedTasks() })
+  expect(container.querySelectorAll('button[data-status]')).toHaveLength(records.length - 1)
+})
+
+it('links approvals only to existing tasks and returns focus without making a decision', async () => {
+  const { container } = await mount()
+  const requests = vi.fn(async (_url: string) => Response.json({ ok: true, pendingApprovals: ['gone', 'task-a'].map(id => ({
+    workflowId: 'task:' + id, approvalId: 'nonce-' + id, title: 'Review ' + id, at: 1,
+  })) }))
+  vi.stubGlobal('fetch', requests)
+  await act(async () => { controller!.closeTask(); controller!.openBoard() })
+  const links = container.querySelectorAll<HTMLButtonElement>('[data-dsh-approval-task]')
+  expect(links).toHaveLength(1)
+  links[0].focus()
+  await act(async () => { links[0].click() })
+  expect(container.querySelector('[role="dialog"] h2')?.textContent).toBe('Scheduled task')
+  await act(async () => { controller!.closeTask() })
+  expect(document.activeElement).toBe(links[0])
+  expect(requests.mock.calls.flat().join(' ')).not.toContain('/approve')
+})
+
 it('focuses the refreshed approval from the inbox and reports an expired target without deciding it', async () => {
   const { container } = await mount()
   let ids = ['a', 'b']

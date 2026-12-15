@@ -11,7 +11,7 @@ test('Windows bootstrap enforces the current worktree Node engine before depende
   mkdirSync(join(root, 'scripts'))
   copyFileSync(new URL('./use-build-env.ps1', import.meta.url), join(root, 'scripts/use-build-env.ps1'))
   const { engines } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  const minimum = engines.node.match(/^>=(\d+\.\d+\.\d+)$/u)[1]
+  const minimum = engines.node.match(/^(?:>=|\^)(\d+\.\d+\.\d+)(?:\s*\|\|\s*>=\s*\d+\.\d+\.\d+)?$/u)[1]
   const [major, minor, patch] = minimum.split('.').map(Number)
   const below = patch > 0 ? `${major}.${minor}.${patch - 1}` : minor > 0 ? `${major}.${minor - 1}.99` : `${major - 1}.99.99`
   function run(range, version) {
@@ -32,5 +32,15 @@ test('Windows bootstrap enforces the current worktree Node engine before depende
   assert.equal(run(engines.node, minimum).status, 0)
   assert.equal(run(engines.node, minimum + '-rc.1').status, 1)
   assert.equal(run('>=99.2.1', minimum).status, 1)
+  const supported = '^24.22.3 || >=26.13.1'
+  for (const version of ['24.22.2', '25.0.0', '26.13.0', '26.13.1-rc.1']) {
+    const check = run(supported, version)
+    assert.equal(check.status, 1, version)
+    assert.ok(check.stderr.includes(supported), check.stderr)
+  }
+  for (const version of ['24.22.3', '24.23.0', '26.13.1', '27.0.0']) {
+    const check = run(supported, version)
+    assert.equal(check.status, 0, check.stderr)
+  }
   assert.equal(run(engines.node).status, 0)
 })

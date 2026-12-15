@@ -16,8 +16,8 @@ import { wrapMarketTeamContext as wrap } from '../src/runtime-market-team-compat
 async function createContext(home) {
   const { Context } = await load('cordis')
   const ctx = new Context()
-  for (const name of ['dsh-fs-local', 'dsh-session', 'dsh-session-projection', 'dsh-session-query',
-    'dsh-session-persistence-jsonl', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-executor-native',
+  for (const name of ['dsh-fs-local', 'dsh-session-store', 'dsh-session-persistence-jsonl', 'dsh-session-data-persisted',
+    'dsh-session-projection', 'dsh-session-query', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native',
     'dsh-agent', 'dsh-agent-loop', 'dsh-working-directory', 'dsh-subagent', 'dsh-agent-team']) {
     const plugin = await load(name)
     await ctx.plugin(plugin.default ?? plugin, name === 'dsh-session-persistence-jsonl' ? { root: home } : {})
@@ -25,7 +25,7 @@ async function createContext(home) {
   return ctx
 }
 
-test('real rc3 Host and market Team hooks preserve new-session, Team mode, pending role binding and live identity', { timeout: 30_000 }, async t => {
+test('real RC1 Host and market Team hooks preserve new-session, Team mode, pending role binding and live identity', { timeout: 30_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-market-team-compat-'))
   const ctx = await createContext(home)
   const cleanups = []
@@ -63,10 +63,8 @@ test('real rc3 Host and market Team hooks preserve new-session, Team mode, pendi
   const { agent: lead } = await ctx.agents.create({ sessionId: 'market-compat-lead', meta: { cwd: home }, agentOptions: { provider: 'market-test', model: 'lead' } })
   assert.equal(compat.agentTeams.membership(lead).role, 'lead')
   assert.equal(ctx.agentTeams.isEnabled(lead), false)
-  const admitted = async agent => {
-    const set = await ctx.tools.resolve({ agent, signal: new AbortController().signal })
-    try { return set.view(agent).has('spawn_teammate_role') } finally { set.dispose() }
-  }
+  const { ToolStep } = await load('dsh-tools/pipeline')
+  const admitted = agent => ToolStep.capture(ctx.tools, agent).declarations.some(tool => tool.name === 'spawn_teammate_role')
   assert.equal(await admitted(lead), false)
   await ctx.agentTeams.setEnabled(lead, true)
   assert.equal(await admitted(lead), true)
@@ -89,6 +87,7 @@ test('real rc3 Host and market Team hooks preserve new-session, Team mode, pendi
   assert.equal(compat.agentTeams.membership(child).role, 'member')
   assert.equal(child.session.snapshotEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted).filter(message => message.source.kind === 'teammate-role-binding').length, 1)
   assert.ok(captures.some(request => JSON.stringify(request).includes('MARKET_COMPAT_PERSONA')))
+  assert.equal(captures.at(-1).model, 'role-model')
   await assert.rejects(compat.agentTeams.spawnTeammate(child, { name: 'bad', prompt: [], context: 'fresh', signal: new AbortController().signal }), /Lead|lead/)
   assert.equal(compat.agentTeams.tryMembership({ id: lead.id, session: lead.session }), undefined)
   await ctx.agentTeams.setEnabled(lead, false)
@@ -110,6 +109,7 @@ test('real rc3 Host and market Team hooks preserve new-session, Team mode, pendi
   assert.equal(compat.agentTeams.membership(resumed).root, lead)
   assert.equal(compat.agentTeams.tryMembership(child), undefined, 'old activation cannot borrow a same-id resumed identity')
   assert.ok(captures.slice(beforeReplay).some(request => JSON.stringify(request).includes('MARKET_COMPAT_PERSONA')))
+  assert.equal(captures.at(-1).model, 'role-model')
   assert.equal(resumed.session.snapshotEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted).filter(message => message.source.kind === 'teammate-role-binding').length, 1, 'replay must not mint another role binding')
   blockNext = true
   await ctx.subagents.prompt({ childSessionId: child.id, requestId: 'market-block', delivery: 'queue', content: [{ type: 'text', text: 'wait for interruption' }] }, new AbortController().signal)
@@ -127,6 +127,7 @@ test('real rc3 Host and market Team hooks preserve new-session, Team mode, pendi
   await ctx.subagents.prompt({ childSessionId: child.id, requestId: 'market-after-disable', delivery: 'queue', content: [{ type: 'text', text: 'retain original role' }] }, new AbortController().signal)
   await resumed.whenIdle()
   assert.ok(JSON.stringify(captures.at(-1)).includes('MARKET_COMPAT_PERSONA'), 'retained resident keeps durable persona after market role teardown')
+  assert.equal(captures.at(-1).model, 'role-model')
   assert.equal(resumed.options.model, 'role-model')
   const remounted = Promise.withResolvers()
   const nextContext = wrap(ctx)
@@ -160,6 +161,89 @@ test('real rc3 Host and market Team hooks preserve new-session, Team mode, pendi
   assert.equal(restartedCompat.agentTeams.tryMembership(lead), undefined)
   assert.equal(restartedCompat.agentTeams.tryMembership(resumed), undefined)
   assert.equal(restartedChild.options.model, 'role-model')
+  assert.equal(captures.at(-1).model, 'role-model')
   const restartedText = captures.at(-1).messages.flatMap(message => message.content.map(block => block.type === 'text' ? block.text : '')).join('\n')
   assert.equal(restartedText.split('MARKET_COMPAT_PERSONA').length - 1, 1, 'a fresh Host reconstructs the original role exclusively from its persisted binding')
+})
+
+test('the mounted role tool uses the RC1 registry, step, current role policy and exact live lead', { timeout: 30_000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-market-role-tool-'))
+  const ctx = await createContext(home)
+  let unmount
+  t.after(async () => {
+    try { await unmount?.() }
+    finally { await ctx.fiber.dispose(); await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
+  })
+  const { LlmAdapter } = await load('dsh-llm')
+  const { ToolStep } = await load('dsh-tools/pipeline')
+  const { mountTeammateRoleTool, TEAMMATE_ROLE_TOOL_NAME: name } = await market('teammate-role-tool.js')
+  const requests = []
+  class Adapter extends LlmAdapter {
+    async *stream(request) {
+      requests.push({ model: request.model, messages: JSON.stringify(request.messages) })
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: 'done' }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: 'done' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+  }
+  ctx.llm.registerAdapter(['market-test'], new Adapter())
+  const { agent: lead } = await ctx.agents.create({
+    sessionId: 'market-tool-lead', meta: { cwd: home }, agentOptions: { provider: 'market-test', model: 'lead-model' },
+  })
+  const compat = wrap(ctx)
+  let roleReads = 0, revokeRole = false
+  unmount = await mountTeammateRoleTool(compat, async parent => {
+    assert.equal(parent, lead)
+    return [{ name: 'reviewer', description: 'check work', disabled: ++roleReads > 1 && revokeRole,
+      rawText: '---\nprovider: market-test\nmodel: role-model\n---\nMARKET_TOOL_PERSONA' }]
+  })
+  const capture = agent => ToolStep.capture(ctx.tools, agent)
+  let sequence = 0
+  const invoke = async (agent, toolStep = capture(agent)) => {
+    const args = { agent: 'reviewer', name: 'audit', description: 'review', prompt: 'respond once' }
+    const calls = [{ type: 'tool-call', id: 'role-' + ++sequence, name, arguments: JSON.stringify(args) }]
+    const batch = await ctx.tools.execute({ agent, toolStep, calls, signal: new AbortController().signal })
+    return batch.results[0].result
+  }
+  const disabled = capture(lead)
+  assert.equal(ctx.tools.get(name, lead), undefined)
+  await ctx.agentTeams.setEnabled(lead, true)
+  const enabled = capture(lead)
+  assert.ok(enabled.declares(compat.tools.get(name, lead)))
+  assert.equal((await invoke(lead, disabled)).isError, true, 'a later mode change cannot grant a previous step')
+  const allow = lead.ctx.tools.restrict({ deny: [name] })
+  assert.equal(ctx.tools.get(name, lead), undefined)
+  assert.equal((await invoke(lead, enabled)).isError, true, 'withdrawn entries stay blocked under an earlier step')
+  allow()
+  const releaseGuard = ctx.tools.guard(exec => exec.name === name ? 'role-denied' : undefined)
+  assert.match((await invoke(lead)).error.message, /role-denied/)
+  releaseGuard()
+  await ctx.agentTeams.setEnabled(lead, false)
+  assert.equal((await invoke(lead, enabled)).isError, true)
+  assert.equal(roleReads, 0)
+  await ctx.agentTeams.setEnabled(lead, true)
+  revokeRole = true
+  assert.match((await invoke(lead)).error.message, /disabled/)
+  assert.equal(ctx.agents.list().length, 1)
+  revokeRole = false
+  const result = await invoke(lead)
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.deepEqual(result.value, { target: 'audit', roleId: 'reviewer', provider: 'market-test', model: 'role-model' })
+  const child = ctx.agents.list().find(agent => agent !== lead)
+  assert.ok(child)
+  await child.whenIdle()
+  assert.equal(child.session.header.parentSession, lead.id)
+  assert.equal(child.session.header.isSeeded, false)
+  assert.ok(!child.session.snapshotEvents().some(event => event.type === 'session/end-seed'))
+  const roleRequest = requests.find(request => request.messages.includes('MARKET_TOOL_PERSONA'))
+  assert.ok(roleRequest, 'the role persona is present in the actual child request')
+  assert.equal(roleRequest.model, 'role-model', 'the recorded Team route must drive the actual child request')
+  assert.equal(ctx.tools.get(name, child), undefined)
+  assert.equal((await invoke(child)).isError, true)
+  assert.equal(lead.model.current().model, 'lead-model')
+  await unmount()
+  unmount = undefined
+  assert.equal(ctx.tools.get(name, lead), undefined)
+  assert.equal(ctx.agents.get(child.id), undefined)
 })

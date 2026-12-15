@@ -1183,6 +1183,34 @@ test('profile bootstrap is idempotent and links every managed package', async ()
   }
 })
 
+test('profile bootstrap rechecks live direct links despite a current ledger and repairs only missing entries', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-live-profile-links-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dshHome = join(root, 'home')
+  const names = ['@fixture/one', '@fixture/two']
+  const packageRoots = new Map(names.map(name => [name, join(root, 'shipped', name)]))
+  for (const [name, path] of packageRoots) {
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+  }
+  const args = { dshHome, packageRoots }
+  const { profileDir } = await ensureDesktopProfile(args)
+  const [one, two] = names.map(name => join(profileDir, 'node_modules', name))
+  const retained = await readlink(two)
+  assert.equal((await ensureDesktopProfile(args)).changed, false)
+  await rm(one)
+  assert.equal((await ensureDesktopProfile(args)).changed, true)
+  assert.equal(await realpath(one), await realpath(packageRoots.get(names[0])))
+  assert.equal(await readlink(two), retained)
+  await rm(one)
+  await mkdir(one)
+  const foreign = JSON.stringify({ name: 'unrelated', version: '1.0.0' })
+  await writeFile(join(one, 'package.json'), foreign)
+  await assert.rejects(ensureDesktopProfile(args), /refusing to replace unmanaged package/u)
+  assert.equal(await readFile(join(one, 'package.json'), 'utf8'), foreign)
+  assert.equal(await readlink(two), retained)
+})
+
 test('profile bootstrap retains an indirect link to the same package and rechecks it after a change', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-indirect-profile-link-'))
   t.after(() => rm(root, { recursive: true, force: true }))

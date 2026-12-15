@@ -1,14 +1,8 @@
 /** Exercise the installed official NPM ConversationController, including its real draft registry and admission path. */
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { webcrypto } from 'node:crypto'
-import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
-import type { ConversationController } from '../src/client/index.ts'
+import { loadConversationController } from './tool-sdk-adapter.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installSendHook } from '../src/client/send-hook.ts'
-
-const require = createRequire(import.meta.url)
 
 class TestFileReader {
   onload: (() => void) | null = null
@@ -20,22 +14,7 @@ class TestFileReader {
   }
 }
 
-function loadController(): typeof ConversationController {
-  let factory: ((require: (id: string) => unknown) => { ConversationController: typeof ConversationController }) | undefined
-  runInNewContext(readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-conversation/client'), 'utf8'), {
-    window: { __ModuleLoader__: { load: (entry: { factory: typeof factory }) => { factory = entry.factory } } },
-    URL, setTimeout, clearTimeout, crypto: webcrypto, FileReader: TestFileReader, AbortController,
-  })
-  if (factory === undefined) throw new Error('published SDK did not register its client factory')
-  return factory(id => {
-    // Rendering is outside this test; the controller, registry, Cordis and
-    // snapshot store all run from the actual installed SDK.
-    if (id === '@deepseek-ai/dsh-client-ui-primitives' || id === 'react-dom') return {}
-    return require(id)
-  }).ConversationController
-}
-
-const Constructor = loadController()
+const Constructor = loadConversationController(TestFileReader)
 
 afterEach(() => vi.unstubAllGlobals())
 

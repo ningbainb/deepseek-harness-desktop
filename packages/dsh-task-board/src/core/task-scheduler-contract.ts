@@ -14,7 +14,7 @@ export const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE = 'PERSONAL_ROUTINE_
 
 export interface RoutineModelRequest {
   id: string
-  /** Host-generated sibling receipt keys to check atomically on the first delivery role. */
+  /** Mutually exclusive reviewer claims for the first admission of a delivery run. */
   deliveryClaimIds?: readonly string[]
   executionKey: string
   sessionId: string

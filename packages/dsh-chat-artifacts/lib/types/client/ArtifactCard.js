@@ -24,7 +24,7 @@ function artifactFileBase(title, t) {
     return title.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '-').slice(0, 80).trim() || t('card.preview');
 }
 function ResizeHandle({ height, onHeight, t }) {
-    const drag = useRef();
+    const drag = useRef(undefined);
     const move = (next) => onHeight(Math.min(MAX_PREVIEW_HEIGHT, Math.max(MIN_PREVIEW_HEIGHT, next)));
     return _jsx("div", { role: "separator", "aria-label": t('card.resize'), "aria-orientation": "horizontal", "aria-valuemin": MIN_PREVIEW_HEIGHT, "aria-valuemax": MAX_PREVIEW_HEIGHT, "aria-valuenow": height, tabIndex: 0, className: css.resizeHandle, onPointerDown: event => {
             if (event.button !== 0)
@@ -58,7 +58,7 @@ function ArtifactContents({ artifact, t, inputActions, expanded = false, onFulls
     const [diagram, setDiagram] = useState();
     const [diagramBusy, setDiagramBusy] = useState(false);
     const [status, setStatus] = useState();
-    const statusTimer = useRef();
+    const statusTimer = useRef(undefined);
     const currentHeight = height ?? automaticHeight;
     const mermaid = artifact.mode !== 'interactive' ? findMermaidBlock(artifact.html) : undefined;
     const mindmapMarkup = artifact.kind === 'mindmap' ? extractMindmapMarkup(artifact.html) : undefined;

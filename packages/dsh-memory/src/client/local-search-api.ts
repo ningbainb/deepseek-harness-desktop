@@ -11,6 +11,14 @@ export interface IndexStatus {
   indexing: boolean
 }
 
+export interface KnowledgeMatch {
+  id: string
+  title: string
+  excerpt: string
+  headings?: readonly string[]
+  path: string
+}
+
 export interface SessionMatch {
   sessionId: string
   seq: number

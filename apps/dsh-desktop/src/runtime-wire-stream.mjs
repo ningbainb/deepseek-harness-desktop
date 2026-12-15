@@ -1,4 +1,5 @@
 import { clientRequestSchema } from '@deepseek-ai/dsh-client-connection'
+import { isModelCatalogPath } from './model-catalog-route.mjs'
 
 async function *emptyUplink() {}
 
@@ -6,7 +7,6 @@ const CODEX_PROVIDER = 'openai-codex'
 // Address from the official pi-ai authorization service. Read only the
 // configured/kind projection, never the grant payload.
 const CODEX_CREDENTIAL_RECORD = `llm-pi-ai/${CODEX_PROVIDER}`
-const MODEL_CATALOG_PATH = '/api/session/modelCatalog'
 const SKILL_CATALOG_METHOD = 'skills/list'
 const SKILL_CATALOG_PATH = `/api/${SKILL_CATALOG_METHOD}`
 
@@ -91,7 +91,7 @@ export function fetchDesktopConnectionApi(ctx, api, request) {
   const path = new URL(request.url).pathname
   if (request.method === 'POST' && path === SKILL_CATALOG_PATH) return fetchDesktopSkillCatalog(ctx, api, request, peer)
   const response = api.fetch(request, peer)
-  if (request.method !== 'POST' || path !== MODEL_CATALOG_PATH) return response
+  if (request.method !== 'POST' || !isModelCatalogPath(path)) return response
   return Promise.resolve(response).then(result => projectDesktopModelCatalog(ctx, result))
 }
 

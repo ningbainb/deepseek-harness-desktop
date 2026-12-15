@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
-import { escapeBundlePictographs } from '../bundle-pictographs.ts'
+import { escapeBundlePictographs, escapeTemplateLineEnds } from '../bundle-pictographs.ts'
 
 it('preserves JavaScript strings, embedded data tables and literal regular expressions', () => {
   const bmp = String.fromCodePoint(0x3030)
@@ -12,6 +12,15 @@ it('preserves JavaScript strings, embedded data tables and literal regular expre
   expect(escaped).not.toContain(astral)
   expect(Array.from(runInNewContext(escaped))).toEqual([data, data, true, true])
   expect(escapeBundlePictographs(escaped, 'fixture.js')).toBe(escaped)
+})
+
+it('encodes trailing whitespace only in ordinary bundled templates without changing strings', () => {
+  const code = '[`shader \t\n#end`, `a \n${2}\t\n${3} \nb`]'
+  const escaped = escapeTemplateLineEnds(code, 'scene.js')
+  expect(escaped).not.toMatch(/[ \t]+\n/u)
+  expect(Array.from(runInNewContext(escaped))).toEqual(Array.from(runInNewContext(code)))
+  const raw = 'String.raw`a \n${2}\t\n` // leave this \n'
+  expect(escapeTemplateLineEnds(raw, 'raw.js')).toBe(raw)
 })
 
 it('keeps unrelated Unicode and refuses to change raw template or comment text', () => {

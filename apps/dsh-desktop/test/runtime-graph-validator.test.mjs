@@ -310,3 +310,91 @@ test('market preparation does not restore a link through a redirected node_modul
   })
   await assert.rejects(() => realpath(join(outside, 'protected-runtime')), { code: 'ENOENT' })
 })
+
+test('parallel protected and lockless reads stay bounded and preserve deterministic graph order', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-audit-order-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const names = Array.from({ length: 17 }, (_, index) => 'protected-' + index)
+  const community = Array.from({ length: 17 }, (_, index) => 'legacy-' + index)
+  const policy = createRuntimePackagePolicy({ desktopRuntime: names })
+  const packages = {}
+  const dependencies = {}
+  const files = new Map()
+  const roots = new Map()
+  for (const name of [...names, ...community]) {
+    const installed = join(root, 'node_modules', name)
+    files.set(join(installed, 'package.json'), { name, version: '1.0.0' })
+    roots.set(installed, installed)
+    dependencies[name] = '1.0.0'
+    if (policy.owns(name)) {
+      packages[name] = { resolvedPath: installed, realPath: installed, version: '1.0.0' }
+      dependencies[name] = 'link:' + installed.replaceAll('\\', '/')
+    }
+  }
+  let pending = 0
+  const peaks = { protected: 0, legacy: 0 }
+  const inputs = {
+    profileDir: root, policy, managedPackageNames: names, baseline: { packages, packageVersion() {} },
+    read: async path => {
+      if (path === join(root, 'package.json')) return JSON.stringify({ dependencies })
+      if (path === join(root, 'pnpm-lock.yaml')) throw Object.assign(new Error('no lock'), { code: 'ENOENT' })
+      const file = files.get(path)
+      const kind = policy.owns(file.name) ? 'protected' : 'legacy'
+      peaks[kind] = Math.max(peaks[kind], ++pending)
+      await new Promise(resolve => setImmediate(resolve))
+      pending--
+      return JSON.stringify(file)
+    },
+    inspectPath: async path => assert.ok(roots.has(path)),
+    resolveRealPath: async path => roots.get(path),
+    listDirectory: async () => [],
+  }
+  const result = await validateProtectedRuntimeGraph(inputs)
+  assert.equal(pending, 0)
+  for (const peak of Object.values(peaks)) assert.ok(peak > 1 && peak <= 8)
+  assert.deepEqual(result.protectedLinks.map(link => link.name), names.toSorted())
+  const reversed = await validateProtectedRuntimeGraph({ ...inputs, managedPackageNames: names.toReversed() })
+  assert.equal(reversed.fingerprint, result.fingerprint)
+})
+
+test('a slow earlier validation failure prevents later repair and wins over faster failures', async t => {
+  const value = await fixture({ installedVersion: '2.0.0' })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const { profileDir, baseline } = value
+  const name = 'z-omitted'
+  const target = join(profileDir, 'node_modules', name)
+  const policy = createRuntimePackagePolicy({ desktopRuntime: ['protected-runtime', name, 'zz-missing'] })
+  const applicationRoot = baseline.packages['protected-runtime'].resolvedPath
+  const path = join(profileDir, 'package.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  manifest.dependencies[name] = 'link:' + applicationRoot.replaceAll('\\', '/')
+  await writeFile(path, JSON.stringify(manifest))
+  const packages = { ...baseline.packages, [name]: baseline.packages['protected-runtime'] }
+  await assert.rejects(validateProtectedRuntimeGraph({
+    ...value, policy, baseline: { ...baseline, packages }, restoreMissingManagedLinks: true,
+    read: async (file, encoding) => {
+      if (file === join(profileDir, 'node_modules', 'protected-runtime', 'package.json')) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      return readFile(file, encoding)
+    },
+  }), { code: 'PROTECTED_PACKAGE_VERSION_CONFLICT', details: { name: 'protected-runtime', expected: '1.0.0', actual: '2.0.0' } })
+  await assert.rejects(realpath(target), { code: 'ENOENT' })
+})
+
+test('lockless nested validation wins over a later missing sibling in the same batch', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const { profileDir } = value
+  await rm(join(profileDir, 'pnpm-lock.yaml'))
+  const path = join(profileDir, 'package.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  manifest.dependencies['z-missing'] = '1.0.0'
+  await writeFile(path, JSON.stringify(manifest))
+  const parent = join(profileDir, 'node_modules', 'community-plugin')
+  const dependency = join(parent, 'node_modules', 'protected-runtime')
+  await mkdir(dependency, { recursive: true })
+  await writeFile(join(parent, 'package.json'), JSON.stringify({ name: 'community-plugin', version: '1.0.0' }))
+  await writeFile(join(dependency, 'package.json'), JSON.stringify({ name: 'protected-runtime', version: '2.0.0' }))
+  await assert.rejects(validateProtectedRuntimeGraph(value), { code: 'PROTECTED_PHYSICAL_VERSION_CONFLICT' })
+})

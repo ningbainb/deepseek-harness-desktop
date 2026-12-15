@@ -10,7 +10,7 @@
   "entries": [
     {
       "status": "supported",
-      "upstreamVersion": "0.2.3-alpha.2",
+      "upstreamVersion": "0.3.0-rc.2",
       "providerId": "dsh-cli-provider-v1",
       "desktopRange": "=8.0.0",
       "capabilities": [
@@ -55,28 +55,28 @@
           "status": "unsupported"
         }
       ],
-      "verifiedAt": "2026-12-01",
+      "verifiedAt": "2026-12-15",
       "matrixArtifact": "docs/launch/release-notes.md",
       "knownIssues": [
         "Optional M2/P2 combination, legacy team history and actual installed upgrade/rollback remain subject to executed acceptance.",
-        "The desktop uses the public DSH 0.2.3-alpha.2 SDK cohort. Package, session and native acceptance each require executed evidence.",
-        "The privacy shield targets the 0.2.3-alpha.2 service and composer contracts. The optional subprocess HTTP proxy covers clients that honor proxy settings.",
+        "The desktop uses the public DSH 0.3.0-rc.2 SDK cohort. Package, session and native acceptance each require executed evidence.",
+        "The privacy shield targets the 0.3.0-rc.2 service and composer contracts. The optional subprocess HTTP proxy covers clients that honor proxy settings.",
         "Windows results do not certify macOS/Linux; preview acceptance requires matching native workflow SHA and uploaded artifacts."
       ],
       "evidence": {
         "package": {
           "name": "@deepseek-ai/dsh",
-          "version": "0.2.3-alpha.2",
-          "integrity": "sha512-mi5hq96nk5x6HPU6gkcHSUZEKs0/xoyd8MV7GCTDpULYlcJVIUkfn5JiNv+UAMaV22VO4VQwbLWnjkFBV5b/ig==",
+          "version": "0.3.0-rc.2",
+          "integrity": "sha512-BJ0uIr5IzKTt3ngON6wwzl1SNTTmU4PMFmPO3lpaxOGgfk7Mrk765Xie+Wptmm7lK9wWVs004+iVaTmuPkAM/A==",
           "files": {
-            "package.json": "99dcfb07e68c85dd8a6c6696dec3cc48b1eb3dd07f49fa9fb69e808fe9686e3d",
-            "lib/bin.js": "b293de4609dfd0625b4e5c0a88363fb49efd7d162b41a9ac2e36a1f8e196d133"
+            "package.json": "362e3faa45ab8011a2fe5f2182f09fc5c508f4bcfeddc69fac1c16c75f273235",
+            "lib/bin.js": "d35e3bd512c438ff509e4b0d0a39fc63d07076d340ea9d6a2a848c3a7c7e74ce"
           }
         },
         "peers": {},
         "lockfile": {
           "path": "pnpm-lock.yaml",
-          "sha256": "2631c8aa65f28979eacfbc64ea549fdac7e09ee1d48944310ed01a933d6d4811"
+          "sha256": "9dc772421773c8e5372ef0af34d775cf6ce216983800c772bdf8859bbd46550c"
         },
         "slots": [
           "conversation.chat.assistant-actions",
@@ -97,6 +97,7 @@
           "conversation.session.panel.section",
           "conversation.session.panel.section.actions",
           "desktop.usage.delegated-cost",
+          "main",
           "model-preferences.menu.options",
           "model-preferences.menu.pane",
           "plugins.row.config",
@@ -109,12 +110,14 @@
           "sidebar.remote",
           "sidebar.right.pane.tab",
           "sidebar.right.tab.files.actions",
+          "sidebar.session.row.hover",
+          "sidebar.session.row.trailing",
           "tool.call.toolview",
           "web-ui.plugin.item"
         ],
         "patches": {
           "registry": "packages/dsh-desktop-compat/src/patch-registry.ts",
-          "sha256": "29b12a06e3e4de60fa2c99af1308aeefea787518307a355617251c50e89e283b",
+          "sha256": "a4db00e6ac087903266d40590f81cbcb40a0ccaffab8cf0952579081b0957f87",
           "ids": [
             "cancellation-presentation",
             "cold-blank-session-checkpoint",

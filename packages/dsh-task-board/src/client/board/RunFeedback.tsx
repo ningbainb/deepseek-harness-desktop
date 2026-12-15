@@ -4,10 +4,12 @@ import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { TaskRunCost } from './TaskRunCost.tsx'
 import { DeliveryReview, ForgetDeliveryChecks } from './DeliveryReview.tsx'
+import { useTaskEdit } from './WhaleTask.tsx'
 
 export function RunFeedback({ taskId, executionId, sessionId, startedAt, finishedAt }: RunFeedbackKey & RunFeedbackExecution) {
   const [receipt, setReceipt] = useState<RunFeedbackChange | null>()
   const [saving, setSaving] = useState(false)
+  useTaskEdit(saving)
   const [error, setError] = useState<TaskBoardKey>()
   const url = `${TASK_RUN_FEEDBACK_PATH}?${new URLSearchParams({ taskId, executionId })}`
 

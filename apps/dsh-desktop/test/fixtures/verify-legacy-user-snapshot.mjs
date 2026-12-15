@@ -5,7 +5,9 @@ import { createRequire } from 'node:module'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
-import { Session, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { PersistedSessionDataService, SessionStore } from './session-sdk-adapter.mjs'
+import { restoreFixtureHistory } from '../../scripts/conversation-history-fixture.mjs'
 import { installSessionPersistenceRecovery } from '../../../../packages/dsh-desktop-compat/lib/session-recovery.js'
 
 const appRequire = createRequire(new URL('../../package.json', import.meta.url))
@@ -18,7 +20,8 @@ const { Context } = await import(pathToFileURL(baseRequire.resolve('@deepseek-ai
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function restoreSession(handle, result) {
-  const session = Session.fromRestore(handle.id, result.events, handle.header, handle.inheritedEventCount, result.eventState, currentSessionMessageProjections)
+  assert.equal(handle.header.id, handle.id, 'the stored header must match the opened identity')
+  const session = restoreFixtureHistory(handle.header, handle.inheritedEventCount, result, currentSessionMessageProjections)
   const markerCount = result.events.at(-1)?.type === 'session/end-seed' ? 0 : 1
   assert.equal(session.firstLiveSeq, result.events.length, 'restore must keep the entire stored prefix')
   assert.equal(session.firstLifecycleSeq, result.events.length, 'resumed lifecycle begins after stored history')
@@ -118,15 +121,19 @@ try {
     const fresh = new Context()
     try {
       await fresh.plugin(JsonlSessionPersistence, { root: privateRoot, compression: 'zstd' })
+      await fresh.plugin(SessionStore)
+      for (const projection of currentSessionMessageProjections) fresh.sessions.registerMessageProjection(projection)
+      await fresh.plugin(PersistedSessionDataService)
       for (const id of workspaceIds) {
         if (!expected.has(id)) continue
         try {
-          const handle = await fresh.sessionPersistence.open(id, 'read')
-          try {
-            assert.equal(handle.header.version, SESSION_FORMAT_VERSION)
-            assert.equal(digest(JSON.stringify((await handle.read()).events)), expected.get(id).digest)
-            summary.reopened += 1
-          } finally { await handle.close() }
+          const data = await fresh.sessionData.open(id, { mode: 'read' })
+          assert.equal(data.header.version, SESSION_FORMAT_VERSION)
+          // A read-only RC1 view may synthesize interrupted-turn closers. Only
+          // the persisted prefix belongs in the byte-for-byte history check.
+          assert.equal(data.persistedEventCount, expected.get(id).length)
+          assert.equal(digest(JSON.stringify(await data.readEvents(0, data.persistedEventCount))), expected.get(id).digest)
+          summary.reopened += 1
         } catch (error) {
           report.failures.push({ home: name, phase: 'fresh-read', name: error.name, code: error.code ?? null })
         }

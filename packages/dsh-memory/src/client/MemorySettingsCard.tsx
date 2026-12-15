@@ -141,7 +141,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [expiryNow, setExpiryNow] = useState(Date.now)
-  const pendingRead = useRef<AbortController>()
+  const pendingRead = useRef<AbortController>(undefined)
   const mounted = useRef(false)
   const content = useRef<HTMLTextAreaElement>(null)
   const expiryInput = useRef<HTMLInputElement>(null)

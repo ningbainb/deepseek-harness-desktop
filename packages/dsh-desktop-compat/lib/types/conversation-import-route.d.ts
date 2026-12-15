@@ -1,7 +1,8 @@
 /** Loopback-only Host route for importing an external transcript as a DSH session. */
 import type { Context } from '@deepseek-ai/cordis';
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver';
-import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import { SessionId, type Session, type SessionEvent, type SessionStore } from '@deepseek-ai/dsh-session';
+import type { SessionDataService } from '@deepseek-ai/dsh-session-data';
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 export declare const DESKTOP_CONVERSATION_IMPORT_PATH = "/desktop/conversation-import";
 type ImportFailure = {
@@ -35,10 +36,23 @@ type SessionTitleAuthority = {
         title?: string;
     };
 };
-type ConversationImportContext = Pick<Context, 'sessions' | 'workspaceRegistry'> & {
+type ImportSessionOptions = {
+    seed: readonly SessionEvent[];
+    meta: {
+        cwd: string;
+        createdAt?: number;
+    };
+};
+type LegacyStore = Pick<SessionStore, 'get' | 'flush'> & Partial<Pick<SessionStore, 'enter' | 'announce'>> & {
+    prepare?(id: SessionId | undefined, options: ImportSessionOptions): Session;
+    create?(id: SessionId | undefined, options: ImportSessionOptions): Session;
+};
+type ConversationImportContext = Pick<Context, 'workspaceRegistry'> & {
+    sessions: SessionStore | LegacyStore;
     get?: (name: string, strict?: boolean) => unknown;
     sessionTitle?: SessionTitleAuthority;
     sessionPersistence?: SessionPersistence;
+    sessionData?: Pick<SessionDataService, 'create'>;
 };
 declare function normalizeRequest(value: unknown): {
     projectCwd: string;

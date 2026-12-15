@@ -6,6 +6,7 @@ import {
 import type { RunFeedbackKey } from '../../core/run-feedback.ts'
 import { TASK_SKILL_EVALUATIONS_PATH } from '../../core/skill-evaluation.ts'
 import { t, taskBoardLanguage, type TaskBoardKey } from '../locales.ts'
+import { useTaskEdit } from './WhaleTask.tsx'
 import css from '../board.module.css'
 import { deliveryCopy } from './delivery-copy.ts'
 import styles from './DeliveryReview.module.css'
@@ -37,7 +38,7 @@ function FileChecks({ criteria, fields }: { criteria: DeliveryCriteria; fields: 
   const labels = deliveryCopy()
   const input = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLButtonElement>(null)
-  const reader = useRef<FileReader>()
+  const reader = useRef<FileReader>(undefined)
   const [file, setFile] = useState<LocalFile | 'fileReading' | 'fileType' | 'fileLarge' | 'fileError' | 'fileEmpty'>()
   const cancel = () => {
     const active = reader.current
@@ -217,7 +218,7 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
   const [operation, setOperation] = useState<'review' | 'save'>()
   const busy = operation !== undefined
   const providerReady = !!provider && providers.includes(provider)
-  const pending = useRef<AbortController>()
+  const pending = useRef<AbortController>(undefined)
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
     if (!visible && forgotten) { setDraft(undefined); setForgotten(false) }
@@ -251,6 +252,7 @@ function ReviewEditor({ url, evidence, providers, checklist, visible, onSaved }:
   }
   const rules = { ...criteria, fields: criteria.json ? fields : '' }
   const unchanged = saved?.rules?.terms === rules.terms && saved.rules.json === rules.json && saved.rules.fields === rules.fields
+  useTaskEdit(busy || manual !== undefined || (!!draft && !unchanged))
   const remember = async (forget: boolean) => {
     if (!saved || conflict || pending.current) return
     const request = pending.current = new AbortController()
@@ -408,7 +410,7 @@ export function ForgetDeliveryChecks({ taskId }: { taskId: string }) {
   const url = DELIVERY_PATH + '?' + new URLSearchParams({ taskId, forget: '1' })
   const [token, setToken] = useState<string>()
   const [status, setStatus] = useState<'busy' | 'checksRemoved' | 'removeFailed'>()
-  const request = useRef<AbortController>()
+  const request = useRef<AbortController>(undefined)
   const labels = deliveryCopy()
   useEffect(() => {
     setToken(undefined)

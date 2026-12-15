@@ -53,6 +53,37 @@
   pointer-events: none;
 }
 
+.starterGroup {
+  display: contents;
+}
+
+.starterGroup:has(> .draftBar) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width, 720px);
+}
+
+.draftBar {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width, 720px);
+  padding: 8px 4px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.draftBar > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .starterDock {
   width: 100%;
   max-width: var(--dsh-composer-card-max-width, 720px);
@@ -63,6 +94,14 @@
   gap: 8px;
   padding-top: 10px;
   transition: opacity 160ms ease;
+}
+
+.starterDock[data-dsh-office-starter-dock] .starterPill {
+  max-width: 100%;
+  min-height: 30px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .starterDock[data-subdued="true"] {

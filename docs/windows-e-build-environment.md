@@ -16,7 +16,9 @@ pnpm desktop:regression:e2e
 
 `pnpm desktop:pack` 会把环境脚本的 `ELECTRON_CACHE` 显式传给 electron-builder 的下载缓存选项，保留官方校验。直接调用 electron-builder 时也需传入 `--config.electronDownload.cache=$env:ELECTRON_CACHE`；其下载器不会自行读取 Electron 安装器使用的缓存环境变量。
 
-Node.js 和 pnpm 的版本要求见根 [package.json](../package.json) 的 `engines.node` 与 `packageManager`。环境脚本优先使用缓存中的 `tools\node-v24.19.0\node.exe` 和 `tools\pnpm-11.22.0`，也可以使用 PATH 上的工具。脚本在安装依赖前核对实际 Node.js 版本。
+从源码构建需要 Node.js `^24.22.3 || >=26.13.1` 和 pnpm `11.22.0`，版本依据是根 [package.json](../package.json) 的 `engines.node` 与 `packageManager`。环境脚本优先使用共享构建目录下的 `tools\node-v24.22.3\node.exe` 和 `tools\pnpm-11.22.0\node_modules\.bin\pnpm.cmd`。缺少其中一项时，脚本从 PATH 查找对应工具，并在安装依赖前核对实际 Node.js 版本。
+
+8.0.0 开发版的 [Electron 44.11.5](https://releases.electronjs.org/release/v44.11.5) 内置 Node.js `24.22.3`。使用桌面安装包的用户无需另装构建工具。
 
 ## 空间控制
 

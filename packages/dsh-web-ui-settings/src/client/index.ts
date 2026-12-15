@@ -25,6 +25,7 @@ import { WebUiSettingsBinder } from './compat-settings-scope.ts'
 import { ChatGptAuthSection } from './ChatGptAuthSection.tsx'
 import { WebUIPluginsSection } from './WebUIPluginsCard.tsx'
 import { registerComposerDelivery } from './ComposerDeliveryMenu.tsx'
+import { installSessionDraftIndicator } from './SessionDraftIndicator.tsx'
 import { registerSessionAsideCommands } from './session-aside-commands.ts'
 import { ModelAdvancedEntry } from './ModelAdvancedEntry.tsx'
 import { installDesktopNativeSettings, openDesktopNativeSettings } from './desktop-native-settings.tsx'
@@ -37,6 +38,7 @@ import { createPluginOptionsDirectory } from './plugin-options-directory.ts'
 import { createSchemaOptions } from './plugin-schema-options.ts'
 import { projectCopy } from './ProjectDialog.tsx'
 import { installBrowserClose, installProjectDialog } from './desktop-interactions.tsx'
+import { installWorkspaceDirectoryFlow } from './WorkspaceDirectoryFlow.tsx'
 import { protectDirectoryEditorFocus } from './directory-editor-focus.ts'
 import { installDesktopAppearance } from './desktop-appearance.ts'
 import { installAccountRelayRecommendation } from './account-relay-recommendation.ts'
@@ -128,7 +130,14 @@ export function apply(ctx: ClientContext): void {
     ctx.effect(() => {
       const openPrivacy = () => { openDesktopNativeSettings('privacy-shield') }
       window.addEventListener('dsh-privacy-shield:open-settings', openPrivacy)
-      return () => window.removeEventListener('dsh-privacy-shield:open-settings', openPrivacy)
+      const openModels = () => { openDesktopNativeSettings('models') }
+      window.addEventListener('dsh-model-preferences:open-settings', openModels)
+      document.documentElement.dataset.dshModelSettings = 'ready'
+      return () => {
+        delete document.documentElement.dataset.dshModelSettings
+        window.removeEventListener('dsh-model-preferences:open-settings', openModels)
+        window.removeEventListener('dsh-privacy-shield:open-settings', openPrivacy)
+      }
     })
     ctx.effect(() => installSettingsOnboardingPriority(ctx.slots, () => ctx.locale.getSnapshot().active), 'web-ui-settings: settings interaction before automatic onboarding')
     ctx.effect(() => installDesktopNativeSettings(ctx), 'web-ui-settings: native desktop preferences')
@@ -147,8 +156,9 @@ export function apply(ctx: ClientContext): void {
     ctx.effect(() => installBrowserClose(document), 'web-ui-settings: browser close action')
     ctx.inject?.(['workspaces', 'sessions', 'uiWorkspace'], scope => {
       scope.effect(() => installProjectDialog(scope as ClientContext), 'web-ui-settings: project dialog')
+      scope.effect(() => installWorkspaceDirectoryFlow(scope), 'web-ui-settings: workspace directory picker')
     })
-    ctx.inject?.(['slots', 'locale', 'uiWorkspace', 'sessions'], scope => {
+    ctx.inject?.(['slots', 'locale', 'uiWorkspace', 'sessions', 'workspaces', 'conversation'], scope => {
       scope.effect(() => registerOfficeAppsIntegration(scope, {
         zh: workModeZh,
         en: workModeEn,
@@ -175,7 +185,10 @@ export function apply(ctx: ClientContext): void {
   }
   ctx.effect(() => ctx.locale.register('desktop-project', projectCopy), 'web-ui-settings: project dictionaries')
   ctx.effect(() => ctx.locale.register('web-ui-plugins', { zh, en }), 'web-ui-settings: dictionaries')
-  if (!dockSetting) ctx.inject(['conversation', 'sessions'], scope => { registerComposerDelivery(scope) })
+  if (!dockSetting) ctx.inject(['conversation', 'sessions'], scope => {
+    scope.effect(() => registerComposerDelivery(scope), 'web-ui-settings: composer actions and transient side drafts')
+    scope.effect(() => installSessionDraftIndicator(scope), 'web-ui-settings: show unsent drafts in the session list')
+  })
   if (!dockSetting) ctx.inject(['commandUi', 'inputTriggers', 'conversation', 'sessions'], registerSessionAsideCommands)
   const desktopHost = window as Window & { dshDesktop?: unknown; dshDesktopTransport?: unknown }
   if (desktopHost.dshDesktop || desktopHost.dshDesktopTransport) {

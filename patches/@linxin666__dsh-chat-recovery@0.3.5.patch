@@ -1,7 +1,7 @@
 diff --git a/lib/client.js b/lib/client.js
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -26,79 +26,53 @@
+@@ -26,78 +26,106 @@ window.__ModuleLoader__.load({
  		* @param workspaces - the workspaces service.
  		* @param cwd - the source session's workspace directory.
  		*/
@@ -11,7 +11,11 @@ diff --git a/lib/client.js b/lib/client.js
 -			if (workspaceId === void 0) workspaceId = (await workspaces.create({ path: cwd })).workspaceId;
 -			return workspaces.connectWorkspace(workspaceId);
 +		function currentSessionId(snapshot) {
-+		  return Object.values(snapshot.byId ?? {}).find(row => (row.retainedBy?.mainView ?? 0) > 0)?.id ?? snapshot.current;
++		    const rows = Object.values(snapshot.byId).filter(row => (row.retainedBy?.mainView ?? 0) > 0);
++		    if (!rows.length)
++		        return snapshot.current;
++		    if (rows.length === 1 && snapshot.ids.includes(rows[0].id))
++		        return rows[0].id;
  		}
 -		/**
 -		* Fill the supervisor ports from the live services.
@@ -53,11 +57,16 @@ diff --git a/lib/client.js b/lib/client.js
 -					};
 -				}
 -			};
-+		function recoverySnapshot(binding, conversations) {
-+		  const chat = conversations.binding(binding).target("chat").getSnapshot();
-+		  if (chat === void 0) return void 0;
-+		  const session = binding.session.getSnapshot();
-+		  return { ...chat.legacy, sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError };
++		function currentBinding(sessions, id) {
++		    const list = sessions.list.getSnapshot();
++		    const binding = sessions.binding(id);
++		    const state = binding?.session.getSnapshot();
++		    if (list.phase !== 'ready' || !list.ids.includes(id) || currentSessionId(list) !== id
++		        || binding?.sessionId !== id || state?.sessionId !== id || state.removed || state.running
++		        || list.byId[id]?.running || (state.subagent && state.subagent.address.mode !== 'continuable')) {
++		        throw new Error('The conversation changed before recovery.');
++		    }
++		    return binding;
  		}
 -		/**
 -		* Edit submission: fork a child from the history prefix before the edited
@@ -84,48 +93,92 @@ diff --git a/lib/client.js b/lib/client.js
 -				}], "queue");
 -				if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
 -			};
++		async function checkedChild(sessions, workspaces, sourceId, create) {
++		    if (!sourceId)
++		        throw new Error('No active conversation.');
++		    const source = currentBinding(sessions, sourceId);
++		    const before = new Set(sessions.list.getSnapshot().ids);
++		    const valid = () => !workspaces.list.getSnapshot().archivedSessionIds.includes(sourceId);
++		    if (!valid())
++		        throw new Error('The conversation was archived.');
++		    const child = await create();
++		    if (!child || child === sourceId || before.has(child)
++		        || !sessions.list.getSnapshot().ids.includes(child) || !valid() || currentBinding(sessions, sourceId) !== source) {
++		        throw new Error('The recovery session is no longer available.');
++		    }
++		    return child;
++		}
++		function recoverySnapshot(binding, conversations) {
++		    const chat = conversations.binding(binding).target('chat').getSnapshot();
++		    if (chat === undefined)
++		        return undefined;
++		    const session = binding.session.getSnapshot();
++		    return { ...chat.legacy, sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError };
++		}
 +		async function connectBlank(sessions, workspaces, cwd) {
-+		  if (cwd === void 0 || cwd === "") throw new Error("source session has no workspace directory");
-+		  let workspaceId = workspaces.list.getSnapshot().items.find(item => item.path === cwd)?.workspaceId;
-+		  if (workspaceId === void 0) workspaceId = (await workspaces.create({ path: cwd })).workspaceId;
-+		  return sessions.create({ workspaceId, cwd });
- 		}
++		    if (cwd === undefined || cwd === '')
++		        throw new Error('source session has no workspace directory');
++		    const list = sessions.list.getSnapshot();
++		    const sourceId = currentSessionId(list);
++		    const items = workspaces.list.getSnapshot().items;
++		    const owners = sourceId && list.byId[sourceId]?.cwd === cwd ? items.filter(item => item.sessionIds.includes(sourceId)) : [];
++		    const candidates = owners.length ? owners : items.filter(item => item.path === cwd);
++		    if (candidates.length > 1)
++		        throw new Error('The workspace is ambiguous.');
++		    let workspaceId = candidates[0]?.workspaceId;
++		    if (workspaceId === undefined)
++		        workspaceId = (await workspaces.create({ path: cwd })).workspaceId;
++		    return sessions.create({ workspaceId, cwd });
++		}
 +		async function promptRetained(sessions, id, text) {
-+		  return sessions.using(id, { source: "controllerOperation" }, async reference => {
-+		    await reference.ready;
-+		    return reference.binding.session.prompt([{ type: "text", text }], "queue");
-+		  });
++		    return sessions.using(id, { source: 'controllerOperation' }, async (reference) => {
++		        await reference.ready;
++		        const binding = currentBinding(sessions, id);
++		        if (reference.sessionId !== id || reference.binding !== binding)
++		            throw new Error('The recovery binding changed.');
++		        return binding.session.prompt([{ type: 'text', text }], 'queue');
++		    });
 +		}
 +		function createRetryPorts(sessions, workspaces, conversations, navigation) {
-+		  return {
-+		    currentId: () => currentSessionId(sessions.list.getSnapshot()),
-+		    snapshot: id => { const binding = sessions.binding(id); return binding === void 0 ? void 0 : recoverySnapshot(binding, conversations); },
-+		    cwdOf: id => sessions.list.getSnapshot().byId[id]?.cwd,
-+		    fork: opts => sessions.fork(opts),
-+		    connectBlank: cwd => connectBlank(sessions, workspaces, cwd),
-+		    open: id => navigation.openSession(id),
-+		    prompt: async (id, text) => {
-+		      const result = await promptRetained(sessions, id, text);
-+		      return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message };
-+		    },
-+		    schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); }
-+		  };
++		    // RC1 retains the new main view before releasing the previous one.
++		    let opening;
++		    return {
++		        currentId: () => opening ?? currentSessionId(sessions.list.getSnapshot()),
++		        snapshot: id => { const binding = sessions.binding(id); return binding === undefined ? undefined : recoverySnapshot(binding, conversations); },
++		        cwdOf: id => sessions.list.getSnapshot().byId[id]?.cwd,
++		        fork: opts => checkedChild(sessions, workspaces, opts.sessionId, () => sessions.fork(opts)),
++		        connectBlank: cwd => checkedChild(sessions, workspaces, currentSessionId(sessions.list.getSnapshot()), () => connectBlank(sessions, workspaces, cwd)),
++		        open: id => {
++		            opening = id;
++		            try {
++		                navigation.openSession(id);
++		            }
++		            finally {
++		                opening = undefined;
++		            }
++		        },
++		        prompt: async (id, text) => {
++		            const result = await promptRetained(sessions, id, text);
++		            return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message };
++		        },
++		        schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
++		    };
 +		}
 +		function createSubmitEdit(sessions, workspaces, navigation) {
-+		  return async input => {
-+		    const cwd = sessions.list.getSnapshot().byId[input.sessionId]?.cwd;
-+		    const targetId = input.forkAtSeq === null
-+		      ? await connectBlank(sessions, workspaces, cwd)
-+		      : await sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true });
-+		    navigation.openSession(targetId);
-+		    const result = await promptRetained(sessions, targetId, input.editedText);
-+		    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
-+		  };
-+		}
++		    return async (input) => {
++		        const cwd = sessions.list.getSnapshot().byId[input.sessionId]?.cwd;
++		        const targetId = await checkedChild(sessions, workspaces, input.sessionId, () => input.forkAtSeq === null
++		            ? connectBlank(sessions, workspaces, cwd)
++		            : sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true }));
++		        navigation.openSession(targetId);
++		        const result = await promptRetained(sessions, targetId, input.editedText);
++		        if (!result.ok)
++		            throw new Error(`${result.error.code}: ${result.error.message}`);
++		    };
+ 		}
  		//#endregion
  		//#region src/core/transcript.ts
- 		/**
-@@ -824,17 +798,20 @@
+@@ -824,17 +852,20 @@ window.__ModuleLoader__.load({
  		* returns null wherever nothing applies.
  		*/
  		const TurnActionsView = (0, react.memo)(function TurnActionsView(props) {
@@ -151,7 +204,7 @@ diff --git a/lib/client.js b/lib/client.js
  			const retryState = (0, react.useSyncExternalStore)(supervisor.subscribe, supervisor.getSnapshot);
  			const canEdit = target !== null && target.turn === turn && !running;
  			const busy = retryState.phase === "waiting" || retryState.phase === "running";
-@@ -953,12 +930,11 @@
+@@ -953,12 +984,11 @@ window.__ModuleLoader__.load({
  		/**
  		* Composer dock entry: the retry status row (current attempt count, wait
  		* state, final failure reason, cancel / retry-now controls). Registered into
@@ -166,7 +219,7 @@ diff --git a/lib/client.js b/lib/client.js
  			if (!(state.phase === "waiting" && (state.targetId ?? state.sourceId) === sessionId || state.phase === "running" && state.targetId === sessionId || (state.phase === "failed" || state.phase === "exhausted") && state.sourceId === sessionId)) return null;
  			const cancelButton = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
  				type: "button",
-@@ -1158,7 +1134,9 @@
+@@ -1158,7 +1188,9 @@ window.__ModuleLoader__.load({
  			"slots",
  			"locale",
  			"sessions",
@@ -177,7 +230,7 @@ diff --git a/lib/client.js b/lib/client.js
  		];
  		/**
  		* Register the chat-recovery surface and start the retry supervisor.
-@@ -1170,44 +1148,52 @@
+@@ -1170,44 +1202,52 @@ window.__ModuleLoader__.load({
  			ctx.effect(() => releaseChatRecoveryApply, "chat-recovery: apply claim");
  			ctx.effect(() => {
  				try {
@@ -242,7 +295,7 @@ diff --git a/lib/client.js b/lib/client.js
  						locale: NS,
  						inject: () => ({
  							supervisor,
-@@ -1219,10 +1205,10 @@
+@@ -1219,10 +1259,10 @@ window.__ModuleLoader__.load({
  					return () => {};
  				}
  			});
@@ -258,7 +311,7 @@ diff --git a/lib/client.js b/lib/client.js
 diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 --- a/src/client/wiring.ts
 +++ b/src/client/wiring.ts
-@@ -1,94 +1,63 @@
+@@ -1,94 +1,104 @@
 -/**
 - * Runtime wiring: fills the framework-free supervisor ports and the edit
 - * submission path with the real client services (ctx.sessions / ctx.workspaces).
@@ -287,17 +340,49 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 -export async function connectBlank(workspaces: IWorkspaces, cwd: string | undefined): Promise<SessionId> {
 -  if (cwd === undefined || cwd === '') {
 -    throw new Error('source session has no workspace directory')
--  }
++export function currentSessionId(snapshot: SessionListState): SessionId | undefined {
++  const rows = Object.values(snapshot.byId).filter(row => (row.retainedBy?.mainView ?? 0) > 0)
++  if (!rows.length) return (snapshot as SessionListState & { current?: SessionId }).current
++  if (rows.length === 1 && snapshot.ids.includes(rows[0]!.id)) return rows[0]!.id
++}
++
++function currentBinding(sessions: ISessions, id: SessionId) {
++  const list = sessions.list.getSnapshot()
++  const binding = sessions.binding(id)
++  const state = binding?.session.getSnapshot()
++  if (list.phase !== 'ready' || !list.ids.includes(id) || currentSessionId(list) !== id
++    || binding?.sessionId !== id || state?.sessionId !== id || state.removed || state.running
++    || list.byId[id]?.running || (state.subagent && state.subagent.address.mode !== 'continuable')) {
++    throw new Error('The conversation changed before recovery.')
+   }
 -  const items = workspaces.list.getSnapshot().items
 -  let workspaceId: WorkspaceId | undefined = items.find((item) => item.path === cwd)?.workspaceId
 -  if (workspaceId === undefined) {
 -    const view = await workspaces.create({ path: cwd })
 -    workspaceId = view.workspaceId
--  }
++  return binding
++}
++
++async function checkedChild(sessions: ISessions, workspaces: IWorkspaces, sourceId: SessionId | undefined, create: () => Promise<SessionId>) {
++  if (!sourceId) throw new Error('No active conversation.')
++  const source = currentBinding(sessions, sourceId)
++  const before = new Set(sessions.list.getSnapshot().ids)
++  const valid = () => !workspaces.list.getSnapshot().archivedSessionIds.includes(sourceId)
++  if (!valid()) throw new Error('The conversation was archived.')
++  const child = await create()
++  if (!child || child === sourceId || before.has(child)
++    || !sessions.list.getSnapshot().ids.includes(child) || !valid() || currentBinding(sessions, sourceId) !== source) {
++    throw new Error('The recovery session is no longer available.')
+   }
 -  return workspaces.connectWorkspace(workspaceId)
-+export function currentSessionId(snapshot: SessionListState): SessionId | undefined {
-+  return Object.values(snapshot.byId).find(row => (row.retainedBy?.mainView ?? 0) > 0)?.id
-+    ?? (snapshot as SessionListState & { current?: SessionId }).current
++  return child
++}
++
++export function recoverySnapshot(binding: SessionBinding, conversations: UiConversation): RecoverySnapshot | undefined {
++  const chat = conversations.binding(binding).target('chat').getSnapshot()
++  if (chat === undefined) return undefined
++  const session = binding.session.getSnapshot()
++  return { ...chat.legacy, sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }
  }
  
 -/**
@@ -306,16 +391,15 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 - * @param workspaces - the workspaces service.
 - */
 -export function createRetryPorts(sessions: ISessions, workspaces: IWorkspaces): RetryPorts {
-+export function recoverySnapshot(binding: SessionBinding, conversations: UiConversation): RecoverySnapshot | undefined {
-+  const chat = conversations.binding(binding).target('chat').getSnapshot()
-+  if (chat === undefined) return undefined
-+  const session = binding.session.getSnapshot()
-+  return { ...chat.legacy, sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }
-+}
-+
 +export async function connectBlank(sessions: ISessions, workspaces: IWorkspaces, cwd: string | undefined): Promise<SessionId> {
 +  if (cwd === undefined || cwd === '') throw new Error('source session has no workspace directory')
-+  let workspaceId = workspaces.list.getSnapshot().items.find(item => item.path === cwd)?.workspaceId
++  const list = sessions.list.getSnapshot()
++  const sourceId = currentSessionId(list)
++  const items = workspaces.list.getSnapshot().items
++  const owners = sourceId && list.byId[sourceId]?.cwd === cwd ? items.filter(item => item.sessionIds.includes(sourceId)) : []
++  const candidates = owners.length ? owners : items.filter(item => item.path === cwd)
++  if (candidates.length > 1) throw new Error('The workspace is ambiguous.')
++  let workspaceId = candidates[0]?.workspaceId
 +  if (workspaceId === undefined) workspaceId = (await workspaces.create({ path: cwd })).workspaceId
 +  return sessions.create({ workspaceId, cwd })
 +}
@@ -323,11 +407,15 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 +export async function promptRetained(sessions: ISessions, id: SessionId, text: string) {
 +  return sessions.using(id, { source: 'controllerOperation' }, async reference => {
 +    await reference.ready
-+    return reference.binding.session.prompt([{ type: 'text', text }], 'queue')
++    const binding = currentBinding(sessions, id)
++    if (reference.sessionId !== id || reference.binding !== binding) throw new Error('The recovery binding changed.')
++    return binding.session.prompt([{ type: 'text', text }], 'queue')
 +  })
 +}
 +
 +export function createRetryPorts(sessions: ISessions, workspaces: IWorkspaces, conversations: UiConversation, navigation: UiWorkspace): RetryPorts {
++  // RC1 retains the new main view before releasing the previous one.
++  let opening: SessionId | undefined
    return {
 -    currentId: () => sessions.list.getSnapshot().current,
 -    snapshot: (id) => sessions.binding(id)?.session.getSnapshot(),
@@ -336,13 +424,16 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 -    connectBlank: (cwd) => connectBlank(workspaces, cwd),
 -    open: (id) => {
 -      sessions.open(id)
--    },
-+    currentId: () => currentSessionId(sessions.list.getSnapshot()),
++    currentId: () => opening ?? currentSessionId(sessions.list.getSnapshot()),
 +    snapshot: id => { const binding = sessions.binding(id); return binding === undefined ? undefined : recoverySnapshot(binding, conversations) },
 +    cwdOf: id => sessions.list.getSnapshot().byId[id]?.cwd,
-+    fork: opts => sessions.fork(opts),
-+    connectBlank: cwd => connectBlank(sessions, workspaces, cwd),
-+    open: id => navigation.openSession(id),
++    fork: opts => checkedChild(sessions, workspaces, opts.sessionId, () => sessions.fork(opts)),
++    connectBlank: cwd => checkedChild(sessions, workspaces, currentSessionId(sessions.list.getSnapshot()),
++      () => connectBlank(sessions, workspaces, cwd)),
++    open: id => {
++      opening = id
++      try { navigation.openSession(id) } finally { opening = undefined }
+     },
      prompt: async (id, text) => {
 -      const binding = sessions.binding(id)
 -      if (binding === undefined) {
@@ -351,15 +442,15 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 -      const result = await binding.session.prompt([{ type: 'text', text }], 'queue')
 -      if (result.ok) return { ok: true }
 -      return { ok: false, code: result.error.code, message: result.error.message }
-+      const result = await promptRetained(sessions, id, text)
-+      return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message }
-     },
+-    },
 -    schedule: (fn, ms) => {
 -      const timer = setTimeout(fn, ms)
 -      return () => {
 -        clearTimeout(timer)
 -      }
--    },
++      const result = await promptRetained(sessions, id, text)
++      return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message }
+     },
 +    schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer) },
    }
  }
@@ -385,14 +476,16 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 +export function createSubmitEdit(sessions: ISessions, workspaces: IWorkspaces, navigation: UiWorkspace) {
    return async (input: SubmitEditInput): Promise<void> => {
      const cwd = sessions.list.getSnapshot().byId[input.sessionId]?.cwd
-     const targetId = input.forkAtSeq === null
+-    const targetId = input.forkAtSeq === null
 -      ? await connectBlank(workspaces, cwd)
-+      ? await connectBlank(sessions, workspaces, cwd)
-       : await sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true })
+-      : await sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true })
 -    sessions.open(targetId)
 -    const binding = sessions.binding(targetId)
 -    if (binding === undefined) throw new Error('edited branch is not available')
 -    const result = await binding.session.prompt([{ type: 'text', text: input.editedText }], 'queue')
++    const targetId = await checkedChild(sessions, workspaces, input.sessionId, () => input.forkAtSeq === null
++      ? connectBlank(sessions, workspaces, cwd)
++      : sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true }))
 +    navigation.openSession(targetId)
 +    const result = await promptRetained(sessions, targetId, input.editedText)
      if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
@@ -872,20 +965,21 @@ diff --git a/package.json b/package.json
      }
    },
    "peerDependencies": {
-     "react": "^18.2.0",
+-    "react": "^18.2.0",
 -    "react-dom": "^18.2.0"
-+    "react-dom": "^18.2.0",
-+    "@deepseek-ai/dsh-api-session-controller": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-api-workspace-controller": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-chat": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-session": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-session": "^0.2.0-rc.2",
-+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2"
++    "react": "^18.2.0 || ^19.3.1",
++    "react-dom": "^18.2.0 || ^19.3.1",
++    "@deepseek-ai/dsh-api-session-controller": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-api-workspace-controller": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-chat": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-session": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-session": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2"
    },
    "devDependencies": {
 -    "@deepseek-ai/cordis": "^4.0.1",

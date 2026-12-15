@@ -55,11 +55,15 @@ export function makeLiveStatsRoutes(options: {
           return
         }
         try {
+          const query = new URL(req.url ?? '', 'http://127.0.0.1').searchParams
+          if (query.get('view') === 'latest') {
+            writeJson(res, 200, { ok: true, day: ledger.getLatestUsageDay() })
+            return
+          }
           const summary = ledger.getSummary()
           let delegatedCost: DelegatedCostEstimate | undefined
           try {
-            const url = new URL(req.url ?? '', 'http://127.0.0.1')
-            if (url.searchParams.get('delegatedCost') === '1') delegatedCost = readDelegatedCost?.()
+            if (query.get('delegatedCost') === '1') delegatedCost = readDelegatedCost?.()
           } catch {
             // A private receipt failure does not make legacy usage unavailable.
           }

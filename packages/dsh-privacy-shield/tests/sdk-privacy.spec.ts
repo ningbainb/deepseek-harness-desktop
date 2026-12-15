@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
+import { FixtureSessionData, SessionStore, enterFixtureSession } from '../../../shared/tests/session-fixture.ts'
 import { installPromptPrivacy } from '../src/prompt-privacy.ts'
 import { installSensitiveReads } from '../src/sensitive-reads.ts'
 
@@ -26,11 +27,13 @@ it('applies real SDK approval decisions to native tool dispatch and idle workspa
   let endpoint = 'https://example.invalid'
   try {
     await writeFile(secretPath, fixture)
-    for (const name of ['dsh-session', 'dsh-session-projection', 'dsh-system-prompt', 'dsh-user-approval', 'dsh-fs-local']) {
+    await ctx.plugin(FixtureSessionData)
+    await ctx.plugin(SessionStore)
+    for (const name of ['dsh-session-projection', 'dsh-system-prompt', 'dsh-user-approval', 'dsh-fs-local']) {
       const service = await moduleOf('@deepseek-ai/' + name, name === 'dsh-user-approval' ? createRequire(import.meta.url) : sdk)
       await ctx.plugin(service.default)
     }
-    const session = ctx.sessions.create(undefined, { meta: { cwd: root } })
+    const session = enterFixtureSession(ctx, undefined, { meta: { cwd: root } })
     const agent = { session }
     ctx.provide('desktopPrivacyShield', { getConfig: () => ({ environment: { foldUserHomeInPrompts: true, protectSensitivePaths: true } }),
       record: (...fields: unknown[]) => audit.push(fields) })
@@ -56,7 +59,7 @@ it('applies real SDK approval decisions to native tool dispatch and idle workspa
 
     const tools = await moduleOf('@deepseek-ai/dsh-tools', desktop)
     await ctx.plugin(tools.default)
-    await ctx.plugin(await moduleOf('@deepseek-ai/dsh-tool-executor-native'))
+    await ctx.plugin(await moduleOf('@deepseek-ai/dsh-tool-registry-native'))
     const { ToolExecutionPipeline } = await moduleOf('@deepseek-ai/dsh-tools/pipeline', desktop)
     const definition = {
       name: 'fixture_read', description: 'Return a fixture path', parameters: { file_path: { type: 'string' } },

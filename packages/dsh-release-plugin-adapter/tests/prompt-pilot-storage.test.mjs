@@ -323,6 +323,35 @@ test('hydration, preferences and switching do not send a prediction, fresh turns
 })
 
 const loadSource = (sources, path) => import('data:text/javascript;base64,' + Buffer.from(sources.get(path)).toString('base64'))
+test('both Prompt Pilot catalog entry points prefer the models service and support older hosts', async () => {
+  const core = await loadSource(candidate, 'core.js')
+  const transport = await loadSource(candidate, 'transport.js')
+  const catalog = { groups: [{ id: 'mock', models: [] }], failures: [] }
+  const calls = []
+  let models = { async catalog() { calls.push('models'); return catalog } }
+  const ctx = {
+    get: name => name === 'modelController' ? models : undefined,
+    sessionController: { async modelCatalog() { calls.push('legacy'); return catalog } },
+  }
+  const operations = core.createOperations(ctx)
+  const route = transport.createCatalogRoute(ctx)
+  const tool = () => operations.run({ action: 'catalog' }, { id: 'fixture', session: {} })
+  try {
+    assert.deepEqual(await tool(), catalog)
+    assert.deepEqual(await (await route.fetch()).json(), catalog)
+    models = { async catalog() { throw new Error('refused') } }
+    assert.equal((await tool()).ok, false)
+    assert.equal((await route.fetch()).status, 500)
+    assert.deepEqual(calls, ['models', 'models'])
+    models = undefined
+    assert.deepEqual(await tool(), catalog)
+    assert.deepEqual(await (await route.fetch()).json(), catalog)
+    assert.deepEqual(calls, ['models', 'models', 'legacy', 'legacy'])
+  } finally {
+    operations.dispose()
+  }
+})
+
 async function predictionHost(sources) {
   const core = await loadSource(sources, 'core.js'), transport = await loadSource(sources, 'transport.js')
   let state = core.initialState(), seq = 0, resolves = 0

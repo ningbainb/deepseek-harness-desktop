@@ -55,6 +55,7 @@ async function runtime(initial: ValueModeConfig) {
   }
   const defaultModelScope = { getSnapshot: () => defaultSnapshot, subscribe: () => () => {} }
   let injectSettings!: () => ValueModeSettingsCardProps
+  const models = { catalog: vi.fn() }
   const context = {
     effect: (fn: () => unknown, label: string) => label.includes('blank-session') ? () => {} : fn(),
     locale: { register: () => {}, bind: () => (key: keyof typeof zh) => zh[key] },
@@ -62,9 +63,9 @@ async function runtime(initial: ValueModeConfig) {
       ? { generation: { subscribe: () => () => {} } }
       : name === 'webUiSettings'
         ? { bind: ({ namespace }: { namespace: string }) => namespace === 'value-mode' ? scope : defaultModelScope }
-        : undefined,
+        : name === 'remote.models' ? models : undefined,
     on: () => () => {},
-    remote: { session: { modelCatalog: vi.fn() }, $on: () => () => {} },
+    remote: { models, session: {}, $on: () => () => {} },
     slots: {
       inject: (_name: string, register: () => void) => register(),
       register: (descriptor: { name: string; inject: () => ValueModeSettingsCardProps }) => {

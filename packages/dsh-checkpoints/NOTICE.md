@@ -12,4 +12,4 @@ Snapshot storage uses standard SHA-256 Git objects and the Desktop-provided or s
 
 The in-process directory scan evaluates workspace ignore rules with [`ignore` 7.0.17](https://registry.npmjs.org/ignore/7.0.17), distributed under the [MIT license](https://github.com/kaelzhang/node-ignore/blob/7.0.17/LICENSE-MIT).
 
-The host uses the pinned published DeepSeek Harness `0.2.3-alpha.2` SDK contracts for `agent/pre-step`, `agent/turn-stopping`, `session/event`, and `tools/execute`. [Agent SDK](https://www.npmjs.com/package/@deepseek-ai/dsh-agent/v/0.2.3-alpha.2) · [Tools SDK](https://www.npmjs.com/package/@deepseek-ai/dsh-tools/v/0.2.3-alpha.2)
+The host uses the pinned published DeepSeek Harness `0.3.0-rc.2` SDK contracts for `agent/pre-step`, `agent/turn-stopping`, `session/event`, and `tools/execute`. [Agent SDK](https://www.npmjs.com/package/@deepseek-ai/dsh-agent/v/0.3.0-rc.2) · [Tools SDK](https://www.npmjs.com/package/@deepseek-ai/dsh-tools/v/0.3.0-rc.2)

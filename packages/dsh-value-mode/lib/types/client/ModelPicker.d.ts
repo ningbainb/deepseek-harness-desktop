@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client';
+import type { ModelProviderGroup } from './model-sdk-adapter.ts';
 import { BAI_PROVIDER_ID, type ModelRouteSelection } from '../core/config.ts';
 import { type ModelCatalogLoader, type ValueModeModelCatalog } from './model-catalog.ts';
 export type { ValueModeModelCatalog } from './model-catalog.ts';

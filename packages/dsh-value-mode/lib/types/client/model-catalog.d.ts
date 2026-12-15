@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
-import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client';
+import type { ModelCatalogFailure, ModelProviderGroup } from './model-sdk-adapter.ts';
 import type { ValueModeLocaleKey } from './locales.ts';
 export interface ValueModeModelCatalog {
     /** Models exposed by currently registered provider routes. */

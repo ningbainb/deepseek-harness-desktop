@@ -213,7 +213,11 @@ async function exerciseDownload(application, page) {
     await downloadButton.click()
     await panel.getByText(message).waitFor({ state: 'visible', timeout: 15_000 })
   }
-  // Substitute only the OS picker and let Electron save the actual download.
+  // The isolated OS profile may have no Downloads known folder. Give this
+  // Electron instance a real one, distinct from the picker's final choice.
+  const downloads = join(osHome, 'Downloads')
+  await mkdir(downloads, { recursive: true })
+  await application.evaluate(({ app }, path) => app.setPath('downloads', path), downloads)
   const saved = join(temporary, 'verified-download.bin')
   await application.evaluate(({ BrowserWindow, dialog }, filePath) => {
     const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().startsWith('dsh-runtime://app/'))
@@ -244,6 +248,7 @@ async function exerciseDownload(application, page) {
   assert.equal(download.state, 'completed')
   assert.equal(download.filename, 'download.bin')
   assert.match(download.suggested, /[\\/]download\.bin$/u)
+  assert.equal(download.suggested, join(downloads, 'download.bin'))
   assert.deepEqual(await readFile(saved), SFTP_DOWNLOAD)
   console.log('Verified the SFTP error, retry, suggested filename, and saved transfer bytes.')
 }

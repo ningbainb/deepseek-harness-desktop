@@ -9,6 +9,21 @@ import { packagePathSegments } from './profile.mjs'
 import { PnpmLockGraph } from './pnpm-lock-graph.mjs'
 import { lstatIfPresent } from './profile-files.mjs'
 
+// Only independent reads run ahead. Drain each bounded batch before publishing
+// results, reporting the first error in graph order or touching any links.
+const AUDIT_BATCH_SIZE = 8
+
+async function* orderedReads(names, inspect) {
+  for (let start = 0; start < names.length; start += AUDIT_BATCH_SIZE) {
+    const batch = names.slice(start, start + AUDIT_BATCH_SIZE)
+    const results = await Promise.allSettled(batch.map(name => inspect(name)))
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+      yield result.value
+    }
+  }
+}
+
 function graphError(code, message, details = {}) {
   const error = new Error(message)
   error.code = code
@@ -82,15 +97,19 @@ async function inspectLocklessCommunityGraph({
   const protectedNodes = []
   const MAX_PACKAGES = 10_000
 
-  const inspectPackage = async (root, expectedName) => {
-    const actualRoot = await resolveRealPath(root)
+  const inspectPackage = async (root, expectedName, preview) => {
+    const actualRoot = preview?.actualRoot ?? await resolveRealPath(root)
     if (visited.has(actualRoot)) return
     visited.add(actualRoot)
     if (visited.size > MAX_PACKAGES) {
       throw graphError('COMMUNITY_GRAPH_TOO_LARGE', 'the installed community dependency graph is too large to audit')
     }
 
-    const installed = await readInstalledPackage(root, read)
+    // A preceding subtree may already have visited a later top-level alias.
+    // Its speculative metadata (including any read error) is then irrelevant.
+    if (preview?.failure) throw preview.failure
+    const installed = preview && Object.hasOwn(preview, 'installed')
+      ? preview.installed : await readInstalledPackage(root, read)
     if (installed?.name !== expectedName || semver.valid(installed?.version) === null) {
       throw graphError('COMMUNITY_PACKAGE_INVALID', 'an installed community package has an invalid identity', {
         name: expectedName,
@@ -119,7 +138,7 @@ async function inspectLocklessCommunityGraph({
     }
   }
 
-  for (const name of [...names].toSorted()) {
+  const readRoot = async name => {
     const root = join(profileDir, 'node_modules', ...packagePathSegments(name))
     try {
       await inspectPath(root)
@@ -129,7 +148,16 @@ async function inspectLocklessCommunityGraph({
       }
       throw error
     }
-    await inspectPackage(root, name)
+    const actualRoot = await resolveRealPath(root)
+    const preview = { root, name, actualRoot }
+    if (!visited.has(actualRoot) && visited.size + AUDIT_BATCH_SIZE <= MAX_PACKAGES) {
+      try { preview.installed = await readInstalledPackage(root, read) }
+      catch (error) { preview.failure = error }
+    }
+    return preview
+  }
+  for await (const preview of orderedReads([...names].toSorted(), readRoot)) {
+    await inspectPackage(preview.root, preview.name, preview)
   }
   return protectedNodes.toSorted((left, right) => left.name.localeCompare(right.name) || left.realPath.localeCompare(right.realPath))
 }
@@ -255,7 +283,7 @@ export async function validateProtectedRuntimeGraph({
   }
 
   const checkedLinks = []
-  for (const name of [...new Set(managedPackageNames)].toSorted()) {
+  const checkLink = async (name, repair = false) => {
     const expected = baseline.packages[name]
     if (expected === undefined) {
       throw graphError('PROTECTED_PACKAGE_BASELINE_MISSING', 'a protected package is missing from the Desktop baseline', { name })
@@ -268,9 +296,19 @@ export async function validateProtectedRuntimeGraph({
       throw graphError('PROTECTED_PACKAGE_SOURCE_CONFLICT', 'a protected Desktop package no longer points to the application Runtime', { name })
     }
     const root = join(profileDir, 'node_modules', ...packagePathSegments(name))
-    const installed = await readProtectedPackage({
-      profileDir, root, expected, name, read, inspectPath, restoreMissingManagedLinks,
-    })
+    let installed
+    try {
+      installed = await readProtectedPackage({
+        profileDir, root, expected, name, read, inspectPath, restoreMissingManagedLinks: repair,
+      })
+    } catch (error) {
+      if (!repair && restoreMissingManagedLinks && error?.code === 'PROTECTED_PACKAGE_MISSING') {
+        // Defer writes until all earlier names passed. Recheck the path
+        // before restoring anything, including a concurrently occupied path.
+        return () => checkLink(name, true)
+      }
+      throw error
+    }
     if (installed?.name !== name || semver.valid(installed?.version) === null) {
       throw graphError('PROTECTED_PACKAGE_IDENTITY_INVALID', 'a protected Desktop package has an invalid identity', { name })
     }
@@ -290,7 +328,10 @@ export async function validateProtectedRuntimeGraph({
     if (actualRealPath !== expected.realPath) {
       throw graphError('PROTECTED_PACKAGE_SOURCE_CONFLICT', 'a protected Desktop package no longer comes from the application Runtime', { name })
     }
-    checkedLinks.push({ name, version: installed.version, realPath: actualRealPath })
+    return { name, version: installed.version, realPath: actualRealPath }
+  }
+  for await (const result of orderedReads([...new Set(managedPackageNames)].toSorted(), checkLink)) {
+    checkedLinks.push(typeof result === 'function' ? await result() : result)
   }
 
   const lockSource = await readFileIfPresent(join(profileDir, 'pnpm-lock.yaml'), 'utf8', read)

@@ -7,7 +7,7 @@ $taskBuildRoot = [System.IO.Path]::GetFullPath($BuildRoot)
 $taskWorkspaceRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $taskBuildVolume = [System.IO.Path]::GetPathRoot($taskBuildRoot)
 $taskWorkspaceVolume = [System.IO.Path]::GetPathRoot($taskWorkspaceRoot)
-$taskLocalNodeDirectory = Join-Path $taskBuildRoot 'tools\node-v24.19.0'
+$taskLocalNodeDirectory = Join-Path $taskBuildRoot 'tools\node-v24.22.3'
 $taskLocalPnpmDirectory = Join-Path $taskBuildRoot 'tools\pnpm-11.22.0\node_modules\.bin'
 
 if (-not (Test-Path -LiteralPath $taskBuildVolume)) {
@@ -25,12 +25,28 @@ if (Test-Path -LiteralPath (Join-Path $taskLocalPnpmDirectory 'pnpm.cmd')) {
 }
 $taskManifest = Get-Content -Raw -LiteralPath (Join-Path $taskWorkspaceRoot 'package.json') | ConvertFrom-Json
 $taskNodeEngine = $taskManifest.engines.node
-if ($taskNodeEngine -notmatch '^>=\s*(\d+\.\d+\.\d+)$') {
-  throw "Expected a single Node.js minimum in the workspace package.json engines.node; found '$taskNodeEngine'."
+# Bootstrap runs before installing dependencies. Recognize only the workspace
+# minimum or a supported LTS major plus a separate newer-release minimum.
+$taskNodeNextFloor = $null
+if ($taskNodeEngine -match '^>=\s*(\d+\.\d+\.\d+)$') {
+  $taskNodeFloor = [version]$Matches[1]
+} elseif ($taskNodeEngine -match '^\^([1-9]\d*\.\d+\.\d+)\s*\|\|\s*>=\s*(\d+\.\d+\.\d+)$') {
+  $taskNodeFloor = [version]$Matches[1]
+  $taskNodeNextFloor = [version]$Matches[2]
+} else {
+  throw "Unsupported Node.js range in the workspace package.json engines.node: '$taskNodeEngine'."
 }
-$taskNodeFloor = [version]$Matches[1]
 $taskNodeVersion = & node -p 'process.versions.node'
-if ($taskNodeVersion -notmatch '^(\d+\.\d+\.\d+)(?:\+[0-9A-Za-z.-]+)?$' -or [version]$Matches[1] -lt $taskNodeFloor) {
+$taskNodeSupported = $false
+if ($taskNodeVersion -match '^(\d+\.\d+\.\d+)(?:\+[0-9A-Za-z.-]+)?$') {
+  $taskNodeActual = [version]$Matches[1]
+  $taskNodeSupported = $taskNodeActual -ge $taskNodeFloor
+  if ($null -ne $taskNodeNextFloor) {
+    $taskNodeSupported = ($taskNodeSupported -and $taskNodeActual.Major -eq $taskNodeFloor.Major) -or
+      $taskNodeActual -ge $taskNodeNextFloor
+  }
+}
+if (-not $taskNodeSupported) {
   throw "Unsupported Node.js $taskNodeVersion. This workspace requires Node.js $taskNodeEngine."
 }
 

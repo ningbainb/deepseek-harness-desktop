@@ -12,10 +12,9 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import {
+  FixtureSessionData, NativeToolRegistry, SessionProjections, SystemPrompt, ToolRuntime,
+} from './tool-sdk-adapter.ts'
 import * as DescribeImage from '../src/index.ts'
 
 import { chatReply, FakeWebServer, jsonReply, PNG_BYTES, responsesReply, startMockServer } from './mock-server.ts'
@@ -46,7 +45,7 @@ async function boot(configLines: readonly string[]): Promise<Context> {
     "- name: '@deepseek-ai/dsh-session-projection'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
-    "- name: '@deepseek-ai/dsh-tool-executor-native'",
+    "- name: '@deepseek-ai/dsh-tool-registry-native'",
     "- name: '@deepseek-ai/dsh-tool-describe-image'",
     ...configLines.length > 0 ? ['  config:', ...configLines] : [],
     '',
@@ -56,6 +55,7 @@ async function boot(configLines: readonly string[]): Promise<Context> {
   context = ctx
   ctx.baseUrl = pathToFileURL(root).href + '/'
   await ctx.plugin(FakeWebServer)
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
@@ -63,7 +63,7 @@ async function boot(configLines: readonly string[]): Promise<Context> {
     ['@deepseek-ai/dsh-session-projection', SessionProjections],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
-    ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
+    ['@deepseek-ai/dsh-tool-registry-native', NativeToolRegistry],
     ['@deepseek-ai/dsh-tool-describe-image', DescribeImage],
   ])
   ctx.loader.internal = {
@@ -108,7 +108,7 @@ describe('describe-image real Loader composition through cordis.yml', () => {
       "    model: 'loader-vision-1'",
       "    apiKey: 'sk-from-cordis'",
     ])
-    const schema = ctx.tools.schemas().find(s => s.name === 'describe_image')
+    const schema = ctx.tools.getAll().find(s => s.name === 'describe_image')
     expect(schema).toBeDefined()
 
     const path = await tempPng()
@@ -167,18 +167,18 @@ describe('describe-image real Loader composition through cordis.yml', () => {
       return [key, value.join(': ').replace(/^"|"$/g, '')]
     })))).toThrow(failure)
     const ctx = await boot(configLines)
-    expect(ctx.tools.schemas().some(schema => schema.name === 'describe_image')).toBe(false)
+    expect(ctx.tools.getAll().some(schema => schema.name === 'describe_image')).toBe(false)
   }, 30_000)
 
   it('rejects an incomplete composition entry before registering the tool', async () => {
     const ctx = await boot(['    model: vision-1'])
     expect(() => DescribeImage.resolveConfig({ model: 'vision-1' })).toThrow('describe-image: baseURL must be an absolute http(s) URL')
-    expect(ctx.tools.schemas().some(schema => schema.name === 'describe_image')).toBe(false)
+    expect(ctx.tools.getAll().some(schema => schema.name === 'describe_image')).toBe(false)
   }, 30_000)
 
   it('mounts without configuration (family default) and fails per call with a clear message', async () => {
     const ctx = await boot([])
-    const schema = ctx.tools.schemas().find(s => s.name === 'describe_image')
+    const schema = ctx.tools.getAll().find(s => s.name === 'describe_image')
     expect(schema).toBeDefined()
 
     // The tool is registered; the first call fails on the missing endpoint,

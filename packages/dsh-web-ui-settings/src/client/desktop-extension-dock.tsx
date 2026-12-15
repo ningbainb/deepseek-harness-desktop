@@ -513,7 +513,7 @@ export function DesktopCollaborationEntry({ wide, t }: DesktopExtensionDockEntry
   </div>
 }
 
-type DockNudgePosition = { left: number; bottom: number; arrowLeft: number }
+type DockNudgePosition = { left: number; bottom: number; arrowLeft: number; beside?: boolean }
 
 export function calculateDockNudgePosition({
   trigger,
@@ -526,6 +526,10 @@ export function calculateDockNudgePosition({
 }): DockNudgePosition {
   const margin = 12
   const width = Math.min(288, Math.max(0, viewportWidth - margin * 2))
+  const right = trigger.left + trigger.width + 12
+  if (trigger.width > 0 && trigger.top >= 48 && right >= margin && right + width <= viewportWidth - margin) {
+    return { left: right, bottom: Math.max(margin, viewportHeight - trigger.top - 38), arrowLeft: 0, beside: true }
+  }
   const maximumLeft = Math.max(margin, viewportWidth - width - margin)
   const left = Math.min(Math.max(margin, trigger.left), maximumLeft)
   const bottom = Math.max(margin, viewportHeight - trigger.top + 10)
@@ -635,7 +639,7 @@ export function DesktopExtensionDockEntry({ wide, t }: DesktopExtensionDockEntry
       {showNudge && nudgePosition && createPortal(
         <div
           id="dsh-extension-dock-nudge"
-          className={css.dockNudge}
+          className={css.dockNudge} data-beside={nudgePosition.beside}
           role="status"
           style={{
             left: nudgePosition.left,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from './session-sdk-fixture.ts'
 import { createSessionTitleCheckpointWriter, installSessionTitleCheckpoint } from '../src/session-title-checkpoint.ts'
 
 function fixture() {

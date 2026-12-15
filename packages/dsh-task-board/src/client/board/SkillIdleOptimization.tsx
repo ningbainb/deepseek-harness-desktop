@@ -20,7 +20,7 @@ export function useSkillIdleOptimization(name: string, version: number, canRead:
   const value = loaded?.key === key ? loaded.value : undefined
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<TaskBoardKey>()
-  const write = useRef<AbortController>()
+  const write = useRef<AbortController>(undefined)
 
   useEffect(() => {
     if (!canRead || submitting) return

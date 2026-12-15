@@ -7,7 +7,7 @@
 ## 能力
 
 - `doc_inspect(path)` 返回格式、标题大纲、可用页次或工作表，以及 PDF 的文本层状态。
-- `doc_read(path, { pages?, sheet?, section?, maxChars? })` 按页码范围、工作表名或章节标题读取。较长的 Markdown 生成绑定当前会话的 `ref://` 引用，可通过 `fast_result` 分页读取。
+- `doc_read(path, { pages?, sheet?, section?, compareWith?, maxChars? })` 按页码范围、工作表名或章节标题读取。较长的 Markdown 生成绑定当前会话的 `ref://` 引用，可通过 `fast_result` 分页读取。 用 compareWith 指定工作区内的旧版，path 指向新版。两版使用相同选区，结果标注提取后的 Markdown 行号及附近标题。只核对脱敏文本和已提取的公式，无法验证排版、图片或隐藏内容。
 - `doc_read_scan(path, { pages })` 使用当前视觉模型或「图像理解」中配置的服务转写明确指定的 PDF 页面，每次最多四页。工具会在发送图像前显示接收方并请求授权。
 - `doc_extract_url(url)` 从已授权的公开网页提取正文与元数据，并尽可能保留表格、公式和代码结构。
 - `doc_index_to_kb(path)` 经批准后将提取的文本加入当前有权访问的工作区知识库。启用本地检索时可用。

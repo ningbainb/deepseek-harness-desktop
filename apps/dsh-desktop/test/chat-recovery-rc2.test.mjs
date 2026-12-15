@@ -32,35 +32,51 @@ function fixture() {
   let chatSubscriptions = 0
   let ready = Promise.resolve()
   let result = { ok: true }
-  let binding = { session: {
+  let binding = { sessionId: 'source', session: {
     getSnapshot: () => sessionSnapshot,
     subscribe(listener) { lifecycleSubscriptions += 1; lifecycleListener = listener; return () => { lifecycleSubscriptions -= 1; lifecycleListener = undefined } },
     async prompt(content, mode) { assert.equal(activeReferences, 1); actions.push(['prompt', structuredClone(content), mode]); return result },
   } }
+  const children = new Map()
+  function publish(id) {
+    if (id === 'source' || children.has(id)) return id
+    list.ids = [...list.ids, id]
+    list.byId[id] = { id, cwd: original.cwd, retainedBy: {} }
+    const snapshot = { ...sessionSnapshot, sessionId: id }
+    children.set(id, { sessionId: id, session: { ...binding.session, getSnapshot: () => snapshot } })
+    return id
+  }
+  function select(id) {
+    publish(id)
+    for (const [key, row] of Object.entries(list.byId)) {
+      list.byId[key] = { ...row, retainedBy: { mainView: Number(key === id) } }
+    }
+  }
   const sessions = {
     list: { getSnapshot: () => list, subscribe(listener) { listListener = listener; return () => { listListener = undefined } } },
-    binding(id) { return id === 'source' ? binding : undefined },
-    async create(options) { actions.push(['create', structuredClone(options)]); return 'blank-child' },
-    async fork(options) { actions.push(['fork', structuredClone(options)]); return 'fork-child' },
+    binding(id) { return id === 'source' ? binding : children.get(id) },
+    async create(options) { actions.push(['create', structuredClone(options)]); return publish('blank-child') },
+    async fork(options) { actions.push(['fork', structuredClone(options)]); return publish('fork-child') },
     async using(id, options, operation) {
       assert.equal(options.source, 'controllerOperation')
       activeReferences += 1
       actions.push(['retain', id])
-      try { return await operation({ binding, ready }) }
+      try { return await operation({ sessionId: id, binding: sessions.binding(id), ready }) }
       finally { activeReferences -= 1; actions.push(['release', id]) }
     },
   }
+  const workspaceList = { items: [{ path: original.cwd, workspaceId: 'workspace', sessionIds: ['source'] }], archivedSessionIds: [] }
   const workspaces = {
-    list: { getSnapshot: () => ({ items: [{ path: original.cwd, workspaceId: 'workspace' }] }) },
+    list: { getSnapshot: () => workspaceList },
     async create(options) { actions.push(['workspace-create', structuredClone(options)]); return { workspaceId: 'created-workspace' } },
   }
   const conversations = { binding(candidate) { assert.equal(candidate, binding); return { target(name) {
     assert.equal(name, 'chat')
     return { getSnapshot: () => ({ legacy }), subscribe(listener) { chatSubscriptions += 1; chatListener = listener; return () => { chatSubscriptions -= 1; chatListener = undefined } } }
   } } } }
-  const navigation = { openSession(id) { actions.push(['navigate', id]) } }
+  const navigation = { openSession(id) { actions.push(['navigate', id]); select(id) } }
   return {
-    sessions, workspaces, conversations, navigation, actions, original, list, legacy, sessionSnapshot,
+    sessions, workspaces, conversations, navigation, actions, original, list, legacy, sessionSnapshot, select, publish, workspaceList,
     get binding() { return binding },
     replaceGeneration() { binding = { ...binding, session: { ...binding.session } } },
     get lifecycleSubscriptions() { return lifecycleSubscriptions }, get chatSubscriptions() { return chatSubscriptions },
@@ -107,6 +123,7 @@ test('Blank recovery creates a new Session with the workspace controller, withou
 test('Recovery waits for retained history before prompting and releases ownership on success or failure', async () => {
   const state = fixture()
   let makeReady
+  state.select('new-child')
   state.setReady(new Promise(resolveReady => { makeReady = resolveReady }))
   const request = wiring.promptRetained(state.sessions, 'new-child', 'edited text')
   await Promise.resolve()
@@ -129,6 +146,7 @@ test('Edit preserves the source, forks the exact prefix and uses native navigati
   assert.deepEqual(state.actions, [['fork', { sessionId: 'source', atSeq: 42, increaseTitle: true }], ['navigate', 'fork-child'], ['retain', 'fork-child'], ['prompt', [{ type: 'text', text: 'new text' }], 'queue'], ['release', 'fork-child']])
   assert.deepEqual(state.original, original)
   state.setResult({ ok: false, error: { code: 'fixture-refused', message: 'rejected' } })
+  state.select('source')
   await assert.rejects(submit({ sessionId: 'source', forkAtSeq: null, editedText: 'refused text' }), /fixture-refused: rejected/u)
   assert.equal(state.activeReferences, 0)
   assert.deepEqual(state.original, original)
@@ -148,6 +166,99 @@ test('Retry ports expose native snapshots, navigation and rejected model outcome
   assert.equal(result.code, 'fixture-refused')
   assert.equal(result.message, 'rejected')
   assert.equal(state.activeReferences, 0)
+})
+
+test('Edit and retry never prompt the source on a reused id, stale fork or archive', async () => {
+  for (const condition of ['source', 'existing', 'replaced', 'archived', 'navigation', 'overlap']) {
+    for (const action of ['edit', 'retry']) {
+      const state = fixture()
+      state.publish('existing')
+      state.sessions.fork = async () => {
+        if (condition === 'replaced') state.replaceGeneration()
+        if (condition === 'archived') state.workspaceList.archivedSessionIds.push('source')
+        if (condition === 'navigation') state.select('existing')
+        if (condition === 'overlap') state.list.byId.existing.retainedBy.mainView = 1
+        return condition === 'source' || condition === 'existing' ? condition : state.publish('child')
+      }
+      const submit = wiring.createSubmitEdit(state.sessions, state.workspaces, state.navigation)
+      const retry = wiring.createRetryPorts(state.sessions, state.workspaces, state.conversations, state.navigation)
+      await assert.rejects(action === 'edit'
+        ? submit({ sessionId: 'source', forkAtSeq: 3, editedText: 'must stay local' })
+        : retry.fork({ sessionId: 'source', atSeq: 3, increaseTitle: false }))
+      assert.deepEqual(state.actions, [])
+    }
+  }
+})
+
+test('Retry follows the intended child during overlapping RC1 main-view references and checks the live target again after history opens', async () => {
+  const state = fixture()
+  const ports = wiring.createRetryPorts(state.sessions, state.workspaces, state.conversations, state.navigation)
+  const id = await ports.fork({ sessionId: 'source', atSeq: 4, increaseTitle: false })
+  state.navigation.openSession = child => {
+    state.list.byId[child].retainedBy.mainView = 1
+    assert.equal(wiring.currentSessionId(state.list), undefined)
+    assert.equal(ports.currentId(), child)
+    state.select(child)
+  }
+  ports.open(id)
+  assert.equal(ports.currentId(), id)
+  let resolve
+  state.setReady(new Promise(done => { resolve = done }))
+  const attempt = ports.prompt(id, 'cancelled')
+  state.select('source')
+  resolve()
+  await assert.rejects(attempt, /changed before recovery/)
+  assert.equal(state.activeReferences, 0)
+  assert.deepEqual(state.actions, [['fork', { sessionId: 'source', atSeq: 4, increaseTitle: false }],
+    ['retain', id], ['release', id]])
+})
+
+test('The shipped supervisor only replays a manual retry once, in the newly selected child', async () => {
+  const RetrySupervisor = runInNewContext(
+    `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; RetrySupervisor`, { console },
+  )
+  const state = fixture()
+  state.legacy.turnEnds.set(1, 4).set(2, 9)
+  state.legacy.nodes.push(
+    { kind: 'user', seq: 2, content: [{ type: 'text', text: 'keep' }] },
+    { kind: 'user', seq: 6, content: [{ type: 'text', text: 'retry this' }] },
+    { kind: 'turn-error', turn: 2, message: 'network error' },
+  )
+  const source = structuredClone(state.legacy)
+  const child = { turnEnds: new Map([[1, 4]]), nodes: [state.legacy.nodes[0]], runningCalls: [] }
+  const conversations = {
+    binding(binding) {
+      const legacy = binding.sessionId === 'source' ? state.legacy : child
+      return { target: () => ({ getSnapshot: () => ({ legacy }) }) }
+    },
+  }
+  const navigation = {
+    openSession(id) {
+      state.list.byId[id].retainedBy.mainView = 1
+      supervisor.review()
+      state.navigation.openSession(id)
+      supervisor.review()
+    },
+  }
+  const ports = wiring.createRetryPorts(state.sessions, state.workspaces, conversations, navigation)
+  const supervisor = new RetrySupervisor(ports)
+  try {
+    supervisor.review()
+    assert.deepEqual(state.actions, [], 'a failed turn alone must not submit anything')
+    supervisor.manualRetry('source')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(state.actions, [
+      ['fork', { sessionId: 'source', atSeq: 4, increaseTitle: false }],
+      ['navigate', 'fork-child'], ['retain', 'fork-child'],
+      ['prompt', [{ type: 'text', text: 'retry this' }], 'queue'], ['release', 'fork-child'],
+    ])
+    child.nodes.push({ kind: 'assistant', turn: 2, messageId: 'complete' })
+    child.turnEnds.set(2, 12)
+    supervisor.review()
+    assert.equal(supervisor.getSnapshot().phase, 'done')
+    assert.deepEqual(state.legacy, source)
+    assert.equal(state.activeReferences, 0)
+  } finally { supervisor.dispose() }
 })
 
 test('Recovery mounts both preserved controls, observes Chat updates and cleans up every observer', () => {

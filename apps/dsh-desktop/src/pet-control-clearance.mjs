@@ -115,7 +115,21 @@ export function installPetControlClearance(resolveOffset, resolveRailOffset) {
   }
   const schedule = () => { if (!disposed && frame === undefined) frame = requestAnimationFrame(sync) }
   const observer = new MutationObserver(records => {
-    if (!sprite?.isConnected || records.some(record => record.type === 'attributes' || record.target === floating
+    if (!sprite) {
+      // Most windows have no desktop pet. Text streaming cannot mount one.
+      for (const record of records) {
+        if (record.type !== 'childList') continue
+        if (record.target.closest?.('[data-dsh-pet-root]')) { schedule(); break }
+        for (const node of record.addedNodes) {
+          if (node.matches?.('[data-dsh-pet-root]') || (node.childElementCount && node.querySelector?.('[data-dsh-pet-root]'))) {
+            schedule()
+            return
+          }
+        }
+      }
+      return
+    }
+    if (!sprite.isConnected || records.some(record => record.type === 'attributes' || record.target === floating
       || [...record.addedNodes, ...record.removedNodes].some(node => node.matches?.('[data-dsh-pet-root]')
         || node.matches?.(selector) || node.querySelector?.(selector)))) schedule()
   })

@@ -75,11 +75,13 @@ test('actual SDK tool registry exposes public feedback only after opt-in and rev
   const { default: SystemPrompt } = await import(pathToFileURL(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt')).href)
   const { default: ToolRuntime } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-tools')).href)
   const baseRequire = createRequire(require.resolve('@deepseek-ai/dsh-base/package.json'))
-  const NativeExecutor = await import(pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-tool-executor-native')).href)
+  const NativeExecutor = await import(pathToFileURL(baseRequire.resolve('@deepseek-ai/dsh-tool-registry-native')).href)
   const { MarketSettingsNamespace } = await loadMarket('lib/packages/market-bundle/src/platform/settings-namespace.js')
   const context = new Context()
   let namespace
   try {
+    const { FixtureSessionData } = await import('../../../shared/tests/session-fixture.ts')
+    await context.plugin(FixtureSessionData)
     const { default: SessionProjections } = await import('@deepseek-ai/dsh-session-projection')
     await context.plugin(SessionProjections)
     await context.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false })
@@ -93,14 +95,14 @@ test('actual SDK tool registry exposes public feedback only after opt-in and rev
     })
     namespace.mount()
     assert.equal(context.tools.get('report_market_issue'), undefined)
-    assert.equal(context.tools.schemas().some(tool => tool.name === 'report_market_issue'), false)
+    assert.equal(context.tools.getAll().some(tool => tool.name === 'report_market_issue'), false)
     stored.feedbackEnabled = true
     context.emit('loader/volatile-update', [])
     assert.equal(context.tools.get('report_market_issue')?.name, 'report_market_issue', 'positive control uses the real SDK registration')
     stored.feedbackEnabled = false
     context.emit('loader/volatile-update', [])
     assert.equal(context.tools.get('report_market_issue'), undefined)
-    assert.equal(context.tools.schemas().some(tool => tool.name === 'report_market_issue'), false)
+    assert.equal(context.tools.getAll().some(tool => tool.name === 'report_market_issue'), false)
     stored.feedbackEnabled = true
     context.emit('loader/volatile-update', [])
     assert.ok(context.tools.get('report_market_issue'))

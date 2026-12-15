@@ -8,7 +8,7 @@ const require = createRequire(new URL('../package.json', import.meta.url))
 const { parse } = require('yaml')
 const { Context } = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')).href)
 const { ApprovalService, setApprovalPolicy } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-user-approval')).href)
-const { default: SessionStore } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session')).href)
+const { FixtureSessionData, SessionStore, enterFixtureSession } = await import('../../../shared/tests/session-fixture.ts')
 const { default: SessionProjections } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session-projection')).href)
 
 async function exercise({ answer = 'allowed-once', override, aborted = false } = {}) {
@@ -20,12 +20,13 @@ async function exercise({ answer = 'allowed-once', override, aborted = false } =
     prompts.push(request.toolName)
     return answer
   })
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
   await ctx.plugin(ApprovalService, rows.find(row => row.id === 'approval').config)
   const approval = ctx.approval
   assert.ok(approval instanceof ApprovalService)
-  const session = ctx.sessions.create()
+  const session = enterFixtureSession(ctx)
   session.append('turn/start', { turn: 1 })
   if (override) setApprovalPolicy(session, override)
   const controller = new AbortController()

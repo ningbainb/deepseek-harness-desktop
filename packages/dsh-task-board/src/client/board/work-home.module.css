@@ -167,6 +167,10 @@
   border-radius: 6px;
   cursor: pointer;
 }
+.matches button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
 .matches button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .matches strong { font-weight: 500; }
 @container (max-width: 760px) {

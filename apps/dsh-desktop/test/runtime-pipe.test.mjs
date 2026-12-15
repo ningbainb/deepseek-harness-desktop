@@ -83,6 +83,7 @@ test('peers without binary negotiation exchange large JSON-fragmented values in 
 test('runtime pipe transports cancellation-aware logical streams', async (t) => {
   const identity = createRuntimePipeIdentity()
   let hostCancelled = false
+  const failures = []
   const largeHistory = {
     type: 'snapshot',
     records: [{ sequence: 1, message: `历史上下文-${'测试中文'.repeat(180_000)}` }],
@@ -94,6 +95,7 @@ test('runtime pipe transports cancellation-aware logical streams', async (t) => 
     runtimeVersion: '0.1.5-rc.2',
     profile: 'desktop',
     fetch: async () => new Response('not found', { status: 404 }),
+    onFailure: diagnostic => failures.push(diagnostic),
     openStream: async (endpoint, payload, signal) => (async function * () {
       assert.equal(endpoint, 'session/observe')
       assert.deepEqual(payload, { sessionId: 'session-1' })
@@ -120,6 +122,7 @@ test('runtime pipe transports cancellation-aware logical streams', async (t) => 
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   assert.equal(hostCancelled, true)
+  assert.deepEqual(failures, [])
 })
 
 test('runtime pipe rejects the wrong generation before dispatch', async (t) => {
@@ -369,4 +372,71 @@ test('runtime pipe rejects an interrupted fragmented stream without yielding par
     assert.equal(error.code, 'transport/message-truncated')
     return true
   })
+})
+
+test('cancelled downloads release a pending producer even when it ignores the request signal', { timeout: 5000 }, async t => {
+  const identity = createRuntimePipeIdentity()
+  const cancelled = Promise.withResolvers()
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([42])) },
+    pull() { return new Promise(() => {}) },
+    cancel() { cancelled.resolve() },
+  })
+  const server = await createRuntimePipeServer({
+    identity, profile: 'desktop', runtimeVersion: 'test', openStream: async function * () {},
+    fetch: () => new Response(body),
+  })
+  t.after(() => server.close())
+  const response = await new RuntimePipeClient(identity).fetch('http://dsh.internal/file')
+  const reader = response.body.getReader()
+  assert.deepEqual((await reader.read()).value, Buffer.from([42]))
+  await reader.cancel()
+  await cancelled.promise
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(body.locked, false)
+})
+
+test('HEAD discards the producer without pulling the entire asset and 205 returns a null body', { timeout: 5000 }, async t => {
+  const identity = createRuntimePipeIdentity()
+  let cancelled = false
+  const server = await createRuntimePipeServer({
+    identity, profile: 'desktop', runtimeVersion: 'test', openStream: async function * () {},
+    fetch: request => request.method === 'HEAD'
+      ? new Response(new ReadableStream({ cancel() { cancelled = true } }), { headers: { 'content-length': '42' } })
+      : new Response(null, { status: 205 }),
+  })
+  t.after(() => server.close())
+  const client = new RuntimePipeClient(identity)
+  const head = await client.fetch('http://dsh.internal/file', { method: 'HEAD' })
+  assert.equal(head.headers.get('content-length'), '42')
+  assert.equal(head.body, null)
+  assert.equal(cancelled, true)
+  const reset = await client.fetch('http://dsh.internal/reset')
+  assert.equal(reset.status, 205)
+  assert.equal(reset.body, null)
+})
+
+test('aborting an upload unblocks the request reader and rejects with the caller reason', { timeout: 5000 }, async t => {
+  const identity = createRuntimePipeIdentity()
+  const ready = Promise.withResolvers()
+  const controller = new AbortController()
+  const reason = new Error('upload cancelled')
+  let cancelled
+  const body = new ReadableStream({
+    pull() { ready.resolve(); return new Promise(() => {}) },
+    cancel(value) { cancelled = value },
+  }, { highWaterMark: 0 })
+  const server = await createRuntimePipeServer({
+    identity, profile: 'desktop', runtimeVersion: 'test', openStream: async function * () {},
+    fetch: async request => new Response(await request.arrayBuffer()),
+  })
+  t.after(() => server.close())
+  const pending = new RuntimePipeClient(identity).fetch('http://dsh.internal/upload', {
+    method: 'POST', body, duplex: 'half', signal: controller.signal,
+  })
+  await ready.promise
+  controller.abort(reason)
+  await assert.rejects(pending, error => error === reason)
+  assert.equal(cancelled, reason)
+  assert.equal(body.locked, false)
 })

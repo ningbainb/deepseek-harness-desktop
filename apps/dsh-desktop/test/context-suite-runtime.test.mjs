@@ -10,8 +10,8 @@ import { hostFixture, modelText, occurrences, load } from './fixtures/context-su
 test('actual rc.3 Agent model input contains M1/P1/context once, in stable order, with project and principal isolation', async t => {
   const fixture = await hostFixture(t)
   const { ctx, projectA, projectB, service, create, request } = fixture
-  assert.equal(ctx.tools.schemas().filter(tool => tool.name === 'memory').length, 1)
-  assert.equal(ctx.tools.schemas().some(tool => tool.name === 'memory_recall'), false)
+  assert.equal(ctx.tools.getAll().filter(tool => tool.name === 'memory').length, 1)
+  assert.equal(ctx.tools.getAll().some(tool => tool.name === 'memory_recall'), false)
   const a = await create('suite-local-a', projectA)
   const sessionContext = service.contextFor(ctx.userScope.desktopScope(), { sessionId: a.id })
   assert.ok(sessionContext)
@@ -68,7 +68,7 @@ test('M2 1.2.0 isolated compatibility probe records its cross-principal gap and 
   ctx.contextMemory.remember({ text: 'SUITE_M2_PROJECT fixture convention', kind: 'fact', scope: 'project' })
   const local = await create('suite-local-a', projectA)
   assert.equal(modelText(await request(local)).includes('SUITE_M2_PROJECT'), true)
-  const names = ctx.tools.schemas().map(tool => tool.name)
+  const names = ctx.tools.getAll().map(tool => tool.name)
   assert.equal(new Set(names).size, names.length, 'M1 and M2 tools must not duplicate names')
   const paired = await ctx.userScope.bindDevice('suite-m2-probe-device')
   await ctx.userScope.grantWorkspace(paired.principalId, 'suite-project-a')

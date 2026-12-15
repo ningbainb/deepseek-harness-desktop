@@ -2,6 +2,7 @@
 export const zh = {
   'action.bai': '聚合中转（bai）：登录 / 充值',
   'action.baiCompact': '聚合中转 · 登录',
+  'action.configureModels': '配置模型与供应商',
   'command.description': '选择模型（支持自定义置顶和供应商排序）',
   'trigger.fallback': '选择模型',
   'trigger.baiPending': '聚合中转（登录解锁模型）',
@@ -69,6 +70,7 @@ export type ModelPreferencesLocaleKey = keyof typeof zh
 export const en: Record<ModelPreferencesLocaleKey, string> = {
   'action.bai': 'Relay (bai): sign in / top up',
   'action.baiCompact': 'Relay · sign in',
+  'action.configureModels': 'Configure models and providers',
   'command.description': 'Choose a model with custom pins and provider ordering',
   'trigger.fallback': 'Select model',
   'trigger.baiPending': 'Relay (sign in to unlock)',

@@ -62,9 +62,12 @@ export async function resolveOfficeRuntime(resources) {
  const kitPath = officeRequire.resolve('@deepseek-ai/libreoffice-kit/package.json'), kitRequire = createRequire(kitPath)
  await verifyLocation(officePath); await verifyLocation(kitPath)
  const cordisPath = officeRequire.resolve('@deepseek-ai/cordis/package.json'); await verifyLocation(cordisPath)
+ const dshManifest = JSON.parse(await readFile(dshPath, 'utf8')), webAppManifest = JSON.parse(await readFile(webAppPath, 'utf8'))
+ assert.equal(dshManifest.version, '0.3.0-rc.2', 'smoke must use the selected DSH core')
+ assert.equal(webAppManifest.version, dshManifest.version, 'web app must match the DSH core')
  const officeManifest = JSON.parse(await readFile(officePath, 'utf8')), kitManifest = JSON.parse(await readFile(kitPath, 'utf8'))
- assert.equal(officeManifest.version, '0.2.3-alpha.2', 'smoke must use the actual Alpha.2 Office service')
- assert.equal(kitManifest.version, '0.2.3', 'smoke must use the selected official engine cohort')
+ assert.equal(officeManifest.version, '0.3.0-rc.2', 'smoke must use the official RC2 Office service')
+ assert.equal(kitManifest.version, '0.2.5', 'smoke must use the selected official engine cohort')
  return { officePath, kitPath, officeManifest, kitManifest,
   office: await import(pathToFileURL(officeRequire.resolve('@deepseek-ai/dsh-office-kit')).href),
   kit: await import(pathToFileURL(kitRequire.resolve('@deepseek-ai/libreoffice-kit')).href),

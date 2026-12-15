@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { defaultSettings } from '../src/core/settings.ts'
-import { DOCTOR_TOOL_NAME, REVEAL_TOOL_NAME, WinControlGate } from '../src/host/tool-gate.ts'
+import { DOCTOR_TOOL_NAME, REVEAL_TOOL_NAME, WinControlGate, collectBridgedCatalog } from '../src/host/tool-gate.ts'
 import { apply as applyHostPlugin } from '../src/index.ts'
 
 function createFakeHost() {
@@ -54,6 +54,25 @@ function createFakeHost() {
 }
 
 describe('dsh-win-control gate', () => {
+  it('preserves a scoped mask during a registry reload without falling back to a stale legacy catalog', () => {
+    const host = createFakeHost()
+    const gate = new WinControlGate({ ctx: host.ctx, getSettings: defaultSettings, home: 'unused' })
+    const stop = gate.mount()
+    const agent = host.makeAgent('protected')
+    try {
+      gate.applyToAgent(agent)
+      const mask = host.restrictions.get(agent)
+      expect(mask).toContain('mcp__windows__Click')
+      const tools = host.ctx.tools
+      tools.getAll = () => { throw new Error('unavailable root') }
+      expect(collectBridgedCatalog(tools)).toEqual([])
+      gate.reapply()
+      expect(host.restrictions.get(agent)).toBe(mask)
+      delete tools.getAll
+      expect(collectBridgedCatalog(tools)).toHaveLength(2)
+    } finally { stop() }
+  })
+
   it('isolates per-session grants, supports subagent inheritance, and guards pre-step waterfall', async () => {
     const host = createFakeHost()
     const settings = defaultSettings()

@@ -1,6 +1,7 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
 import { installElectronPrivacyGuard, watchDesktopNetworkPolicy } from './electron-privacy-guard.mjs'
 import { createDesktopProviderHostReader } from './runtime-privacy-provider-hosts.mjs'
+import { isModelCatalogPath } from './model-catalog-route.mjs'
 import { spawnSync } from 'node:child_process'
 import { homedir, release as osRelease } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -31,7 +32,7 @@ import {
   AFDIAN_SPONSOR_URL,
   PRIVACY_POLICY_URL,
 } from './community-links.mjs'
-import { promptForDownloadDestination } from './download-destination.mjs'
+import { downloadsDirectoryOf, promptForDownloadDestination } from './download-destination.mjs'
 import { DockNudgeStore } from './dock-nudge-state.mjs'
 import { createDesktopToolNavigator } from './desktop-tool-navigation.mjs'
 import { BoundedLogStore, sanitizeLogLine } from './log-store.mjs'
@@ -128,7 +129,7 @@ import {
   readAgentTeamProfileEnabled,
   resolveDshCliPath,
   resolvePackageRoot,
-  resolveRuntimePackages,
+  resolveStartupPackages,
   beginAgentTeamProfileChange,
   confirmAgentTeamProfileChoice,
 } from './profile.mjs'
@@ -1082,6 +1083,54 @@ export async function startElectronApp(metadata) {
   if (state.maximized) mainWindow.maximize()
   let activeOrigin
   let updateController
+  // The launch and workbench documents have different origins. Transfer only
+  // the sampled numeric poses for this navigation, never a screenshot or URL.
+  // The isolated preload can request the fixed atlas once, on the same window.
+  const launchContents = mainWindow.webContents
+  // Windows can keep reporting a visible document after a native hide.
+  // Only the local launch document subscribes to this one-way signal.
+  let launchPaused = false
+  const publishLaunchVisibility = () => {
+    if (launchContents.isDestroyed() || !isStartupDocument(launchContents.getURL())) return
+    launchContents.send('desktop:launch-paused', launchPaused)
+  }
+  const pauseLaunch = () => { launchPaused = true; publishLaunchVisibility() }
+  const resumeLaunch = () => {
+    if (!mainWindow?.isVisible() || mainWindow.isMinimized()) return
+    launchPaused = false
+    publishLaunchVisibility()
+  }
+  mainWindow.on('hide', pauseLaunch)
+  mainWindow.on('minimize', pauseLaunch)
+  mainWindow.on('show', resumeLaunch)
+  mainWindow.on('restore', resumeLaunch)
+  launchContents.on('dom-ready', publishLaunchVisibility)
+  let approach, readyAt = 0
+  launchContents.ipc.on('desktop:whale-approach', (event, frames) => {
+    if (!readyAt || approach || performance.now() - readyAt > 850 ||
+        event.senderFrame !== launchContents.mainFrame || !isStartupDocument(event.senderFrame?.url ?? '')) return
+    if (!Array.isArray(frames) || frames.length !== 42 ||
+        !frames.every(row => Array.isArray(row) && row.length === 5 && row.every(Number.isFinite))) return
+    approach = { frames, started: performance.now() }
+  })
+  launchContents.ipc.handle('desktop:whale-arrival', async event => {
+    if (!readyAt || !activeOrigin || event.senderFrame !== launchContents.mainFrame ||
+        desktopRuntimeOrigin(event.senderFrame?.url) !== activeOrigin) return
+    const elapsed = performance.now() - readyAt
+    const pass = approach
+    readyAt = 0
+    approach = undefined
+    if (!pass || pass.first >= 41 || elapsed > 1400) return
+    const atlas = await readFile(join(SOURCE_DIR, 'ui', 'voyage', 'whale-pass.webp')).catch(() => undefined)
+    if (!atlas) return
+    return { frames: pass.frames, atlas, first: pass.first ?? 0 }
+  })
+  launchContents.on('did-navigate', (_event, url) => {
+    if (!approach || isStartupDocument(url)) return
+    // Continue from the last visible pose. Time spent swapping documents is
+    // not screen time and must not skip the turn or the near shoulder.
+    approach.first = Math.floor((performance.now() - approach.started) * .06)
+  })
   const loadStartupSurface = createSerializedStartupSurfaceLoader({
     capture: () => runtimePresentation.capture(),
     load: async (options) => {
@@ -1134,6 +1183,15 @@ export async function startElectronApp(metadata) {
     await showDirectStartupState('installation-repair-required')
     return
   }
+  // Application-only discovery can overlap preferences and archive recovery.
+  // Never inspect the mutable profile or start the runtime until both finish.
+  const packageResolutionStartedAt = performance.now()
+  const packageDiscovery = resolveStartupPackages().then(runtimePackages => {
+    const runtimeCriticalFiles = resolveRuntimeCriticalFiles()
+    return { runtimePackages, runtimeCriticalFiles, elapsed: performance.now() - packageResolutionStartedAt }
+  })
+  // A failed lookup must still propagate at the original startup boundary.
+  void packageDiscovery.catch(() => {})
   const existingHomeAtLaunch = await hasExistingDesktopState({ userData, desktopProfileDir })
   const confirmManagedGitInstall = async () => {
     const parent = mainWindow ?? desktopWindowFactory.extensionWindow
@@ -1454,11 +1512,9 @@ export async function startElectronApp(metadata) {
       source: 'legacy-profile-archive',
     })
   }
-  const packageResolutionStartedAt = performance.now()
-  const runtimePackages = resolveRuntimePackages()
-  const runtimeCriticalFiles = resolveRuntimeCriticalFiles()
+  const { runtimePackages, runtimeCriticalFiles, elapsed: packageResolutionMs } = await packageDiscovery
   await logStore.append(
-    `[startup] package-resolution=${Math.round(performance.now() - packageResolutionStartedAt)}ms packages=${runtimePackages.size}`,
+    `[startup] package-resolution=${Math.round(packageResolutionMs)}ms packages=${runtimePackages.size}`,
   )
   let qqBotCredentials
   let qqBotBinding
@@ -1945,7 +2001,7 @@ export async function startElectronApp(metadata) {
       if (!process.env.DSH_DESKTOP_E2E_RUNTIME_FETCH_GATE) return
       const pathname = desktopLocalPath(new URL(request.url).pathname)
       let action = (await readFile(process.env.DSH_DESKTOP_E2E_RUNTIME_FETCH_GATE, 'utf8').catch(() => 'open')).trim()
-      while (pathname === '/api/session/modelCatalog' && action === 'stall') {
+      while (isModelCatalogPath(pathname) && action === 'stall') {
         await new Promise(resolve => setTimeout(resolve, 50))
         action = (await readFile(process.env.DSH_DESKTOP_E2E_RUNTIME_FETCH_GATE, 'utf8').catch(() => 'open')).trim()
       }
@@ -2074,7 +2130,7 @@ export async function startElectronApp(metadata) {
     void promptForDownloadDestination({
       item,
       parentWindow: mainWindow,
-      downloadsDirectory: app.getPath('downloads'),
+      downloadsDirectory: downloadsDirectoryOf(app),
       showSaveDialog: (window, options) => dialog.showSaveDialog(window, options),
       log: (line) => logStore.append(line),
     })
@@ -2135,7 +2191,7 @@ export async function startElectronApp(metadata) {
   const exportDiagnostics = () => exportStartupDiagnostics({
     dialog,
     getWindow: () => mainWindow ?? desktopWindowFactory.extensionWindow,
-    downloadsDirectory: app.getPath('downloads'),
+    downloadsDirectory: downloadsDirectoryOf(app),
     application: {
       productName: metadata.productName,
       version: desktopVersion,
@@ -2323,6 +2379,15 @@ export async function startElectronApp(metadata) {
       if (action === 'terminal') return toggleDesktopTerminal()
       if (action === 'terminal-open') return toggleDesktopTerminal({ openOnly: true })
       if (action === 'conversation-import') return createHandoffWindow()
+      if (action.startsWith('whale-')) {
+        // Only the current workbench owns this local view. Never queue a launch
+        // for a replacement document or fall through to the settings dock.
+        if (!mainWindow || mainWindow.isDestroyed() || runtimeProvider.status.state !== 'ready') return
+        const page = new URL(mainWindow.webContents.getURL())
+        if (page.protocol !== 'dsh-runtime:' || page.host !== 'app' || page.searchParams.has('desktop-dock-setting')) return
+        mainWindow.webContents.send('desktop:whale-island-open', action.slice('whale-'.length))
+        return
+      }
       return createExtensionWindow()
     },
     claimDockEntry: async () => {
@@ -2790,6 +2855,14 @@ export async function startElectronApp(metadata) {
     activeOrigin = desktopRuntimeOrigin(status.url)
     if (activeOrigin === undefined) throw new Error('Runtime returned an unsupported Desktop origin')
 
+    // The regular public status broadcast also reads plugin recovery state.
+    // Signal actual readiness here so the final label can paint before commit.
+    if (isStartupDocument(mainWindow.webContents.getURL())) {
+      readyAt = performance.now()
+      approach = undefined
+      mainWindow.webContents.send('desktop:status', { state: 'ready', phase: 'ready' })
+    }
+    // Never hold the workbench or its dependent requests for a decorative frame.
     const maxAttempts = 5
     let lastError
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -3299,7 +3372,13 @@ export async function startElectronApp(metadata) {
     },
   })
   const startup = beginDesktopStartup({
-    loadShell: loadStartup,
+    // Keep the preparing document and its live subscriptions through the
+    // normal boot. A second navigation would reset the meter and lose events.
+    loadShell: () => {
+      if (!process.env.DSH_DESKTOP_STARTUP_PREVIEW_STATE && mainWindow && !mainWindow.isDestroyed()
+        && isStartupDocument(mainWindow.webContents.getURL())) return
+      return loadStartup()
+    },
     startRuntime: async () => {
       let result
       const relocationVerification = verifyingDataMigration

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { FixtureSessionData } from '../../../../shared/tests/session-fixture.ts'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -43,8 +44,9 @@ async function hostFixture(t) {
       await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
-  for (const name of ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-projection', '@deepseek-ai/dsh-session-query',
-    '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-tool-executor-native',
+  await ctx.plugin(FixtureSessionData)
+  for (const name of ['@deepseek-ai/dsh-session-store', '@deepseek-ai/dsh-session-projection', '@deepseek-ai/dsh-session-query',
+    '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-tool-registry-native',
     '@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-agent-loop']) {
     const plugin = await load(name)
     await ctx.plugin(plugin.default ?? plugin, name === '@deepseek-ai/dsh-system-prompt' ? { personaPrefix: 'SUITE_NATIVE_PREFIX', personaSuffix: 'SUITE_NATIVE_SUFFIX' } : {})

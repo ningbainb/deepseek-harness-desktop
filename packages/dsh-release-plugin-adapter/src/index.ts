@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import type {} from '@deepseek-ai/dsh-client-connection'
+import type { ConnectionFetchRoute } from './host/sdk-adapter.ts'
 import { PLUGIN_IDS, REQUIREMENTS, STATUS_PATH, assessPlugin, type PluginAssessment } from './core/contracts.ts'
+import { makeIslandAssetRoute, makeIslandRecordRoute } from './host/whale-island.ts'
 
 export const name = 'release-plugin-adapter'
 export const inject = ['connection']
@@ -64,4 +64,13 @@ export function apply(ctx: Context): void {
     return dafeiyu === undefined ? {} : { 'dafeiyu-pet': dafeiyu }
   }
   ctx.effect(() => ctx.connection.fetch.register(makeStatusRoute(snapshot, activeSnapshot)), 'release plugins: prerequisite route')
+  ctx.effect(() => ctx.connection.fetch.register(makeIslandAssetRoute()), 'Whale Island: packaged resources')
+  ctx.effect(() => {
+    const saves = makeIslandRecordRoute()
+    const unregister = ctx.connection.fetch.register(saves)
+    return async () => {
+      try { await unregister() }
+      finally { await saves.drain() }
+    }
+  }, 'Whale Island: local record')
 }

@@ -1,5 +1,5 @@
-import type { ModelCatalogFailure, ModelProviderGroup, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client';
-import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-session-controller/types';
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client';
+import type { ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup } from './model-selection.ts';
 export { selectionForModel } from './model-selection.ts';
 /** Settings namespace registered by the Host half. */
 export declare const MODEL_PREFERENCES_SETTINGS_NAMESPACE = "model-preferences";

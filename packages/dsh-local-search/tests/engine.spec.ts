@@ -14,6 +14,26 @@ test('tokenizes mixed Chinese and code with independent identifier and CJK token
   ]))
 })
 
+test.each([false, true])('prioritizes a compact Chinese and code passage without losing isolated hits (fallback=%s)', async forceFallback => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-compact-'))
+  const index = new PrincipalIndex(root, 'alpha', { forceFallback })
+  try {
+    const now = Date.now()
+    const base = { scope: 'session' as const, sessionId: 'one', title: '', updatedAt: now }
+    index.replace('sessions', 'one', '1', [
+      { ...base, id: 'recent', text: '工作区 ' + 'other '.repeat(45) + 'AcpAgentManager' },
+      { ...base, id: 'partial', text: '工作区' },
+      { ...base, id: 'related', text: 'AcpAgentManager 项目工作区迁移', updatedAt: 1 },
+    ])
+    const rows = index.search('工作区 AcpAgentManager', { namespace: 'sessions', now })
+    expect(rows[0]?.id).toBe('related')
+    expect(rows.map(row => row.id).sort()).toEqual(['partial', 'recent', 'related'])
+  } finally {
+    index.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('fuses separate channels within the allowed principal, workspace and live generation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-index-'))
   const alpha = new PrincipalIndex(root, 'alpha')

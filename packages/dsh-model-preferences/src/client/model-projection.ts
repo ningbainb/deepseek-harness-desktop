@@ -6,7 +6,7 @@ import type { SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {
   ModelSelection,
 } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalogModel } from '../core/model-selection.ts'
 import type { ConfigForm as SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   flattenModelOptions,

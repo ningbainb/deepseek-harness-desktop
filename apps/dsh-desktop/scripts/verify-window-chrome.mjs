@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createFixtureSession } from '../../../shared/tests/session-fixture.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 import { parseStartupTimings } from './startup-metrics.mjs'
@@ -238,7 +239,7 @@ try {
   const lines = matchingLogs[0].text.trimEnd().split(/\r?\n/u)
   assert.equal(JSON.parse(lines[0]).id, sessionId)
   const prefix = lines.slice(1).filter(Boolean).map(line => JSON.parse(line))
-  const fixtureSession = Session.create(SessionId(sessionId), prefix)
+  const fixtureSession = createFixtureSession(SessionId(sessionId), prefix)
   fixtureSession.append('turn/start', { turn: 1 })
   fixtureSession.append('user/message', createUserMessage({
     content: [{ type: 'text', text: 'Window chrome controls fixture' }], source: { kind: 'user' },
@@ -401,6 +402,9 @@ try {
     '内置终端Ctrl+Alt+T',
     '扩展坞Ctrl+Shift+X',
     '从其他 AI 工具导入',
+    '鲸屿捉虫',
+    '图鉴与衣橱',
+    '3D 工作室',
     '帮助',
     '加入社群',
     '提交建议',
@@ -598,6 +602,9 @@ try {
     '内置终端Ctrl+Alt+T',
     '扩展坞Ctrl+Shift+X',
     '从其他 AI 工具导入',
+    '鲸屿捉虫',
+    '图鉴与衣橱',
+    '3D 工作室',
   ])
   if (screenshot) await page.screenshot({ path: screenshot })
   const extensionPagePromise = electronApp.waitForEvent('window')

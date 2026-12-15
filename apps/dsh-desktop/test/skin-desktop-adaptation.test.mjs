@@ -253,6 +253,32 @@ test('persisted-selection polling rejects stale reads and still adopts later ext
   assert.deepEqual(fixture.writes.map(write => write.body), [{ active: 'beta' }])
 })
 
+test('polling an already applied local selection leaves both stylesheet nodes and the revision intact', async t => {
+  let active = 'alpha'
+  const fixture = setup(t, { getActive: () => response({ ok: true, active }) })
+  await flush()
+  const tick = fixture.watchSelection()
+  await flush()
+  const view = fixture.window.document
+  const entry = { manifest: { id: 'beta', contributes: { patches: 'patches.css' } } }
+  assert.equal(await fixture.store.controller.switchTo('beta', entry), 'beta')
+  active = 'beta'
+  const before = Array.from(view.querySelectorAll('link[rel="stylesheet"]'))
+  assert.equal(before.length, 2)
+  const { revision } = fixture.store.controller
+  await tick()
+  assert.equal(fixture.store.controller.revision, revision)
+  const after = view.querySelectorAll('link[rel="stylesheet"]')
+  assert.equal(after.length, 2)
+  assert.equal(after[0], before[0])
+  assert.equal(after[1], before[1])
+  assert.deepEqual(fixture.writes.map(write => write.body), [{ active: 'beta' }])
+  active = 'alpha'
+  await tick()
+  assert.equal(fixture.store.controller.active, 'alpha')
+  assert.equal(view.querySelectorAll('link[rel="stylesheet"]').length, 1)
+})
+
 test('background polling preserves an isolated preview and resumes after the preview ends', async t => {
   let remote = 'alpha'
   const fixture = setup(t, { getActive: () => response({ ok: true, active: remote }) })

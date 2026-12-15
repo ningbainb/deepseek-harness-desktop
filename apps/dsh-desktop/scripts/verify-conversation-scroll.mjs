@@ -555,13 +555,20 @@ try {
     assert.equal(await rail.getByRole('button').count(), messageCount)
     assert.equal(await second.page.locator('[data-dsh-turn-navigator]').count(), 0)
     const nativeWindow = await activeApp.browserWindow(second.page)
-    // Native-default layout no longer spends 260px on a legacy Explorer.
-    // Narrow the actual conversation, not a window size that used to imply it.
+    // With RC2's collapsed sidebar a 900px window still leaves 843px for
+    // chat. Measure the active session, since the pane may be display:contents.
     await nativeWindow.evaluate(window => {
       window.unmaximize()
-      window.setContentSize(900, 820)
+      window.setContentSize(810, 820)
     })
     await second.page.waitForFunction(() => document.querySelector('[data-pane="conversation"]')?.getBoundingClientRect().width < 800)
+    await second.page.waitForFunction(id => {
+      const content = document.querySelector(`[data-conversation-content][data-conversation-session="${id}"]`)
+      const scroll = content?.closest('[data-conversation-scroll]') ?? content?.querySelector('[data-conversation-scroll]')
+      const width = scroll?.getBoundingClientRect().width
+      return width > 0 && width < 800
+    }, sessionId)
+    await rail.waitFor({ state: 'hidden' })
     assert.equal(await rail.isVisible(), false, 'DSH hides its native rail in a narrow container')
     assert.equal(await second.page.locator('[data-dsh-turn-navigator]').count(), 0, 'narrow Desktop stays free of the removed pager')
     await second.page.evaluate(() => { document.querySelector('[data-conversation-scroll]').scrollTop = 0 })

@@ -3,20 +3,21 @@ import {
   clampProgress,
   createStartupStatusGate,
   initialProgressForState,
-  phaseIndexForProgress,
+  progressForActivity,
+  progressForDirectState,
 } from './startup-progress.mjs'
 import { directStartupPresentation } from '../repair-state.mjs'
 import { STARTUP_PHASE_LABELS, isStartupPhase } from '../startup-phase.mjs'
-import { mountParticleWhale, OFFICIAL_WHALE_PATH } from './whale-particles.mjs'
+import { OFFICIAL_WHALE_PATH } from './whale-particles.mjs'
+import { launchHidden, mountVoyage } from './startup-voyage.mjs'
 
 const title = document.querySelector('#status-title')
 const detail = document.querySelector('#status-detail')
 const version = document.querySelector('#version')
 const meter = document.querySelector('#startup-progress')
 const progressValue = document.querySelector('#progress-value')
-const meterTip = document.querySelector('.meter-tip')
-meterTip.innerHTML = `<svg viewBox="0 0 50 50" focusable="false"><path d="${OFFICIAL_WHALE_PATH}"/></svg>`
-const whaleCanvas = document.querySelector('#whale-canvas')
+document.querySelector('#whale').setAttribute('d', OFFICIAL_WHALE_PATH)
+const voyage = mountVoyage(meter, progressValue)
 const startupStepsContainer = document.querySelector('#startup-steps')
 const startupSteps = [...document.querySelectorAll('[data-startup-step]')]
 const startupGuidance = document.querySelector('#startup-guidance')
@@ -96,23 +97,13 @@ function renderPhase(status, stalled) {
   }
   update()
   stopElapsedTicker()
-  if (!document.hidden) elapsedTimer = window.setInterval(update, 1_000)
+  if (!launchHidden()) elapsedTimer = window.setInterval(update, 1_000)
 }
 
 function renderProgress(value) {
-  const previousRounded = Math.round(progress)
   progress = clampProgress(value)
-  const rounded = Math.round(progress)
-  meter.style.setProperty('--progress', `${progress.toFixed(2)}%`)
-  meter.dataset.phase = String(phaseIndexForProgress(progress))
-  meter.setAttribute('aria-valuenow', String(rounded))
-  meter.setAttribute('aria-valuetext', `启动进度 ${rounded}%`)
-  progressValue.value = `${String(rounded).padStart(2, '0')}%`
-  progressValue.textContent = progressValue.value
-  if (rounded !== previousRounded) progressValue.classList.add('is-ticking')
+  voyage.set(progress, currentState === 'crashed' || document.body.dataset.directState === 'installation-repair-required')
 }
-
-progressValue.addEventListener('animationend', () => progressValue.classList.remove('is-ticking'))
 
 function hideDirectProcess() {
   if (startupStepsContainer) startupStepsContainer.hidden = true
@@ -190,7 +181,13 @@ function renderActivity(activity) {
     ticker.textContent = ''
     return
   }
-  const text = `▸ ${activity.text}`
+  const next = progressForActivity(activity, progress)
+  voyage.notify({ activity })
+  if (next > progress) {
+    renderProgress(next)
+    scheduleProgress()
+  }
+  const text = activity.text
   if (ticker.hidden || ticker.textContent !== text) {
     ticker.hidden = false
     ticker.textContent = text
@@ -204,8 +201,9 @@ function render(status) {
   const stateChanged = currentState !== state
   latestStatus = status ?? { state }
   currentState = state
+  voyage.notify({ state, phase:status?.phase })
   if (state === 'ready' || state === 'crashed') renderActivity(null)
-  updateStartupStall(state, stateChanged)
+  updateStartupStall(state, stateChanged || (startupStallTimer === undefined && !startupStalled))
   document.body.dataset.state = state
   title.textContent = heading
   const stalled = startupStalled && startingState(state)
@@ -217,16 +215,16 @@ function render(status) {
     : message
 
   if (Number.isFinite(status?.previewProgress)) renderProgress(status.previewProgress)
-  else if (stateChanged || progress === 0) renderProgress(initialProgressForState(state, progress))
+  else renderProgress(initialProgressForState(state, progress, status?.phase))
   scheduleProgress()
 }
 
-const disposeWhale = mountParticleWhale(whaleCanvas)
-
 function scheduleProgress() {
   window.clearTimeout(progressTimer)
-  if (document.hidden || (currentState !== 'starting' && currentState !== 'restarting')) return
-  const next = advanceStartupProgress(currentState, progress)
+  if (launchHidden() || (currentState !== 'starting' && currentState !== 'restarting')) return
+  // Drift between real milestones, never through the next star on a timer.
+  const ceiling = progress < 34 ? 33 : progress < 72 ? 71 : 90
+  const next = Math.min(ceiling, advanceStartupProgress(currentState, progress))
   if (next <= progress) return
   progressTimer = window.setTimeout(() => {
     renderProgress(next)
@@ -234,14 +232,18 @@ function scheduleProgress() {
   }, 220)
 }
 
-document.addEventListener('visibilitychange', () => {
+function handleVisibility() {
   scheduleProgress()
-  if (document.hidden) stopElapsedTicker()
+  if (launchHidden()) stopElapsedTicker()
   else if (!phaseLine?.hidden && startupStalled) renderPhase(latestStatus, true)
-})
+}
+document.addEventListener('visibilitychange', handleVisibility)
+document.addEventListener('dsh-launch-visibility', handleVisibility)
 
-window.addEventListener('beforeunload', () => {
-  disposeWhale()
+// Electron fires beforeunload at the start of navigation. The previous
+// document can still be visible while the local workbench loads.
+window.addEventListener('pagehide', () => {
+  voyage.dispose()
   window.clearTimeout(progressTimer)
   if (startupStallTimer !== undefined) window.clearTimeout(startupStallTimer)
   stopElapsedTicker()
@@ -251,36 +253,30 @@ function renderDirectState(directState, directReasonKey) {
   const presentation = directStartupPresentation(directState, directReasonKey)
   if (!presentation) return
   const { heading, message } = presentation
-  const directProgress = {
-    preparing: 8,
-    'starting-full': 24,
-    'retrying-full': 39,
-    repairing: 56,
-    verifying: 78,
-    'ready-builtins': 92,
-    'ready-full': 100,
-    'installation-repair-required': 18,
-    'system-startup-failed': 100,
-  }
+  // Do not let a stalled runtime timer overwrite a newer repair message.
+  if (startupStallTimer !== undefined) window.clearTimeout(startupStallTimer)
+  startupStallTimer = undefined
+  startupStalled = false
   if (directState === 'installation-repair-required') {
     currentState = 'stopped'
   } else if (directState === 'system-startup-failed') {
-    currentState = 'ready'
+    currentState = 'crashed'
   } else {
     currentState = directState.startsWith('ready-')
       ? 'ready'
       : 'starting'
   }
-  if (currentState === 'ready') renderActivity(null)
+  renderActivity(null)
   document.body.dataset.state = currentState
   title.textContent = heading
   detail.textContent = message
   // The direct-start flow renders its own step list; a runtime phase line
   // would compete with it, so keep it hidden in this mode.
   hidePhase()
-  renderProgress(directProgress[directState] ?? 8)
-  scheduleProgress()
   renderDirectProcess(directState, presentation)
+  voyage.notify({ directState })
+  renderProgress(progressForDirectState(directState, progress))
+  scheduleProgress()
 }
 
 const previewState = new URLSearchParams(window.location.search).get('preview')

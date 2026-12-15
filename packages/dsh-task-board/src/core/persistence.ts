@@ -17,6 +17,9 @@ function equal(left: unknown, right: unknown): boolean {
   return false
 }
 
+// Settlement receipts and drafts must use the same structural comparison.
+export { equal as sameTaskValue }
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

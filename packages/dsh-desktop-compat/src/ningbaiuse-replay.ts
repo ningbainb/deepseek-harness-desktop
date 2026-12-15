@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { ToolExecution, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { ToolNotFoundError, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { ToolExecutionPipeline, type ToolExecutionSource } from '@deepseek-ai/dsh-tools/pipeline'
+import { ToolStep, type ToolRunContext } from './ningbaiuse-registry.ts'
 import { matchesField, type FieldRequest } from './ningbaiuse-form.ts'
 import { findSemanticControl, hasNativeNotice, type SemanticControl, type TargetView } from './ningbaiuse-observation.ts'
 import { identifyPlay, MAX_PLAY_STEPS, NingbaiusePlayStore, playDigest, playScope, type LocatorGroups,
@@ -151,7 +152,17 @@ function sameAction(exec: ToolExecution, native: Omit<NativeView, 'text'>, focus
 
 export function semanticReplay(ctx: Context, root?: string) {
   const store = new NingbaiusePlayStore(root)
-  const pipeline = new ToolExecutionPipeline(ctx)
+  // Resolve through the selected root on every preparation and dispatch. A private
+  // program binding, a replacement, or a tool removed since admission is never callable.
+  const get: ToolExecutionSource['get'] = (name, agent, step) => {
+    if (!step || step.agent !== agent) return
+    const entry = ctx.tools.get(name, agent)
+    return entry && step.declares(entry) ? entry : undefined
+  }
+  const pipeline = new ToolExecutionPipeline(ctx, {
+    get,
+    reject: input => get(input.name, input.agent, input.toolStep) ? undefined : new ToolNotFoundError(input.name),
+  })
   const recordings = new WeakMap<Session, Recording>()
   const authorizations = new WeakMap<Session, ReplayCommand>()
   const running = new WeakMap<Session, Running>()
@@ -306,11 +317,12 @@ export function semanticReplay(ctx: Context, root?: string) {
     const agent = exec.agent
     const scope = playScope(ctx, exec)
     const command = agent && authorizations.get(agent.session)
-    if (!agent || !command || command.id !== id || running.has(agent.session)) {
+    if (!agent || exec.parent || !command || command.id !== id || running.has(agent.session)) {
       throw new Error('Replay requires an authorized user command in this session and workspace.')
     }
     authorizations.delete(agent.session)
     if (!scope || command.expires <= Date.now()) throw new Error('Replay authorization expired for this session or workspace.')
+    const toolStep = exec.toolStep ?? ToolStep.capture(ctx.tools, agent)
     const abort = new AbortController()
     const signal = AbortSignal.any([exec.signal, abort.signal, AbortSignal.timeout(120_000)])
     const active: Running = { owner: agent, scope, signal, abort, window: command.window }
@@ -327,8 +339,9 @@ export function semanticReplay(ctx: Context, root?: string) {
       }
       const tools = drivers[play.driver]
       const observationArgs = command.window ? { ...command.window, include_screenshot: false } : {}
-      const visible = new Set(ctx.tools.definitions(agent, exec.toolSet).map(tool => tool.name))
-      if (!visible.has(tools.observe) || play.steps.some(step => !visible.has(tools[step.action]))) throw new Error('Replay native tools are unavailable in this step.')
+      if (!get(tools.observe, agent, toolStep) || play.steps.some(step => !get(tools[step.action], agent, toolStep))) {
+        throw new Error('Replay native tools are unavailable in this step.')
+      }
 
       async function dispatch(name: string, args: Record<string, unknown>, observation?: ReplayObservation): Promise<ReplayCall | undefined> {
         if (signal.aborted || playScope(ctx, exec) !== scope) return
@@ -336,8 +349,8 @@ export function semanticReplay(ctx: Context, root?: string) {
         active.call = call
         try {
           // As a composite tool, keep the admitted registry, parent token and normal SDK policy pipeline.
-          const prepared = await pipeline.prepare({ agent, toolSet: exec.toolSet, signal, name, arguments: args,
-            callId: call.id, rootCallId: exec.rootCallId, parent: exec.token })
+          const prepared = await pipeline.prepare({ agent, toolStep, signal, name, arguments: args,
+            callId: call.id, rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host } })
           const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
           const result = await pipeline.complete(prepared.exec, outcome)
           for (const context of result.additionalContexts ?? []) exec.deferContext(context)

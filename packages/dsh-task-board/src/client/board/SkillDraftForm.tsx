@@ -17,12 +17,12 @@ export function SkillDraftForm({ taskId, title, revision, initial, canExport, ca
   initial?: SkillDraftInitial
   canExport: boolean
   canSave: boolean
-  formRef: RefObject<HTMLFormElement>
+  formRef: RefObject<HTMLFormElement | null>
   onClose: () => void
   onExported: () => void
   onSaved: (version: number) => void
 }) {
-  const activeRequest = useRef<AbortController>()
+  const activeRequest = useRef<AbortController>(undefined)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<TaskBoardKey>()
   const generation = initial?.generation

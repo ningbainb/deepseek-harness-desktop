@@ -10,6 +10,31 @@ import { tinyPE, payloadFixture } from './fixtures/electron-payload.mjs'
 const moduleURL = new URL('../scripts/installer-electron-payload.mjs', import.meta.url)
 const sha = b => createHash('sha256').update(b).digest('hex')
 
+test('browser components match the reviewed release and the installed Electron checksums for every target', async () => {
+  const require = createRequire(import.meta.url)
+  const { version } = require('electron/package.json')
+  const checksums = require('electron/checksums.json')
+  const manifest = JSON.parse(await readFile(new URL('../runtime-support/browser-component.json', import.meta.url), 'utf8'))
+  const source = 'https://github.com/electron/electron/releases'
+  assert.equal(version, '44.11.5')
+  assert.equal(manifest.source, `${source}/tag/v${version}`)
+  assert.equal(manifest.sizeSource, `https://api.github.com/repos/electron/electron/releases/tags/v${version}`)
+  assert.equal(manifest.sha256Source, `electron@${version}/checksums.json (official NPM package)`)
+  const sizes = new Map([['win32-x64', 158322092], ['darwin-arm64', 130889686], ['linux-x64', 123245398]])
+  for (const artifact of manifest.artifacts) {
+    const target = `${artifact.platform}-${artifact.arch}`
+    const file = `electron-v${version}-${target}.zip`
+    assert.equal(artifact.version, version)
+    assert.equal(artifact.url, `${source}/download/v${version}/${file}`)
+    if (target === 'win32-x64') assert.equal(artifact.mirrorUrl, `https://registry.npmmirror.com/-/binary/electron/v${version}/${file}`)
+    assert.equal(artifact.size, sizes.get(target), file)
+    assert.ok(sizes.delete(target), file)
+    assert.match(checksums[file], /^[a-f0-9]{64}$/u)
+    assert.equal(artifact.sha256, checksums[file], file)
+  }
+  assert.equal(sizes.size, 0)
+})
+
 test('external browser payload validates the installed core without a second Electron or reconstruction', async t => {
   const { prepareInstallerElectronPayload } = await import(moduleURL)
   const f = await payloadFixture(t)
@@ -22,7 +47,7 @@ test('external browser payload validates the installed core without a second Ele
   try {
     assert.equal(result.manifest.schemaVersion, 2)
     assert.equal(result.manifest.payloadKind, 'external-browser')
-    assert.equal(result.manifest.electronVersion, '44.7.0')
+    assert.equal(result.manifest.electronVersion, '44.11.5')
     assert.equal(result.manifest.completeFiles.length, 4)
     assert.equal(result.summary.withheldFiles, 0)
     assert.deepEqual(result.manifest.files, [])

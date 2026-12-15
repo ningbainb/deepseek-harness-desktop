@@ -16,7 +16,7 @@ import {
   createToolResultMessage,
   createUserMessage,
 } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { FixtureSessionData, SessionStore, enterFixtureSession } from '../../../shared/tests/session-fixture.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 
@@ -77,11 +77,12 @@ test('manual compaction preserves history and tool pairing across failure, retry
   }
 
   try {
+    await ctx.plugin(FixtureSessionData)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(TokenMeter)
     const engine = new FixtureCompactionEngine(ctx, { auto: false })
-    const session = ctx.sessions.create()
+    const session = enterFixtureSession(ctx)
     const callId = ToolCallId('compaction-fixture-call')
 
     session.append('turn/start', { turn: 1 })

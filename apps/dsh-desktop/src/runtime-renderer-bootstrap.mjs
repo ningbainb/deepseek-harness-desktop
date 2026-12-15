@@ -137,6 +137,34 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
     queue.wake?.()
   })
 
+  // RC2 starts the catalog watches just before the event handshake. Their
+  // cold snapshots can occupy the Host for seconds. Admit $events first,
+  // with a bounded fallback for clients that never subscribe to events.
+  let eventsStarted = false
+  let releaseCatalog
+  let catalogWait
+  function startStream(endpoint, payload, signal) {
+    if (endpoint === '$events') {
+      eventsStarted = true
+      releaseCatalog?.()
+    }
+    if (!eventsStarted && (endpoint === 'sessionStatus/follow' || endpoint === 'workspace/follow')) {
+      catalogWait ??= new Promise(resolve => {
+        const timer = setTimeout(() => releaseCatalog?.(), 250)
+        releaseCatalog = () => {
+          clearTimeout(timer)
+          releaseCatalog = undefined
+          resolve()
+        }
+      })
+      return catalogWait.then(() => {
+        signal.throwIfAborted()
+        return bridge.openRuntimeStream(endpoint, payload)
+      })
+    }
+    return bridge.openRuntimeStream(endpoint, payload)
+  }
+
   function openStream(endpoint, payload, signal, uplink) {
     const controller = signal === undefined ? new target.AbortController() : undefined
     const activeSignal = signal ?? controller.signal
@@ -175,7 +203,7 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
     }
     const abort = () => stop(activeSignal.reason)
     opening += 1
-    const started = bridge.openRuntimeStream(endpoint, payload).then(id => {
+    const started = startStream(endpoint, payload, activeSignal).then(id => {
       state.id = id
       if (state.cancelled) {
         bridge.cancelRuntimeStream(id)

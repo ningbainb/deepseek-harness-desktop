@@ -1367,6 +1367,41 @@ async function verifySearchAndMemory(launch) {
   assert.equal(added.status, 200, JSON.stringify(added.data))
   assert.equal(added.data.ok, true)
   assert.ok(added.data.chunks >= 1, 'a project Markdown source produces a searchable chunk')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+  await searchBox.fill(knowledgeQuery)
+  const knowledgeResults = quickSearch.getByRole('list', { name: '工作区知识库' })
+  await quickSearch.getByText('选择工作区可同时搜索知识库', { exact: true }).waitFor({ timeout })
+  assert.equal(await knowledgeResults.count(), 0)
+  const workspaceSelector = quickSearch.getByRole('combobox')
+  await workspaceSelector.selectOption(primary.workspaceId, { timeout })
+  const citation = knowledgeResults.getByRole('listitem').filter({ hasText: knowledgePassage }).first()
+  await citation.waitFor({ timeout })
+  assert.ok((await citation.textContent()).includes(knowledgeFile))
+  // Leave the user's system clipboard untouched. Exercise the click and verify
+  // the exact source and excerpt passed to the browser clipboard API.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      configurable: true, value: async text => { window.fixtureKnowledgeCitation = text },
+    })
+  })
+  try {
+    await citation.getByRole('button', { name: '复制摘录和来源' }).click({ timeout })
+    await citation.getByText('已复制', { exact: true }).waitFor({ timeout })
+    const copied = await page.evaluate(() => window.fixtureKnowledgeCitation)
+    assert.ok(copied.includes(knowledgePassage) && copied.includes(knowledgeFile) && copied.includes('CheckoutCatalogBridge'))
+  } finally {
+    await page.evaluate(() => {
+      delete navigator.clipboard.writeText
+      delete window.fixtureKnowledgeCitation
+    })
+  }
+  await workspaceSelector.selectOption(workspaces[1].workspaceId, { timeout })
+  await quickSearch.getByText('此工作区没有匹配的知识库片段。', { exact: true }).waitFor({ timeout })
+  assert.equal(await knowledgeResults.count(), 0, 'changing workspace removes excerpts from the previous scope')
+  await searchBox.fill('')
+  await workspaceSelector.selectOption('', { timeout })
+  await page.keyboard.press('Escape')
+  await quickSearch.waitFor({ state: 'hidden', timeout })
   await page.locator(`[data-row-key="session:${primary.sessionId}"]`).click({ timeout })
   await send(primary.sessionId, knowledgePrompt, knowledgeAnswer)
   assert.equal(knowledgeFound, true)

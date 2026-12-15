@@ -1,13 +1,38 @@
 # Release plugin adapter
 English | [中文](README.zh.md)
 
-Original plugin settings navigation and independent Dafeiyu companion visibility, with a read-only support route.
+Plugin settings navigation, Dafeiyu visibility, the Whale Island field guide and wardrobe, an insect-catching game and a 3D studio.
 
 ## What it does
 
 - Opens the original Prompt Pilot and shared browser settings through Desktop's existing plugin-options directory.
 - Shows full-body Dafeiyu by default when no display preference is saved, preserving an explicit off choice; pauses the original pet widget and polling while visible, retaining its settings and data.
 - Exposes prerequisite shapes at `/api/desktop-release-plugins` for support tools. This route performs no model, browser, credential or session operation.
+
+## Whale Island on Desktop
+
+Open the companion menu or use Tools at the top of the window. Enter `/whale` to open the guide. Tools and the command remain available when the companion is hidden.
+
+- **Guide and wardrobe** load only illustrations for six insects and thumbnails for seven outfits. Select an unlocked outfit and choose Wear outfit to apply it to the companion and game. Unlocks use cumulative stardust. Equipping an outfit costs nothing.
+- **3D studio** supports rotating the camera, inspecting the skeleton and wireframe, scrubbing animations, adjusting expressions and recoloring an outfit. Export a transparent PNG or a tinted GLB. Wear on island applies the unlocked outfit. Custom colors and poses stay in the studio for this visit.
+- **Whale Island** uses WASD or the arrow keys to move. Drag to turn, then press E when an insect’s name appears. Press T for a timed run, G for the contact station or Esc to pause. The station shows local task status and the latest UTC day with usage. Preview and confirm a request to append it to your draft. You decide when to send.
+- Return to the workbench from the top left. Leaving a scene ends the current challenge and retains completed catches. The guide and wardrobe remain available if 3D fails to start.
+
+### DSH companion
+
+- The top-left corner shows session activity in the current workspace. When a chat needs review, click the paper plane or press R and choose the conversation. You can also press G and select View sessions, or use the companion control at the top. The game cannot approve a request.
+- Choose Take to island in task details or select a task at the contact station. Backlog, to-do and running tasks in this workspace are eligible. Choose an insect to mark its region on the map. You can record a next step at any time or wait for a reminder after a catch. Saving a next step appends a note without changing task status.
+- Save to-do at the station opens an editable task preview. Confirming creates one unscheduled to-do in the current workspace. All six guide entries offer editable work prompts even before a catch. You still choose when to send a chat draft.
+- Local activity events contain the state, counts and target species index. Each workspace has its own unfinished handoff and contact station draft in this window. Switch back to resume editing. Closing the window clears these drafts. The game never receives task titles, handoff notes or conversation content.
+- Use Draft with previous note to include the last saved step as background for a follow-up. New tasks made with this option keep the task board's export review.
+
+After navigating to a chat from the island or adding a request to a draft, choose Back to island in that chat. This one-use shortcut restores the position and camera in the current window. It does not resume timed challenges. Leaving the game releases the scene. If a task changes during the trip, review its latest state before saving. Your unsaved text is kept. You can record a final note on an existing trip after its task finishes, without starting another run.
+
+### Saves and recovery
+
+Desktop stores progress in `DSH_HOME/state/whale-island/save.v1.json`. Use Manage save at the top right to export a complete JSON backup or import an original full `dsh.whale-island.v1` record. Review the progress and confirm replacement. Desktop keeps the previous file alongside it as `before-import.json`. The same menu lets you preview and restore the last valid backup. A `.dshapp` export is a collection snapshot for private apps.
+
+When another window saves first, export this window’s progress before reloading. Corrupt or unknown versions are preserved on startup.
 
 ## Install
 
@@ -23,7 +48,13 @@ Prompt Pilot defaults auto-prediction on through its original client. A saved di
 
 A compact Tab guide appears below the composer with the current session's grey suggestion. It disappears when the suggestion is accepted, dismissed, disabled, or replaced by typing. Tab fills a draft; the user reviews it and sends separately.
 
+## Building the scenes
+
+Run `pnpm --filter @ningbainb/dsh-release-plugin-adapter build` at the repository root. The shared tsdown preset builds the plugin. Then `scripts/build-whale-island.mjs` emits two separate scenes and the allowlisted assets. Three.js and GLBs load on demand. Returning to the workbench or guide releases the scene. A direct studio-to-game transition can reuse the bytes of one model.
+
 ## Security model
+
+Each local scene runs in an iframe with only `allow-scripts`. Desktop checks the source window, active panel and a per-visit random token. Assets and saves use the existing owner-authenticated Connection. The scene receives no session identity, itemized ledger, workspace path or host handle. Closing the station stops its summary subscription.
 
 The support route uses the existing authenticated Connection carrier and returns only fixed plugin identifiers, missing method names and status. It never returns paths, tokens, credentials or conversation data. All vendor archives retain their reviewed bytes and package identities.
 

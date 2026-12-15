@@ -317,10 +317,11 @@ function documentReadTools(ctx: Context): ToolDefinition[] {
     },
     {
       name: 'doc_read',
-      description: 'Read a workspace document as Markdown. Select a one-based page range, a sheet, or a heading for large documents.',
+      description: 'Read a workspace document as Markdown. For a version diff, set path to the new file and compareWith to the old file. Compares redacted text and extracted formulas, not layout. Page range, sheet or heading applies to both files.',
       parameters: {
         type: 'object',
         properties: {
+          compareWith: { ...string, description: 'Optional older document in the same workspace.' },
           path: string, pages: { ...string, description: 'One-based range such as 2-4 or 1,3 for PDF or slides.' },
           sheet: string, section: string, maxChars: { type: 'integer', minimum: 1, maximum: MAX_INLINE_BYTES },
         },
@@ -330,14 +331,31 @@ function documentReadTools(ctx: Context): ToolDefinition[] {
       output,
       async execute(value, exec) {
         const args = objectArgs(value)
-        const workspace = scopedWorkspace(ctx, exec)
-        const result = await readDocument(workspace, textArg(args, 'path'), {
+        const access = admittedWorkspace(ctx, scopedAgent(exec).session)
+        const { path: workspace, id } = access.workspace
+        const principal = access.scope.principalId
+        const verify = () => {
+          exec.signal.throwIfAborted()
+          const live = admittedWorkspace(ctx, scopedAgent(exec).session)
+          if (live.workspace.path !== workspace || live.workspace.id !== id || live.sessionId !== access.sessionId
+            || live.scope.principalId !== principal) throw new Error('The document workspace changed during extraction.')
+        }
+        const older = args.compareWith === undefined ? undefined : textArg(args, 'compareWith')
+        const selection = {
           pages: typeof args.pages === 'string' ? args.pages : undefined,
           sheet: typeof args.sheet === 'string' ? args.sheet : undefined,
           section: typeof args.section === 'string' ? args.section : undefined,
           signal: exec.signal,
-        })
-        if (scopedWorkspace(ctx, exec) !== workspace) throw new Error('The document workspace changed during extraction.')
+        }
+        let result = await readDocument(workspace, textArg(args, 'path'), selection)
+        verify()
+        if (older) {
+          const before = await readDocument(workspace, older, selection)
+          verify()
+          const after = result
+          result = await withIngestJob(() => runParseWorker({ kind: 'compare', before, after }, { signal: exec.signal }))
+          verify()
+        }
         const limit = typeof args.maxChars === 'number' ? Math.min(MAX_INLINE_BYTES, Math.max(1, args.maxChars)) : MAX_INLINE_BYTES
         return renderDocument(ctx, exec, result, 'doc_read', limit)
       },

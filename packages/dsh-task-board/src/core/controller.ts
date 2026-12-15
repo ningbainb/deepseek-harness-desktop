@@ -30,12 +30,12 @@ import { applyCreateTask } from './use-cases/task-create.ts'
 import { applyDeleteTask } from './use-cases/task-delete.ts'
 import { applyScheduleNextRun as applyScheduleRollForward, applySetSchedule } from './use-cases/task-schedule.ts'
 import { applyUpdateTask } from './use-cases/task-update.ts'
-import { rebaseTaskDraft, TaskDraftConflictError, type PersistenceStatus } from './persistence.ts'
+import { rebaseTaskDraft, sameTaskValue, TaskDraftConflictError, type PersistenceStatus } from './persistence.ts'
 
 /** The sessions face the controller needs for navigation awareness. */
 export interface SessionsControllerFace {
   list: {
-    getSnapshot(): { current: string | undefined }
+    getSnapshot(): { current: string | undefined; readyIds?: readonly string[] | undefined }
     subscribe(fn: () => void): () => void
   }
   /** Select a session as current (navigates the conversation view). */
@@ -105,11 +105,6 @@ function randomUuid(): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
-
-/** Read the current selection off a session-list snapshot (structural). */
-function currentOf(sessions: SessionsControllerFace): string | undefined {
-  return sessions.list.getSnapshot().current
 }
 
 function isPromise<T>(value: T | Promise<T>): value is Promise<T> {
@@ -227,8 +222,8 @@ export class BoardController {
   // --- lifecycle -------------------------------------------------------------
 
   /** Load the persisted ledger and start the navigation/status subscriptions. */
-  start(): void | Promise<void> {
-    const loaded = this.deps.store.load()
+  start(initialTasks?: TaskRecord[]): void | Promise<void> {
+    const loaded = initialTasks ?? this.deps.store.load()
     if (isPromise(loaded)) {
       return loaded.then(tasks => { this.finishStart(tasks) })
     }
@@ -237,6 +232,7 @@ export class BoardController {
 
   /** Complete startup synchronously for local stores and after await for Host stores. */
   private finishStart(tasks: TaskRecord[]): void {
+    this.observeSelection()
     this.tasks = tasks
     this.savedTasks = tasks
     void this.loadEvidence()
@@ -353,7 +349,7 @@ export class BoardController {
     // Baseline the selection the board opened against: the board stays open
     // until the user navigates (selection changes), never on mere status
     // updates of the already-selected session.
-    this.lastCurrent = currentOf(this.deps.sessions)
+    this.lastCurrent = this.observeSelection().current
     this.boardOpen = true
     this.notify()
   }
@@ -392,7 +388,7 @@ export class BoardController {
       ? applySetSchedule(tasks, task.id, { cron: task.workflow.trigger.cron, enabled: enableWorkflowSchedule }, now) : undefined
     if (next && !next.applied) return undefined
     this.tasks = [...(next?.tasks ?? tasks)]
-    void this.enqueueWrite(this.tasks, { rebaseCreation: true })
+    void this.enqueueWrite(this.tasks, { rebaseOnConflict: true })
     return next ? next.tasks.find(row => row.id === task.id) : task
   }
 
@@ -610,7 +606,7 @@ export class BoardController {
     if (task === undefined) return
     const settlement = this.stageTaskSettlement(task, event)
     if (settlement === undefined) return
-    this.persistAndNotify()
+    this.persistSettlement()
     if (settlement.separateEvidence !== undefined) void this.persistSharedEvidence(task.id, settlement.separateEvidence)
     this.notifyExecutionSettled(settlement.task, event)
   }
@@ -639,10 +635,27 @@ export class BoardController {
     // list notifications into one reconcile pass instead of fanning out a
     // history read per notification; see scheduleReconcile.
     this.scheduleReconcile()
-    if (!this.boardOpen) return
-    const current = currentOf(this.deps.sessions)
-    if (current !== this.lastCurrent) this.closeBoard()
+    if (!this.boardOpen && this.initialSelectionSeen) return
+    const { current, restored } = this.observeSelection()
+    if (this.boardOpen && current !== this.lastCurrent && !restored) this.closeBoard()
     this.lastCurrent = current
+  }
+
+  // RC2 can restore mainView after a user has already opened the board.
+  // Only the first selection from the original catalog can be a restore.
+  // Explicit sidebar navigation also closes the board at the click boundary.
+  private initialIds: readonly string[] | undefined
+  private initialSelectionSeen = false
+
+  private observeSelection(): { current: string | undefined; restored: boolean } {
+    const { current, readyIds } = this.deps.sessions.list.getSnapshot()
+    if (this.initialSelectionSeen) return { current, restored: false }
+    this.initialIds ??= readyIds
+    if (current === undefined) return { current, restored: false }
+    const restored = this.initialIds?.includes(current) === true
+    this.initialIds = undefined
+    this.initialSelectionSeen = true
+    return { current, restored }
   }
 
   private lastCurrent: string | undefined = undefined
@@ -767,7 +780,7 @@ export class BoardController {
         this.notifyExecutionSettled(task, event)
         changed = true
       }
-      if (changed) this.persistAndNotify()
+      if (changed) this.persistSettlement()
     } finally {
       this.reconcileInFlight = false
       if (this.reconcileExternalClaim && !this.disposed) {
@@ -778,6 +791,31 @@ export class BoardController {
   }
 
   private persistAndNotify(): void { void this.enqueueWrite(this.tasks) }
+
+  private persistSettlement(): void {
+    // Only a standalone terminal observation may retry once. Never retry a
+    // failed user edit, execution admission or session binding in the background.
+    void this.enqueueWrite(this.tasks, { rebaseOnConflict: this.persistence === 'saved' })
+  }
+
+  /** A failed external read must not expose a stale row as a fresh review. */
+  reviewUnavailable(): boolean {
+    return this.disposed || this.externalReadFailed
+  }
+
+  /** Join the native read queue. Only a new user demand may retry a failed
+   * GET. Never clear, save or replace an unsaved local candidate here. */
+  refreshForReview(): Promise<void> | undefined {
+    if (this.disposed || this.persistence !== 'saved' || this.writesInFlight > 0 || this.draftBase) return
+    if (!this.externalRead && this.externalReadFailed) this.requestExternalReload()
+    return this.externalRead
+  }
+
+  /** A reviewed external edit must not be rebased onto an unseen task selection. */
+  canApplyReviewedEdit(): boolean {
+    return !this.disposed && this.persistence === 'saved' && !this.externalReadFailed
+      && this.externalRead === undefined && this.writesInFlight === 0
+  }
 
   /** Wait for queued mutations; never launch an agent from an unsaved draft. */
   async waitForPersistence(): Promise<boolean> {
@@ -816,8 +854,8 @@ export class BoardController {
   }
 
   private enqueueWrite(candidate: TaskRecord[], {
-    reload = false, onFailure, rebaseCreation = false,
-  }: { reload?: boolean; onFailure?: () => void; rebaseCreation?: boolean } = {}): Promise<boolean> {
+    reload = false, onFailure, rebaseOnConflict = false,
+  }: { reload?: boolean; onFailure?: () => void; rebaseOnConflict?: boolean } = {}): Promise<boolean> {
     const version = ++this.writeVersion
     const base = this.draftBase ?? this.savedTasks
     this.draftBase ??= this.savedTasks
@@ -854,20 +892,34 @@ export class BoardController {
       this.externalReadFailed = false
       return save(false)
     }, error => settle(false, undefined, error))
-    const save = (canRebase: boolean): boolean | Promise<boolean> => {
+    const save = (canRebase: boolean, receipts?: readonly Evidence[]): boolean | Promise<boolean> => {
       const handleFailure = (error: unknown): boolean | Promise<boolean> => {
         if (canRebase && !this.disposed && error instanceof TaskLedgerV3ConflictError && error.current !== undefined) {
-          // A creation can follow unrelated Host edits once the saved ancestor is refreshed.
-          // The three-way merge still refuses competing edits before writing anything.
+          // A creation or settlement can follow unrelated Host edits. The
+          // three-way merge still refuses competing edits before any retry.
           return reloadAndSave()
         }
         return settle(false, undefined, error)
       }
       try {
         if (this.externalReadFailed) throw new Error('task ledger reload failed')
+        const store = this.deps.evidenceStore
+        if (!receipts && this.sharedEvidenceDrafts.size && store?.list && Object.is(store, this.deps.store)
+          && this.savedTasks.some(task => this.sharedEvidenceDrafts.has(task.runs?.at(-1)?.evidenceId ?? ''))) {
+          // A sibling may already have recorded this turn/end. Check the
+          // atomic receipt even when both observations share a millisecond.
+          return Promise.resolve(store.list()).then(
+            saved => this.disposed ? settle(false) : save(canRebase, saved), handleFailure)
+        }
         // A prior local write may have been acknowledged while this edit was
         // queued. Advance its ancestor too, including an intentional undo.
-        const tasks = rebaseTaskDraft(this.draftBase ?? base, this.removeRejectedAdmissions(candidate), this.savedTasks)
+        const local = this.removeRejectedAdmissions(candidate)
+        const draft = receipts ? this.alignRecordedSettlements(local, receipts) : local
+        const tasks = rebaseTaskDraft(this.draftBase ?? base, draft, this.savedTasks)
+        if (receipts) {
+          this.evidences = [...receipts]
+          if (sameTaskValue(tasks, this.savedTasks)) return settle(true, this.savedTasks)
+        }
         const evidence = this.evidenceForSave(tasks)
         if (evidence.length !== 0 && this.deps.store.saveWithEvidence !== undefined) {
           return this.deps.store.saveWithEvidence(tasks, evidence).then(saved => {
@@ -882,7 +934,7 @@ export class BoardController {
         return isPromise(result) ? result.then(() => settle(true, tasks), handleFailure) : settle(true, tasks)
       } catch (error) { return handleFailure(error) }
     }
-    const operation = (): boolean | Promise<boolean> => reload ? reloadAndSave() : save(rebaseCreation)
+    const operation = (): boolean | Promise<boolean> => reload ? reloadAndSave() : save(rebaseOnConflict)
     // A Host read advances both its tasks and the transport revision. Compute
     // the merge only after that pair has reached the controller.
     const predecessor = this.writeQueue ?? this.externalRead
@@ -938,11 +990,19 @@ export class BoardController {
       }
       this.applyExternalSnapshot(tasks)
     }
+    const failed = () => {
+      if (this.disposed || readVersion !== this.externalReadVersion) return
+      this.externalRequested = true
+      if (this.externalReadFailed) return
+      this.externalReadFailed = true
+      // Invalidate open previews once. An offline Host must not start a retry loop.
+      this.notify()
+    }
     try {
       const result = this.loadSavedTasks()
       if (isPromise(result)) {
         let loaded = false
-        const read = result.then(tasks => { loaded = true; apply(tasks) }, () => { this.externalRequested = true; this.externalReadFailed = true })
+        const read = result.then(tasks => { loaded = true; apply(tasks) }, failed)
         this.externalRead = read
         void read.then(() => {
           if (this.externalRead === read) this.externalRead = undefined
@@ -951,7 +1011,7 @@ export class BoardController {
           if (loaded && this.externalRequested) this.requestExternalReload()
         })
       } else apply(result)
-    } catch { this.externalRequested = true; this.externalReadFailed = true }
+    } catch { failed() }
   }
 
   private loadSavedTasks(): TaskRecord[] | Promise<TaskRecord[]> {
@@ -1071,6 +1131,38 @@ export class BoardController {
       return taskChanged ? { ...task, runs, updatedAt: this.now() } : task
     })
     if (changed) this.persistAndNotify()
+  }
+
+  /**
+   * The Host's first terminal timestamp wins only for the very same observed
+   * execution, run and Evidence. All other fields still go through the normal
+   * three-way merge, including queued user edits and competing outcomes.
+   */
+  private alignRecordedSettlements(tasks: TaskRecord[], receipts: readonly Evidence[]): TaskRecord[] {
+    return tasks.map(task => {
+      const execution = task.executions.at(-1)
+      if (!execution?.sessionId || !execution.result || execution.finishedAt === undefined) return task
+      const runId = execution.runId ?? execution.id
+      const run = task.runs?.find(item => item.runId === runId)
+      const pending = run?.evidenceId && this.sharedEvidenceDrafts.get(run.evidenceId)
+      if (!pending || pending.taskId !== task.id || pending.evidence.finishedAt !== execution.finishedAt) return task
+      const saved = this.savedTasks.find(item => item.id === task.id)
+      const observed = saved?.executions.at(-1)
+      const finishedAt = observed?.finishedAt
+      if (!saved || observed?.id !== execution.id || finishedAt === undefined) return task
+      const receipt = receipts.find(item => item.evidenceId === pending.evidence.evidenceId)
+      const executions = task.executions.map(item => item === execution ? { ...item, finishedAt, endedAt: finishedAt } : item)
+      const runs = task.runs?.map(item => item === run ? { ...item, finishedAt } : item)
+      if (execution.endedAt !== execution.finishedAt || run?.finishedAt !== execution.finishedAt
+        || !sameTaskValue({ ...pending.evidence, finishedAt }, receipt)
+        || !sameTaskValue(executions, saved.executions) || !sameTaskValue(runs, saved.runs)) {
+        throw new TaskDraftConflictError()
+      }
+      return {
+        ...task, executions, runs,
+        updatedAt: task.updatedAt === execution.finishedAt ? saved.updatedAt : task.updatedAt,
+      }
+    })
   }
 
   private evidenceForSave(tasks: readonly TaskRecord[]): Evidence[] {

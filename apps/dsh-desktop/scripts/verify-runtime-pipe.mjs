@@ -93,10 +93,10 @@ try {
   const eventsIterator = events[Symbol.asyncIterator]()
   async function readModelCatalog() {
     const rpcId = crypto.randomUUID()
-    const response = await controller.fetch('http://dsh.internal/api/session/modelCatalog', {
+    const response = await controller.fetch('http://dsh.internal/api/models/catalog', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/modelCatalog', payload: { args: {} } }),
+      body: JSON.stringify({ type: 'client-request', rpcId, method: 'models/catalog', payload: { args: {} } }),
     })
     assert.equal(response.status, 200)
     const envelope = await response.json()

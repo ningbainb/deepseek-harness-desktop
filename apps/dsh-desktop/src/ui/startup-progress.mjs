@@ -7,19 +7,70 @@ const STATE_RANGES = Object.freeze({
   crashed: Object.freeze({ floor: 58, ceiling: 100 }),
 })
 
+const DIRECT_PROGRESS = new Map([
+  ['preparing', 8],
+  ['starting-full', 24],
+  ['retrying-full', 39],
+  ['repairing', 56],
+  ['verifying', 78],
+  ['ready-builtins', 100],
+  ['ready-full', 100],
+  ['installation-repair-required', 18],
+  ['system-startup-failed', 58],
+])
+
+// These are visual anchors, not completion signals. One starting status can
+// span the entire runtime launch, so use its subsequent timing events too.
+const PHASE_PROGRESS = new Map([
+  ['runtime-resolve', 34],
+  ['runtime-spawn', 40],
+  ['runtime-ready', 46],
+])
+const ACTIVITY_PROGRESS = new Map([
+  ['entry', 50],
+  ['environment', 54],
+  ['profile', 58],
+  ['patches', 62],
+  ['legacy-settings', 66],
+  ['boot', 72],
+  ['transport', 76],
+  ['settings-commit', 80],
+  ['sdk-startup', 84],
+  ['hmr-settled', 88],
+])
+
 export function clampProgress(value) {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) return 0
   return Math.max(0, Math.min(100, numeric))
 }
 
-export function initialProgressForState(state, current = 0) {
-  const range = STATE_RANGES[state] ?? STATE_RANGES.crashed
-  if (state === 'crashed') return Math.max(clampProgress(current), range.floor)
-  if (state === 'starting' || state === 'restarting') {
-    return Math.max(clampProgress(current), range.floor)
-  }
-  return range.floor
+// A new launch after ready starts fresh. Within a launch, retries, status
+// snapshots and out-of-order milestones must never move the mascot backwards.
+function progressAt(current, floor) {
+  const value = clampProgress(current)
+  return Math.round(value) === 100 ? floor : Math.max(floor, value)
+}
+
+export function progressForDirectState(state, current = 0) {
+  return progressAt(current, DIRECT_PROGRESS.get(state) ?? STATE_RANGES.stopped.floor)
+}
+
+export function runtimeActivityPhase(activity) {
+  return activity?.category === 'runtime' && typeof activity.raw === 'string'
+    ? /^\[runtime-startup\] ([a-z-]+)=\d+ms$/u.exec(activity.raw)?.[1]
+    : undefined
+}
+
+export function progressForActivity(activity, current) {
+  const phase = runtimeActivityPhase(activity)
+  return Math.max(clampProgress(current), ACTIVITY_PROGRESS.get(phase) ?? 0)
+}
+
+export function initialProgressForState(state, current = 0, phase) {
+  const range = Object.hasOwn(STATE_RANGES, state) ? STATE_RANGES[state] : STATE_RANGES.crashed
+  const anchor = state === 'starting' || state === 'restarting' ? PHASE_PROGRESS.get(phase) : undefined
+  return progressAt(current, Math.max(range.floor, anchor ?? 0))
 }
 
 export function advanceStartupProgress(state, current) {
@@ -27,7 +78,7 @@ export function advanceStartupProgress(state, current) {
   if (!range) return initialProgressForState('crashed', current)
   const value = initialProgressForState(state, current)
   if (state !== 'starting' && state !== 'restarting') return value
-  if (value >= range.ceiling) return range.ceiling
+  if (value >= range.ceiling) return value
   const step = Math.max(0.08, (range.ceiling - value) * 0.012)
   return Math.min(range.ceiling, value + step)
 }

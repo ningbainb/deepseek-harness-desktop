@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { basename } from 'node:path'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createFixtureSession } from '../../../../shared/tests/session-fixture.ts'
 
 import { DSHSessionBridge } from '../../src/conversation-import/session-bridge.mjs'
 import { CodexAdapter } from '../../src/conversation-import/adapters/codex.mjs'
@@ -59,7 +60,7 @@ test('DSHSessionBridge validates directory and imports legitimate session with s
   assert.equal(createdSession.options.seed.every((e, index) => e.seq === index && Number.isSafeInteger(e.time)), true)
   assert.equal(createdSession.options.seed.every((e) => !Object.hasOwn(e, 'historical')), true)
   assert.equal(
-    Session.create(SessionId('bridge-seed-check'), createdSession.options.seed).snapshotEvents().at(-1).type,
+    (await createFixtureSession(SessionId('bridge-seed-check'), createdSession.options.seed).readEvents()).at(-1).type,
     'session/end-seed',
   )
 })

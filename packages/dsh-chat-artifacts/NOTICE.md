@@ -8,7 +8,7 @@ The MCP TypeScript Client SDK 2.2.0 provides transports and capability negotiati
 
 Two MIT-licensed DSH integrations informed the design. [sugarforever/dsh-mcp-apps at 5b44487](https://github.com/sugarforever/dsh-mcp-apps/tree/5b444876f7bfb0b99909c73fd2cc2a863f7463fe) contributed the idea of preserving a server's tool metadata through presentation. [openma-ai/dsh-mcp-apps at 320bfb5](https://github.com/openma-ai/dsh-mcp-apps/tree/320bfb575579e2feacf8d9274120cea6210e743f) contributed the idea of relaying JSON-RPC through two isolated frame levels and sharing a single MCP connection. This integration binds app interactions to the originating principal, session, and server. It defaults to an empty network policy and applies native DSH approval to tools outside the configured read-only list.
 
-The pinned [`@deepseek-ai/dsh-mcp-client` 0.2.3-alpha.2](https://www.npmjs.com/package/@deepseek-ai/dsh-mcp-client/v/0.2.3-alpha.2) projects ordinary tools without their `_meta.ui` metadata. The app-capable connector therefore uses explicit profile configuration and owns a single connection for each configured App server's model tools and interactive UI.
+The pinned [`@deepseek-ai/dsh-mcp-client` 0.3.0-rc.2](https://www.npmjs.com/package/@deepseek-ai/dsh-mcp-client/v/0.3.0-rc.2) projects ordinary tools without their `_meta.ui` metadata. The app-capable connector therefore uses explicit profile configuration and owns a single connection for each configured App server's model tools and interactive UI.
 
 [fflate 0.8.3](https://github.com/101arrowz/fflate) is bundled in the browser under its [MIT license](https://github.com/101arrowz/fflate/blob/master/LICENSE) to create ZIP containers for editable Word downloads.
 

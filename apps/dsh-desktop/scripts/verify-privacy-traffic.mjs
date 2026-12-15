@@ -151,8 +151,8 @@ try {
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId } = await rpc(page, 'session.create', { workspaceId })
   const catalog = await page.evaluate(async () => {
-    const response = await fetch('/api/session/modelCatalog', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', rpcId: 'privacy-catalog', method: 'session/modelCatalog', payload: { args: {} } }) })
+    const response = await fetch('/api/models/catalog', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'privacy-catalog', method: 'models/catalog', payload: { args: {} } }) })
     return (await response.json()).result.value
   })
   const models = catalog.groups.find(group => group.id === 'deepseek-official')?.models

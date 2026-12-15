@@ -7,7 +7,7 @@ import {
   createMessage, createSystemMessage, createToolResultMessage, createUserMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
+import { FixtureSessionData, SessionStore, enterFixtureSession } from '../../../shared/tests/session-fixture.ts'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { apply, inject, resolveEstimatorConfig } from '../src/index.ts'
@@ -25,12 +25,13 @@ afterEach(() => { vi.useRealTimers() })
 
 async function harness(config: { charsPerToken?: number; enabled?: boolean } = {}): Promise<{ ctx: Context; session: Session; ledgerFilePath: string }> {
   const ctx = new Context()
+  await ctx.plugin(FixtureSessionData)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   // Keep the bridge's ledger writes out of the real user state directory.
   const ledgerFilePath = join(tmpdir(), `test-projection-ledger-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`)
   await ctx.plugin({ inject, apply: (context: Context) => apply(context, config, { ledgerFilePath }) })
-  return { ctx, session: ctx.sessions.create(), ledgerFilePath }
+  return { ctx, session: enterFixtureSession(ctx), ledgerFilePath }
 }
 
 function projected(ctx: Context, session: Session): LiveTokenUsageProjection {

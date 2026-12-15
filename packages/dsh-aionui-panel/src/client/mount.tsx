@@ -53,7 +53,17 @@ function waitForElement(selector: string, onFound: (el: HTMLElement) => void, on
       }
     }
   }
-  observer = new MutationObserver(() => { tryFind() })
+  observer = new MutationObserver(records => {
+    if (current && !current.isConnected) return tryFind()
+    // Keep a live root through ordinary message edits. Only a new matching
+    // column (including one inside a replacement frame) can change ownership.
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element) || !node.isConnected) continue
+        if (node.matches(selector) || (node.childElementCount && node.querySelector(selector))) return tryFind()
+      }
+    }
+  })
   try {
     observer.observe(document.body, { childList: true, subtree: true })
     tryFind()

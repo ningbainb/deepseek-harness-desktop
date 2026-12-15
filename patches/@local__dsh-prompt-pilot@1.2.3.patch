@@ -440,7 +440,7 @@ index 8912eaa..4dd52d7 100644
            const dismiss=()=>{dismissedKeys.set(props.sessionId,key);if(dismissedKeys.size>64)dismissedKeys.delete(dismissedKeys.keys().next().value);setDismissed(true);requestRef.current?.abort();};
            React.useEffect(()=>{if(draft!==''||attachments>0) dismiss();},[draft,attachments,key]);
 diff --git a/core.js b/core.js
-index b1023d1..966823e 100644
+index b1023d1..af2af3a 100644
 --- a/core.js
 +++ b/core.js
 @@ -1,3 +1,5 @@
@@ -492,7 +492,15 @@ index b1023d1..966823e 100644
      try {
        validateRequest(request);
        if (disposed) throw failure('DISPOSED', 'Prompt Pilot has been unloaded.');
-@@ -96,9 +125,20 @@ export function createOperations(ctx, { timeoutMs = 25000, capacity = 64 } = {})
+@@ -92,13 +121,27 @@ export function createOperations(ctx, { timeoutMs = 25000, capacity = 64 } = {})
+       if (!agent?.session) throw failure('NO_AGENT', 'This operation requires a session-scoped agent.');
+       if (request.sessionId !== undefined && request.sessionId !== agent.id) throw failure('SESSION_MISMATCH', 'sessionId must match the invoking agent.');
+       if (signal?.aborted) throw failure('ABORTED', 'Request cancelled.');
+-      if (request.action === 'catalog') return await ctx.sessionController.modelCatalog();
++      if (request.action === 'catalog') {
++        const models = ctx.get?.('modelController');
++        return await (models?.catalog ? models.catalog() : ctx.sessionController.modelCatalog());
++      }
        ensureIdle(agent);
        const state = ctx.sessionProjections.stateOf(agent.session, PROJECTION_KEY);
        if (!state?.ready || state.completedSeq < 0) throw failure('NO_COMPLETED_TURN', 'Prediction is available only after a completed turn.');
@@ -515,7 +523,7 @@ index b1023d1..966823e 100644
        if (cache.has(key)) {
          const hit = cache.get(key); cache.delete(key); cache.set(key, hit);
          return { ...hit, cached: true };
-@@ -123,7 +163,8 @@ export function createOperations(ctx, { timeoutMs = 25000, capacity = 64 } = {})
+@@ -123,7 +166,8 @@ export function createOperations(ctx, { timeoutMs = 25000, capacity = 64 } = {})
              const latest = ctx.sessionProjections.stateOf(agent.session, PROJECTION_KEY);
              if (!latest?.ready || latest.completedSeq !== state.completedSeq) throw failure('STALE_CONTEXT', 'The conversation changed; request a prediction after its next completed turn.');
            }
@@ -525,7 +533,7 @@ index b1023d1..966823e 100644
            const reasoningEffort = ['off', 'minimal', 'low'].find(id => info.reasoning?.efforts?.some(e => e.id === id));
            let text = ''; let usage = null; let finishReason = null;
            for await (const chunk of ctx.llm.stream({ provider, model, sessionId: agent.id, system: SYSTEM, messages: [{ role: 'user', content: [{ type: 'text', text: context }] }], maxTokens: LIMITS[request.budget].tokens, ...(reasoningEffort ? { reasoningEffort } : {}), signal: controller.signal })) {
-@@ -167,7 +208,7 @@ export function createOperations(ctx, { timeoutMs = 25000, capacity = 64 } = {})
+@@ -167,7 +211,7 @@ export function createOperations(ctx, { timeoutMs = 25000, capacity = 64 } = {})
        try { return await task; } finally { signal?.removeEventListener('abort', onAbort); inflight.delete(key); }
      } catch (error) { return errorResult(error); }
    }
@@ -559,10 +567,23 @@ index 649cf8e..ea273dd 100644
    ctx.connection.fetch.register(createPredictionRoute(ctx, operations));
    ctx.connection.fetch.register(createCatalogRoute(ctx));
 diff --git a/transport.js b/transport.js
-index 882493f..3d4aa7a 100644
+index 882493f..feae967 100644
 --- a/transport.js
 +++ b/transport.js
-@@ -13,14 +13,18 @@ export function createPredictionRoute(ctx, operations) {
+@@ -1,7 +1,11 @@
+ // Internal JSON endpoints; deliberately bypass Commands and the session log.
+ export function createCatalogRoute(ctx) {
+   return {path:'/api/prompt-pilot/catalog',methods:['GET'],requestBody:'buffered',async fetch(){
+-    try{return Response.json(await ctx.sessionController.modelCatalog(),{headers:{'cache-control':'no-store'}});}
++    try {
++      const models = ctx.get?.('modelController');
++      const catalog = await (models?.catalog ? models.catalog() : ctx.sessionController.modelCatalog());
++      return Response.json(catalog, {headers:{'cache-control':'no-store'}});
++    }
+     catch(error){return Response.json({ok:false,error:{code:'CATALOG_FAILED',message:String(error?.message||error)}},{status:500});}
+   }};
+ }
+@@ -13,14 +17,18 @@ export function createPredictionRoute(ctx, operations) {
        try {
          const input=await request.json();
          if(!input||typeof input.sessionId!=='string'||input.sessionId.length>512||!input.request||typeof input.request!=='object')return reply({ok:false,error:{code:'INVALID_REQUEST',message:'Expected sessionId and request.'}},400);

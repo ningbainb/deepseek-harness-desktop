@@ -1,13 +1,15 @@
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { Session, SdkSession, fixtureSessionData, type SessionData } from './session-sdk-fixture.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
 import {
   DESKTOP_CONVERSATION_IMPORT_PATH,
   createDesktopConversationImportRoute,
+  importConversationIntoHost,
 } from '../src/conversation-import-route.ts'
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '../src/workspace-file-open-policy.ts'
 
@@ -42,6 +44,99 @@ function response() {
 }
 
 describe('desktop conversation import route', () => {
+  it.each([false, true])('owns the RC1 writer until publication and validates retries (empty seed %s)', async empty => {
+    const id = SessionId('import-rc1')
+    const source = Session.create(SessionId('external'))
+    if (!empty) source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Original text' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const seed = await source.readEvents()
+    const calls: string[] = []
+    let stored: { header: SessionHeader; events: readonly SessionEvent[] } | undefined
+    const create = vi.fn(async (header: SessionHeader, options: { seed: readonly SessionEvent[] }) => {
+      const data = await fixtureSessionData.create(header, options)
+      vi.spyOn(data, 'flush').mockImplementation(async () => { calls.push('seed') })
+      vi.spyOn(data, 'close').mockImplementation(async () => { calls.push('close') })
+      return data
+    })
+    const attachSession = vi.fn(async () => { calls.push('attach') })
+    const rename = vi.fn((session: Session, title: string) => {
+      calls.push('rename')
+      session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
+      return { title }
+    })
+    const ctx = {
+      workspaceRegistry: { create: async () => ({ id: 'workspace', attachSession }) },
+      sessionData: { create },
+      sessions: {
+        get: () => undefined, messageProjections: [],
+        prepare(data: SessionData, options: { mode: 'create' }) {
+          expect(options).toEqual({ mode: 'create' })
+          calls.push('prepare')
+          return SdkSession.fromData(data, options)
+        },
+        enter: () => { calls.push('enter'); return () => { calls.push('detach') } },
+        announce: () => { calls.push('announce') },
+        async flush(session: Session) {
+          stored = { header: session.header, events: await session.readEvents() }
+          calls.push('flush')
+        },
+      },
+      sessionTitle: { get: () => undefined, rename },
+      sessionPersistence: {
+        stat: () => stored,
+        open: async (_id: SessionId, mode: string) => {
+          expect(mode).toBe('read')
+          return { header: stored!.header, read: () => stored, close: () => { calls.push('reader-close') } }
+        },
+      },
+    }
+    const payload = { projectCwd: await realpath(tmpdir()), sessionId: id, title: 'Imported', createdAt: 123, seed }
+    const run = () => importConversationIntoHost(ctx as never, payload, true)
+    expect(await run()).toMatchObject({ ok: true, sessionId: id, eventCount: seed.length + 2, seedEventCount: seed.length })
+    expect(calls).toEqual(['prepare', 'seed', 'enter', 'announce', 'rename', 'flush', 'detach', 'close', 'reader-close', 'attach'])
+    expect(stored!.events[seed.length]?.type).toBe('session/end-seed')
+    expect(stored!.header.createdAt).toBe(123)
+    payload.title = 'Retry must not replace the title'
+    expect(await run()).toMatchObject({ ok: true, reused: true, title: 'Imported' })
+    expect(create).toHaveBeenCalledOnce()
+    expect(rename).toHaveBeenCalledOnce()
+    expect(attachSession).toHaveBeenCalledTimes(2)
+    if (!empty) {
+      expect(await importConversationIntoHost(ctx as never, { ...payload, seed: [] }, true))
+        .toMatchObject({ ok: false, error: { code: 'session-conflict' } })
+      expect(attachSession).toHaveBeenCalledTimes(2)
+    }
+  })
+
+  it('rejects an invalid transcript before creating storage and closes data on a failed initial flush', async () => {
+    const close = vi.fn(async () => {})
+    const enter = vi.fn()
+    const create = vi.fn(async (header: SessionHeader, options: { seed: readonly SessionEvent[] }) => {
+      const data = await fixtureSessionData.create(header, options)
+      vi.spyOn(data, 'flush').mockRejectedValue(new Error('Write failed'))
+      vi.spyOn(data, 'close').mockImplementation(close)
+      return data
+    })
+    const attachSession = vi.fn()
+    const ctx = {
+      workspaceRegistry: { create: async () => ({ id: 'workspace', attachSession }) },
+      sessionData: { create },
+      sessionPersistence: { stat: () => undefined },
+      sessions: { messageProjections: [], get: () => undefined, prepare: SdkSession.fromData, enter },
+    }
+    const payload = { projectCwd: await realpath(tmpdir()), sessionId: 'import-error', seed: [] }
+    const invalid = [{ type: 'session/end-seed', time: 123, seq: 3, data: {} }] as SessionEvent[]
+    expect(await importConversationIntoHost(ctx as never, { ...payload, seed: invalid }, true))
+      .toMatchObject({ ok: false, error: { code: 'session-import-failed' } })
+    expect(create).not.toHaveBeenCalled()
+    expect(await importConversationIntoHost(ctx as never, payload, true))
+      .toMatchObject({ ok: false, error: { code: 'session-import-failed', message: 'Write failed' } })
+    expect(close).toHaveBeenCalledOnce()
+    expect(enter).not.toHaveBeenCalled()
+    expect(attachSession).not.toHaveBeenCalled()
+  })
+
   it('creates, attaches, flushes, and idempotently reuses an official session seed', async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-conversation-import-route-')))
     const project = join(root, 'project')

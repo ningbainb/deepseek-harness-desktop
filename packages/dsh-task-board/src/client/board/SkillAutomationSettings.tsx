@@ -10,7 +10,7 @@ type Change = Extract<SkillAutomationCommand, { kind: 'settings' }>
   | ({ kind: 'dismiss' } & Pick<SkillAutomationSummary, 'taskId' | 'sourceProof'>)
 
 export function useSkillAutomationSettings(supported: boolean) {
-  const active = useRef<AbortController>()
+  const active = useRef<AbortController>(undefined)
   const refreshPending = useRef(false)
   const [status, setStatus] = useState<State>()
   const [busy, setBusy] = useState(false)

@@ -144,6 +144,96 @@ test('Workshop can reuse the recent installed inventory without caching other re
 
 const suiteCatalog = JSON.parse(await readFile(appRequire.resolve('@ningbainb/ningbainbdsh/catalog.json'), 'utf8'))
 
+test('RC1 named Workshop listings never seed or consume the complete bundle inventory', async () => {
+  const { DESKTOP_COMMUNITY_INDEX_URL: url, bindDesktopBundleInventory } = await import(moduleUrl)
+  const all = ['@example/one', '@example/two'].map(name => ({ name, rows: [], enabled: true }))
+  const calls = []
+  const manager = {
+    async listBundles(options) {
+      calls.push(options)
+      return all.filter(row => options?.names === undefined || options.names.includes(row.name))
+    },
+  }
+  let page
+  const market = { async search() { return manager.listBundles(page === undefined ? {} : { names: page }) } }
+  const bound = bindDesktopBundleInventory(manager, () => 'profile')
+  const detach = bound.attachMarket(market)
+  try {
+    assert.deepEqual(await manager.listBundles({ names: [all[1].name] }), [all[1]])
+    assert.deepEqual(await market.search(url, {}), all)
+    page = [all[0].name]
+    assert.deepEqual(await market.search(url, {}), [all[0]])
+    assert.deepEqual(await market.search(url, {}), [all[0]])
+    page = []
+    assert.deepEqual(await market.search(url, {}), [])
+    page = undefined
+    assert.deepEqual(await market.search(url, {}), all)
+    assert.deepEqual(calls, [{ names: [all[1].name] }, {}, { names: [all[0].name] }, { names: [all[0].name] }, { names: [] }])
+  } finally {
+    detach()
+    bound.dispose()
+  }
+})
+
+test('overlapping filtered reads leave an in-flight full Workshop inventory intact in either completion order', async () => {
+  const { DESKTOP_COMMUNITY_INDEX_URL: url, bindDesktopBundleInventory } = await import(moduleUrl)
+  const all = ['@example/a', '@example/b'].map(name => ({ name, rows: [] }))
+  const calls = []
+  const manager = {
+    listBundles(options) {
+      const pending = Promise.withResolvers()
+      calls.push({ options, ...pending })
+      return pending.promise
+    },
+  }
+  const market = { async search() { return manager.listBundles() } }
+  const bound = bindDesktopBundleInventory(manager, () => 'same')
+  const detach = bound.attachMarket(market)
+  try {
+    const full = manager.listBundles({})
+    const first = manager.listBundles({ names: [all[0].name] })
+    const second = manager.listBundles({ names: [all[1].name] })
+    const concurrent = market.search(url, {})
+    assert.deepEqual(calls.map(({ options }) => options), [{}, { names: [all[0].name] }, { names: [all[1].name] }])
+    calls[1].resolve([all[0]])
+    assert.deepEqual(await first, [all[0]])
+    calls[0].resolve(all)
+    assert.deepEqual(await full, all)
+    assert.deepEqual(await concurrent, all)
+    calls[2].resolve([all[1]])
+    assert.deepEqual(await second, [all[1]])
+    assert.deepEqual(await market.search(url, {}), all)
+    assert.equal(calls.length, 3)
+  } finally {
+    for (const call of calls) call.resolve([])
+    detach()
+    bound.dispose()
+  }
+})
+
+test('only omitted or empty plain bundle options can use a complete Workshop scan', async () => {
+  const { DESKTOP_COMMUNITY_INDEX_URL: url, bindDesktopBundleInventory } = await import(moduleUrl)
+  let calls = 0
+  const manager = { async listBundles() { return [{ name: 'sample', rows: [], version: String(++calls) }] } }
+  let args = []
+  const market = { async search() { return manager.listBundles(...args) } }
+  const bound = bindDesktopBundleInventory(manager, () => 'same')
+  const detach = bound.attachMarket(market)
+  try {
+    const complete = await manager.listBundles()
+    for (args of [[{ names: undefined }], [{ future: true }], [Object.create({ names: [] })], [null], [{}, 'extra']]) {
+      const previous = calls
+      const result = await market.search(url, {})
+      assert.equal(result[0].version, String(previous + 1))
+    }
+    for (args of [[], [{}], [Object.create(null)]]) assert.deepEqual(await market.search(url, {}), complete)
+    assert.equal(calls, 6)
+  } finally {
+    detach()
+    bound.dispose()
+  }
+})
+
 test('slow Workshop reads share one in-flight scan, while refresh and changed profiles read again', async () => {
   const { DESKTOP_COMMUNITY_INDEX_URL: url, bindDesktopBundleInventory } = await import(moduleUrl)
   let now = 0
@@ -233,6 +323,86 @@ test('unknown SDK inventory formats remain readable without rewriting them', asy
   assert.deepEqual(presentWorkbenchBundles([{ name: suiteCatalog.name, rows: [null, { future: true }] }])[0].rows, [null, { future: true }])
 })
 
+test('source listing uses physical pnpm SDK resources only for the active installation', async t => {
+  const { bindDesktopDisplayMetadata } = await import(moduleUrl)
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-source-display-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const modules = join(root, 'apps', 'dsh-desktop', 'node_modules')
+  const store = join(root, 'node_modules', '.pnpm')
+  const name = '@deepseek-ai/dsh-client-ui-source-fixture'
+  const dir = join(store, '@deepseek-ai+dsh-client-ui-_' + 'a'.repeat(32), 'node_modules', name)
+  const file = join(dir, 'package.json')
+  const locale = join(dir, 'locale', 'en.json')
+  const manifest = {
+    name, version: '1.0.0',
+    exports: { './package.json': './package.json', './locale/*.json': './locale/*.json' },
+  }
+  await mkdir(join(dir, 'locale'), { recursive: true })
+  await writeFile(file, JSON.stringify(manifest))
+  await writeFile(locale, JSON.stringify({ meta: { title: 'Original' } }))
+  const entry = { scope: 'installation', packageDir: dir, name }
+  const installed = { name, version: manifest.version, dir, manifestPath: file, manifest }
+  let selected = installed
+  const service = {
+    resolution: { entries: [entry] },
+    packageOf: () => selected,
+    metaOf: () => ({ title: { en: 'Live SDK' } }),
+  }
+  const binding = bindDesktopDisplayMetadata(service, () => 'current', Date.now, modules)
+  const list = () => service.metaOf(name, pathToFileURL(file)).title.en
+  try {
+    assert.equal(await binding.read(list, false), 'Live SDK', 'partial reads do not start a source scan')
+    assert.deepEqual(await Promise.all([binding.read(list), binding.read(list)]), ['Original', 'Original'])
+    assert.equal(list(), 'Live SDK', 'operational checks stay live')
+    selected = { ...installed, version: '2.0.0' }
+    assert.equal(await binding.read(list), 'Live SDK')
+    const link = join(root, 'profile', 'node_modules', name)
+    await mkdir(join(root, 'profile', 'node_modules', '@deepseek-ai'), { recursive: true })
+    await symlink(dir, link, process.platform === 'win32' ? 'junction' : 'dir')
+    selected = { ...installed, dir: link, manifestPath: join(link, 'package.json') }
+    assert.equal(await binding.read(list), 'Live SDK', 'a profile link is not a source installation')
+    selected = installed
+    await writeFile(locale, JSON.stringify({ meta: { title: 'Modified' } }))
+    assert.equal(await binding.read(list), 'Live SDK', 'a same-size locale edit invalidates the record')
+    service.resolution = { entries: [{ ...entry, scope: 'profile' }] }
+    assert.equal(await binding.read(list), 'Live SDK')
+    service.resolution = { entries: [entry] }
+    assert.equal(await binding.read(list), 'Modified')
+  } finally {
+    binding.dispose()
+  }
+})
+
+test('packaged community display records require a concrete installed entry and omit unmatched packages', async t => {
+  const { writeDesktopDisplayIndex } = await import('../scripts/desktop-display-index.mjs')
+  const { createDesktopDisplayLookup } = await import('../src/runtime-community-display.mjs')
+  const base = await mkdtemp(join(await realpath(tmpdir()), 'dsh-local-display-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const root = join(base, 'app.asar.unpacked')
+  const modules = join(root, 'node_modules')
+  await mkdir(join(modules, '@deepseek-ai'), { recursive: true })
+  await mkdir(join(root, 'runtime-support'))
+  let selected
+  for (const name of ['@linxin666/dsh-display', '@ningbainb/dsh-display', '@ningbainb/other']) {
+    const dir = join(modules, name)
+    await mkdir(dir, { recursive: true })
+    const manifest = { name, version: '1.0.0', exports: { './package.json': './package.json' } }
+    const manifestPath = join(dir, 'package.json')
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    if (name === '@ningbainb/dsh-display') selected = { name, dir, manifest, version: manifest.version, manifestPath }
+  }
+  const report = await writeDesktopDisplayIndex(modules)
+  assert.equal(report.packages, 2)
+  const get = createDesktopDisplayLookup({ packageOf: () => selected }, modules)
+  const { name, dir, manifestPath } = selected
+  const parent = pathToFileURL(manifestPath).href
+  const resolution = { entries: [{ name, packageDir: dir, scope: 'installation' }] }
+  assert.equal(get(name, parent, { entries: [] }), undefined)
+  assert.equal(get(name, parent, resolution).title, name)
+  selected = { ...selected, dir: join(base, 'other') }
+  assert.equal(get(name, parent, resolution), undefined)
+})
+
 test('installed display metadata is ready on the first listing and never applies to user overrides or stale files', async t => {
   const { bindDesktopDisplayMetadata } = await import(moduleUrl)
   const { writeDesktopDisplayIndex } = await import('../scripts/desktop-display-index.mjs')
@@ -316,7 +486,7 @@ test('installed display metadata is ready on the first listing and never applies
     await writeFile(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [name]: 'link:' + dir } }))
     await writeFile(join(carrier, 'package.json'), JSON.stringify({ name: 'display-carrier', dependencies: { [name]: manifest.version } }))
     await symlink(dir, link, linkType)
-    const profile = { dir: profileDir, skippedBundles: [], layers: [{ packageName: 'display-carrier', packageDir: carrier }] }
+    const profile = { dir: profileDir, skippedBundles: [], layers: [{ packageName: 'display-carrier', packageDir: carrier, patches: [] }] }
     const resolutionFor = async dependencies => {
       await writeFile(installAnchor, JSON.stringify({ name: 'display-runtime', dependencies }))
       return createRuntimeResolution({ installAnchor, profile, home })

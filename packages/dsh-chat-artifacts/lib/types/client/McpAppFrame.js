@@ -48,7 +48,7 @@ const useDesktopSandbox = () => typeof window !== 'undefined' && window.self ===
     && canRunArtifactScripts(window.location, window.__dshArtifactSandboxGuarded === true);
 export function McpAppCard({ app, t, inputActions, adapters, renderSlot }) {
     const dialog = useRef(null);
-    const teardown = useRef();
+    const teardown = useRef(undefined);
     const [fullscreen, setFullscreen] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     const [visible, setVisible] = useState(true);
@@ -148,12 +148,12 @@ export function McpAppCard({ app, t, inputActions, adapters, renderSlot }) {
 }
 function McpAppView({ app, resource, network, fullscreen, setFullscreen, setCollapsed, teardown, t, inputActions }) {
     const frame = useRef(null);
-    const bridge = useRef();
+    const bridge = useRef(undefined);
     const [status, setStatus] = useState('loading');
     const [diagnostic, setDiagnostic] = useState('');
     const [height, setHeight] = useState(420);
     const [pending, setPending] = useState();
-    const currentApproval = useRef();
+    const currentApproval = useRef(undefined);
     const theme = useArtifactTheme(true);
     const token = useMemo(() => window.crypto.randomUUID(), []);
     const source = useMemo(() => buildMcpAppDocument(resource, token, network), [network, resource, token]);

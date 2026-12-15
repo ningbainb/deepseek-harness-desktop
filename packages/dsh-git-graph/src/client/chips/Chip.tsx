@@ -20,7 +20,7 @@ export interface ChipProps {
   onClick: () => void
   /** @deprecated Composer controls use the same style in every session phase. */
   hero?: boolean
-  buttonRef?: RefObject<HTMLButtonElement>
+  buttonRef?: RefObject<HTMLButtonElement | null>
 }
 
 /** An icon-only branch control with an accessible name and a native tooltip. */

@@ -20,6 +20,16 @@ function filenameOf(item) {
   return filename.slice(0, 255)
 }
 
+// Windows may have no Downloads known folder, for example in a portable profile.
+// In that case let the native dialog choose its initial folder.
+export function downloadsDirectoryOf(app) {
+  try {
+    return app.getPath('downloads')
+  } catch {
+    return undefined
+  }
+}
+
 export async function promptForDownloadDestination({
   item,
   parentWindow,
@@ -32,10 +42,10 @@ export async function promptForDownloadDestination({
       throw new TypeError('download item is invalid')
     }
     if (typeof showSaveDialog !== 'function') throw new TypeError('showSaveDialog must be a function')
-    if (!downloadsDirectory) throw new TypeError('downloadsDirectory is required')
+    const filename = filenameOf(item)
 
     const result = await showSaveDialog(parentWindow, {
-      defaultPath: join(downloadsDirectory, filenameOf(item)),
+      defaultPath: downloadsDirectory ? join(downloadsDirectory, filename) : filename,
     })
     if (result?.canceled || !result?.filePath) {
       item.cancel()

@@ -160,6 +160,7 @@ test('6.2.0 guide renders its four cards, triggers dock and privacy actions, and
   const root = document.getElementById(RELEASE_GUIDE_SURFACE_ID)
   assert.ok(root)
   assert.equal(root.hidden, false)
+  assert.equal(root.querySelectorAll('[role="dialog"][aria-modal="true"]').length, 1)
   assert.equal(root.querySelectorAll('.dsh-rg-card').length, 4)
   assert.ok(root.querySelector('.dsh-rg-badge-dot'))
   assert.ok(root.textContent.includes(`v${version}`))
@@ -170,6 +171,7 @@ test('6.2.0 guide renders its four cards, triggers dock and privacy actions, and
   assert.equal(actionButtons.length, 4)
   assert.ok(root.querySelectorAll('.dsh-rg-tag').length >= 12)
   actionButtons[0].click()
+  assert.equal(root.querySelector('[role="dialog"][aria-modal="true"]'), null)
   assert.deepEqual(JSON.parse(JSON.stringify(dockCalls)), [{ setting: 'models' }])
 
   // Reopen & verify privacy action dispatches native settings event

@@ -205,6 +205,10 @@ html[data-dsh-desktop-window-chrome="true"] [data-sidebar-right-panel] [data-doc
   outline-offset: 0 !important;
 }
 
+/* Settings gets its layer when attached, before the next modal geometry
+   pass. Leave the document portal itself transparent to menus and dialogs. */
+html[data-dsh-desktop-window-chrome="true"] body > .dsh-desktop-settings-layer,
+html[data-dsh-desktop-window-chrome="true"] body > [data-document-portal] > .dsh-desktop-settings-layer,
 html[data-dsh-desktop-window-chrome="true"] .dsh-desktop-modal-layer {
   z-index: 2147483646 !important;
   top: var(--dsh-desktop-window-chrome-height) !important;
@@ -212,6 +216,8 @@ html[data-dsh-desktop-window-chrome="true"] .dsh-desktop-modal-layer {
   max-height: calc(100vh - var(--dsh-desktop-window-chrome-height)) !important;
 }
 
+html[data-dsh-desktop-window-chrome="true"] body > [data-menu-popup],
+html[data-dsh-desktop-window-chrome="true"] body > [data-document-portal] > :is([role="menu"], [role="listbox"], [data-menu-popup], [data-model-menu]),
 html[data-dsh-desktop-window-chrome="true"] body > [role="menu"],
 html[data-dsh-desktop-window-chrome="true"] body > [role="listbox"] {
   z-index: 2147483647 !important;
@@ -298,6 +304,9 @@ html[data-dsh-desktop-window-chrome="true"] body > [role="listbox"] {
   width: max-content;
   min-width: 216px;
   max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
   border-radius: 12px;
@@ -338,6 +347,18 @@ html[data-dsh-desktop-window-chrome="true"] body > [role="listbox"] {
 
 #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-item:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08));
+}
+
+#${WINDOW_CHROME_ID} .dsh-window-chrome-menu-item:disabled {
+  color: var(--dsw-alias-label-tertiary, #858995);
+  cursor: default;
+  background: transparent;
+}
+
+#${WINDOW_CHROME_ID} .dsh-window-chrome-menu-popup [role="separator"] {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--dsw-alias-border-l1, #8884);
 }
 
 html[data-dsh-desktop-chrome-theme="light"] #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-popup {
@@ -596,6 +617,10 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
       const menus = document.createElement('div');
       menus.className = 'dsh-window-chrome-menus';
       const states = [];
+      const englishChrome = document.documentElement.lang.toLowerCase().startsWith('en');
+      const workbench = location.protocol === 'dsh-runtime:' && location.host === 'app' &&
+        !new URLSearchParams(location.search).has('desktop-dock-setting');
+      const islandReady = () => document.documentElement.dataset.dshWhaleIslandReady === 'true';
       const closeMenus = ({ restoreFocus = false } = {}) => {
         const active = states.find((state) => !state.menu.hidden);
         for (const state of states) {
@@ -620,8 +645,17 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
         menu.hidden = true;
         const state = { button, menu };
         states.push(state);
+        const islandItems = [];
         for (const entry of entries) {
+          const island = entry.action.startsWith('whale-');
+          if (island && !workbench) continue;
+          if (island && !islandItems.length) {
+            const divider = document.createElement('div');
+            divider.setAttribute('role', 'separator');
+            menu.append(divider);
+          }
           const item = document.createElement('button');
+          if (island) islandItems.push(item);
           item.type = 'button';
           item.className = 'dsh-window-chrome-menu-item';
           item.setAttribute('role', 'menuitem');
@@ -637,7 +671,8 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
             item.append(shortcut);
           }
           item.addEventListener('click', () => {
-            closeMenus({ restoreFocus: entry.action === 'updates' });
+            closeMenus({ restoreFocus: island || entry.action === 'updates' });
+            if (island && !islandReady()) return;
             void Promise.resolve(invoke(entry.action)).catch(() => {});
           });
           menu.append(item);
@@ -645,6 +680,10 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
         button.addEventListener('click', () => {
           const open = menu.hidden;
           closeMenus();
+          if (open) for (const item of islandItems) {
+            item.disabled = !islandReady();
+            item.title = item.disabled ? (englishChrome ? 'Whale Island is not ready' : '鲸屿尚未就绪') : '';
+          }
           menu.hidden = !open;
           button.setAttribute('aria-expanded', String(open));
           if (open) menu.querySelector('[role="menuitem"]')?.focus();
@@ -655,7 +694,6 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
       if (canShowHelp) {
         const whatsNewWrap = document.createElement('div');
         whatsNewWrap.className = 'dsh-window-chrome-whats-new';
-        const englishChrome = document.documentElement.lang.toLowerCase().startsWith('en');
         const whatsNewButton = document.createElement('button');
         whatsNewButton.type = 'button';
         whatsNewButton.className = 'dsh-window-chrome-menu-button dsh-window-chrome-whats-new-button';
@@ -712,6 +750,9 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
           { label: '内置终端', action: 'terminal', shortcut: 'Ctrl+Alt+T' },
           { label: '扩展坞', action: 'extensions', shortcut: 'Ctrl+Shift+X' },
           { label: '从其他 AI 工具导入', action: 'conversation-import' },
+          { label: englishChrome ? 'Whale Island' : '鲸屿捉虫', action: 'whale-game' },
+          { label: englishChrome ? 'Field Guide and Wardrobe' : '图鉴与衣橱', action: 'whale-guide' },
+          { label: englishChrome ? '3D Studio' : '3D 工作室', action: 'whale-studio' },
         ],
         invoke: (action) => window.dshDesktop.toolAction(action),
       });

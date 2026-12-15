@@ -108,7 +108,37 @@ export function withSearchFilter(document: SearchDocument, filter: SearchFilter)
 type Channel = keyof typeof WEIGHT
 export type Channels = Partial<Record<Channel, readonly SearchDocument[]>>
 
-export function fuse(lists: Channels, filter: SearchFilter): SearchHit[] {
+// Look for the smallest passage containing all space-separated search terms,
+// in any order. Advance only the leftmost cursor to avoid a Cartesian product.
+export function passageTerms(query: string): string[] {
+  const terms = [...new Set(foldLatinAccents(normalized(query)).split(/\s+/u))]
+  return terms.length >= 2 && terms.length <= 8 && terms.every(term => /[\p{L}\p{N}]/u.test(term)) ? terms : []
+}
+
+export function compactPassage(folded: string, terms: readonly string[]): number {
+  if (!terms.length) return -1
+  const offsets = terms.map(term => folded.indexOf(term))
+  let best = -1
+  let width = 161
+  while (true) {
+    let first = 0
+    let end = 0
+    for (let i = 0; i < offsets.length; i++) {
+      if (offsets[i] < 0) return best
+      if (offsets[i] < offsets[first]) first = i
+      end = Math.max(end, offsets[i] + terms[i].length)
+    }
+    const start = offsets[first]
+    if (end - start < width) {
+      best = start
+      width = end - start
+    }
+    offsets[first] = folded.indexOf(terms[first], Math.max(start + 1, end - width + 1))
+  }
+}
+
+export function fuse(lists: Channels, filter: SearchFilter, query = ''): SearchHit[] {
+  const terms = filter.namespace === 'memory' ? [] : passageTerms(query)
   const ranked = new Map<string, { row: SearchDocument; score: number; reasons: SearchReason[] }>()
   const channels = Object.keys(lists) as Channel[]
   const totalWeight = channels.reduce((sum, channel) => sum + WEIGHT[channel], 0)
@@ -126,7 +156,11 @@ export function fuse(lists: Channels, filter: SearchFilter): SearchHit[] {
     const age = Math.max(0, now - row.updatedAt)
     const recency = 1 + 0.15 * Math.exp(-age / (30 * 86400000)) + (row.pinned ? 0.25 : 0)
     if (row.pinned) reasons.push('pinned')
-    return { ...visible, score: score * recency * SCOPE_MULTIPLIER[row.scope], reasons }
+    // A compact match can beat a recent isolated keyword. Keep the channel
+    // fusion and all partial or semantic matches, including title-only hits.
+    const proximity = terms.length && reasons.includes('keyword')
+      && compactPassage(foldLatinAccents(row.text.normalize('NFKC').toLowerCase()), terms) >= 0 ? 1.3 : 1
+    return { ...visible, score: score * recency * SCOPE_MULTIPLIER[row.scope] * proximity, reasons }
   }).sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
     .slice(0, Math.min(MAX_CHANNEL_RESULTS, Math.max(1, filter.limit ?? 20)))
 }

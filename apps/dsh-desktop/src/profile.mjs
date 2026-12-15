@@ -609,7 +609,10 @@ async function retireMissingPackagedLinks(existing, profileDir, activePackageRoo
       profile: {
         ...existing.dsh?.profile,
         ...(Array.isArray(currentBundles)
-          ? { bundles: currentBundles.filter(name => !retiredSet.has(name)) }
+          // RC2 app-boot migrates an explicitly selected RC1 CUA bundle to
+          // ui-cua.enabled. Retire its broken link, not the selection that
+          // the SDK needs. A dependency alone must never enable the feature.
+          ? { bundles: currentBundles.filter(name => name === '@deepseek-ai/dsh-cua-bundle' || !retiredSet.has(name)) }
           : {}),
       },
     },
@@ -1052,16 +1055,33 @@ async function linkManagedPackage({
 }) {
   const canonicalName = canonicalDesktopPackage(packageName)
   const target = join(profileDir, 'node_modules', ...packagePathSegments(packageName))
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  const record = { mode: 'link', source: sourceDir }
+  if (previous?.mode === 'link' && previous.source === sourceDir && isAbsolute(sourceDir)) {
+    // A successful readlink proves the target is still a link. Recheck the
+    // actual destination on every reconciliation, including a warm restart.
+    try {
+      if (await readlink(target) === sourceDir) return { changed: false, record }
+    } catch { /* Missing or replaced targets need full ownership checks. */ }
+  }
   let entry
   try {
-    await prepareDirectory(dirname(target))
+    const created = await prepareDirectory(dirname(target))
+    if (created !== undefined) {
+      // Recursive mkdir created this parent. Exclusive link creation avoids
+      // a missing-file probe. A racing writer still takes the normal path.
+      try {
+        await symlink(sourceDir, target, linkType)
+        return { changed: true, record }
+      } catch { /* Reinspect before migration, copy fallback or an error. */ }
+    }
     entry = await lstatIfPresent(target)
   } catch (error) {
     throwProfileNodeModulesBootstrapError('desktop profile managed package path is invalid', error)
   }
   if (entry) {
     if (await linkTargetsSource(target, sourceDir, entry)) {
-      return { changed: false, record: { mode: 'link', source: sourceDir } }
+      return { changed: false, record }
     }
     let metadata
     try {
@@ -1104,8 +1124,8 @@ async function linkManagedPackage({
   }
 
   try {
-    await symlink(sourceDir, target, process.platform === 'win32' ? 'junction' : 'dir')
-    return { changed: true, record: { mode: 'link', source: sourceDir } }
+    await symlink(sourceDir, target, linkType)
+    return { changed: true, record }
   } catch (error) {
     if (!['EACCES', 'EPERM', 'UNKNOWN'].includes(error?.code)) throw error
     await cp(sourceDir, target, { recursive: true, errorOnExist: true, force: false })
@@ -1398,10 +1418,7 @@ function readJsonSync(path) {
   }
 }
 
-export function resolveRuntimePackages(
-  packageNames = MANAGED_RUNTIME_PACKAGES,
-  initialAnchor = import.meta.url,
-) {
+function resolveManagedPackages(packageNames, initialAnchor) {
   const pending = new Set([...packageNames].toSorted())
   const anchors = [initialAnchor]
   const resolved = new Map()
@@ -1444,56 +1461,83 @@ export function resolveRuntimePackages(
     }
   }
 
-  if (packageNames === MANAGED_RUNTIME_PACKAGES) {
-    for (const [name, root] of resolveOfficialRuntimeClosure(initialAnchor)) {
-      if (!resolved.has(name)) resolved.set(name, root)
-    }
+  return resolved
+}
+
+function mergeRuntimePackages(resolved, official = []) {
+  for (const [name, root] of official) {
+    if (!resolved.has(name)) resolved.set(name, root)
   }
   return new Map([...resolved].toSorted(([left], [right]) => left.localeCompare(right)))
 }
 
+export function resolveRuntimePackages(packageNames = MANAGED_RUNTIME_PACKAGES, initialAnchor = import.meta.url) {
+  return mergeRuntimePackages(resolveManagedPackages(packageNames, initialAnchor),
+    packageNames === MANAGED_RUNTIME_PACKAGES ? resolveOfficialRuntimeClosure(initialAnchor) : undefined)
+}
+
+// Start independent manifest reads before resolving the desktop overrides.
+// Both paths finish before the profile or any plugin can be published.
+export async function resolveStartupPackages(initialAnchor = import.meta.url) {
+  const [official, managed] = await Promise.all([
+    resolveStartupClosure(initialAnchor),
+    Promise.resolve().then(() => resolveManagedPackages(MANAGED_RUNTIME_PACKAGES, initialAnchor)),
+  ])
+  return mergeRuntimePackages(managed, official)
+}
+
 // The CLI graph has hundreds of scoped, linked packages. Ask Node for its
 // lookup order once per parent. Never skip a nearer scope to take a shortcut.
-function firstOfficialScope(anchor) {
+function firstOfficialScope(anchor, scopes) {
   if (process.execArgv.some(arg => /^--preserve[-_]symlinks$/u.test(arg))
     || /--preserve[-_]symlinks\b/u.test(process.env.NODE_OPTIONS ?? '')) return
   try {
     for (const modules of createRequire(anchor).resolve.paths('@deepseek-ai/dsh') ?? []) {
       const scope = join(modules, '@deepseek-ai')
-      if (lstatSync(scope, { throwIfNoEntry: false })) return scope
+      if (!scopes.has(scope)) scopes.set(scope, Boolean(lstatSync(scope, { throwIfNoEntry: false })))
+      if (scopes.get(scope)) return scope
     }
   } catch { /* Leave inaccessible or unusual trees to the normal resolver. */ }
 }
 
-function directOfficialPackage(scope, name) {
-  if (!scope || !PACKAGE_NAME_PATTERN.test(name)) return
-  try {
-    // Native realpath traverses pnpm junctions in one OS call. Accept only
-    // the SDK's literal manifest export, never aliases or conditional exports.
-    const path = realpathSync.native(join(scope, name.slice('@deepseek-ai/'.length), 'package.json'))
-    if (materializeFilesystemPath(path) !== path) return
-    const manifest = readJsonSync(path)
-    if (manifest?.name === name && manifest.exports?.['./package.json'] === './package.json') {
-      return { root: dirname(path), manifest }
-    }
-  } catch { /* Fall back to normal resolution, including the application anchor. */ }
+function directOfficialPackage(path, manifest, name) {
+  if (materializeFilesystemPath(path) === path && manifest?.name === name
+    && manifest.exports?.['./package.json'] === './package.json') {
+    return { root: dirname(path), manifest }
+  }
 }
 
-/** Link the official CLI dependency graph into an isolated Desktop profile. */
-export function resolveOfficialRuntimeClosure(initialAnchor = import.meta.url) {
+// Share the exact breadth-first lookup order between the synchronous tools
+// and the asynchronous desktop boot. The first declaring parent wins, even
+// when another branch has a faster disk or its own nested package version.
+function* officialBatches(initialAnchor) {
   const root = resolvePackageRoot('@deepseek-ai/dsh', [initialAnchor])
   if (!root) throw new Error('the official @deepseek-ai/dsh runtime is missing')
   const result = new Map([['@deepseek-ai/dsh', root]])
-  const pending = [{ root }]
+  let pending = [{ root }]
   while (pending.length) {
-    const parent = pending.shift()
-    const anchor = join(parent.root, 'package.json')
-    const manifest = parent.manifest ?? readJsonSync(anchor)
-    const dependencies = Object.keys(manifest?.dependencies ?? {}).filter(name => name.startsWith('@deepseek-ai/') && !result.has(name))
-    if (!dependencies.length) continue
-    const scope = firstOfficialScope(anchor)
-    for (const name of dependencies) {
-      const direct = name === manifest.name ? undefined : directOfficialPackage(scope, name)
+    const batch = new Map()
+    // Siblings share the same outer npm scopes. Drop this snapshot before
+    // the next batch so a later pass always sees a newly installed override.
+    const scopes = new Map()
+    for (const parent of pending) {
+      const anchor = join(parent.root, 'package.json')
+      const manifest = parent.manifest ?? readJsonSync(anchor)
+      let scope
+      for (const name of Object.keys(manifest?.dependencies ?? {})) {
+        if (!name.startsWith('@deepseek-ai/') || result.has(name) || batch.has(name)) continue
+        scope ??= firstOfficialScope(anchor, scopes) ?? false
+        const path = scope && name !== manifest.name && PACKAGE_NAME_PATTERN.test(name)
+          ? join(scope, name.slice('@deepseek-ai/'.length), 'package.json') : undefined
+        batch.set(name, { name, anchor, path })
+      }
+    }
+    if (!batch.size) break
+    const jobs = [...batch.values()]
+    const packages = yield jobs
+    pending = []
+    for (const [index, { name, anchor }] of jobs.entries()) {
+      const direct = packages[index]
       const dependencyRoot = direct?.root ?? resolvePackageRoot(name, [anchor, initialAnchor])
       if (!dependencyRoot) throw new Error(`official runtime dependency is missing: ${name}`)
       result.set(name, dependencyRoot)
@@ -1501,6 +1545,45 @@ export function resolveOfficialRuntimeClosure(initialAnchor = import.meta.url) {
     }
   }
   return result
+}
+
+export function resolveOfficialRuntimeClosure(initialAnchor = import.meta.url) {
+  const batches = officialBatches(initialAnchor)
+  let step = batches.next()
+  while (!step.done) {
+    step = batches.next(step.value.map(({ name, path }) => {
+      if (!path) return
+      try {
+        const physical = realpathSync.native(path)
+        return directOfficialPackage(physical, readJsonSync(physical), name)
+      } catch { /* Fall back to the regular resolver. */ }
+    }))
+  }
+  return step.value
+}
+
+export async function resolveStartupClosure(initialAnchor = import.meta.url) {
+  const batches = officialBatches(initialAnchor)
+  let step = batches.next()
+  while (!step.done) {
+    const jobs = step.value
+    const packages = new Array(jobs.length)
+    let cursor = 0
+    async function readNext() {
+      while (cursor < jobs.length) {
+        const index = cursor++
+        const { name, path } = jobs[index]
+        if (!path) continue
+        try {
+          const physical = await realpath(path)
+          packages[index] = directOfficialPackage(physical, JSON.parse(await readFile(physical, 'utf8')), name)
+        } catch { /* Conditional exports and unusual trees use the regular resolver. */ }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(8, jobs.length) }, readNext))
+    step = batches.next(packages)
+  }
+  return step.value
 }
 
 export function resolveDshCliPath(initialAnchor = import.meta.url) {

@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock, ImageBlock, UserMessage } from '@deepseek-ai/dsh-llm/types'
 import { defineTool, type ToolDefinition, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { admittedTools, registerAgentTool, rootTools } from './ningbaiuse-registry.ts'
 
 const edge = 640
 const byteLimit = 128 * 1024
@@ -101,14 +103,60 @@ export function installVisualPreview(ctx: Context): void {
   const epochs = new WeakMap<object, object>()
   // One entry per in-flight capture even when the same Agent overlaps calls.
   // Both the policy waterfall and terminal-only SDK outcomes release it.
-  const capturing = new Map<ToolExecution['token'], object>()
+  type ModelCheck = { provider: string; model: string; controller: AbortController; images: boolean }
+  const capturing = new Map<ToolExecution['token'], { epoch: object; check?: ModelCheck }>()
 
+  // Step capture is synchronous immediately after inbox claim. Start the optional
+  // lookup on insertion, but publish nothing until claim and positive image support.
+  const checks = new Map<Agent, ModelCheck>()
+  function clear(agent: Agent) {
+    checks.get(agent)?.controller.abort()
+    checks.delete(agent)
+  }
+  function supportsPreview(agent: Agent): boolean {
+    const route = agent.model.current()
+    if (!route || !rootTools(ctx, agent).some(def => parameters(def))) return false
+    const previous = checks.get(agent)
+    if (previous && previous.provider === route.provider && previous.model === route.model) return previous.images
+    clear(agent)
+    const { provider, model } = route
+    const check = { provider, model, controller: new AbortController(), images: false }
+    checks.set(agent, check)
+    void ctx.llm.resolveModelInfo(provider, model, check.controller.signal).then(info => {
+      if (checks.get(agent) !== check || !info.inputModalities?.includes('image')) return
+      check.images = true
+      availability.refresh(agent.session)
+    }, () => { /* Unknown model capabilities keep the preview hidden. */ })
+    return false
+  }
+  function invalidate(provider?: string) {
+    for (const [agent, check] of checks) if (!provider || provider === check.provider) clear(agent)
+    availability.refreshAll()
+  }
+  ctx.on('llm/adapters-updated', () => invalidate())
+  ctx.on('llm/models-updated', provider => invalidate(provider))
+  ctx.on('agent/disposed', ({ agent }) => clear(agent))
+  ctx.effect(() => () => { for (const agent of checks.keys()) clear(agent) }, 'ningbaiuse: preview capabilities')
+  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    if (requested(message)) supportsPreview(agent)
+  })
+  ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+    if (requested(message) && !advertised.has(agent.session)) clear(agent)
+  })
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
     if (message.source.kind !== 'user') return
     if (requested(message)) advertised.add(agent.session)
     else advertised.delete(agent.session)
+    availability.refresh(agent.session)
   })
   ctx.on('session/event', (session, event) => {
+    if (event.type === 'model/selection') {
+      for (const [agent, check] of checks) {
+        if (agent.session === session && (event.data.provider !== check.provider || event.data.model !== check.model)) clear(agent)
+      }
+      availability.refresh(session)
+      return
+    }
     if (event.type === 'user/message' && event.data.source.kind !== 'user') return
     // permission/preset is supplied by the optional official permission plugin.
     if (!['turn/start', 'turn/end', 'permission/preset', 'user/message'].includes(event.type)) return
@@ -117,9 +165,16 @@ export function installVisualPreview(ctx: Context): void {
     if (event.type === 'user/message' && requested(event.data)) {
       advertised.add(session)
       epochs.set(session, {})
+    } else if (event.type !== 'turn/start') {
+      // Keep only confirmed model metadata between turns. Permission changes also
+      // retire that metadata, while approval and capture epochs never carry over.
+      for (const [agent, check] of checks) {
+        if (agent.session === session && (!check.images || ['permission/preset'].includes(event.type))) clear(agent)
+      }
     }
+    availability.refresh(session)
   })
-  ctx.tools.register(defineTool({
+  const availability = registerAgentTool(ctx, defineTool({
     name: 'ningbaiuse_preview',
     description: 'Prepare a compact visual preview. Call the returned native observation once. Use a fresh accessibility snapshot for actions.',
     parameters: {
@@ -130,11 +185,13 @@ export function installVisualPreview(ctx: Context): void {
     output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
     async execute({ surface, pid, window_id }, exec) {
       exec.signal.throwIfAborted()
-      if (!exec.agent || !epochs.has(exec.agent.session)) throw new Error('Request a visual preview in the current turn.')
+      if (!exec.agent || !epochs.has(exec.agent.session) || !supportsPreview(exec.agent)) {
+        throw new Error('Request a visual preview in the current turn on an image-capable model.')
+      }
       if (surface === 'computer' && !(positiveId(pid) && positiveId(window_id))) {
         throw new Error('Supply the pid and window_id from the same native window.')
       }
-      const visible = ctx.tools.definitions(exec.agent, exec.toolSet)
+      const visible = admittedTools(ctx, exec)
       for (const name of surface === 'browser' ? browser : windows) {
         const native = visible.find(def => def.name === name)
         const args = native && parameters(native, pid, window_id)
@@ -142,24 +199,20 @@ export function installVisualPreview(ctx: Context): void {
       }
       throw new Error('A compatible native screenshot tool is not available in this session.')
     },
-  }), { when: ({ agent, modelSelection, signal }) => {
-    if (signal.aborted || !advertised.has(agent.session)) return false
-    if (!ctx.tools.definitions(agent).some(def => parameters(def))) return false
-    return ctx.llm.resolveModelInfo(modelSelection.provider, modelSelection.model, signal)
-      .then(info => !signal.aborted && info.inputModalities?.includes('image') === true, () => false)
-  } })
+  }), agent => advertised.has(agent.session) && supportsPreview(agent))
 
   ctx.on('tools/execute', (exec, next) => {
     const agent = exec.agent
     const epoch = agent && epochs.get(agent.session)
-    if (epoch && previewCapture(exec)) capturing.set(exec.token, epoch)
+    if (agent && epoch && previewCapture(exec)) capturing.set(exec.token, { epoch, check: checks.get(agent) })
     return next()
   })
   ctx.on('tools/post-execute', (exec, result, next) => {
     const agent = exec.agent
-    const epoch = capturing.size && capturing.get(exec.token)
-    if (!agent || !epoch) return next()
+    const capture = capturing.size && capturing.get(exec.token)
+    if (!agent || !capture) return next()
     capturing.delete(exec.token)
+    const { epoch, check } = capture
     return next().then(async decision => {
       if (result.isError || decision.kind !== 'accept' || decision.content !== undefined || decision.value !== undefined) return decision
       const images = result.content.filter((block): block is ImageBlock => block.type === 'image')
@@ -170,7 +223,7 @@ export function installVisualPreview(ctx: Context): void {
         return { ...decision, content }
       }
       try {
-        if (ctx.tools.checkGuards(exec)) throw new Error('Capture permission expired')
+        if (!check?.images || checks.get(agent) !== check || ctx.tools.checkGuards(exec)) throw new Error('Capture permission expired')
         if (images.length !== 1) throw new Error('Expected a single image')
         if (windows.includes(exec.name)) {
           const target = record(record(result.value).structuredContent)
@@ -179,7 +232,7 @@ export function installVisualPreview(ctx: Context): void {
         }
         const image = await thumbnail(ctx.attachments, images[0]!, exec.signal)
         exec.signal.throwIfAborted()
-        if (epoch !== epochs.get(agent.session) || ctx.tools.checkGuards(exec)) throw new Error('Preview expired')
+        if (epoch !== epochs.get(agent.session) || checks.get(agent) !== check || ctx.tools.checkGuards(exec)) throw new Error('Preview expired')
         content.push({ type: 'text', text: 'Visual preview (' + image.attachment.width + ' x ' + image.attachment.height
           + '). Use the native accessibility snapshot for control references.' }, image)
       } catch {
