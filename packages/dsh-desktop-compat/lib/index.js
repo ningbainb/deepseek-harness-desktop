@@ -9,7 +9,7 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { ToolCompositionError, ToolNotFoundError, ToolRegistryUnavailableError, defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { FileLockError, withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
@@ -14869,7 +14869,7 @@ async function readJsonBody(request) {
 }
 const MAX_ACTIVE_FOLDER_WATCHERS = 16;
 const MAX_ACTIVE_WEB_POLLERS = 16;
-const FOLDER_WATCH_DEBOUNCE_MS = 1200;
+const FOLDER_WATCH_DEBOUNCE_MS = process.platform === "darwin" ? 600 : 1200;
 const WORKFLOW_RESTRICTED_PROVIDERS = /* @__PURE__ */ new Set(["antigravity-cli"]);
 const WORKFLOW_WRITE_TOOLS = /* @__PURE__ */ new Set([
 	"edit",
@@ -14916,7 +14916,12 @@ function resolveContainedFolder(folderPath, workspaces) {
 		});
 	}
 	for (const item of candidates) try {
-		if (existsSync(item.dir) && lstatSync(item.dir).isDirectory()) return item;
+		if (!existsSync(item.dir) || !lstatSync(item.dir).isDirectory()) continue;
+		const dir = realpathSync.native(item.dir);
+		if (isContainedPath(realpathSync.native(item.workspacePath), dir)) return {
+			...item,
+			dir
+		};
 	} catch {}
 }
 function isIgnoredWatchFilename(filename) {

@@ -104,7 +104,8 @@ describe('model selector lifecycle', () => {
     expect(pro.getAttribute('title')).toBe('DeepSeek-V4-Pro')
     fireEvent.click(pro)
     await waitFor(() => expect(props.select).toHaveBeenCalledWith({ provider: 'deepseek', model: 'pro' }))
-    expect(view.queryByRole('menu')).toBeNull()
+    // The menu remains busy until the Host accepts the asynchronous switch.
+    await waitFor(() => expect(view.queryByRole('menu')).toBeNull())
     expect(props.load).toHaveBeenCalledTimes(1)
   })
 

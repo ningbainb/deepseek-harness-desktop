@@ -8,7 +8,7 @@
  *    bounded retry/recovery rules.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -407,7 +407,8 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
 
 const MAX_ACTIVE_FOLDER_WATCHERS = 16
 const MAX_ACTIVE_WEB_POLLERS = 16
-const FOLDER_WATCH_DEBOUNCE_MS = 1_200
+// FSEvents already batches changes before handing them to Node.
+const FOLDER_WATCH_DEBOUNCE_MS = process.platform === 'darwin' ? 600 : 1_200
 type WebPoller = {
   url: string; intervalMs: number; timer: ReturnType<typeof setInterval>; abort: AbortController
   state: 'checking' | 'watching' | 'unavailable'
@@ -450,7 +451,11 @@ function resolveContainedFolder(
   }
   for (const item of candidates) {
     try {
-      if (existsSync(item.dir) && lstatSync(item.dir).isDirectory()) return item
+      if (!existsSync(item.dir) || !lstatSync(item.dir).isDirectory()) continue
+      // Watch the physical path (including macOS /var aliases) and reject
+      // intermediate directory links that escape the selected workspace.
+      const dir = realpathSync.native(item.dir)
+      if (isContainedPath(realpathSync.native(item.workspacePath), dir)) return { ...item, dir }
     } catch {
       // Ignore unreadable directories.
     }
