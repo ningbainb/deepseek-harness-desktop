@@ -6,8 +6,9 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.{spec,test}.{ts,tsx}'],
     pool: 'forks',
-    // EPUB evaluations also launch native codecs in worker threads.
-    maxWorkers: 2,
+    // Keep separate Vitest hosts from contending with the real SQLite
+    // lease workers and EPUB codec. Those concurrency tests still run in full.
+    fileParallelism: false,
     // @deepseek-ai SDK packages ship browser bundles (CSS imports included);
     // keep them vite-transformed instead of node-externalized.
     server: {

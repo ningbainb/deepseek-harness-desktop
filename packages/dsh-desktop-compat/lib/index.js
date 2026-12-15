@@ -9,7 +9,7 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { ToolCompositionError, ToolNotFoundError, ToolRegistryUnavailableError, defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { FileLockError, withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
@@ -14929,6 +14929,21 @@ function isIgnoredWatchFilename(filename) {
 	const norm = filename.replace(/\\/gu, "/");
 	return /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/u.test(norm) || /\.(?:tmp|swp|swx|part|crdownload)$/iu.test(norm);
 }
+function initialFolderNames(path) {
+	try {
+		const dir = opendirSync(path);
+		try {
+			const names = /* @__PURE__ */ new Set();
+			for (let i = 0; i <= 128; i++) {
+				const item = dir.readSync();
+				if (!item) return names;
+				if (!isIgnoredWatchFilename(item.name)) names.add(item.name);
+			}
+		} finally {
+			dir.closeSync();
+		}
+	} catch {}
+}
 function registerPilotWorkflowRuntime(ctx) {
 	const storePath = resolveWorkflowStorePath();
 	let disposed = false;
@@ -14961,6 +14976,7 @@ function registerPilotWorkflowRuntime(ctx) {
 		const entry = folderWatchers.get(id);
 		if (!entry) return;
 		folderWatchers.delete(id);
+		if (entry.initialCheck) clearTimeout(entry.initialCheck);
 		if (entry.debounce) clearTimeout(entry.debounce);
 		try {
 			entry.watcher.close();
@@ -15151,14 +15167,12 @@ function registerPilotWorkflowRuntime(ctx) {
 				try {
 					const ruleFolderPath = spec.trigger.folderPath;
 					const wfId = spec.id;
-					const watcher = watch(resolved.dir, {
-						recursive: process.platform !== "linux",
-						persistent: false
-					}, (_eventType, filename) => {
-						const name = Buffer.isBuffer(filename) ? filename.toString("utf8") : filename;
+					const initial = initialFolderNames(resolved.dir);
+					const changed = (name) => {
 						if (isIgnoredWatchFilename(name)) return;
 						const entry = folderWatchers.get(wfId);
 						if (entry?.watcher !== watcher) return;
+						if (entry.initialCheck) clearTimeout(entry.initialCheck);
 						if (entry.debounce) clearTimeout(entry.debounce);
 						entry.debounce = setTimeout(() => {
 							entry.debounce = void 0;
@@ -15171,16 +15185,36 @@ function registerPilotWorkflowRuntime(ctx) {
 							});
 						}, FOLDER_WATCH_DEBOUNCE_MS);
 						entry.debounce.unref();
+					};
+					const watcher = watch(resolved.dir, {
+						recursive: process.platform !== "linux",
+						persistent: false
+					}, (_eventType, filename) => {
+						changed(Buffer.isBuffer(filename) ? filename.toString("utf8") : filename);
 					});
 					const stopped = () => {
 						if (folderWatchers.get(wfId)?.watcher === watcher) stopFolderWatcher(wfId);
 					};
 					watcher.on("error", stopped);
 					watcher.on("close", stopped);
-					folderWatchers.set(spec.id, {
+					const entry = {
 						path: resolved.dir,
-						watcher
-					});
+						watcher,
+						initialCheck: void 0
+					};
+					folderWatchers.set(spec.id, entry);
+					if (initial) {
+						entry.initialCheck = setTimeout(() => {
+							entry.initialCheck = void 0;
+							if (disposed || folderWatchers.get(wfId) !== entry) return;
+							if (resolveContainedFolder(ruleFolderPath, getWorkspaces())?.dir !== entry.path) return;
+							const next = initialFolderNames(entry.path);
+							if (!next) return;
+							const created = [...next].find((name) => !initial.has(name));
+							if (created) changed(created);
+						}, 150);
+						entry.initialCheck.unref();
+					}
 				} catch {}
 			} else if (spec.trigger.kind === "web-change" && spec.trigger.url) {
 				let safeUrl;

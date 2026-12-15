@@ -102,7 +102,7 @@
     "react-dom": "^19.3.1",
     "tsdown": "0.22.2",
     "typescript": "~5.7.2",
-    "vitest": "^3.0.0",
+    "vitest": "4.1.10",
     "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.2"
   },
   "files": [

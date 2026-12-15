@@ -8,7 +8,7 @@
  *    bounded retry/recovery rules.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, realpathSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -470,11 +470,28 @@ function isIgnoredWatchFilename(filename: string | null): boolean {
     || /\.(?:tmp|swp|swx|part|crdownload)$/iu.test(norm)
 }
 
+// A native subscription can miss a creation between registration and the
+// first event loop turn. Compare a bounded, nonrecursive name snapshot once.
+function initialFolderNames(path: string): Set<string> | undefined {
+  try {
+    const dir = opendirSync(path)
+    try {
+      const names = new Set<string>()
+      for (let i = 0; i <= 128; i++) {
+        const item = dir.readSync()
+        if (!item) return names
+        if (!isIgnoredWatchFilename(item.name)) names.add(item.name)
+      }
+    } finally { dir.closeSync() }
+  } catch { /* A partial listing cannot establish a change. */ }
+  return undefined
+}
+
 export function registerPilotWorkflowRuntime(ctx: Context): () => void {
   const storePath = resolveWorkflowStorePath()
   let disposed = false
   const webTransport = createWebChangeTransport()
-  const folderWatchers = new Map<string, { path: string; watcher: FSWatcher; debounce?: ReturnType<typeof setTimeout> }>()
+  const folderWatchers = new Map<string, { path: string; watcher: FSWatcher; debounce?: ReturnType<typeof setTimeout>; initialCheck?: ReturnType<typeof setTimeout> }>()
   const webPollers = new Map<string, WebPoller>()
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const inFlightWorkflows = new Map<string, { revoked: boolean }>()
@@ -507,6 +524,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     const entry = folderWatchers.get(id)
     if (!entry) return
     folderWatchers.delete(id)
+    if (entry.initialCheck) clearTimeout(entry.initialCheck)
     if (entry.debounce) clearTimeout(entry.debounce)
     try { entry.watcher.close() } catch {}
   }
@@ -707,11 +725,12 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
         try {
           const ruleFolderPath = spec.trigger.folderPath
           const wfId = spec.id
-          const watcher = watch(resolved.dir, { recursive: process.platform !== 'linux', persistent: false }, (_eventType, filename) => {
-            const name = Buffer.isBuffer(filename) ? filename.toString('utf8') : filename
+          const initial = initialFolderNames(resolved.dir)
+          const changed = (name: string | null) => {
             if (isIgnoredWatchFilename(name)) return
             const entry = folderWatchers.get(wfId)
             if (entry?.watcher !== watcher) return
+            if (entry.initialCheck) clearTimeout(entry.initialCheck)
             if (entry.debounce) clearTimeout(entry.debounce)
             entry.debounce = setTimeout(() => {
               entry.debounce = undefined
@@ -724,13 +743,30 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
               })
             }, FOLDER_WATCH_DEBOUNCE_MS)
             entry.debounce.unref()
+          }
+          const watcher = watch(resolved.dir, { recursive: process.platform !== 'linux', persistent: false }, (_eventType, filename) => {
+            changed(Buffer.isBuffer(filename) ? filename.toString('utf8') : filename)
           })
           const stopped = () => {
             if (folderWatchers.get(wfId)?.watcher === watcher) stopFolderWatcher(wfId)
           }
           watcher.on('error', stopped)
           watcher.on('close', stopped)
-          folderWatchers.set(spec.id, { path: resolved.dir, watcher })
+          const entry = { path: resolved.dir, watcher, initialCheck: undefined as ReturnType<typeof setTimeout> | undefined }
+          folderWatchers.set(spec.id, entry)
+          if (initial) {
+            entry.initialCheck = setTimeout(() => {
+              entry.initialCheck = undefined
+              if (disposed || folderWatchers.get(wfId) !== entry) return
+              const current = resolveContainedFolder(ruleFolderPath, getWorkspaces())
+              if (current?.dir !== entry.path) return
+              const next = initialFolderNames(entry.path)
+              if (!next) return
+              const created = [...next].find(name => !initial.has(name))
+              if (created) changed(created)
+            }, 150)
+            entry.initialCheck.unref()
+          }
         } catch {
           // Directory unreadable or platform watcher unavailable; leave manual/external dispatch intact.
         }
