@@ -56,11 +56,17 @@ export function installDafeiyuClearance(host: Window & typeof globalThis, docume
     if (disposed) return
     if (membership) {
       membership = false
-      composers = [...document.querySelectorAll(OBSTACLE)]
-      widget = document.querySelector(WIDGET)
-      resize?.disconnect()
-      for (const element of composers) resize?.observe(element)
-      if (widget) resize?.observe(widget)
+      const next = [...document.querySelectorAll(OBSTACLE)]
+      const nextWidget = document.querySelector(WIDGET)
+      // Re-observing an unchanged element triggers an extra initial resize.
+      for (const element of composers) if (!next.includes(element)) resize?.unobserve(element)
+      for (const element of next) if (!composers.includes(element)) resize?.observe(element)
+      composers = next
+      if (widget !== nextWidget) {
+        if (widget) resize?.unobserve(widget)
+        widget = nextWidget
+        if (widget) resize?.observe(widget)
+      }
     }
     const visual = host.visualViewport
     viewport = visual ? { left: visual.offsetLeft, top: visual.offsetTop, width: visual.width, height: visual.height }
@@ -93,7 +99,10 @@ export function installDafeiyuClearance(host: Window & typeof globalThis, docume
         relevant ||= composers.some(element => element.contains(target) || target.contains(element))
       } else {
         // History can move a same-size composer without resizing the card itself.
-        relevant ||= composers.some(element => (element.closest('[data-pane="conversation"]') ?? element.parentElement)?.contains(target))
+        const scroll = target.closest('[data-conversation-scroll]')
+        relevant ||= scroll
+          ? composers.some(element => scroll.contains(element) || element.contains(target))
+          : composers.some(element => (element.closest('[data-pane="conversation"]') ?? element.parentElement)?.contains(target))
         for (const node of [...record.addedNodes, ...record.removedNodes]) {
           if (node instanceof host.Element && (node.matches(`${OBSTACLE}, ${WIDGET}`) || node.querySelector(`${OBSTACLE}, ${WIDGET}`))) membersChanged = true
         }
@@ -104,7 +113,12 @@ export function installDafeiyuClearance(host: Window & typeof globalThis, docume
   mutation.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
     attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-composer-card', 'aria-label',
       'data-question-key', 'data-approval-key'] })
-  const changed = () => schedule()
+  const changed = (event: Event) => {
+    const target = event.target
+    if (target instanceof host.Element && target.matches('[data-conversation-scroll]')
+      && !composers.some(element => target.contains(element))) return
+    schedule()
+  }
   host.addEventListener('resize', changed)
   host.visualViewport?.addEventListener('resize', changed)
   host.visualViewport?.addEventListener('scroll', changed)

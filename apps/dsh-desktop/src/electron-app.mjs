@@ -2851,7 +2851,6 @@ export async function startElectronApp(metadata) {
     if (!isCurrent()) return
     if (!mainWindow || mainWindow.isDestroyed()) return
     if (runtimeProvider.status.state !== 'ready' || runtimeProvider.status.url !== status.url) return
-    void inspectCompatibilityAfterReady()
     activeOrigin = desktopRuntimeOrigin(status.url)
     if (activeOrigin === undefined) throw new Error('Runtime returned an unsupported Desktop origin')
 
@@ -2891,6 +2890,9 @@ export async function startElectronApp(metadata) {
           }
         }
         if (!isCurrent()) return
+        // Keep the community package scan and lock write off the initial
+        // renderer load path. This diagnostic does not gate activation.
+        void inspectCompatibilityAfterReady()
         if (sessionRecoverySkippedCount > 0) {
           await notificationService.show(
             sessionRecoveryNotification(sessionRecoverySkippedCount),

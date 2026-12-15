@@ -138,7 +138,8 @@ export function installPetControlClearance(resolveOffset, resolveRailOffset) {
   const surfaceObserver = new MutationObserver(schedule)
   const sizeObserver = globalThis.ResizeObserver ? new ResizeObserver(schedule) : undefined
   const down = event => { if (sprite?.contains(event.target)) dragging = true }
-  const up = () => { dragging = false; schedule() }
+  const up = () => { if (dragging) { dragging = false; schedule() } }
+  const scroll = () => { if (sprite) schedule() }
   const dispose = () => {
     disposed = true
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -149,7 +150,7 @@ export function installPetControlClearance(resolveOffset, resolveRailOffset) {
     document.removeEventListener('pointerdown', down, true)
     document.removeEventListener('pointerup', up, true)
     document.removeEventListener('pointercancel', up, true)
-    document.removeEventListener('scroll', schedule, true)
+    document.removeEventListener('scroll', scroll, true)
     globalThis.removeEventListener('resize', schedule)
     globalThis.removeEventListener('pagehide', dispose)
     restore()
@@ -158,7 +159,7 @@ export function installPetControlClearance(resolveOffset, resolveRailOffset) {
   document.addEventListener('pointerdown', down, true)
   document.addEventListener('pointerup', up, true)
   document.addEventListener('pointercancel', up, true)
-  document.addEventListener('scroll', schedule, true)
+  document.addEventListener('scroll', scroll, true)
   globalThis.addEventListener('resize', schedule)
   globalThis.addEventListener('pagehide', dispose)
   globalThis.dshPetControlClearance = { dispose }

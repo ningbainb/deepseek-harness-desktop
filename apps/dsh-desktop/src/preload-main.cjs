@@ -183,7 +183,7 @@ async function prepareApproach(signal) {
     // In the handoff each complete whale occupies about one third of the
     // viewport. Decode to that size before upload, keeping the 8:5 cell grid.
     // A 1280px window needs 18.7 MiB here instead of a second 33.2 MiB atlas.
-    const cell = Math.max(320,Math.min(576,16*Math.ceil(innerWidth/48)))
+    const cell = Math.max(320,Math.min(globalThis.navigator?.hardwareConcurrency <= 4 ? 320 : 576,16*Math.ceil(innerWidth/48)))
     const image = await createImageBitmap(new Blob([pass.atlas],{type:'image/webp'}), {
       resizeWidth:cell*7, resizeHeight:cell*5/8*6, resizeQuality:'low',
     })
@@ -253,7 +253,10 @@ function mountWake(lifetime, approach, flight) {
   // Bake the curved leading edge above the viewport. Only the compositor
   // moves this layer while the workbench lays out and mounts its panels.
   const extra = 540
-  const scale = Math.min(devicePixelRatio, 1152/innerWidth, 720/innerHeight)
+  // Keep the same motion and crop on small CPUs, with half the pixels to
+  // raster and composite while the runtime opens its first connection.
+  const budget = globalThis.navigator?.hardwareConcurrency <= 4 ? 0.7 : 1
+  const scale = Math.min(devicePixelRatio, 1152*budget/innerWidth, 720*budget/innerHeight)
   canvas.width = Math.max(1, Math.round(innerWidth*scale))
   canvas.height = Math.max(1, Math.round(innerHeight*scale*(1+extra/900)))
   Object.assign(canvas.style, {
