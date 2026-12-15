@@ -30,6 +30,9 @@ export function createFrameReader(socket) {
   let failure
   let ended = false
   let fragmentsAllowed = false
+  let responseBytesAllowed = false
+  let bodyChunk
+  let bodyOffset = 0
   let message
   let queuedBytes = 0
   const dequeue = () => {
@@ -48,6 +51,7 @@ export function createFrameReader(socket) {
   }
   const clearMessage = () => {
     message = undefined
+    bodyChunk = undefined
   }
   const settle = () => {
     while (waiters.length > 0 && (frames.length > 0 || failure || ended)) {
@@ -69,6 +73,13 @@ export function createFrameReader(socket) {
   }
   const accept = (frame, frameBytes) => {
     if (frame === null || typeof frame !== 'object' || Array.isArray(frame)) throw invalidFragment()
+    if (frame.type === 'response-bytes') {
+      if (!responseBytesAllowed || message || !Number.isSafeInteger(frame.bytes)
+        || frame.bytes < 1 || frame.bytes > CHUNK_BYTES) throw invalidFragment()
+      bodyChunk = Buffer.allocUnsafe(frame.bytes)
+      bodyOffset = 0
+      return
+    }
     if (!FRAGMENT_TYPES.has(frame.type)) {
       if (message !== undefined) throw invalidFragment()
       enqueue(frame, frameBytes)
@@ -127,6 +138,17 @@ export function createFrameReader(socket) {
     if (failure || ended) return
     try {
       for (let start = 0; start < chunk.length;) {
+        if (bodyChunk) {
+          const size = Math.min(bodyChunk.length - bodyOffset, chunk.length - start)
+          chunk.copy(bodyChunk, bodyOffset, start, start + size)
+          bodyOffset += size
+          start += size
+          if (bodyOffset === bodyChunk.length) {
+            enqueue({ type: 'response-chunk', body: bodyChunk }, bodyOffset)
+            bodyChunk = undefined
+          }
+          continue
+        }
         if (message?.encoding === 'binary' && message.received < message.bytes) {
           // The negotiated length is bounded before allocation and verified by the final digest.
           const size = Math.min(message.bytes - message.received, chunk.length - start)
@@ -180,7 +202,7 @@ export function createFrameReader(socket) {
   })
   const end = () => {
     ended = true
-    if (!failure && (message !== undefined || partialBytes > 0)) {
+    if (!failure && (message !== undefined || bodyChunk || partialBytes > 0)) {
       failure = new RuntimePipeTransportError('transport/message-truncated')
     }
     if (!failure && !socket.readableEnded) failure = new RuntimePipeTransportError('transport/closed')
@@ -205,6 +227,10 @@ export function createFrameReader(socket) {
   readFrame.enableFragments = ({ binary = false } = {}) => {
     fragmentsAllowed = true
     if (binary) binaryFragmentSockets.add(socket)
+  }
+  readFrame.enableResponseBytes = () => {
+    if (!fragmentsAllowed) throw invalidFragment()
+    responseBytesAllowed = true
   }
   return readFrame
 }
@@ -236,6 +262,17 @@ async function writePhysicalBytes(socket, bytes) {
 
 export function writeFrame(socket, frame) {
   const pending = (writeQueues.get(socket) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    if (frame.type === 'response-bytes' && Buffer.isBuffer(frame.body)) {
+      if (!frame.body.length || frame.body.length > CHUNK_BYTES) throw invalidFragment()
+      try {
+        await writePhysicalFrame(socket, { type: frame.type, bytes: frame.body.length })
+        await writePhysicalBytes(socket, frame.body)
+      } catch (error) {
+        socket.destroy()
+        throw error
+      }
+      return
+    }
     const json = JSON.stringify(frame)
     const length = Buffer.byteLength(json)
     if (length + 1 <= MAX_FRAME_BYTES) return writePhysicalFrame(socket, frame, json)

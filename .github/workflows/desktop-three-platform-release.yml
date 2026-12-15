@@ -183,7 +183,9 @@ jobs:
   windows-e2e:
     needs: [metadata, windows-build]
     if: github.event_name != 'workflow_dispatch' || inputs.verified_run == ''
-    runs-on: windows-latest
+    # Keep the interactive matrix on a fixed Windows generation. Build and
+    # all production Setup upgrades also exercise the latest Windows image.
+    runs-on: windows-2022
     timeout-minutes: 45
     strategy:
       fail-fast: false

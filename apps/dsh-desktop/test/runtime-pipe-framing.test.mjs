@@ -27,6 +27,30 @@ function fixture(context, authenticated = true) {
   return { socket, reader, send: frames => socket.write(frames.map(frame => JSON.stringify(frame)).join('\n') + '\n') }
 }
 
+test('fetch bytes preserve arbitrary line breaks, partial reads and following JSON frames', async t => {
+  const { socket, reader, send } = fixture(t)
+  reader.enableResponseBytes()
+  send([{ type: 'response-bytes', bytes: 5 }])
+  socket.write(Buffer.from([0, 10]))
+  socket.write(Buffer.concat([Buffer.from([255, 10, 123]), Buffer.from('{"type":"response-end"}\n')]))
+  assert.deepEqual(await reader(), { type: 'response-chunk', body: Buffer.from([0, 10, 255, 10, 123]) })
+  assert.deepEqual(await reader(), { type: 'response-end' })
+})
+
+test('reject unnegotiated, excessive or truncated raw response bodies', async t => {
+  for (const bytes of [0, -1, 1.5, CHUNK_BYTES + 1, 5]) {
+    const { reader, send } = fixture(t)
+    if (bytes !== 5) reader.enableResponseBytes()
+    send([{ type: 'response-bytes', bytes }])
+    await assert.rejects(reader(), { code: 'transport/invalid-fragment' })
+  }
+  const { socket, reader, send } = fixture(t)
+  reader.enableResponseBytes()
+  send([{ type: 'response-bytes', bytes: 5 }])
+  socket.end(Buffer.from([13, 10]))
+  await assert.rejects(reader(), { code: 'transport/message-truncated' })
+})
+
 const snapshot = { type: 'duplex-output', value: { type: 'snapshot', content: '历史'.repeat(200_000) } }
 
 test('a physical frame writes the same serialization it measured', async context => {

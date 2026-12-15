@@ -98,8 +98,8 @@ async function connect(identity, signal, { binaryFragments = false } = {}) {
 }
 
 function decodeBodyChunk(encoded, state) {
-  if (typeof encoded !== 'string') throw new Error('runtime pipe body chunk is invalid')
-  const chunk = Buffer.from(encoded, 'base64')
+  if (typeof encoded !== 'string' && !Buffer.isBuffer(encoded)) throw new Error('runtime pipe body chunk is invalid')
+  const chunk = Buffer.isBuffer(encoded) ? encoded : Buffer.from(encoded, 'base64')
   state.bytes += chunk.length
   if (state.bytes > MAX_BODY_BYTES) throw new Error('runtime pipe body exceeded the limit')
   return chunk
@@ -108,7 +108,9 @@ function decodeBodyChunk(encoded, state) {
 async function writeBodyFrames(socket, type, value) {
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
   for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
-    await writeFrame(socket, { type, body: bytes.toString('base64', offset, offset + CHUNK_BYTES) })
+    const body = type === 'response-bytes' ? bytes.subarray(offset, offset + CHUNK_BYTES)
+      : bytes.toString('base64', offset, offset + CHUNK_BYTES)
+    await writeFrame(socket, { type, body })
   }
 }
 
@@ -217,8 +219,12 @@ export class RuntimePipeClient {
       connection.socket.end()
     }
     try {
+      // Only the authenticated fetch reader accepts raw, length-bounded
+      // chunks. Older runtimes ignore the capability and send Base64.
+      connection.readFrame.enableResponseBytes()
       await writeFrame(connection.socket, {
         type: 'request-start',
+        responseBytes: true,
         method: request.method,
         url: request.url,
         headers: headersObject(request.headers),
@@ -375,7 +381,7 @@ function reportSafeFailure(error) {
   console.error(`dsh desktop pipe: frame-too-large bytes=${actualBytes} limit=${limitBytes}`)
 }
 
-async function sendResponse(socket, response, signal, method) {
+async function sendResponse(socket, response, signal, method, responseBytes) {
   const body = response.body
   try {
     await writeFrame(socket, {
@@ -389,7 +395,7 @@ async function sendResponse(socket, response, signal, method) {
   }
   if (body !== null) {
     if (method === 'HEAD') void body.cancel().catch(() => {})
-    else await forwardBody(socket, 'response-chunk', body, signal)
+    else await forwardBody(socket, responseBytes ? 'response-bytes' : 'response-chunk', body, signal)
   }
   await writeFrame(socket, { type: 'response-end' })
 }
@@ -471,7 +477,7 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
             ...(requestBody === undefined ? {} : { duplex: 'half' }),
             signal: abort.signal,
           }))
-          await sendResponse(socket, response, abort.signal, start.method)
+          await sendResponse(socket, response, abort.signal, start.method, start.responseBytes === true)
           complete()
           return
         }
