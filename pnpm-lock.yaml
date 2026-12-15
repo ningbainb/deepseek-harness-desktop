@@ -64,6 +64,7 @@ patchedDependencies:
   '@tencent-connect/dsh-qqbot@0.5.5': 583d112c465dfd7e6d54f79a215d03f66e3814dcec62684fc1bdf353b7d7d424
   dsh-agent-plugins-market@0.11.1: 07e01f0bffbec69d1b0e5b797c4ea6bc41c0abde1f0f479edc6e639024162955
   dsh-better-sidebar@0.24.1: 4993b79d138ab68d3b6c140a982ffc01c5244bf885a14ab8549c090ea49583d6
+  dsh-context-memory@1.2.0: 9622653c697c67059fcbd2c027f8cc26f5ca318e8b2cf8c778bfa8049df1abaa
   dsh-dafeiyu-pet@0.2.0: fecb82a5c1dd954516854cd61633908c3bd62df7e8d15ebe5550ce464259669f
   dsh-prompt-customizer@2.2.0: 472df32374575812fa90eb8f6b7ddd60f3022f0e9b778337c47dd35b31bc5f36
 
@@ -628,7 +629,7 @@ importers:
         version: 0.87.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@types/react@19.3.3)(supports-color@7.2.0))(@deepseek-ai/dsh-session@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/schemastery@3.20.0)
       dsh-context-memory:
         specifier: 1.2.0
-        version: 1.2.0(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-agent@0.3.0-rc.2(f6a0fc69df0429ffb550f1ecd0721874))(@deepseek-ai/dsh-home-paths@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-session@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/dsh-tools@0.3.0-rc.2(16d0f2f124f447a27f766fc93efb059e))
+        version: 1.2.0(patch_hash=9622653c697c67059fcbd2c027f8cc26f5ca318e8b2cf8c778bfa8049df1abaa)(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-agent@0.3.0-rc.2(f6a0fc69df0429ffb550f1ecd0721874))(@deepseek-ai/dsh-home-paths@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-session@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/dsh-tools@0.3.0-rc.2(16d0f2f124f447a27f766fc93efb059e))
       dsh-dafeiyu-pet:
         specifier: file:../../vendor/plugins-20261026/dsh-dafeiyu-pet-0.2.0.tgz
         version: file:vendor/plugins-20261026/dsh-dafeiyu-pet-0.2.0.tgz(patch_hash=fecb82a5c1dd954516854cd61633908c3bd62df7e8d15ebe5550ce464259669f)
@@ -24301,7 +24302,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  dsh-context-memory@1.2.0(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-agent@0.3.0-rc.2(f6a0fc69df0429ffb550f1ecd0721874))(@deepseek-ai/dsh-home-paths@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-session@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/dsh-tools@0.3.0-rc.2(16d0f2f124f447a27f766fc93efb059e)):
+  dsh-context-memory@1.2.0(patch_hash=9622653c697c67059fcbd2c027f8cc26f5ca318e8b2cf8c778bfa8049df1abaa)(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-agent@0.3.0-rc.2(f6a0fc69df0429ffb550f1ecd0721874))(@deepseek-ai/dsh-home-paths@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-session@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.2(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/dsh-tools@0.3.0-rc.2(16d0f2f124f447a27f766fc93efb059e)):
     dependencies:
       '@deepseek-ai/cordis': 4.2.0(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis-plugin-loader@1.2.0)
       '@deepseek-ai/dsh-agent': 0.3.0-rc.2(f6a0fc69df0429ffb550f1ecd0721874)

@@ -14,14 +14,20 @@ test('dedicated Dock settings stay below the official body-portal overlays', asy
   const sdk = pathToFileURL(require.resolve('@deepseek-ai/dsh-client-ui-primitives/package.json'))
   const zIndex = (css, selector) => Number(css.match(new RegExp(`${selector}\\s*\\{[^}]*z-index:\\s*(\\d+)`, 'u'))?.[1])
   const dockLayer = zIndex(settings, '\\.page')
-  const bundle = await readFile(new URL('lib/index.js', sdk), 'utf8')
-  for (const stylesheet of ['Modal.module.css', 'HoverCard.module.css', 'Menu.module.css']) {
-    const row = bundle.split('\n').find(line => line.includes(`"src/${stylesheet}"`))
-    assert.ok(row, `SDK must include ${stylesheet}`)
-    const overlay = row
-    const overlayLayer = Number(overlay.match(/z-index:\s*(\d+)/u)?.[1])
-    assert.ok(Number.isFinite(dockLayer) && dockLayer > 0 && dockLayer < overlayLayer,
-      `Dock layer ${dockLayer} must remain below ${stylesheet} layer ${overlayLayer}`)
+  // RC2 exports the hashed CSS module names in the browser bundle. Resolve
+  // each portal's own selector instead of taking the first z-index on a line.
+  const bundle = await readFile(new URL('lib/client.js', sdk), 'utf8')
+  for (const [component, layers] of Object.entries({ Modal: ['root'], HoverCard: ['card', 'bridge'], Menu: ['list', 'portal', 'submenu'] })) {
+    const stylesheet = component + '.module.css'
+    const mapping = bundle.match(new RegExp('var ' + component + '_module_css_default=\\{([^}]+)\\}', 'u'))?.[1]
+    assert.ok(mapping, `SDK must include ${stylesheet}`)
+    for (const layer of layers) {
+      const selector = mapping.match(new RegExp('"' + layer + '":`([\\w-]+)`', 'u'))?.[1]
+      assert.ok(selector, `SDK must include ${stylesheet}.${layer}`)
+      const overlayLayer = zIndex(bundle, '\\.' + selector)
+      assert.ok(Number.isFinite(dockLayer) && dockLayer > 0 && dockLayer < overlayLayer,
+        `Dock layer ${dockLayer} must remain below ${stylesheet}.${layer} layer ${overlayLayer}`)
+    }
   }
 })
 

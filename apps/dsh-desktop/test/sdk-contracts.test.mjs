@@ -133,7 +133,7 @@ test('public model selection and slot contracts support one shared session direc
     + await readPackageFile(modelManifest, 'lib/types/client/service.d.ts')
     + await readPackageFile(modelManifest, 'lib/types/client/directory.d.ts')
   const selectionClient = await readPackageFile(modelManifest, 'lib/client.js')
-  const slotTypes = await readPackageFile(slotManifest, 'lib/types/index.d.ts')
+  const slotTypes = await readPackageFile(slotManifest, 'lib/types/client/index.d.ts')
 
   assert.match(selectionTypes, /interface ModelSelectInjected/u)
   assert.match(selectionTypes, /ModelDirectoryState/u)

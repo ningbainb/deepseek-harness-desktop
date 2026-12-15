@@ -143,6 +143,8 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const [clearing, setClearing] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  // A pending account read must not overwrite a later browser or form error.
+  const [statusError, setStatusError] = useState<string | undefined>()
   const [notice, setNotice] = useState<string | undefined>()
   const [connection, setConnection] = useState<RelayConnection>({ phase: 'idle' })
   const initialStatus = useRef(true)
@@ -180,12 +182,12 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       }
       if (initialStatus.current && next.configured) setExpanded(false)
       initialStatus.current = false
-      setError(undefined)
+      setStatusError(undefined)
     } catch (reason) {
       if (revision !== statusRevision.current) return
       initialStatus.current = false
       setStatus(null)
-      setError(errorText(reason instanceof RelayClientError ? reason.code : 'request-failed', t))
+      setStatusError(errorText(reason instanceof RelayClientError ? reason.code : 'request-failed', t))
     } finally {
       if (revision === statusRevision.current) setLoading(false)
     }
@@ -556,7 +558,7 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       {status?.sync?.phase === 'failed' && <p className={css.error} role="alert">{errorText(status.sync.error ?? 'request-failed', t)}</p>}
       {notice !== undefined && <p className={css.success} role="status">{notice}</p>}
       </div>
-      {error !== undefined && <p className={css.error} role="alert">{error}</p>}
+      {(error ?? statusError) !== undefined && <p className={css.error} role="alert">{error ?? statusError}</p>}
     </section>
   )
 }

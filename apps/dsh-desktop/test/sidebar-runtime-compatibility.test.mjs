@@ -22,7 +22,7 @@ for (const version of ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.2-rc.1']) 
 }
 
 test('the actual package declares its Connection peer and retains the lower bound without exemptions', () => {
-  assert.equal(connectionPeer, '^0.2.1-rc.2')
+  assert.deepEqual(connectionPeer.split(' || '), ['^0.2.1-rc.2', '0.3.0-rc.1', '0.3.0-rc.2'])
   assert.equal(manifest.devDependencies?.['@deepseek-ai/dsh-client-connection'], undefined)
   const issue = evaluatePluginCompatibility(manifest, {}, '0.2.1-rc.1')
   assert.equal(issue.exempted, false)

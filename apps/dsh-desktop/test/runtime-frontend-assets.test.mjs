@@ -71,7 +71,13 @@ test('frontend index carries the admitted browser Peer into actual SDK access in
   assert.match(html, /transport\(\)/u)
   const restrictedHtml = ctx.webServer.renderIndex('<html><head></head></html>', restrictedPeer)
   assert.doesNotMatch(restrictedHtml, /"owner":true/u)
-  assert.throws(() => ctx.webServer.renderIndex('<html><head></head></html>'), /principal/u)
+  assert.throws(() => ctx.webServer.renderIndex('<html><head></head></html>'), error => {
+    assert.ok(error instanceof AggregateError)
+    assert.match(error.message, /webserver\/index-inject/u)
+    assert.equal(error.errors.length, 1)
+    assert.match(error.errors[0].message, /principal/u)
+    return true
+  })
 })
 
 test('actual pipe runtime serves its authenticated index, plugin bundle and browser API', { timeout: DEFAULT_STARTUP_TIMEOUT_MS + 30_000 }, async () => {

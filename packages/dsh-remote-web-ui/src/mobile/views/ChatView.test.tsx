@@ -338,11 +338,24 @@ describe('ChatView model sheet', () => {
     expect(screen.getByRole('button', { name: /模型/ }).textContent).toContain('fx-1')
   })
 
+  it('shows one model label during a slow directory read and fills in the confirmed model', async () => {
+    loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
+    const directory = await modelsMock('s-1')
+    let finish!: (directory: SessionModels) => void
+    modelsMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    render(<ChatView session={session} onBack={() => {}} />)
+    const chip = screen.getByRole('button', { name: '模型' })
+    expect(chip.hasAttribute('disabled')).toBe(false)
+    expect(chip.querySelector('.chat-chip-value')).toBeNull()
+    await act(async () => finish(directory))
+    expect(chip.textContent).toContain('fx-1')
+  })
+
   it('labels the toolbar chip with the current model and selects a new one', async () => {
     loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
     render(<ChatView session={session} onBack={() => {}} />)
 
-    const chip = await screen.findByRole('button', { name: /模型/ })
+    const chip = await screen.findByRole('button', { name: /模型.*fx-1/ })
     expect(chip.textContent).toContain('fx-1')
 
     fireEvent.click(chip)

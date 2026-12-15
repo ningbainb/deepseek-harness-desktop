@@ -893,6 +893,8 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-working-directory-context@0.3.0-rc.1 || 0.3.0-rc.2'
 
 patchedDependencies:
+  # Allow the RC2 loader to retain the inactive M2 row. Desktop still blocks activation across principals.
+  'dsh-context-memory@1.2.0': patches/dsh-context-memory@1.2.0.patch
   '@tencent-connect/dsh-qqbot@0.5.5': patches/@tencent-connect__dsh-qqbot@0.5.5.patch
   'dsh-prompt-customizer@2.2.0': patches/dsh-prompt-customizer@2.2.0.patch
   '@linxin666/dsh-usage@0.4.10': patches/@linxin666__dsh-usage@0.4.10.patch

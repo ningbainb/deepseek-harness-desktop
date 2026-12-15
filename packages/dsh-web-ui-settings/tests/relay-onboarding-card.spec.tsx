@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { RelayOnboardingCard } from '../src/client/RelayOnboardingCard.tsx'
 import { relayEn, type RelayLocaleKey } from '../src/client/locales.ts'
 import { chatGptAuthClient } from '../src/client/chatgpt-auth-client.ts'
-import { RELAY_HOME_URL, RELAY_KEYS_URL, RELAY_PENDING_MODEL_ID, RELAY_PROVIDER_ID, RELAY_SIGN_UP_URL, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
+import { RELAY_DESKTOP_OVERVIEW_PATH, RELAY_HOME_URL, RELAY_KEYS_URL, RELAY_PENDING_MODEL_ID, RELAY_PROVIDER_ID, RELAY_SIGN_UP_URL, RELAY_STATUS_PATH, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
 
 afterEach(() => {
   cleanup()
@@ -106,6 +106,21 @@ describe('RelayOnboardingCard external links', () => {
     expect(field.value).toBe('draft-not-submitted')
   })
 
+  it('keeps a browser refusal visible when the initial status read completes later', async () => {
+    let finishRead!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === RELAY_STATUS_PATH) return new Promise<Response>(resolve => { finishRead = resolve })
+      return Response.json({ ok: true, connection: { phase: 'idle' } })
+    }))
+    vi.stubGlobal('dshDesktop', { openExternalUrl: vi.fn().mockResolvedValue(false) })
+    render(<RelayOnboardingCard t={t} />)
+    fireEvent.click(screen.getByRole('link', { name: t('openKeys') }))
+    expect(await screen.findByText(t('errorOpenBrowser'))).toBeTruthy()
+    await act(async () => finishRead(Response.json({ ok: true, configured: false, writable: true, modelCount: 0, models: [] })))
+    expect(screen.getByText(t('errorOpenBrowser'))).toBeTruthy()
+    expect((screen.getByLabelText(t('keyLabel')) as HTMLInputElement).disabled).toBe(false)
+  })
+
   it('keeps one primary first-run path and reports only fixed acquisition stages', async () => {
     const telemetry = vi.fn()
     vi.stubGlobal('dshDockSettings', { recordBaiAcquisitionEvent: telemetry })
@@ -204,17 +219,21 @@ describe('RelayOnboardingCard external links', () => {
   it('refreshes account status when browser authorization finishes before cancellation', async () => {
     let completed = false
     const readAccount = vi.fn(() => Response.json({ ok: true, configured: completed, writable: true, modelCount: 0, models: [] }))
+    const readOverview = vi.fn(() => Response.json({ ok: true, state: 'available' }))
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path.endsWith('/connect/status')) return Response.json({ ok: true, connection: { phase: 'pending' } })
       if (path.endsWith('/connect/cancel')) {
         completed = true
         return Response.json({ ok: true, connection: { phase: 'connected' } })
       }
-      return readAccount()
+      if (path === RELAY_DESKTOP_OVERVIEW_PATH) return readOverview()
+      if (path === RELAY_STATUS_PATH) return readAccount()
+      throw new Error('Unexpected relay request ' + path)
     }))
     render(<RelayOnboardingCard t={t} />)
     fireEvent.click(await screen.findByRole('button', { name: t('cancelConnect') }))
     await waitFor(() => expect(readAccount).toHaveBeenCalledTimes(2))
+    expect(readOverview).toHaveBeenCalledTimes(1)
     expect(screen.getByText(t('connected'))).toBeTruthy()
   })
 

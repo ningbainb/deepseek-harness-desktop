@@ -1,0 +1,26 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -69,8 +69,8 @@
+   "peerDependencies": {
+-    "@deepseek-ai/cordis": "~4.0.5",
+-    "@deepseek-ai/dsh-agent": "^0.2.1-rc.2",
+-    "@deepseek-ai/dsh-home-paths": "^0.2.1-rc.2",
+-    "@deepseek-ai/dsh-llm": "^0.2.1-rc.2",
+-    "@deepseek-ai/dsh-session": "^0.2.1-rc.2",
+-    "@deepseek-ai/dsh-tools": "^0.2.1-rc.2"
++    "@deepseek-ai/cordis": "~4.0.5 || 4.2.0",
++    "@deepseek-ai/dsh-agent": "^0.2.1-rc.2 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-home-paths": "^0.2.1-rc.2 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-llm": "^0.2.1-rc.2 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-session": "^0.2.1-rc.2 || 0.3.0-rc.2",
++    "@deepseek-ai/dsh-tools": "^0.2.1-rc.2 || 0.3.0-rc.2"
+   },
+diff --git a/cordis.patch.yml b/cordis.patch.yml
+--- a/cordis.patch.yml
++++ b/cordis.patch.yml
+@@ -4,3 +4,4 @@
+ - insert:
+     - id: dsh-context-memory
+       name: 'dsh-context-memory'
++      disabled: true

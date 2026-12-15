@@ -2143,7 +2143,8 @@
       "name": "dsh-context-memory",
       "selection": {
         "version": "1.2.0",
-        "source": "npm"
+        "source": "npm",
+        "patch": "patches/dsh-context-memory@1.2.0.patch"
       },
       "publicSnapshot": {
         "status": "available",
@@ -2159,6 +2160,8 @@
       ],
       "validation": {
         "automatedChecks": [
+          "apps/dsh-desktop/test/runtime-optional-context-safety.test.mjs",
+          "apps/dsh-desktop/test/context-suite-runtime.test.mjs",
           "apps/dsh-desktop/test/rc3-release-contract.test.mjs",
           "apps/dsh-desktop/test/agent-team-runtime.test.mjs"
         ],

@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import * as jsxRuntime from 'react/jsx-runtime'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -28,12 +29,14 @@ const officialShell = shells[0]
 if (shells.length !== 1 || officialShell?.body === undefined || officialShell.parameters[0]?.name.getText(publishedSyntax) !== 'props') {
   throw new Error('The installed official settings shell diagnostic seam has changed')
 }
+const primitives = { Tooltip: (props: { children: React.ReactNode }) => props.children, ConnectionIndicator: () => null }
 const OfficialShell = vm.runInNewContext(`(${officialShell.getText(publishedSyntax)})`, {
   react: React,
   react_jsx_runtime: jsxRuntime,
   SettingsRoot_module_css_default: {},
   clsx: () => '',
-  _deepseek_ai_dsh_client_ui_primitives: { Tooltip: (props: { children: React.ReactNode }) => props.children, ConnectionIndicator: () => null },
+  _deepseek_ai_dsh_client_ui_primitives: primitives,
+  _deepseek_ai_dsh_client_ui_primitives_client: primitives,
   DesktopUpdateIndicator: () => null,
   SettingsPanel: () => <section role="dialog"><input aria-label="provider draft" defaultValue="unsaved provider" /></section>,
   CONNECTING_MIN_VISIBLE_MS: 800,
@@ -44,6 +47,10 @@ const OfficialShell = vm.runInNewContext(`(${officialShell.getText(publishedSynt
 }) as React.ComponentType<ShellProps>
 
 afterEach(cleanup)
+
+function DocumentPortal({ children }: { children: React.ReactNode }) {
+  return createPortal(children, document.body)
+}
 
 function observable<Value>(initial: Value) {
   const source = createSnapshotStore(initial)
@@ -63,6 +70,7 @@ function causalFixture({ ready = false, stepsPresent = true, blank = true } = {}
     select: vi.fn(),
   }
   const props: ShellProps = {
+    useDocumentPortal: () => DocumentPortal,
     useStore: shell.hook, actions, useSessions: sessions.hook, useOnboardingSteps: steps.hook,
     wide: true, reconnect: vi.fn(), useShortcuts: observable([]).hook,
     useSections: observable([{ id: 'general', label: 'General' }]).hook,

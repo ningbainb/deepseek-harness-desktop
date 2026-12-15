@@ -421,7 +421,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
     )
   }, [input, session.sessionId, deliveryMode, images, readingImages, t])
 
-  const modelLabel = currentModel?.model ?? t.model
+  const modelLabel = currentModel?.model
   const permissionLabel = permissions === undefined
     ? undefined
     : permissions.options.find(option => option.value === permissions.currentValue)?.name
@@ -449,7 +449,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         <DeliveryControls key={session.sessionId} sessionId={session.sessionId} mux={mux} mode={deliveryMode} onChange={setDeliveryMode} enterToSend={mobileEnterToSend} />
         <button type="button" className="chat-chip" onClick={() => { setSheet('model') }} aria-haspopup="dialog">
           <span className="chat-chip-label">{t.model}</span>
-          <span className="chat-chip-value">{modelLabel}</span>
+          {modelLabel && <span className="chat-chip-value">{modelLabel}</span>}
           <span className="chat-chip-chevron" aria-hidden>›</span>
         </button>
         {permissionLabel !== undefined && (
