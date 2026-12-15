@@ -117,12 +117,16 @@ export class ParticleThemeController {
       () => reducedMotion?.removeEventListener?.('change', refresh),
       () => this.options.window.removeEventListener('dsh:window-motion', motion),
     )
+    this.syncSettings()
+  }
+
+  private observeScene(): void {
     this.dialogs = new DialogIndex(this.options.document)
     this.contentTargets = new ContentTargets(this.options.document)
     const observer = new MutationObserver(records => {
       this.dialogs?.update(records)
       this.contentTargets?.update(records)
-      refresh()
+      this.refreshPageMode()
     })
     observer.observe(this.options.document.documentElement, {
       attributes: true,
@@ -131,11 +135,11 @@ export class ParticleThemeController {
       subtree: true,
     })
     this.observer = observer
-    this.syncSettings()
     this.refreshPageMode()
   }
 
   refreshPageMode(): void {
+    if (!this.canvas) return
     // Public refresh and synchronous focus events can precede observer delivery.
     const records = this.observer?.takeRecords() ?? []
     this.dialogs?.update(records)
@@ -184,15 +188,8 @@ export class ParticleThemeController {
     this.interacting = false
     this.unsubscribe?.()
     this.unsubscribe = undefined
-    this.observer?.disconnect()
-    this.observer = undefined
-    this.dialogs = undefined
-    this.contentTargets = undefined
     this.sizeObserver?.disconnect()
     this.sizeObserver = undefined
-    this.clipTargets.clear()
-    this.contentRects = []
-    this.contentKey = ''
     this.disposeScene()
     this.style?.remove()
     this.style = undefined
@@ -200,6 +197,8 @@ export class ParticleThemeController {
 
   private syncSettings(): void {
     const snapshot = this.options.scope.getSnapshot()
+    // Do not start the default animated scene before persisted settings arrive.
+    if (snapshot.status !== 'ready' && snapshot.value === undefined) return
     const next = resolveParticleThemeSettings(snapshot.value)
     const mustRecreate = this.settings.theme !== next.theme || this.settings.enabled !== next.enabled
     this.settings = next
@@ -219,9 +218,20 @@ export class ParticleThemeController {
     this.lastClip = undefined
     this.canvas = canvas
     this.scene = definition.create({ canvas, document: this.options.document, window: this.options.window })
+    this.observeScene()
   }
 
   private disposeScene(): void {
+    if (this.clipFrame) this.options.window.cancelAnimationFrame(this.clipFrame)
+    this.clipFrame = 0
+    this.observer?.disconnect()
+    this.observer = undefined
+    this.dialogs = undefined
+    this.contentTargets = undefined
+    this.sizeObserver?.disconnect()
+    this.clipTargets.clear()
+    this.contentRects = []
+    this.contentKey = ''
     this.scene?.dispose()
     this.scene = undefined
     this.canvas?.remove()

@@ -21,6 +21,34 @@ function scopeHarness(initial: ParticleThemeSettings) {
 }
 
 describe('ParticleThemeController', () => {
+  it('does not measure dialogs while disabled and indexes current dialogs on reactivation', async () => {
+    const harness = scopeHarness({ enabled: false })
+    const registry = new ParticleThemeRegistry()
+    const update = vi.fn()
+    registry.register({ id: 'whale', create: () => ({ update, dispose() {} }) })
+    const controller = new ParticleThemeController({ scope: harness.scope, registry, document, window })
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const measure = vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300))
+    controller.start()
+    try {
+      document.body.append(dialog)
+      await Promise.resolve()
+      controller.refreshPageMode()
+      expect(measure).not.toHaveBeenCalled()
+      harness.publish({ enabled: true })
+      expect(update.mock.lastCall?.[0].mode).toBe('dialog')
+      harness.publish({ enabled: false })
+      measure.mockClear()
+      dialog.className = 'changed'
+      await Promise.resolve()
+      expect(measure).not.toHaveBeenCalled()
+      dialog.hidden = true
+      harness.publish({ enabled: true })
+      expect(update.mock.lastCall?.[0].mode).toBe('normal')
+    } finally { controller.dispose() }
+  })
+
   it('detects dynamic dialog visibility without full-document queries on repeated refresh', async () => {
     vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
     const update = vi.fn()

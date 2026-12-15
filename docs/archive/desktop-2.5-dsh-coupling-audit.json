@@ -10538,7 +10538,7 @@
       "category": "runtime-lifecycle",
       "path": "packages/dsh-particle-theme/tests/controller.spec.ts",
       "operation": "start",
-      "count": 6
+      "count": 7
     },
     {
       "category": "runtime-lifecycle",

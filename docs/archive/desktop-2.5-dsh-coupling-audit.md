@@ -1347,7 +1347,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 2 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 1 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/src/client/index.ts | 1 | start |
-| runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 6 | start |
+| runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 7 | start |
 | runtime-lifecycle | packages/dsh-task-board/src/client/index.ts | 1 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/board-persistence.spec.tsx | 2 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 4 | start |
