@@ -555,9 +555,14 @@ export function observeWindowChromeDocument({ document, window, chrome, syncThem
     let needsLayout = false
     for (const record of records) {
       const target = record.target
-      // Transcript mutations cannot move the caption or its viewport root.
-      // Inline dialogs still participate in the same ownership checks.
-      if (!needsLayout && !target?.closest?.('[data-chat-flow]')
+      // RC2 streams also update session rows, token counts and toolbar
+      // controls outside the transcript. Internal content cannot reposition
+      // the viewport root. Body, skin and modal changes still get measured.
+      const insideShell = target?.parentElement?.closest?.('#root') && !dialogs.size
+        && !target.closest?.('style, link[rel="stylesheet"]')
+        && !Array.from(record.addedNodes ?? []).some(node => node.matches?.('style, link[rel="stylesheet"]'))
+        && !Array.from(record.removedNodes ?? []).some(node => node.matches?.('style, link[rel="stylesheet"]'))
+      if (!needsLayout && !insideShell && !target?.closest?.('[data-chat-flow]')
         && !target?.closest?.('[data-pane="conversation"]')) needsLayout = true
       if (record.type === 'attributes') {
         const wasDialog = dialogs.has(target)

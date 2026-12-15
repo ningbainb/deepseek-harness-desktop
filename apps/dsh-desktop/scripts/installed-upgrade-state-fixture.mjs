@@ -260,6 +260,11 @@ export async function createInstalledUpgradeFixture() {
               userText: `SETUP_OLD_${letter}_${nonce}\n保留中文和完整历史`, replyText: `Setup old authenticated ${letter} ${nonce}` }
             assert.equal(typeof session.id, 'string')
             await rpc(page, 'session.selectModel', { request: { sessionId: session.id, provider: providerId, model: modelId } })
+            // The old Host can acknowledge selection before its renderer
+            // finishes switching drafts. Wait for the visible model chip
+            // before writing the unique witness into that session.
+            await page.getByText('Installed Upgrade Model', { exact: true }).filter({ visible: true }).first()
+              .waitFor({ state: 'visible', timeout: 60_000 })
             await send(session, session.userText, session.replyText, false)
             await rpc(page, 'session.rename', { request: { sessionId: session.id, title: session.title } })
             sessions.push(session)

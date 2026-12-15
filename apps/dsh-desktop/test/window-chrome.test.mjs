@@ -282,6 +282,18 @@ test('streamed reply markup avoids caption layout while real inline dialogs stil
   dispose()
 })
 
+test('session counters inside the shell avoid layout but nested modal insertion still syncs', () => {
+  const f = chromeObserverFixture(), dispose = f.start()
+  const target = { parentElement: { closest: selector => selector === '#root' } }
+  f.mutate([{ type: 'childList', target, addedNodes: [{ nodeType: 3 }] }])
+  assert.equal(f.rootCalls.length, 1)
+  const dialog = f.node()
+  f.mutate([{ type: 'childList', target, addedNodes: [f.node(false, [dialog])] }])
+  assert.equal(f.rootCalls.length, 2)
+  assert.deepEqual(f.marked, [dialog])
+  dispose()
+})
+
 test('disposing a document cancels its queued geometry sync', () => {
   const f = chromeObserverFixture(), dispose = f.start()
   f.mutate([{ type: 'childList', addedNodes: [f.node()] }], { flush: false })

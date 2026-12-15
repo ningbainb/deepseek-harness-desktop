@@ -407,6 +407,12 @@ function installConversationSkillsPage() {
 
   function visibleComposer() {
     const composers = [...document.querySelectorAll(composerSelector)]
+    // Streaming toggles aria-label and contenteditable on the same toolbar.
+    // With no competing composer and no replacement controls, even a hidden
+    // card keeps its existing anchor. Don't force a layout to rediscover it.
+    if (composers.length === 1 && state.composer === composers[0] && state.anchor?.isConnected
+      && state.commandButton === state.composer.querySelector(commandSelector)
+      && state.textarea === state.composer.querySelector(editorSelector)) return state.composer
     return composers.findLast((element) => element.getClientRects().length > 0) ?? null
   }
 

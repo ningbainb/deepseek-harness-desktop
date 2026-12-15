@@ -71,6 +71,7 @@ test('streamed replies leave the skill launcher attached without measuring the c
     for (let index = 0; index < 8; index++) {
       const row = document.createElement('p')
       row.textContent = 'stream ' + index
+      composer.querySelector('[role="textbox"]').setAttribute('aria-label', 'Streaming ' + index)
       document.querySelector('[data-chat-flow]').append(row)
       document.querySelector('[data-pane=sidebar]').append(document.createElement('span'))
       await new Promise(resolve => setImmediate(resolve))
