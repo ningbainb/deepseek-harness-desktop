@@ -1,0 +1,24 @@
+{
+  "version": "8.0.0",
+  "platform": "Windows x64",
+  "stage": "Development build, before the release candidate. The final interface may differ.",
+  "data": "Isolated fixture workspace, synthetic tasks",
+  "images": [
+    {
+      "file": "desktop-8.0.0-work-home.webp",
+      "width": 1279,
+      "height": 752,
+      "sha256": "d5a1533599ff4cbbe225f2008173fc61c7736e40f80f34d834a2c54767b4ba7e",
+      "originalSha256": "7539f57d4a4aed6e6aba152037a83dc3b96da8d01311e383d3ed5d3bfebee600",
+      "conversion": "Lossless WebP with matching RGBA bytes"
+    },
+    {
+      "file": "desktop-8.0.0-task-draft.webp",
+      "width": 1279,
+      "height": 752,
+      "sha256": "d9fac97161db45cbe2c47dc7fae2db6ea83e0b0e76c020704ce7632ef4645183",
+      "originalSha256": "a45cfa5b5ac8905441f0bb01d2a1535b16c48feddd1a2a14d9607c6abda5ce9d",
+      "conversion": "Lossless WebP with matching RGBA bytes"
+    }
+  ]
+}

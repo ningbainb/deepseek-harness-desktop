@@ -1,5 +1,5 @@
-import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=7.0.0-mirror'
-import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
+import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=8.0.0-mirror'
+import { stableDesktopVersionFromTag, parseDesktopVersionCore, compareDesktopVersionCores } from './desktop-release-version.mjs'
 import { DESKTOP_UPDATE_PROVIDER } from './release-downloads.mjs'
 
 const repositoryApi = `https://api.github.com/repos/${DESKTOP_UPDATE_PROVIDER.owner}/${DESKTOP_UPDATE_PROVIDER.repo}`
@@ -77,7 +77,11 @@ async function hydrateLatestRelease() {
     const release = await response.json()
     const publishedVersion = stableDesktopVersionFromTag(release.tag_name)
     if (publishedVersion === undefined) throw new Error('invalid stable Desktop release tag')
-    const installer = release.assets?.find(asset => asset.name.endsWith('-x64.exe'))
+    const current = parseDesktopVersionCore(document.documentElement.dataset.releaseVersion)
+    if (current && compareDesktopVersionCores(parseDesktopVersionCore(publishedVersion), current) < 0) {
+      throw new Error('Release feed is older than the verified website snapshot')
+    }
+    const installer = release.assets?.find(asset => asset.name === 'DeepSeek-Harness-Desktop-Setup-' + publishedVersion + '-x64.exe')
     const checksum = release.assets?.find(asset => asset.name === 'SHA256SUMS.txt')
     if (!installer) throw new Error('release installer is missing')
 
@@ -86,7 +90,7 @@ async function hydrateLatestRelease() {
     const platformDownloads = resolvePlatformDownloads(release)
     const macosDownload = resolveMirroredDownload(platformDownloads['macos-arm64'])
     const linuxDownload = resolveMirroredDownload(platformDownloads['linux-x64'])
-    const macosZipAsset = release.assets?.find(asset => asset.name?.endsWith('-arm64.zip'))
+    const macosZipAsset = release.assets?.find(asset => asset.name === 'DeepSeek-Harness-Desktop-' + publishedVersion + '-arm64.zip')
     document.documentElement.dataset.releaseVersion = version.replace(/^v/u, '')
     setLinks('.download-link', windowsDownload)
     setText('[data-platform-download-label]', windowsDownload === installer.browser_download_url ? '官方下载' : '加速下载')

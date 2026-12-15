@@ -6,13 +6,21 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-**ningbainb 8.0.0 development build** · Open Work home from a new chat or the task board to record decisions, resume a session or check deliveries and pending actions in the AI work inbox. With local review enabled, recurring accepted work can suggest a schedule. Runs start only after confirmation. [Read the release notes](docs/launch/release-notes.md)
+**ningbainb 8.0.0 stable release** · Open Work home from a new chat or the task board to record decisions, resume a session or check deliveries and pending actions in the AI work inbox. With local review enabled, recurring accepted work can suggest a schedule. Runs start only after confirmation. [Read the release notes](docs/launch/release-notes.md)
 
-The [desktop manifest](apps/dsh-desktop/package.json) pins the 8.0.0 development build to official DSH `0.3.0-rc.2`. Both npm distribution tags (latest and next) pointed to this release candidate when pinned.
+The [desktop manifest](apps/dsh-desktop/package.json) pins the 8.0.0 stable release to official DSH `0.3.0-rc.2`. Both npm distribution tags (latest and next) pointed to this release candidate when pinned.
 
-[Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 7.0.0 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-Setup-7.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v7.0.0/DeepSeek-Harness-Desktop-7.0.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 8.0.0 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.0/DeepSeek-Harness-Desktop-Setup-8.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.0/DeepSeek-Harness-Desktop-8.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.0/DeepSeek-Harness-Desktop-8.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.0/DeepSeek-Harness-Desktop-8.0.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
-## 7.0.0 Stable Release
+Windows x64 (398.2 MiB) supports in-app updates from Help > Check for updates. Save your work and restart when prompted. For a manual upgrade, install over your existing version. Update macOS and Linux previews manually.
+
+[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.0#english) · [Native checks](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/49526743350) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.0/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.0/release-manifest.json)
+
+![Work home on Windows during 8.0 development, with synthetic tasks](website/assets/desktop-8.0.0-work-home.webp)
+
+[8.0 Windows development capture details](website/assets/desktop-8.0.0-preview-provenance.json)
+
+## 7.0.0 Stable Release (archive)
 
 - **Local Growth Center** shows growth reports and suggestions awaiting review. Open Extension Dock → Desktop Settings → Personal Preferences to manage which sources can contribute.
 - **Memory reuse** lets you manage local memories and control their use in chat. When a reply uses a saved memory, expand the evidence chip to check its source and summary.
@@ -20,7 +28,7 @@ The [desktop manifest](apps/dsh-desktop/package.json) pins the 8.0.0 development
 
 On Windows versions with in-app updates, open Help → Check for updates. macOS and Linux Preview users can download and install the update manually.
 
-[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0#english) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/48560743076) · [More screenshots](https://1521003.xyz/#latest-features)
+[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v7.0.0#english) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/48560743076) · [More screenshots](https://1521003.xyz/#desktop-7-highlights)
 
 ![Windows desktop capture of a scheduled Pilot workflow](website/assets/desktop-7.0.0-pilot-workflow.webp)
 

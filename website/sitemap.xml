@@ -3,7 +3,15 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://1521003.xyz/</loc>
-    <lastmod>2026-12-11</lastmod>
+    <lastmod>2026-12-15</lastmod>
+    <image:image>
+      <image:loc>https://1521003.xyz/assets/desktop-8.0.0-work-home.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 8.0.0 Windows 开发版工作首页</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://1521003.xyz/assets/desktop-8.0.0-task-draft.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 8.0.0 Windows 开发版任务草稿</image:title>
+    </image:image>
     <image:image>
       <image:loc>https://1521003.xyz/assets/desktop-7.0.0-pilot-workflow.webp</image:loc>
       <image:title>DeepSeek Harness Desktop 7.0.0 Windows Pilot 主动工作流</image:title>
