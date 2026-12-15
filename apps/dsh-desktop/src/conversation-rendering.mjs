@@ -21,6 +21,17 @@ export const CONVERSATION_RENDERING_CSS = `
 export function installConversationRendering() {
   globalThis.dshConversationRenderingController?.dispose()
   let stop = () => {}
+  // Keep the separator rules local to actual slot children. A universal
+  // subject after :has() makes Blink restyle the whole document on a send.
+  const slots = '[data-slot="conversation.input.permission"], [data-slot="conversation.input.model"]'
+  const mark = slot => {
+    if (slot.dataset.slot === 'conversation.input.permission') {
+      slot.parentElement?.toggleAttribute('data-dsh-mode-group', true)
+    } else {
+      for (const child of slot.children) child.toggleAttribute('data-dsh-model-entry', true)
+    }
+  }
+  for (const slot of document.querySelectorAll(slots)) mark(slot)
   const updateFlow = flow => {
     if (!flow?.isConnected) return
     const enabled = flow.childElementCount > 200
@@ -36,7 +47,10 @@ export function installConversationRendering() {
         if (record.target === flow) changed.add(flow)
         continue
       }
+      if (record.target?.matches?.(slots)) mark(record.target)
       for (const node of record.addedNodes) {
+        if (node.matches?.(slots)) mark(node)
+        else for (const slot of node.querySelectorAll?.(slots) ?? []) mark(slot)
         if (node.matches?.('[data-chat-flow]')) changed.add(node)
         else for (const found of node.querySelectorAll?.('[data-chat-flow]') ?? []) changed.add(found)
       }

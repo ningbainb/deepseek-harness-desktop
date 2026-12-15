@@ -1,5 +1,5 @@
 const expandedSidebar = '[data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"]'
-const wideFooter = expandedSidebar + ' [class*="footArea"]:has([data-dsh-extension-dock-entry][data-wide="wide"])'
+const wideFooter = expandedSidebar + ' [class*="footArea"][data-dsh-wide-footer]'
 const expandedTools = '[data-pane="sidebar"]:not([data-sidebar-collapsed]) [data-sidebar-scrollport][data-dsh-tools-collapsed="false"] > nav[data-dsh-collapsible-tool]'
 const inlineToolbar = 'html:not([data-dsh-experience-mode="office"]) [data-pane="sidebar"]:not([data-sidebar-collapsed]) [data-sidebar-scrollport][data-dsh-tool-host]:has(> [data-dsh-mode-switcher-host] + [data-dsh-tools-toggle]):not(:has([data-mode-badge]:not([hidden]), [data-dsh-tools-pending]:not([hidden])))'
 const plainFooter = 'html:not([data-dsh-skin]) [data-dsh-frame]:not([data-sidebar-collapsed]) [data-pane="sidebar"] [class*="footArea"]'
@@ -329,6 +329,14 @@ export function installSidebarTools() {
   }
   let collapsed = readState()
   let sidebar, root, region, frame, disposed = false, nextId = 0
+  let footer
+  const syncFooter = () => {
+    const next = sidebar?.querySelector('[class*="footArea"]')
+    if (next !== footer) footer?.removeAttribute('data-dsh-wide-footer')
+    footer = next
+    if (footer?.querySelector('[data-dsh-extension-dock-entry][data-wide="wide"]')) footer.setAttribute('data-dsh-wide-footer', '')
+    else footer?.removeAttribute('data-dsh-wide-footer')
+  }
   const rows = new Set()
   const ownedIds = new Map()
   const button = document.createElement('button')
@@ -373,6 +381,7 @@ export function installSidebarTools() {
     frame = undefined
     if (disposed) return
     sidebar = document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
+    syncFooter()
     const nativePanels = sidebar?.querySelector('nav[aria-label="全局面板"], nav[aria-label="Global panels"]')
       ?? sidebar?.querySelector('[data-slot="sidebar.panellist"]')?.closest('nav')
     const nextRoot = nativePanels?.parentElement
@@ -428,6 +437,8 @@ export function installSidebarTools() {
   }
   const schedule = () => { if (!disposed && frame === undefined) frame = requestAnimationFrame(sync) }
   const observer = new MutationObserver(records => {
+    if (sidebar?.isConnected && (!footer?.isConnected || records.some(record =>
+      record.target === footer || footer.contains(record.target)))) syncFooter()
     if (!sidebar?.isConnected || (root && !root.isConnected) || records.some(record =>
       record.target === root || record.target.contains(sidebar)
       || (!root && sidebar.contains(record.target))
@@ -435,7 +446,8 @@ export function installSidebarTools() {
       || (record.attributeName === 'data-pending-count' && sidebar.contains(record.target))
       || [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].some(node => node.contains(sidebar)))) schedule()
   })
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pending-count'] })
+  observer.observe(document, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ['data-pending-count', 'data-wide', 'data-dsh-extension-dock-entry'] })
   const localeObserver = new MutationObserver(schedule)
   localeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
   const toggle = () => {
@@ -449,6 +461,7 @@ export function installSidebarTools() {
     if (frame !== undefined) cancelAnimationFrame(frame)
     observer.disconnect()
     localeObserver.disconnect()
+    footer?.removeAttribute('data-dsh-wide-footer')
     button.removeEventListener('click', toggle)
     globalThis.removeEventListener('storage', storage)
     globalThis.removeEventListener('pagehide', dispose)

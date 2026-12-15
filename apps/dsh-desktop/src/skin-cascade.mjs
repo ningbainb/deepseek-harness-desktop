@@ -31,12 +31,50 @@ function installDesktopModuleLayers(order) {
 
   const officialModuleStyle = 'style[data-plugin^="@deepseek-ai/"][data-path]'
   const prefix = '@layer dsh-base {\n'
+  // Chromium invalidates the entire workbench for unrelated changes to
+  // :has() when GeneralSection's last-row rule is active. Keep the original
+  // sheet in cascade order and only activate it while its section is mounted.
+  const general = 'style[data-plugin="@deepseek-ai/dsh-client-ui-settings-general"][data-path="src/client/GeneralSection.module.css"]'
+  const navigation = 'style[data-plugin="@linxin666/dsh-web-all"][data-plugin-css$="/web-ui-settings.module.css"]'
+  const tracked = new Map()
+  const mounted = (item, selector) => item.matches?.(selector) || item.querySelector?.(selector)
+  const sections = new MutationObserver(records => {
+    for (const [sheet, entry] of tracked) {
+      if (!sheet.isConnected) {
+        sheet.media = ''
+        tracked.delete(sheet)
+        continue
+      }
+      if (entry.section?.isConnected && entry.section.matches(entry.selector)) continue
+      if (!entry.section && !records.some(record => record.type === 'attributes'
+        ? record.target.matches(entry.selector)
+        : Array.from(record.addedNodes).some(item => mounted(item, entry.selector)))) continue
+      entry.section = document.querySelector(entry.selector)
+      const media = entry.section ? '' : 'not all'
+      if (sheet.media !== media) sheet.media = media
+    }
+    if (!tracked.size) sections.disconnect()
+  })
+  function watchSection(node, css, nav) {
+    const token = /^\.([a-zA-Z_-][a-zA-Z0-9_-]*_section)\{/.exec(css)?.[1]
+    if (!token || node.media || !css.includes(nav ? '[class*=_navList]:has(' : '~[data-slot-item]>*)))>:last-child')) return
+    const selector = '.' + token + (nav ? ', [class*="_navList"]' : '')
+    const section = document.querySelector(selector)
+    if (!tracked.size) sections.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+    tracked.set(node, { selector, section })
+    if (!section) node.media = 'not all'
+  }
   function layer(node) {
-    if (!node?.matches?.(officialModuleStyle)) return
+    if (node.matches?.(navigation)) {
+      if (!tracked.has(node)) watchSection(node, node.textContent, true)
+      return
+    }
+    if (!node.matches?.(officialModuleStyle)) return
     const css = node.textContent
     // Keep stylesheets with top-level dependencies at their authored origin.
     // Moving an import or namespace inside a layer would invalidate it.
     if (!css || css.startsWith(prefix) || /@(?:import|namespace|charset)\s/iu.test(css)) return
+    if (node.matches(general)) watchSection(node, css)
     node.textContent = prefix + css + '\n}\n'
   }
   const observer = new MutationObserver(records => {
@@ -46,7 +84,7 @@ function installDesktopModuleLayers(order) {
     }
   })
   observer.observe(head, { childList: true, characterData: true, subtree: true })
-  for (const style of head.querySelectorAll(officialModuleStyle)) layer(style)
+  for (const style of head.querySelectorAll(officialModuleStyle + ", " + navigation)) layer(style)
 }
 
 export function desktopModuleLayerBootstrap() {

@@ -24,8 +24,8 @@ test('context accessory retains its surface without trapping viewport-fixed nati
 
 test('composer toolbar groups icon actions before mode controls and separates delivery from model picker', () => {
   assert.match(CONVERSATION_POLISH_CSS, /\[data-composer-card\] \[data-slot="conversation\.input\.left"\] > \[data-dsh-region-screenshot\]\s*\{[^}]*order:\s*4/u)
-  assert.match(CONVERSATION_POLISH_CSS, /\[data-composer-card\] :has\(> \[data-slot="conversation\.input\.left"\]\) > :has\(> \[data-slot="conversation\.input\.permission"\]\)\s*\{[^}]*order:\s*20/u)
-  assert.match(CONVERSATION_POLISH_CSS, /\[data-slot="conversation\.input\.right"\] \[data-dsh-aside-action\].*\[data-slot="conversation\.input\.model"\]/u)
+  assert.match(CONVERSATION_POLISH_CSS, /\[data-composer-card\] :has\(> \[data-slot="conversation\.input\.left"\]\) > \[data-dsh-mode-group\]:has\(> \[data-slot="conversation\.input\.permission"\]\)\s*\{[^}]*order:\s*20/u)
+  assert.match(CONVERSATION_POLISH_CSS, /\[data-slot="conversation\.input\.right"\] \[data-dsh-aside-action\].*\[data-slot="conversation\.input\.model"\] > \[data-dsh-model-entry\]/u)
   assert.doesNotMatch(CONVERSATION_POLISH_CSS, /QWLzlG|_[a-zA-Z0-9]{6}_/u)
 })
 

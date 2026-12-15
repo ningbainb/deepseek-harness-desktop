@@ -99,7 +99,7 @@ html[data-dsh-desktop-window-chrome="true"] body [data-phase="active"] [data-slo
   order: 6;
 }
 
-[data-composer-card] :has(> [data-slot="conversation.input.left"]) > :has(> [data-slot="conversation.input.permission"]) {
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > [data-dsh-mode-group]:has(> [data-slot="conversation.input.permission"]) {
   position: relative;
   order: 20;
   gap: 6px;
@@ -107,7 +107,7 @@ html[data-dsh-desktop-window-chrome="true"] body [data-phase="active"] [data-slo
   padding-inline-start: 4px;
 }
 
-[data-composer-card] :has(> [data-slot="conversation.input.left"]) > :has(> [data-slot="conversation.input.permission"])::before {
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > [data-dsh-mode-group]:has(> [data-slot="conversation.input.permission"])::before {
   content: '';
   position: absolute;
   inset-inline-start: 0;
@@ -138,13 +138,13 @@ html[data-dsh-desktop-window-chrome="true"] body [data-phase="active"] [data-slo
   gap: 4px;
 }
 
-[data-composer-card] :has(> [data-slot="conversation.input.right"] [data-dsh-aside-action]) > [data-slot="conversation.input.model"] > * {
+[data-composer-card] :has(> [data-slot="conversation.input.right"] [data-dsh-aside-action]) > [data-slot="conversation.input.model"] > [data-dsh-model-entry] {
   position: relative;
   margin-inline-start: 4px;
   padding-inline-start: 4px;
 }
 
-[data-composer-card] :has(> [data-slot="conversation.input.right"] [data-dsh-aside-action]) > [data-slot="conversation.input.model"] > *::before {
+[data-composer-card] :has(> [data-slot="conversation.input.right"] [data-dsh-aside-action]) > [data-slot="conversation.input.model"] > [data-dsh-model-entry]::before {
   content: '';
   position: absolute;
   inset-inline-start: 0;

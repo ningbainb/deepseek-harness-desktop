@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { layerRuntimeStylesheet, SKIN_CASCADE_ORDER } from '../src/skin-cascade.mjs'
+import { desktopModuleLayerBootstrap, layerRuntimeStylesheet, SKIN_CASCADE_ORDER } from '../src/skin-cascade.mjs'
+
+test('settings styles follow section and navigation mounts without affecting chat layout', async t => {
+  const { chromium } = await import('playwright')
+  const browser = await chromium.launch({ headless: true })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.setContent(`<style data-plugin="@deepseek-ai/dsh-client-ui-settings-general" data-path="src/client/GeneralSection.module.css">.a_section{padding:12px}.x:not(:has(~[data-slot-item]>*))>:last-child{margin:0}.x:where(:not(:has(~[data-slot-item]>*)))>:last-child{border:none}</style>
+    <style data-plugin="@linxin666/dsh-web-all" data-plugin-css="test/web-ui-settings.module.css">.b_section{padding:15px}[class*=_navList]:has(>span){margin:17px}</style><main></main>`)
+  await page.evaluate(desktopModuleLayerBootstrap())
+  const media = () => page.locator('style[data-plugin]').evaluateAll(nodes => nodes.map(node => node.media))
+  assert.deepEqual(await media(), ['not all', 'not all'])
+  await page.locator('main').evaluate(root => { root.innerHTML = '<section class="a_section"></section><div class="a_navList"><span></span></div>' })
+  assert.deepEqual(await media(), ['', ''])
+  assert.equal(await page.locator('section').evaluate(node => getComputedStyle(node).paddingTop), '12px')
+  assert.equal(await page.locator('.a_navList').evaluate(node => getComputedStyle(node).marginTop), '17px')
+  await page.locator('main').evaluate(root => root.replaceChildren())
+  assert.deepEqual(await media(), ['not all', 'not all'])
+  await page.locator('main').evaluate(root => { root.className = 'b_section' })
+  assert.deepEqual(await media(), ['not all', ''])
+})
 
 test('Desktop layers V2 stylesheet and patch responses without rewriting skin assets', async () => {
   for (const suffix of ['stylesheet', 'patches']) {
