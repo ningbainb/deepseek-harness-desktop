@@ -1,6 +1,6 @@
 import { desktopModuleLayerBootstrap } from './skin-cascade.mjs'
 
-export function installDesktopTransportBridge(target = globalThis, { accountCallbackOrigin, workbenchFeatures = {} } = {}) {
+export function installDesktopTransportBridge(target = globalThis, { accountCallbackOrigin, workbenchFeatures = {}, primeEvents = false } = {}) {
   if (accountCallbackOrigin !== undefined && !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/u.test(accountCallbackOrigin)) {
     throw new TypeError('Desktop account callback requires a loopback HTTP origin')
   }
@@ -112,10 +112,12 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
 
   let opening = 0
   let quiescing = false
+  let reservation
   bridge.onRuntimeStream(frame => {
     if (frame.type === 'lifecycle') {
       if (frame.phase === 'quiescing') {
         quiescing = true
+        reservation?.discard()
         inventoryGeneration++
         publishFeatures(Object.create(null))
       }
@@ -166,6 +168,25 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
   }
 
   function openStream(endpoint, payload, signal, uplink) {
+    if (endpoint === '$events' && reservation) {
+      const lease = reservation
+      if (!signal?.aborted && !quiescing && uplink === undefined && payload?.args
+        && Object.keys(payload).length === 1 && Object.keys(payload.args).length === 0
+        && Object.getPrototypeOf(payload.args) === Object.prototype && !lease.failed) {
+        lease.release()
+        if (signal) {
+          const abort = () => lease.stream.cancel(signal.reason)
+          signal.addEventListener('abort', abort, { once: true })
+          lease.detach = () => signal.removeEventListener('abort', abort)
+        }
+        return lease.stream
+      }
+      lease.discard()
+    }
+    return createStream(endpoint, payload, signal, uplink)
+  }
+
+  function createStream(endpoint, payload, signal, uplink, lease) {
     const controller = signal === undefined ? new target.AbortController() : undefined
     const activeSignal = signal ?? controller.signal
     const state = {
@@ -186,6 +207,7 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
       else if (state.ackTimer === undefined) state.ackTimer = setTimeout(flushAcknowledgement, 0)
     }
     const cleanup = () => {
+      lease?.detach?.()
       clearTimeout(state.ackTimer)
       state.ackTimer = undefined
       state.frames.length = 0
@@ -218,6 +240,7 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
       }
       return id
     }, error => {
+      if (lease) lease.failed = true
       state.finished = true
       cleanup()
       throw error
@@ -283,6 +306,27 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
         if (controller !== undefined) controller.abort(reason)
       },
     }
+  }
+
+  // Start the real RC2 handshake while the shell loads its plugin bundles.
+  // The first consumer takes the same flow-controlled stream and must parse
+  // the Host's actual ready frame. Never synthesize or replay readiness.
+  if (primeEvents && target.location?.protocol === 'dsh-runtime:' && target.location.hostname === 'app') {
+    const lease = {}
+    const release = () => {
+      clearTimeout(lease.timer)
+      target.removeEventListener('pagehide', lease.discard)
+      if (reservation === lease) reservation = undefined
+    }
+    lease.release = release
+    lease.discard = () => {
+      release()
+      lease.stream.cancel(new Error('Unclaimed Desktop event stream'))
+    }
+    lease.stream = createStream('$events', { args: {} }, undefined, undefined, lease)
+    lease.timer = setTimeout(lease.discard, 15000)
+    target.addEventListener('pagehide', lease.discard, { once: true })
+    reservation = lease
   }
 
   const remap = input => {

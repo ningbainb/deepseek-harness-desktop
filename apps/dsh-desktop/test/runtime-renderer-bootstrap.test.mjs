@@ -58,6 +58,51 @@ function testTarget() {
   return { target, emit: frame => frames[0](frame), writes, cancelled, ended, NativeWebSocket }
 }
 
+test('Desktop hands the first RC2 subscriber the original Host frames in order and propagates abort', async () => {
+  const { target, emit, cancelled } = testTarget()
+  const events = new EventTarget()
+  target.addEventListener = events.addEventListener.bind(events)
+  target.removeEventListener = events.removeEventListener.bind(events)
+  const calls = []
+  target.dshDesktop.openRuntimeStream = async (endpoint, payload) => {
+    calls.push([endpoint, payload])
+    return 'stream-' + calls.length
+  }
+  installDesktopTransportBridge(target, { primeEvents: true })
+  assert.deepEqual(calls, [['$events', { args: {} }]])
+  const ready = { type: 'ready', clientId: 'host-issued-id' }
+  emit({ id: 'stream-1', type: 'item', value: ready })
+  await Promise.resolve()
+  emit({ id: 'stream-1', type: 'item', value: 'second' })
+  const controller = new AbortController()
+  const stream = target.__DSH_TRANSPORT__.openStream('$events', { args: {} }, controller.signal)
+  events.dispatchEvent(new Event('pagehide'))
+  assert.equal(calls.length, 1)
+  assert.deepEqual(cancelled, [])
+  const it = stream[Symbol.asyncIterator]()
+  assert.equal((await it.next()).value, ready)
+  assert.equal((await it.next()).value, 'second')
+  controller.abort()
+  assert.equal(cancelled[0], 'stream-1')
+  await assert.rejects(it.next(), { name: 'AbortError' })
+  target.__DSH_TRANSPORT__.openStream('$events', { args: {} }).cancel()
+  assert.equal(calls.length, 2)
+})
+
+test('navigation and runtime restart release an unclaimed event connection', async () => {
+  for (const restart of [false, true]) {
+    const { target, emit, cancelled } = testTarget()
+    const events = new EventTarget()
+    target.addEventListener = events.addEventListener.bind(events)
+    target.removeEventListener = events.removeEventListener.bind(events)
+    installDesktopTransportBridge(target, { primeEvents: true })
+    if (restart) emit({ type: 'lifecycle', phase: 'quiescing' })
+    else events.dispatchEvent(new Event('pagehide'))
+    await Promise.resolve()
+    assert.deepEqual(cancelled, ['stream-1'])
+  }
+})
+
 test('RC2 event handshake precedes cold catalog reads and cancellation never opens a stale stream', async () => {
   const { target } = testTarget()
   const order = []

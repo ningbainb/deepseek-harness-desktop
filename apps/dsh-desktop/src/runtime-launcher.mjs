@@ -121,7 +121,7 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getPr
     dist: resolveFrontendDist(),
     authorizeIndex: request => ctx.webServer.authorizeIndex(request),
     renderIndex: (html, peer) => ctx.webServer.renderIndex(html, peer ?? ctx.connection.browserPeer),
-    bootstrap: `<script>${transportBootstrapScript({ accountCallbackOrigin, workbenchFeatures: workbenchFeatureRows() })}</script>`,
+    bootstrap: `<script>${transportBootstrapScript({ accountCallbackOrigin, workbenchFeatures: workbenchFeatureRows(), primeEvents: true })}</script>`,
   })
   ctx.effect(() => ctx.webServer.registerFallback({ resource: frontendFetch }), 'desktop: private frontend resources')
   return async (sourceRequest) => {
