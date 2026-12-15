@@ -154,6 +154,7 @@ describe('ChatGPT authorization settings section', () => {
   it('starts the official flow with one visible sign-in click', async () => {
     renderSection()
     const button = await screen.findByRole('button', { name: '使用 ChatGPT 登录' })
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
 
     fireEvent.click(button)
 
@@ -162,7 +163,9 @@ describe('ChatGPT authorization settings section', () => {
 
   it('starts device-code login as a first-level fallback', async () => {
     renderSection()
-    fireEvent.click(await screen.findByRole('button', { name: t('deviceLogin') }))
+    const button = await screen.findByRole('button', { name: t('deviceLogin') })
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(button)
 
     await waitFor(() => expect(api.begin).toHaveBeenCalledWith('device_code'))
   })
@@ -171,6 +174,7 @@ describe('ChatGPT authorization settings section', () => {
     api.begin.mockRejectedValueOnce(new ChatGptAuthClientError('transport-unavailable'))
     renderSection()
     const button = await screen.findByRole('button', { name: t('login') })
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
 
     fireEvent.click(button)
 

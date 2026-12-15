@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { nativeOfficeEnginePackage } from './office-engine-package.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -49,11 +50,12 @@ function officePaths(dependencyRoot) {
   return { officePackage, official, kitPackage, kit }
 }
 
+
 export async function officeProvenance(dependencyRoot) {
   const { officePackage, kitPackage, kit } = officePaths(dependencyRoot)
   const office = JSON.parse(await readFile(officePackage, 'utf8'))
   const runtime = JSON.parse(await readFile(kitPackage, 'utf8'))
-  const manifestPath = kit.resolve(`@deepseek-ai/libreoffice-kit-${process.platform}-${process.arch}/prebuilds.json`)
+  const manifestPath = kit.resolve(`${nativeOfficeEnginePackage(runtime)}/prebuilds.json`)
   const manifestBytes = await readFile(manifestPath)
   const manifest = JSON.parse(manifestBytes)
   assert.equal(manifest.engine.kind, 'native')

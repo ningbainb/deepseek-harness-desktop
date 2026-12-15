@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { nativeOfficeEnginePackage } from '../../../scripts/office-engine-package.mjs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +17,10 @@ test('the Office workbook fixture starts with stale zeros and the verification r
 })
 test('Office runtime resolution uses the installed official RC2 service and 0.2.5 engine cohort', async () => {
  const runtime = await resolveOfficeRuntime()
+ assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'linux', 'x64'), '@deepseek-ai/libreoffice-kit-linux-x64-glibc')
+ assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'darwin', 'arm64'), '@deepseek-ai/libreoffice-kit-darwin-arm64')
+ assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'win32', 'x64'), '@deepseek-ai/libreoffice-kit-win32-x64')
+ assert.throws(() => nativeOfficeEnginePackage({}, 'linux', 'x64'), /not declared/u)
  assert.equal(runtime.officeManifest.version, '0.3.0-rc.2'); assert.equal(runtime.kitManifest.version, '0.2.5')
  assert.equal(typeof runtime.office.OfficeKit, 'function'); assert.equal(typeof runtime.kit.createConverter, 'function')
 })

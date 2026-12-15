@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   RELAY_CONFIGURE_PATH,
@@ -217,13 +217,17 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
     }
   }, [loadStatus, t])
 
-  useEffect(() => {
+  // Subscribe before the first interactive paint. A browser can return focus
+  // immediately, including while a previous status request is still pending.
+  useLayoutEffect(() => {
     if (!connecting) return
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
     let checking = false
+    let focusPending = false
     const poll = async () => {
-      if (disposed || checking) return
+      if (disposed) return
+      if (checking) { focusPending = true; return }
       clearTimeout(timer)
       if (starting.current) { timer = setTimeout(() => { void poll() }, 1000); return }
       checking = true
@@ -237,8 +241,15 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
         }
         updateConnection(result.connection)
         if (['pending', 'connecting', 'starting'].includes(result.connection.phase)) timer = setTimeout(() => { void poll() }, 1000)
+        else focusPending = false
       } catch { if (!disposed) timer = setTimeout(() => { void poll() }, 2000) }
-      finally { checking = false }
+      finally {
+        checking = false
+        if (focusPending && !disposed) {
+          focusPending = false
+          void poll()
+        }
+      }
     }
     const checkNow = () => { void poll() }
     window.addEventListener('focus', checkNow)

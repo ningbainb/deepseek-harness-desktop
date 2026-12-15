@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { nativeOfficeEnginePackage } from '../../../scripts/office-engine-package.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile, stat, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -74,6 +75,7 @@ export async function resolveOfficeRuntime(resources) {
   cordis: await import(pathToFileURL(officeRequire.resolve('@deepseek-ai/cordis')).href), kitRequire, verifyLocation,
  }
 }
+
 function errorDetails(error) {
  return { name: error?.name, code: error?.code, message: error?.message ?? String(error), ...(error?.cause ? { cause: errorDetails(error.cause) } : {}) }
 }
@@ -89,7 +91,7 @@ export async function verifyOfficeRuntime({ resources, output = join(tmpdir(), `
   if (resources && process.platform === 'win32' && process.arch === 'x64') {
    assert.equal(discovered.backend, 'native', 'Windows x64 Desktop must operate on its packaged native Office engine')
   }
-  const engineName = discovered.backend === 'wasm' ? '@deepseek-ai/libreoffice-kit-wasm' : `@deepseek-ai/libreoffice-kit-${process.platform}-${process.arch}`
+  const engineName = discovered.backend === 'wasm' ? '@deepseek-ai/libreoffice-kit-wasm' : nativeOfficeEnginePackage(runtime.kitManifest)
   const engineManifestPath = runtime.kitRequire.resolve(`${engineName}/prebuilds.json`)
   await runtime.verifyLocation(engineManifestPath)
   const engine = JSON.parse(await readFile(engineManifestPath, 'utf8'))

@@ -237,6 +237,25 @@ describe('RelayOnboardingCard external links', () => {
     expect(screen.getByText(t('connected'))).toBeTruthy()
   })
 
+  it('rechecks a focus change missed during an outstanding poll exactly once', async () => {
+    let finish!: (reply: Response) => void
+    const status = vi.fn()
+      .mockImplementationOnce(() => Response.json({ ok: true, connection: { phase: 'pending' } }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+      .mockImplementation(() => Response.json({ ok: true, connection: { phase: 'cancelled' } }))
+    vi.stubGlobal('fetch', async (path: string) => path.endsWith('/connect/status')
+      ? status() : Response.json({ ok: true, configured: false, writable: true, modelCount: 0, models: [] }))
+    render(<RelayOnboardingCard t={t} />)
+    await screen.findByRole('button', { name: t('cancelConnect') })
+    fireEvent.focus(window)
+    fireEvent.focus(window)
+    fireEvent.focus(window)
+    expect(status).toHaveBeenCalledTimes(2)
+    await act(async () => finish(Response.json({ ok: true, connection: { phase: 'pending' } })))
+    expect(status).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('button', { name: t('connect') })).toBeTruthy()
+  })
+
   it('ignores a delayed cancel response after polling sees cancellation and the user retries', async () => {
     let finishCancel!: (response: Response) => void
     let phase = 'pending'
