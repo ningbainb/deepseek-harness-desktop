@@ -1147,6 +1147,8 @@
         "startup-package-resolution-prefers-physical-unpacked-sdk-tree",
         "startup-host-identity-checks-remain-complete-and-bounded-parallel",
         "chat-recovery-joins-native-chat-history-and-session-lifecycle",
+        "model-switch-stops-retries-on-the-previous-step-route",
+        "completed-turn-unlocks-retry-and-confirms-child-model-before-replay",
         "chat-recovery-retains-new-child-through-prompt-and-releases-on-refusal",
         "chat-recovery-preserves-edit-retry-controls-and-native-navigation",
         "chat-recovery-sdk-source-and-declarations-typecheck-with-official-npm-types",

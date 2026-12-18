@@ -712,7 +712,7 @@ const RELEASE_GUIDE_700 = Object.freeze({
   }),
 })
 
-export const RELEASE_GUIDES = Object.freeze({
+const PREVIOUS_RELEASE_GUIDES = Object.freeze({
   ...HISTORICAL_RELEASE_GUIDES,
   '6.1.0': LATEST_CUMULATIVE_GUIDE,
   '6.2.0': RELEASE_GUIDE_620,
@@ -747,6 +747,16 @@ export const RELEASE_GUIDES = Object.freeze({
         { id: 'model-efficiency', icon: 'sparkles', title: 'Understand model health and cache costs', description: 'Inspect capability checks and recovery. Usage shows cache cost differences by currency using recorded request rates and identifies requests without pricing evidence.', actionLabel: 'Model settings', actionKind: 'models' },
       ],
     }),
+  }),
+})
+
+export const RELEASE_GUIDES = Object.freeze({
+  ...PREVIOUS_RELEASE_GUIDES,
+  '8.0.1': Object.freeze({
+    zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.1',
+      subtitle: '切换模型后，旧请求停止自动重试。确认新模型后，可手动重试失败的消息。' }),
+    en: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en, title: 'DeepSeek Harness Desktop 8.0.1',
+      subtitle: 'Switching models stops retries on the old model. Confirm your selection and retry the failed message.' }),
   }),
 })
 

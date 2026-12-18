@@ -213,6 +213,47 @@ test('Retry follows the intended child during overlapping RC1 main-view referenc
     ['retain', id], ['release', id]])
 })
 
+test('A completed turn cannot leave its retry button locked by an old host countdown', () => {
+  const pending = runInNewContext(
+    `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; hostRetryPending`, { console },
+  )
+  for (const retryState of ['scheduled', 'started']) {
+    const snapshot = { turnEnds: new Map(), nodes: [{ kind: 'model-retry', turn: 2, retryState }] }
+    assert.equal(pending(snapshot, 2), true)
+    snapshot.turnEnds.set(1, 5)
+    assert.equal(pending(snapshot, 2), true)
+    snapshot.turnEnds.set(2, 9)
+    assert.equal(pending(snapshot, 2), false)
+  }
+})
+
+test('Recovery confirms the newly selected model before replay and never sends on rejected selection', async () => {
+  for (const blank of [false, true]) for (const refuse of [false, true]) {
+    const state = fixture()
+    const selection = { provider: 'provider', model: 'new', reasoningEffort: 'high' }
+    state.binding.session.projections = { faceOf: key => {
+      assert.equal(key, 'modelSelection')
+      return { getSnapshot: () => ({ next: selection }) }
+    } }
+    const ports = wiring.createRetryPorts(state.sessions, state.workspaces, state.conversations, state.navigation,
+      async (id, model) => {
+        assert.deepEqual({ ...model }, selection)
+        state.actions.push(['select', id])
+        if (refuse) throw new Error('model unavailable')
+      })
+    const child = blank ? await ports.connectBlank(state.original.cwd)
+      : await ports.fork({ sessionId: 'source', atSeq: 4, increaseTitle: false })
+    state.sessions.binding(child).session.projections = { faceOf: () => ({ getSnapshot: () => ({ next: { ...selection, model: 'old' } }) }) }
+    ports.open(child)
+    const result = ports.prompt(child, 'replay')
+    if (refuse) await assert.rejects(result, /model unavailable/)
+    else assert.equal((await result).ok, true)
+    assert.deepEqual(state.actions.filter(([kind]) => ['select', 'prompt'].includes(kind)).map(([kind]) => kind),
+      refuse ? ['select'] : ['select', 'prompt'])
+    assert.equal(state.activeReferences, 0)
+  }
+})
+
 test('The shipped supervisor only replays a manual retry once, in the newly selected child', async () => {
   const RetrySupervisor = runInNewContext(
     `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; RetrySupervisor`, { console },

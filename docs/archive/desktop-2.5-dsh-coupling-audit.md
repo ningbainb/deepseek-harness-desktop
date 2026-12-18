@@ -1,10 +1,10 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 8.0.0.
+Authoritative Desktop version: 8.0.1.
 
 Stable DSH package version: 0.3.0-rc.2.
 
-Lockfile SHA-256: `e7b36fe825c8cc555c27ac56c573110b05dd172802422d96c837c54c592ed754`.
+Lockfile SHA-256: `7bd3c7afcc379f2e986d14d0b8213e79aa1280e8729044bba880b03c3dd0c1c5`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 498 |
 | public-experimental | 232 |
-| compatibility-patch | 142 |
+| compatibility-patch | 143 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -260,6 +260,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/mcp-sync/conversation-settings.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/mcp-sync/tool.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/model-capabilities.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/model-retry-guard.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |

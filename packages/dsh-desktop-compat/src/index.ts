@@ -54,6 +54,7 @@ import { registerPilotWorkflowRuntime, type WorkflowTriggerCoordinator } from '.
 import { installContextBudgetService, type ContextBudgetService } from './context-budget.ts'
 import { installCacheOptimizer, type CacheOptimizerService } from './cache-optimizer.ts'
 import { installLoopGuard, type LoopGuardService } from './loop-guard.ts'
+import { installModelRetryGuard } from './model-retry-guard.ts'
 import { registerEfficiencyStatsRoute } from './efficiency-route.ts'
 
 export const name = 'desktop-compat'
@@ -115,6 +116,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => registerAcpRoutes(ctx, acpManager), 'dsh-desktop-compat: ACP HTTP routes')
   installToolCallArgumentNormalization(ctx)
   installTranscriptBalanceGuard(ctx)
+  installModelRetryGuard(ctx)
   installSessionCheckpointRecovery(ctx)
   installSessionTitleCheckpoint(ctx)
   installControlToolApproval(ctx, { lookupConnectorRisk: name => connectorRegistry.matchToolRisk(name) })

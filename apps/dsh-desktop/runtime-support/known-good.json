@@ -10,8 +10,8 @@
     "clientSlotScan": "scripts/audit-dsh-coupling.mjs"
   },
   "desktop": {
-    "version": "8.0.0",
-    "rootVersion": "8.0.0",
+    "version": "8.0.1",
+    "rootVersion": "8.0.1",
     "nodeEngine": "^24.22.3 || >=26.13.1",
     "packageManager": "pnpm@11.22.0"
   },
@@ -38,7 +38,7 @@
   },
   "lockfile": {
     "path": "pnpm-lock.yaml",
-    "sha256": "e7b36fe825c8cc555c27ac56c573110b05dd172802422d96c837c54c592ed754"
+    "sha256": "7bd3c7afcc379f2e986d14d0b8213e79aa1280e8729044bba880b03c3dd0c1c5"
   },
   "provider": {
     "providerId": "dsh-cli-provider-v1",

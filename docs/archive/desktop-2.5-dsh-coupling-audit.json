@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
-  "desktopVersion": "8.0.0",
+  "desktopVersion": "8.0.1",
   "upstreamVersion": "0.3.0-rc.2",
-  "lockfileSha256": "e7b36fe825c8cc555c27ac56c573110b05dd172802422d96c837c54c592ed754",
+  "lockfileSha256": "7bd3c7afcc379f2e986d14d0b8213e79aa1280e8729044bba880b03c3dd0c1c5",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -2190,6 +2190,15 @@
       "path": "packages/dsh-desktop-compat/src/model-capabilities.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/model-retry-guard.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
       "typeOnly": true,
       "count": 1,
       "classification": "compatibility-patch",

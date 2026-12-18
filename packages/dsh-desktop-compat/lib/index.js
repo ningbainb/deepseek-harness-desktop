@@ -16503,6 +16503,37 @@ function installLoopGuard(ctx) {
 	};
 }
 //#endregion
+//#region src/model-retry-guard.ts
+function changed(agent, route) {
+	const current = agent.model.current();
+	return current != null && (current.provider !== route.provider || current.model !== route.model);
+}
+/** RC2 freezes the route per step. Never replay a failed step on a stale
+* route, or silently resubmit its input to a different provider. */
+function installModelRetryGuard(ctx) {
+	const routes = /* @__PURE__ */ new WeakMap();
+	ctx.on("agent/request", async ({ agent, turn, step, signal }, next) => {
+		const prior = routes.get(agent);
+		const request = await next();
+		if (prior?.turn === turn && prior.step === step && changed(agent, prior)) throw new Error("模型已切换，已停止旧模型的自动重试。请确认新模型后点击重试。");
+		if (!signal.aborted) routes.set(agent, {
+			turn,
+			step,
+			provider: request.provider,
+			model: request.model
+		});
+		return request;
+	}, { prepend: true });
+	ctx.on("agent/request-error", async ({ agent, turn, step, provider, signal }, next) => {
+		const route = routes.get(agent);
+		if (!route || route.turn !== turn || route.step !== step || route.provider !== provider) return next();
+		const stale = () => signal.aborted || routes.get(agent) !== route || changed(agent, route);
+		if (stale()) return;
+		const decision = await next();
+		return decision?.kind === "retry" && stale() ? void 0 : decision;
+	}, { prepend: true });
+}
+//#endregion
 //#region src/efficiency-route.ts
 const EFFICIENCY_STATS_PATH = "/api/dsh-desktop-compat/efficiency-stats";
 function isLoopbackAddress(address) {
@@ -16864,6 +16895,7 @@ function apply(ctx) {
 	ctx.effect(() => registerAcpRoutes(ctx, acpManager), "dsh-desktop-compat: ACP HTTP routes");
 	installToolCallArgumentNormalization(ctx);
 	installTranscriptBalanceGuard(ctx);
+	installModelRetryGuard(ctx);
 	installSessionCheckpointRecovery(ctx);
 	installSessionTitleCheckpoint(ctx);
 	installControlToolApproval(ctx, { lookupConnectorRisk: (name) => connectorRegistry.matchToolRisk(name) });
