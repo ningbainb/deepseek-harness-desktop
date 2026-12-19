@@ -1,4 +1,4 @@
-import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=8.0.0-mirror'
+import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=8.0.1-mirror'
 import { stableDesktopVersionFromTag, parseDesktopVersionCore, compareDesktopVersionCores } from './desktop-release-version.mjs'
 import { DESKTOP_UPDATE_PROVIDER } from './release-downloads.mjs'
 
