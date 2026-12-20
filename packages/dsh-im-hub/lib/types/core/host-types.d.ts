@@ -106,6 +106,7 @@ export interface WebRoutePeerLike {
 export interface WebRouteSpec {
     path: string;
     kind?: 'prefix' | 'exact';
+    auth?: 'anonymous' | 'required';
     handler: (request: WebRouteRequestLike, response: WebRouteResponseLike, peer?: WebRoutePeerLike) => Promise<void> | void;
 }
 export interface WebServerLike {

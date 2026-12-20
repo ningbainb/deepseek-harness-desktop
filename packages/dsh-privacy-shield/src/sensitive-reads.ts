@@ -12,7 +12,16 @@ type Preview = (scope: FileScope, path: string, options: {baseFile?: string}, si
 function pathFields(args: unknown): string[] {
   if (!args || typeof args !== 'object') return []
   const record = args as Record<string, unknown>
-  const paths = [record.file_path, record.filePath, record.path, record.filename].filter((s): s is string => typeof s === 'string')
+  const paths = [
+    record.file_path,
+    record.filePath,
+    record.path,
+    record.filename,
+    record.localPath,
+    record.local_path,
+    record.compareWith,
+    record.compare_with,
+  ].filter((s): s is string => typeof s === 'string')
   for (const list of [record.files, record.paths]) {
     if (Array.isArray(list)) for (const item of list) {
       if (typeof item === 'string') paths.push(item)

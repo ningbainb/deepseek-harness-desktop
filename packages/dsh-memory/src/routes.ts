@@ -153,7 +153,7 @@ export function makeMemoryRoutes(options: {
   const { service } = options
 
   const handler: WebRoute['handler'] = async (request, response, peer) => {
-    if (!isLoopbackRequest(request)) {
+    if (peer?.principal.kind !== 'owner' || !isLoopbackRequest(request)) {
       writeJson(response, 403, { ok: false, code: 'forbidden' })
       return
     }

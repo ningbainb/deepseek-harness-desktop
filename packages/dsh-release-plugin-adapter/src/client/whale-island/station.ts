@@ -66,17 +66,32 @@ export function watchStation(ctx: Context, send: (value: Record<string, unknown>
   }
   const offPending = ctx.get('uiSession', false)?.pendingInteractions.subscribe(schedule)
   const sessions = ctx.get('sessions', false)
-  const current = sessions && Object.values(sessions.list.getSnapshot().byId).find(s => (s.retainedBy.mainView ?? 0) > 0)
-  const binding = current && sessions?.binding(current.id)
-  let running = binding?.session.getSnapshot().running
-  const offTurn = binding?.session.subscribe(() => {
-    const next = binding.session.getSnapshot().running
-    if (running !== next) { running = next; schedule() }
-  })
+  let activeId: string | undefined
+  let activeBinding: ReturnType<NonNullable<typeof sessions>['binding']>
+  let running: boolean | undefined
+  let offTurn: (() => void) | undefined
+  const bindCurrentSession = (notifyOnChange: boolean) => {
+    const current = sessions && Object.values(sessions.list.getSnapshot().byId).find(s => (s.retainedBy.mainView ?? 0) > 0)
+    const nextId = current?.id
+    const nextBinding = nextId !== undefined ? sessions?.binding(nextId) : undefined
+    if (nextId === activeId && nextBinding === activeBinding) return
+    offTurn?.()
+    activeId = nextId
+    activeBinding = nextBinding
+    running = nextBinding?.session.getSnapshot().running
+    offTurn = nextBinding?.session.subscribe(() => {
+      const next = nextBinding.session.getSnapshot().running
+      if (running !== next) { running = next; schedule() }
+    })
+    if (notifyOnChange) schedule()
+  }
+  bindCurrentSession(false)
+  const offList = sessions?.list.subscribe(() => bindCurrentSession(true))
   refresh()
   return () => {
     disposed = true
     offPending?.()
+    offList?.()
     offTurn?.()
     request?.abort()
     window.clearTimeout(timer)

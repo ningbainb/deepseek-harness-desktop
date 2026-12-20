@@ -1,4 +1,5 @@
-import { lstat, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { readPackagedModuleTree, sourceDigest, unpackedDigest } from '../src/runtime-startup-sources.mjs'
@@ -47,6 +48,10 @@ export async function writeStartupManifests(nodeModulesRoot) {
   if (!chunks.length) return { manifests: 0, bytes: 0 }
   const archive = gzipSync(Buffer.concat(chunks), { level: 4 })
   if (archive.length > MAX_MANIFEST_ARCHIVE_BYTES) return { manifests: 0, bytes: 0 }
-  await writeFile(join(root, 'runtime-support', MANIFEST_ARCHIVE), archive, { flag: 'wx' })
+  const destination = join(root, 'runtime-support', MANIFEST_ARCHIVE)
+  const temporary = `${destination}.${randomUUID()}`
+  await writeFile(temporary, archive, { flag: 'wx' })
+  try { await rename(temporary, destination) }
+  catch (error) { await unlink(temporary).catch(() => {}); throw error }
   return { manifests: chunks.length / 2, bytes: archive.length }
 }

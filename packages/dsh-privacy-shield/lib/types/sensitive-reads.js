@@ -8,7 +8,16 @@ function pathFields(args) {
     if (!args || typeof args !== 'object')
         return [];
     const record = args;
-    const paths = [record.file_path, record.filePath, record.path, record.filename].filter((s) => typeof s === 'string');
+    const paths = [
+        record.file_path,
+        record.filePath,
+        record.path,
+        record.filename,
+        record.localPath,
+        record.local_path,
+        record.compareWith,
+        record.compare_with,
+    ].filter((s) => typeof s === 'string');
     for (const list of [record.files, record.paths]) {
         if (Array.isArray(list))
             for (const item of list) {

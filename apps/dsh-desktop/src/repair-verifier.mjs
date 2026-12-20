@@ -28,6 +28,7 @@ const VERIFIER_ENV_ALLOWLIST = new Set([
   // User path essentials for locating node/pnpm/git shims.
   'ALLUSERSPROFILE',
   'APPDATA',
+  'HOME',
   'HOMEDRIVE',
   'HOMEPATH',
   'LOCALAPPDATA',
@@ -102,11 +103,14 @@ export function runRegisteredRepairCommand(command, workspace, {
   return new Promise((resolveRun) => {
     let child
     try {
+      const env = command.executable === process.execPath
+        ? Object.freeze({ ...verifierChildEnvironment(), ELECTRON_RUN_AS_NODE: '1' })
+        : verifierChildEnvironment()
       child = spawnProcess(command.executable, command.args, {
         cwd,
         shell: false,
         windowsHide: true,
-        env: verifierChildEnvironment(),
+        env,
         stdio: ['ignore', 'ignore', 'ignore'],
       })
     } catch (error) {

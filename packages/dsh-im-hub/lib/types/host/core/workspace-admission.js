@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { getHostService } from "../../core/host-types.js";
 export class ImWorkspaceUnavailableError extends Error {
     constructor() {
@@ -40,7 +40,7 @@ export function admitWorkspace(ctx, requested) {
         if (!service.canAccess(scope, { kind: 'workspace', workspaceId }).allowed)
             continue;
         const path = canonicalDirectory(workspace.path);
-        if (path === resolve(workspace.path) && (!requestedPath || path === requestedPath))
+        if (path && relative(path, resolve(workspace.path)) === '' && (!requestedPath || relative(path, requestedPath) === ''))
             return { path, scope, service };
     }
     throw new ImWorkspaceUnavailableError();

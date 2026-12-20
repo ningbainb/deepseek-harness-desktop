@@ -181,17 +181,23 @@ export class ExternalSourceDiscoveryService {
     if (typeof targetPath !== 'string' || !isAbsolute(targetPath)) {
       throw new Error(`Target path must be an absolute string: ${targetPath}`)
     }
+    if (/^(\\\\|\/\/)/u.test(targetPath)) {
+      throw new Error(`Network or device path rejected: ${targetPath}`)
+    }
     const real = await realpath(targetPath).catch(() => null)
+    if (real && /^(\\\\|\/\/)/u.test(real)) {
+      throw new Error(`Network or device path rejected: ${targetPath}`)
+    }
     const canonicalRoots = await Promise.all(
       Array.from(this.allowedRoots, async (root) => realpath(root).catch(() => resolve(root))),
     )
     const isAllowedPath = (candidate) => canonicalRoots.some((root) => {
       const rel = relative(root, candidate)
-      return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`..${sep}`))
+      return rel === '' || (!isAbsolute(rel) && !rel.startsWith('..') && !rel.startsWith(`..${sep}`))
     })
     if (!real) {
       const normalized = resolve(targetPath)
-      if (!isAllowedPath(normalized)) {
+      if (/^(\\\\|\/\/)/u.test(normalized) || !isAllowedPath(normalized)) {
         throw new Error(`Path escape detected: ${targetPath}`)
       }
       return normalized

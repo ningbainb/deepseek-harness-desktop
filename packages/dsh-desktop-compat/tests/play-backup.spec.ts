@@ -53,7 +53,7 @@ describe('play backup and restore against a changing local store', () => {
     expect(await store.exportSync(scope)).toEqual([{ scope, id, play }])
   })
   it('reopens a complete play published just before the restore process exits', async () => {
-    const child = spawnSync(process.execPath, ['--experimental-transform-types', '--input-type=module', '--eval', `
+    const child = spawnSync(process.execPath, ['--input-type=module', '--eval', `
       import fs from 'node:fs/promises'
       import { syncBuiltinESMExports } from 'node:module'
       const [moduleUrl, root, input] = process.argv.slice(1)

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
-import { defaultRules } from '../src/core/dlp-scanner.ts'
+import { defaultRules, scanDlp } from '../src/core/dlp-scanner.ts'
 import type { PrivacyPolicy } from '../src/core/types.ts'
 import { createOriginalSendGrants, installGlobalOutboundDlp, projectOutboundPrompt } from '../src/host/outbound-dlp.ts'
 import { createOutboundPromptDlp } from '../src/prompt-privacy.ts'
@@ -249,5 +249,10 @@ describe('global outbound prompt DLP', () => {
     const output = item?.type === 'tool-call' && JSON.parse(item.arguments)
     expect(output.password).toMatch(/^\{\{DSH-SECRET-/u)
     expect(projected.replacements.size).toBe(1)
+  })
+
+  it('detects JSON-quoted secret keys with closing quote before colon', () => {
+    const hits = scanDlp('{"api_key": "supersecretvalue1234"}', defaultRules)
+    expect(hits.some((hit) => hit.rule === 'apiKeys')).toBe(true)
   })
 })

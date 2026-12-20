@@ -146,7 +146,9 @@ export function soundscape() {
     const now = ctx.currentTime
     output.gain.cancelScheduledValues(now)
     output.gain.setValueAtTime(0, now)
-    for (const source of effects) source.stop(now)
+    for (const source of effects) {
+      try { source.stop(now) } catch {}
+    }
     effects.clear()
     last.clear()
     ctx.suspend().catch(() => {})

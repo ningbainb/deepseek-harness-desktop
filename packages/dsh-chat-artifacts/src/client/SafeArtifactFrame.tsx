@@ -108,7 +108,7 @@ export function SafeArtifactFrame({
 
   useLayoutEffect(() => {
     themeRef.current = theme
-    if (bridgeToken !== undefined) sendArtifactTheme(frameRef.current?.contentWindow, bridgeToken, theme)
+    if (bridgeToken !== undefined) sendArtifactTheme(frameRef.current?.contentWindow, theme)
   }, [bridgeToken, theme])
 
   useLayoutEffect(() => {
@@ -179,7 +179,7 @@ export function SafeArtifactFrame({
           sandbox={interactive ? 'allow-scripts allow-forms' : bridgeToken !== undefined ? 'allow-scripts' : ''}
           loading="lazy"
           onLoad={() => {
-            if (bridgeToken !== undefined) sendArtifactTheme(frameRef.current?.contentWindow, bridgeToken, themeRef.current)
+            if (bridgeToken !== undefined) sendArtifactTheme(frameRef.current?.contentWindow, themeRef.current)
           }}
           referrerPolicy="no-referrer"
         />

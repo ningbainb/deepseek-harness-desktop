@@ -14584,6 +14584,15 @@ const PILOT_WORKFLOW_TOOL = "pilot_compile_workflow";
 const PILOT_WORKFLOWS_PATH = "/api/dsh-desktop-compat/workflows";
 const PILOT_WORKFLOWS_SYNC_PATH = "/api/dsh-desktop-compat/workflows/sync";
 const PILOT_WORKFLOWS_APPROVE_PATH = "/api/dsh-desktop-compat/workflows/approve";
+function dailyTimeFromCron(cron) {
+	const match = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/u.exec(cron.trim());
+	if (!match) return void 0;
+	const minute = Number(match[1]);
+	const hour = Number(match[2]);
+	if (!Number.isInteger(minute) || minute < 0 || minute > 59) return void 0;
+	if (!Number.isInteger(hour) || hour < 0 || hour > 23) return void 0;
+	return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
 const HTTPS_URL_RE = /https:\/\/[^\s"'`<>()[\]，。；！]+/iu;
 const FOLDER_PREFIX_RE = /["'`]?([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)["'`]?\s*(?:目录|文件夹|路径|folder|directory)\b/iu;
 const FOLDER_AFTER_QUOTED_RE = /(?:目录|文件夹|路径|folder|directory|path|dir)\s*(?:[:：=]\s*["'`]?|["'`])([A-Za-z0-9._\u4e00-\u9fff/-]{1,200})["'`]?/iu;
@@ -14844,8 +14853,10 @@ function savePersistedWorkflows(filePath, specs) {
 		return "workflow-save-failed";
 	}
 }
-function isLoopback(address) {
-	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+function isJsonContentType(request) {
+	const raw = request.headers?.["content-type"];
+	const value = Array.isArray(raw) ? raw[0] : raw;
+	return typeof value === "string" && value.toLowerCase().trimStart().startsWith("application/json");
 }
 function sendJson(response, status, payload) {
 	const body = JSON.stringify(payload);
@@ -15114,7 +15125,22 @@ function registerPilotWorkflowRuntime(ctx) {
 			}));
 			await agent.whenIdle();
 			await sessions?.flush?.(agent.session).catch(() => {});
-			outcome = "succeeded";
+			const sessionQuery = ctx.get("sessionQuery", false);
+			if (typeof sessionQuery?.readSession === "function" && agent.session?.id !== void 0) {
+				const events = (await sessionQuery.readSession(agent.session.id))?.events ?? [];
+				let terminal;
+				for (let idx = events.length - 1; idx >= 0; idx -= 1) {
+					const event = events[idx];
+					if (event?.type === "turn/end") {
+						terminal = event.data?.reason;
+						break;
+					}
+				}
+				if (terminal?.kind === "error" || terminal?.kind === "aborted" || terminal?.kind === "max-tokens") {
+					outcome = "failed";
+					errorMessage = terminal.message ?? terminal.error ?? `Turn ended with ${terminal.kind}`;
+				} else outcome = "succeeded";
+			} else outcome = "succeeded";
 		} catch (error) {
 			outcome = "failed";
 			errorMessage = error instanceof Error ? error.message : String(error);
@@ -15361,8 +15387,8 @@ function registerPilotWorkflowRuntime(ctx) {
 		routeDisposers.push(webServer.register({
 			kind: "exact",
 			path: PILOT_WORKFLOWS_PATH,
-			handler(request, response) {
-				if (!isLoopback(request.socket?.remoteAddress)) {
+			handler(request, response, peer) {
+				if (peer?.principal.kind !== "owner" || !isLoopbackRequest(request)) {
 					sendJson(response, 403, { ok: false });
 					return;
 				}
@@ -15384,13 +15410,20 @@ function registerPilotWorkflowRuntime(ctx) {
 		routeDisposers.push(webServer.register({
 			kind: "exact",
 			path: PILOT_WORKFLOWS_APPROVE_PATH,
-			async handler(request, response) {
-				if (!isLoopback(request.socket?.remoteAddress)) {
+			async handler(request, response, peer) {
+				if (peer?.principal.kind !== "owner" || !isLoopbackRequest(request)) {
 					sendJson(response, 403, { ok: false });
 					return;
 				}
 				if (request.method !== "POST") {
 					sendJson(response, 405, { ok: false });
+					return;
+				}
+				if (!isJsonContentType(request)) {
+					sendJson(response, 415, {
+						ok: false,
+						error: "unsupported-media-type"
+					});
 					return;
 				}
 				try {
@@ -15451,13 +15484,20 @@ function registerPilotWorkflowRuntime(ctx) {
 		routeDisposers.push(webServer.register({
 			kind: "exact",
 			path: PILOT_WORKFLOWS_SYNC_PATH,
-			async handler(request, response) {
-				if (!isLoopback(request.socket?.remoteAddress)) {
+			async handler(request, response, peer) {
+				if (peer?.principal.kind !== "owner" || !isLoopbackRequest(request)) {
 					sendJson(response, 403, { ok: false });
 					return;
 				}
 				if (request.method !== "POST") {
 					sendJson(response, 405, { ok: false });
+					return;
+				}
+				if (!isJsonContentType(request)) {
+					sendJson(response, 415, {
+						ok: false,
+						error: "unsupported-media-type"
+					});
 					return;
 				}
 				try {
@@ -15572,7 +15612,8 @@ function registerPilotWorkflowRuntime(ctx) {
 						}
 					},
 					armed: { type: "boolean" },
-					removed: { type: "boolean" }
+					removed: { type: "boolean" },
+					error: { type: "string" }
 				}
 			},
 			render: (_args, value) => [{
@@ -15621,12 +15662,27 @@ function registerPilotWorkflowRuntime(ctx) {
 			coordinator.register(spec);
 			if (spec.trigger.kind === "cron" && spec.trigger.cron) {
 				const routines = ctx.get("taskBoardPersonalRoutines", false);
-				if (typeof routines?.create === "function") await routines.create({
-					owner: scope.principalId,
-					title: spec.title,
-					prompt: spec.prompt,
-					cron: spec.trigger.cron
-				}).catch(() => void 0);
+				if (typeof routines?.create === "function") {
+					const time = dailyTimeFromCron(spec.trigger.cron);
+					if (!time) return {
+						workflow: toRecord(spec),
+						armed: false,
+						error: "cron schedule cannot be registered as a daily HH:MM personal routine"
+					};
+					try {
+						await routines.create(scope.principalId, {
+							title: spec.title,
+							prompt: spec.prompt,
+							time
+						}, exec.signal);
+					} catch (error) {
+						return {
+							workflow: toRecord(spec),
+							armed: false,
+							error: error instanceof Error ? error.message : String(error)
+						};
+					}
+				}
 			}
 			return {
 				workflow: toRecord(spec),

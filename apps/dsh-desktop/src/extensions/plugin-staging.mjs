@@ -622,6 +622,12 @@ export class PluginStagingManager {
             cause: new AggregateError([error, rollbackError]),
           })
         }
+      } else {
+        // Archive creation failed before the live dependency tree was moved.
+        // Release the active transaction marker so future mutations are not wedged.
+        await this.#advance(transactionId, 'ROLLING_BACK').catch(() => {})
+        await this.#advance(transactionId, 'ROLLED_BACK').catch(() => {})
+        await this.#clearActive(transactionId).catch(() => {})
       }
       throw error
     }

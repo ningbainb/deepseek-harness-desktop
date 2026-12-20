@@ -5,6 +5,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { StringDecoder } from 'node:string_decoder'
 import type { Client, ConnectConfig } from 'ssh2'
 import type { ConfirmedHostKey, ExecResult, SshHostEntry } from '../protocol.ts'
 import { expandHome, type HostStore } from '../store.ts'
@@ -155,17 +156,24 @@ function connectClient(config: ConnectConfig, entry: SshHostEntry, store: HostSt
 }
 
 /** Cap captured output at the configured byte budget (marks truncation). */
-export function appendOutput(target: { text: string; truncated: boolean }, chunk: Buffer, maxBytes: number): void {
+export function appendOutput(target: { text: string; truncated: boolean }, chunk: Buffer | string, maxBytes: number): void {
   if (target.truncated) return
-  if (target.text.length + chunk.length > maxBytes) {
-    let cut = chunk.toString('utf8').slice(0, maxBytes - target.text.length)
-    // Never split a surrogate pair at the cut boundary.
+  const textChunk = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+  const currentBytes = Buffer.byteLength(target.text, 'utf8')
+  const chunkBytes = Buffer.byteLength(textChunk, 'utf8')
+  if (currentBytes + chunkBytes > maxBytes) {
+    const budget = Math.max(0, maxBytes - currentBytes)
+    let cut = Buffer.from(textChunk, 'utf8').subarray(0, budget).toString('utf8')
+    // Drop a trailing replacement char caused by slicing a multibyte sequence.
+    if (cut.endsWith('\uFFFD') && !textChunk.startsWith(cut)) {
+      cut = cut.slice(0, -1)
+    }
     if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
     target.text += cut + '…[output truncated]'
     target.truncated = true
     return
   }
-  target.text += chunk.toString('utf8')
+  target.text += textChunk
 }
 
 /**
@@ -311,6 +319,8 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
         }
         const stdout = { text: '', truncated: false }
         const stderr = { text: '', truncated: false }
+        const stdoutDecoder = new StringDecoder('utf8')
+        const stderrDecoder = new StringDecoder('utf8')
         let timedOut = false
         let settled = false
         const finish = (): void => {
@@ -335,12 +345,22 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
           // channel close (the stream 'close' handler is then a no-op).
           finish()
         }, budget)
-        stream.on('data', (chunk: Buffer) => appendOutput(stdout, chunk, engine.opts.maxOutputBytes))
-        stream.stderr.on('data', (chunk: Buffer) => appendOutput(stderr, chunk, engine.opts.maxOutputBytes))
+        stream.on('data', (chunk: Buffer) => {
+          const decoded = stdoutDecoder.write(chunk)
+          if (decoded.length > 0) appendOutput(stdout, decoded, engine.opts.maxOutputBytes)
+        })
+        stream.stderr.on('data', (chunk: Buffer) => {
+          const decoded = stderrDecoder.write(chunk)
+          if (decoded.length > 0) appendOutput(stderr, decoded, engine.opts.maxOutputBytes)
+        })
         stream.on('close', (code: number | null) => {
           if (settled) return
           settled = true
           clearTimeout(timer)
+          const stdoutTail = stdoutDecoder.end()
+          const stderrTail = stderrDecoder.end()
+          if (stdoutTail.length > 0) appendOutput(stdout, stdoutTail, engine.opts.maxOutputBytes)
+          if (stderrTail.length > 0) appendOutput(stderr, stderrTail, engine.opts.maxOutputBytes)
           resolve({
             success: code === 0 && !timedOut,
             exitCode: code,

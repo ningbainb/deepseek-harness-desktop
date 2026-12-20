@@ -622,19 +622,40 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
     const targetMode: ReviewMode = tier === 'off' ? 'off' : 'active'
     try {
       const ops: Promise<void>[] = []
+      const markFailure = () => {
+        if (!controller.signal.aborted) {
+          setGrowthError('dockGrowthConversationSaveFailed')
+        }
+      }
       if (memory && memory.revision !== undefined && memory.mode !== targetMode) {
         ops.push(fetch(memoryReviewPath, {
           method: 'POST', signal: controller.signal, cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: targetMode, revision: memory.revision }),
-        }).then(async r => { const next = parseMemory(await r.json()); if (next && !controller.signal.aborted) setMemory(next) }).catch(() => {}))
+        }).then(async r => {
+          const body = await r.json().catch(() => undefined)
+          if (!r.ok || record(body)?.ok === false) {
+            markFailure()
+            return
+          }
+          const next = parseMemory(body)
+          if (next && !controller.signal.aborted) setMemory(next)
+        }).catch(() => { markFailure() }))
       }
       if (tasks && tasks.revision !== undefined && tasks.mode !== targetMode) {
         ops.push(fetch(taskReviewPath, {
           method: 'POST', signal: controller.signal, cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: targetMode, revision: tasks.revision }),
-        }).then(async r => { const body = record(await r.json()); const next = parseTasks(body?.current ?? body); if (next && !controller.signal.aborted) setTasks(next) }).catch(() => {}))
+        }).then(async r => {
+          const body = record(await r.json().catch(() => undefined))
+          if (!r.ok || body?.ok === false) {
+            markFailure()
+            return
+          }
+          const next = parseTasks(body?.current ?? body)
+          if (next && !controller.signal.aborted) setTasks(next)
+        }).catch(() => { markFailure() }))
       }
       if (conversation && conversation.mode !== targetMode) {
         ops.push(fetch(conversationGrowthPath, {
@@ -642,40 +663,48 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: targetMode, revision: conversation.revision }),
         }).then(async r => {
-          const body = record(await r.json())
+          const body = record(await r.json().catch(() => undefined))
+          if (!r.ok || body?.ok === false) {
+            markFailure()
+            return
+          }
           const next = parseConversationGrowth(body?.growth)
           if (next && !controller.signal.aborted) setConversation(next)
-        }).catch(() => {}))
+        }).catch(() => { markFailure() }))
       }
       await Promise.all(ops)
       if (tier === 'auto' && !controller.signal.aborted) {
         // Enable idle memory review and idle skill drafts where supported.
         const reviewRes = await fetch(conversationMemoryReviewPath, { signal: controller.signal, cache: 'no-store' }).catch(() => null)
         if (reviewRes?.ok) {
-          const rev = parseConversationMemoryReview(record(await reviewRes.json())?.review)
+          const rev = parseConversationMemoryReview(record(await reviewRes.json().catch(() => undefined))?.review)
           if (rev && !rev.enabled) {
             const updated = await fetch(conversationMemoryReviewPath, {
               method: 'POST', signal: controller.signal, cache: 'no-store',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ enabled: true, revision: rev.revision }),
             }).catch(() => null)
-            if (updated?.ok) {
-              const parsed = parseConversationMemoryReview(record(await updated.json())?.review)
+            const updatedBody = updated ? record(await updated.json().catch(() => undefined)) : undefined
+            if (!updated?.ok || updatedBody?.ok === false) {
+              markFailure()
+            } else {
+              const parsed = parseConversationMemoryReview(updatedBody?.review)
               if (parsed && !controller.signal.aborted) setConversationReview(parsed)
             }
           }
         }
         const autoRes = await fetch(skillAutomationPath, { signal: controller.signal, cache: 'no-store' }).catch(() => null)
         if (autoRes?.ok) {
-          const autoData = record(await autoRes.json())
+          const autoData = record(await autoRes.json().catch(() => undefined))
           if (autoData?.available === true && autoData.enabled === false && isCount(autoData.revision)) {
             const autoSaved = await fetch(skillAutomationPath, {
               method: 'POST', signal: controller.signal, cache: 'no-store',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ kind: 'settings', enabled: true, revision: autoData.revision, locale: document.documentElement.lang?.toLowerCase().startsWith('en') ? 'en' : 'zh' }),
             }).catch(() => null)
-            if (!autoSaved?.ok && !controller.signal.aborted) {
-              setGrowthError('dockGrowthConversationSaveFailed')
+            const autoSavedBody = autoSaved ? record(await autoSaved.json().catch(() => undefined)) : undefined
+            if (!autoSaved?.ok || autoSavedBody?.ok === false) {
+              markFailure()
             }
           }
         }

@@ -259,7 +259,7 @@ async function main(){
         if(b&&b.active&&distance(b.p.x,b.p.z,x,z)<reach+.64)collect(b)
         else{
           sound.play('miss')
-          if(!b)hud.show('再靠近一点，出现虫名时挥网',1200)
+          if(!b)hud.show(t('再靠近一点，出现虫名时挥网','Move closer and swing when the insect name appears'),1200)
         }
       }
       if(swing.p>=1)swing=null

@@ -55,9 +55,17 @@ export async function startTunnel(
   const server = createServer((socket) => {
     sockets.add(socket)
     socket.on('close', () => { sockets.delete(socket) })
+    socket.on('error', () => {
+      try { socket.destroy() } catch { /* gone */ }
+    })
     client.forwardOut('127.0.0.1', 0, remoteHost, options.remotePort, (error, stream) => {
       if (error !== undefined) {
         socket.destroy()
+        return
+      }
+      if (socket.destroyed) {
+        try { stream.close() } catch { /* gone */ }
+        try { stream.destroy?.() } catch { /* gone */ }
         return
       }
       // Both ends of the pipe can die independently; destroy the pair so an

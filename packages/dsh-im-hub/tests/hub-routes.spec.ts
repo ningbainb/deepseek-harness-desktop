@@ -99,6 +99,7 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'im-hub-routes-'))
     const outboundCalls: Array<{ url: string; body: string }> = []
     let registeredRoute: WebRouteSpec | undefined
+    const registeredRoutes: WebRouteSpec[] = []
     let scopeSource = 'desktop'
     let workbench: unknown
 
@@ -110,6 +111,7 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
         if (name === 'webServer') {
           return {
             register: (spec: WebRouteSpec) => {
+              registeredRoutes.push(spec)
               registeredRoute = spec
               return () => {}
             },
@@ -149,6 +151,9 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
       })
 
       expect(registeredRoute).toBeDefined()
+      expect(registeredRoutes.find((r) => r.path === `${ROUTE_PREFIX}/webhook/wecom`)?.auth).toBe('anonymous')
+      expect(registeredRoutes.find((r) => r.path === `${ROUTE_PREFIX}/webhook/generic`)?.auth).toBe('anonymous')
+      expect(registeredRoutes.find((r) => r.path === ROUTE_PREFIX)?.auth).toBe('required')
       const handler = registeredRoute!.handler
 
       // Rejects missing custom header / cross-site / remote scope
@@ -247,7 +252,9 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
         body: rawBody,
       })
       expect(webhookRes.status).toBe(202)
-      expect(outboundCalls.some((c) => c.body.includes('Echo: hello hub'))).toBe(true)
+      await vi.waitFor(() => {
+        expect(outboundCalls.some((c) => c.body.includes('Echo: hello hub'))).toBe(true)
+      })
 
       await hub.dispose()
     } finally {

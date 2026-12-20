@@ -433,6 +433,7 @@ export function installDesktopScreenshotSelection({
   let activeShortcut = initialChecked.ok ? initialChecked.shortcut : DEFAULT_SCREENSHOT_SHORTCUT
   let ownsShortcut = false
   let recording = false
+  let ownedBeforeRecording = false
 
   function registerAccelerator(accelerator) {
     if (!accelerator) return false
@@ -470,19 +471,22 @@ export function installDesktopScreenshotSelection({
     if (next === prevShortcut && (next === '' || ownsShortcut || recording)) {
       if (recording) {
         recording = false
+        ownedBeforeRecording = false
         if (next) ownsShortcut = registerAccelerator(next)
       }
       return { ok: true, ...getShortcutState() }
     }
+    const wasOwnedBeforeRecording = recording && ownedBeforeRecording
     unregisterCurrent()
     recording = false
+    ownedBeforeRecording = false
     if (next === '') {
       activeShortcut = ''
       ownsShortcut = false
       return { ok: true, ...getShortcutState() }
     }
     if (!registerAccelerator(next)) {
-      if (prevShortcut && prevOwned) {
+      if (prevShortcut && (prevOwned || wasOwnedBeforeRecording)) {
         ownsShortcut = registerAccelerator(prevShortcut)
       }
       return { ok: false, error: 'shortcut-unavailable', attempted: next, ...getShortcutState() }
@@ -498,9 +502,14 @@ export function installDesktopScreenshotSelection({
     if (next === recording) return getShortcutState()
     recording = next
     if (recording) {
+      ownedBeforeRecording = ownsShortcut
       unregisterCurrent()
-    } else if (activeShortcut && !ownsShortcut) {
-      ownsShortcut = registerAccelerator(activeShortcut)
+    } else {
+      const shouldRestore = ownedBeforeRecording
+      ownedBeforeRecording = false
+      if (activeShortcut && !ownsShortcut && shouldRestore) {
+        ownsShortcut = registerAccelerator(activeShortcut)
+      }
     }
     return getShortcutState()
   }

@@ -69,8 +69,10 @@ type Placement = Side | 'both'
 type MovePlacement = { move: Move; initial: Placement }
 
 class IncompleteMoveError extends Error {
-  constructor(id: string, readonly pending: number, cause: unknown) {
+  readonly pending: number
+  constructor(id: string, pending: number, cause: unknown) {
     super(`Some file moves need recovery. Use fs_undo_organize with journal ID ${id}.`, { cause })
+    this.pending = pending
   }
 }
 
@@ -272,7 +274,10 @@ export class FileOrganizer {
   private readonly plans = new Map<string, Plan>()
   private readonly activeRoots = new Set<string>()
 
-  constructor(private readonly profileRoot: string) {}
+  private readonly profileRoot: string
+  constructor(profileRoot: string) {
+    this.profileRoot = profileRoot
+  }
 
   private async directory(root: string, folder: string, journal?: Journal): Promise<Directory> {
     if (!isAbsolute(root)) throw new Error('An absolute workspace root is required.')

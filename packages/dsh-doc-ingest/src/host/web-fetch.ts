@@ -172,6 +172,7 @@ async function requestPublicPage(target: PublicTarget, signal: AbortSignal): Pro
     connection: 'close',
   }
   let response: IncomingMessage
+  let activeSocket: typeof tunnel | ReturnType<typeof connectTls> | undefined
   try {
     response = await new Promise((resolve, reject) => {
       const socket = tunnel && secure ? connectTls({
@@ -181,6 +182,9 @@ async function requestPublicPage(target: PublicTarget, signal: AbortSignal): Pro
         rejectUnauthorized: true,
         checkServerIdentity: (_, certificate) => checkServerIdentity(target.hostname, certificate),
       }) : tunnel
+      activeSocket = socket
+      const onSocketError = (error: Error) => reject(error)
+      socket?.once('error', onSocketError)
       signal.throwIfAborted()
       const request = socket ? requestHttp : secure ? requestHttps : requestHttp
       const req = request({
@@ -191,8 +195,8 @@ async function requestPublicPage(target: PublicTarget, signal: AbortSignal): Pro
         headers,
         signal,
         maxHeaderSize: 16 * 1024,
+        agent: false,
         ...(socket ? { createConnection: () => socket } : {
-          agent: false,
           servername,
           checkServerIdentity: (_: string, certificate: Parameters<typeof checkServerIdentity>[1]) =>
             checkServerIdentity(target.hostname, certificate),
@@ -202,6 +206,7 @@ async function requestPublicPage(target: PublicTarget, signal: AbortSignal): Pro
       req.end()
     })
   } catch (error) {
+    activeSocket?.destroy()
     tunnel?.destroy()
     throw error
   }

@@ -186,7 +186,13 @@ export function apply(ctx, options = {}) {
     ctx.effect(() => hub.install(ctx));
     const mountWebServer = (webServer) => {
         if (typeof webServer.register === 'function') {
-            return webServer.register({ path: ROUTE_PREFIX, kind: 'prefix', handler: handleRequest }) ?? (() => { });
+            const stops = [
+                webServer.register({ path: `${ROUTE_PREFIX}/webhook/wecom`, kind: 'exact', auth: 'anonymous', handler: handleRequest }),
+                webServer.register({ path: `${ROUTE_PREFIX}/webhook/generic`, kind: 'exact', auth: 'anonymous', handler: handleRequest }),
+                webServer.register({ path: ROUTE_PREFIX, kind: 'prefix', auth: 'required', handler: handleRequest }),
+            ].filter((stop) => typeof stop === 'function');
+            return () => { for (const stop of stops)
+                stop(); };
         }
         const routes = [
             ['GET', `${ROUTE_PREFIX}/state`],

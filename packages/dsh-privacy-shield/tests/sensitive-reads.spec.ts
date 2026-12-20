@@ -54,4 +54,14 @@ describe('sensitive read approval boundary', () => {
     await test.events.get('tools/execute')!(exec, dispatch)
     expect(dispatch).toHaveBeenCalledOnce()
   })
+
+  it('checks localPath and compareWith fields for sensitive files', async () => {
+    const test = fixture()
+    const dispatch = vi.fn(async () => 'done')
+    for (const args of [{ localPath: '.env' }, { compareWith: '.env' }]) {
+      const exec = { agent: { session: {} }, name: 'ssh_upload', signal: new AbortController().signal, arguments: args }
+      await expect(test.events.get('tools/execute')!(exec, dispatch)).rejects.toThrow('not approved')
+    }
+    expect(dispatch).not.toHaveBeenCalled()
+  })
 })

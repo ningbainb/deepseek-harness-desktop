@@ -54,7 +54,7 @@ async function manifestFile(homePath: string): Promise<string> {
 afterEach(async () => {
   for (const engine of engines.splice(0)) engine.dispose()
   vi.unstubAllEnvs()
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
+  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('isolated workspace checkpoints', () => {

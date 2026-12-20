@@ -146,6 +146,9 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
   let releaseCatalog
   let catalogWait
   function startStream(endpoint, payload, signal) {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason ?? new target.DOMException('The operation was aborted.', 'AbortError'))
+    }
     if (endpoint === '$events') {
       eventsStarted = true
       releaseCatalog?.()

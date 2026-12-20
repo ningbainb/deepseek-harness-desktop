@@ -237,7 +237,7 @@ describe('workspace file organization', () => {
     let id: string | undefined
     try {
       execFileSync(process.execPath, [
-        '--experimental-transform-types', '--input-type=module', '--eval', script,
+        '--input-type=module', '--eval', script,
         new URL('../src/host/file-organizer.ts', import.meta.url).href, profile, JSON.stringify(scope), destination,
       ], { encoding: 'utf8', timeout: 5000, stdio: 'pipe' })
     } catch (error) {

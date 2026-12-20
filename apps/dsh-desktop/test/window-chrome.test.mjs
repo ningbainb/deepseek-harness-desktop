@@ -294,6 +294,23 @@ test('session counters inside the shell avoid layout but nested modal insertion 
   dispose()
 })
 
+test('nested stylesheet insertion inside the shell schedules layout sync', () => {
+  const f = chromeObserverFixture(), dispose = f.start()
+  const target = { parentElement: { closest: selector => selector === '#root' } }
+  const wrapper = {
+    nodeType: 1,
+    isConnected: true,
+    ownerDocument: f.document,
+    firstElementChild: {},
+    matches: () => false,
+    querySelector: selector => selector === 'style, link[rel="stylesheet"]' ? {} : null,
+    querySelectorAll: () => [],
+  }
+  f.mutate([{ type: 'childList', target, addedNodes: [wrapper], removedNodes: [] }])
+  assert.equal(f.rootCalls.length, 2)
+  dispose()
+})
+
 test('disposing a document cancels its queued geometry sync', () => {
   const f = chromeObserverFixture(), dispose = f.start()
   f.mutate([{ type: 'childList', addedNodes: [f.node()] }], { flush: false })

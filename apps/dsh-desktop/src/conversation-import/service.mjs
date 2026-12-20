@@ -515,7 +515,17 @@ export class ConversationImportService {
       existingRec,
       effectiveCwd: matchResult.matchedPath || (matchResult.canImport ? originalCwd : undefined),
     }
+    const now = Date.now()
+    for (const [id, entry] of this.activePlans) {
+      if (now > entry.expiresAt) this.activePlans.delete(id)
+    }
     this.activePlans.set(planId, plan)
+    while (this.activePlans.size > 8) {
+      const oldest = [...this.activePlans.values()]
+        .sort((left, right) => left.createdAt - right.createdAt)[0]
+      if (!oldest || oldest.planId === planId) break
+      this.activePlans.delete(oldest.planId)
+    }
 
     const events = Array.isArray(conversation.events) ? conversation.events : []
     const toolCallCount = events.filter((e) => e.type === 'tool_call').length

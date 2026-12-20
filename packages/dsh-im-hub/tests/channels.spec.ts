@@ -155,8 +155,7 @@ describe('WeCom callback admission', () => {
       encodingAesKey: Buffer.alloc(32, 8).toString('base64').slice(0, -1),
       access: { ...cfg.access, mode: 'open' },
     })
-    function signed(message: string, { recipient = cfg.corpId, nonce = 'n1' } = {}) {
-      const timestamp = '1700000000'
+    function signed(message: string, { recipient = cfg.corpId, nonce = 'n1', timestamp = String(Math.floor(Date.now() / 1000)) } = {}) {
       const encrypted = encryptWeComPayload(cfg.encodingAesKey, message, recipient)
       const signature = computeWeComSignature(cfg.token, timestamp, nonce, encrypted)
       return {
@@ -217,6 +216,8 @@ describe('WeCom callback admission', () => {
     await expect(adapter.handleWebhook(signed('<xml><MsgType>text</MsgType></xml>'))).resolves.toMatchObject({ status: 400 })
     await expect(adapter.handleWebhook(signed('<xml><MsgType>event</MsgType><Event>enter_agent</Event></xml>')))
       .resolves.toMatchObject({ status: 200 })
+    await expect(adapter.handleWebhook(signed(message(2), { timestamp: String(Math.floor(Date.now() / 1000) - 600) })))
+      .resolves.toMatchObject({ status: 403 })
     expect(received).toEqual([])
   })
 
@@ -627,7 +628,7 @@ describe('dsh-im-hub lightweight domestic channel adapters', () => {
       fetchImpl: vi.fn(async () => new Response(JSON.stringify({ errcode: 0, access_token: 'wc-tk' }))),
     })
 
-    const ts = '1700000000'
+    const ts = String(Math.floor(Date.now() / 1000))
     const nonce = 'n123'
     const echoSig = computeWeComSignature(cfg.token, ts, nonce, cipherEcho)
     const verifyRes = await adapter.handleWebhook({

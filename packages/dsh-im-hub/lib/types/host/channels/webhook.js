@@ -37,6 +37,60 @@ function headerValue(headers, name) {
     }
     return undefined;
 }
+function isPrivateOrLoopbackHost(hostname) {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/gu, '');
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::' || host === '::1') {
+        return true;
+    }
+    const mapped = host.startsWith('::ffff:') ? host.slice('::ffff:'.length) : host;
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(mapped);
+    if (ipv4) {
+        const a = Number(ipv4[1]);
+        const b = Number(ipv4[2]);
+        if (a === 0 || a === 10 || a === 127)
+            return true;
+        if (a === 169 && b === 254)
+            return true;
+        if (a === 172 && b >= 16 && b <= 31)
+            return true;
+        if (a === 192 && b === 168)
+            return true;
+        if (a === 100 && b >= 64 && b <= 127)
+            return true;
+        return false;
+    }
+    if (/^fc|^fd|^fe80:/u.test(host))
+        return true;
+    return false;
+}
+function resolveReplyTarget(rawReplyUrl, configuredOutboundUrl) {
+    let configuredOrigin;
+    if (configuredOutboundUrl) {
+        try {
+            configuredOrigin = new URL(configuredOutboundUrl).origin;
+        }
+        catch { }
+    }
+    if (!rawReplyUrl) {
+        return configuredOutboundUrl ? { url: configuredOutboundUrl, sameOriginAsConfigured: true } : undefined;
+    }
+    let parsed;
+    try {
+        parsed = new URL(rawReplyUrl);
+    }
+    catch {
+        return undefined;
+    }
+    const sameOriginAsConfigured = configuredOrigin !== undefined && parsed.origin === configuredOrigin;
+    if (sameOriginAsConfigured) {
+        return { url: parsed.toString(), sameOriginAsConfigured: true };
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
+        return undefined;
+    if (isPrivateOrLoopbackHost(parsed.hostname))
+        return undefined;
+    return { url: parsed.toString(), sameOriginAsConfigured: false };
+}
 export class GenericWebhookAdapter {
     id = 'webhook';
     getConfig;
@@ -96,11 +150,15 @@ export class GenericWebhookAdapter {
     }
     async send(conversationId, reply) {
         const cfg = this.getConfig();
-        const targetUrl = typeof reply.replyContext?.replyUrl === 'string' && reply.replyContext.replyUrl
+        const rawReplyUrl = typeof reply.replyContext?.replyUrl === 'string' && reply.replyContext.replyUrl
             ? reply.replyContext.replyUrl
-            : cfg.outboundUrl;
-        if (!targetUrl)
+            : undefined;
+        const target = resolveReplyTarget(rawReplyUrl, cfg.outboundUrl);
+        if (!target) {
+            if (rawReplyUrl)
+                throw new Error('webhook replyUrl rejected');
             return;
+        }
         const timestamp = String(Math.floor(this.nowMs() / 1000));
         const payload = JSON.stringify({
             conversationId,
@@ -109,14 +167,14 @@ export class GenericWebhookAdapter {
             timestamp,
         });
         const headers = {
-            ...cfg.outboundHeaders,
+            ...(target.sameOriginAsConfigured ? cfg.outboundHeaders : {}),
             'content-type': 'application/json; charset=utf-8',
             'x-im-hub-timestamp': timestamp,
         };
         if (cfg.signingSecret) {
             headers['x-im-hub-signature'] = signWebhookPayload(cfg.signingSecret, timestamp, payload);
         }
-        const response = await this.fetchImpl(targetUrl, {
+        const response = await this.fetchImpl(target.url, {
             method: 'POST',
             headers,
             body: payload,
@@ -190,21 +248,42 @@ export class GenericWebhookAdapter {
             };
         }
         const chatType = body.chatType === 'group' ? 'group' : 'direct';
-        const replyUrl = typeof body.replyUrl === 'string' ? body.replyUrl.trim() : undefined;
+        const rawReplyUrl = typeof body.replyUrl === 'string' ? body.replyUrl.trim() : undefined;
+        const validatedReply = rawReplyUrl ? resolveReplyTarget(rawReplyUrl, cfg.outboundUrl) : undefined;
+        if (rawReplyUrl && !validatedReply) {
+            return {
+                status: 400,
+                headers: { 'content-type': 'application/json; charset=utf-8' },
+                body: JSON.stringify({ error: 'invalid replyUrl' }),
+            };
+        }
         this.status.lastEventAt = this.nowMs();
         this.status.messageCount += 1;
-        await this.onMessage({
-            channel: 'webhook',
-            messageId,
-            conversationId,
-            chatType,
-            senderId,
-            senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
-            text,
-            mentioned: typeof body.mentioned === 'boolean' ? body.mentioned : chatType === 'direct',
-            replyContext: replyUrl ? { replyUrl } : undefined,
-            receivedAt: this.nowMs(),
-        });
+        try {
+            const result = this.onMessage({
+                channel: 'webhook',
+                messageId,
+                conversationId,
+                chatType,
+                senderId,
+                senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
+                text,
+                mentioned: typeof body.mentioned === 'boolean' ? body.mentioned : chatType === 'direct',
+                replyContext: validatedReply ? { replyUrl: validatedReply.url } : undefined,
+                receivedAt: this.nowMs(),
+            });
+            void Promise.resolve(result).catch((error) => {
+                this.onEvent?.('error', `webhook message handler failed: ${error instanceof Error ? error.message : String(error)}`);
+            });
+        }
+        catch (error) {
+            this.onEvent?.('error', `webhook message admission failed: ${error instanceof Error ? error.message : String(error)}`);
+            return {
+                status: 503,
+                headers: { 'content-type': 'application/json; charset=utf-8' },
+                body: JSON.stringify({ error: 'message queue unavailable' }),
+            };
+        }
         return {
             status: 202,
             headers: { 'content-type': 'application/json; charset=utf-8' },

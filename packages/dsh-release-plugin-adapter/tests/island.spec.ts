@@ -141,3 +141,59 @@ it('requires a current recovery token and a completed byte-for-byte backup for o
   expect(await readFile(backup)).toEqual(damaged)
   expect((await (await get()).json()).record).toEqual(newRecord())
 })
+
+it('treats a dropped overlapping save as unsaved instead of conflict while preserving real conflict detection', async () => {
+  const dir = await fixture()
+  const route = makeIslandRecordRoute(dir)
+  const store = new IslandStore()
+  const firstPost = Promise.withResolvers<Response>()
+  let posts = 0
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'POST') {
+      posts += 1
+      if (posts === 1) {
+        const res = await route.fetch(new Request('http://localhost' + url, init))
+        firstPost.resolve(res.clone())
+        return res
+      }
+      if (posts === 2) {
+        await firstPost.promise
+        await new Promise(resolve => setTimeout(resolve, 10))
+        throw new Error('dropped before reaching host')
+      }
+    }
+    return route.fetch(new Request('http://localhost' + url, init))
+  })
+  onTestFinished(() => { store.dispose(); vi.unstubAllGlobals() })
+  await store.load()
+  const unsaved = Promise.withResolvers<void>()
+  store.subscribe(() => {
+    if (store.getSnapshot().phase === 'unsaved') unsaved.resolve()
+  })
+  expect(store.wear('raincoat')).toBe(true)
+  expect(store.wear('hanfu')).toBe(true)
+  await unsaved.promise
+  expect(store.getSnapshot().phase).toBe('unsaved')
+  expect(JSON.parse(await readFile(join(dir, 'save.v1.json'), 'utf8')).record.outfit).toBe('raincoat')
+  const ready = Promise.withResolvers<void>()
+  store.subscribe(() => {
+    if (store.getSnapshot().phase === 'ready') ready.resolve()
+  })
+  store.retry()
+  await ready.promise
+  expect(store.getSnapshot().phase).toBe('ready')
+  expect(JSON.parse(await readFile(join(dir, 'save.v1.json'), 'utf8')).record.outfit).toBe('hanfu')
+
+  // An external write still triggers conflict.
+  const current = await (await route.fetch(new Request('http://localhost' + RECORD_PATH, { headers: app }))).json()
+  const ext = await route.fetch(new Request('http://localhost' + RECORD_PATH, {
+    method: 'POST', headers: { ...app, 'content-type': 'application/json' },
+    body: JSON.stringify({ revision: current.revision, record: { ...current.record, outfit: 'maid' } }),
+  }))
+  expect(ext.status).toBe(200)
+  const conflicted = Promise.withResolvers<void>()
+  store.subscribe(() => { if (store.getSnapshot().phase === 'conflict') conflicted.resolve() })
+  expect(store.wear('raincoat')).toBe(true)
+  await conflicted.promise
+  expect(store.getSnapshot().phase).toBe('conflict')
+})

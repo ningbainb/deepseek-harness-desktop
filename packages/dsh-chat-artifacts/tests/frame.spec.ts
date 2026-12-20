@@ -86,4 +86,14 @@ describe('artifact frame messages', () => {
     const notice = { channel: 'dsh-artifact', token, type: 'diagnostic', message: 'e'.repeat(1000), line: 9, column: -1 }
     expect(receive(notice)).toEqual({ type: 'diagnostic', message: 'e'.repeat(500), line: 9 })
   })
+
+  it('never leaks the privileged bridge token in theme updates', () => {
+    const posted: unknown[] = []
+    const fakeFrame = { postMessage: (msg: unknown) => { posted.push(msg) } } as unknown as Window
+    const theme = readArtifactTheme({ getPropertyValue: () => '' }, true)
+    frame.sendArtifactTheme(fakeFrame, theme)
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toEqual({ channel: 'dsh-artifact', type: 'theme', theme })
+    expect('token' in (posted[0] as Record<string, unknown>)).toBe(false)
+  })
 })

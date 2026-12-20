@@ -63,6 +63,7 @@
       "path": "packages/dsh-release-plugin-adapter",
       "description": "发布插件的官方 SDK 契约适配与独立配置入口",
       "features": [
+        "island-saves-reconcile-late-revisions-within-the-current-batch",
         "official-npm-sdk-only",
         "release-plugin-settings-and-prerequisites",
         "preserve-existing-plugin-capabilities"
@@ -88,6 +89,7 @@
       "path": "packages/dsh-web-ui-all",
       "description": "聚合包自身的桌面布局兼容与会话导航插件",
       "features": [
+        "local-owner-required-for-workflow-trigger-routes",
         "desktop-native-navigation-without-floating-fallback",
         "sidebar-dock-main-and-runtime-preload-routing",
         "standalone-web-navigation-preserved"
@@ -104,6 +106,7 @@
       "description": "Web UI 插件主设置组与安全宿主槽位",
       "patchId": "ui-web-ui-settings",
       "features": [
+        "failed-growth-save-reports-error",
         "session-bound-aside-and-native-composer-delivery-actions",
         "unsent-asides-are-ephemeral-window-local-and-isolated-by-session-and-mode-with-explicit-clear",
         "noncurrent-session-draft-markers-track-only-unsent-presence-without-retaining-transcripts",
@@ -228,6 +231,7 @@
       "path": "packages/dsh-im-hub",
       "description": "飞书、钉钉、企微和 Webhook 会话通知与审批",
       "features": [
+        "webhook-ingress-is-separate-from-authenticated-management",
         "bound-conversation-and-operator-authorization",
         "complete-delivered-tool-review-before-remote-approval",
         "shared-host-decision-for-desktop-mobile-and-im",
@@ -291,6 +295,7 @@
       "description": "本地混合检索为记忆、会话和工作区知识库提供按主体隔离的检索",
       "patchId": "local-search",
       "features": [
+        "failed-embedding-initialization-can-retry",
         "cjk-and-code-tokenization",
         "scoped-reciprocal-rank-fusion",
         "recoverable-derived-index",
@@ -315,6 +320,7 @@
       "description": "隔离保存工作区文件检查点，按轮次预览和恢复变更",
       "patchId": "checkpoints",
       "features": [
+        "failed-capture-releases-active-turn",
         "shadow-git-checkpoints-with-private-index",
         "checkpoint-restore-preserves-files-omitted-at-capture",
         "checkpoint-restore-preserves-files-excluded-by-historical-ignore-rules",
@@ -343,6 +349,7 @@
       "path": "packages/dsh-memory",
       "description": "用户隔离本机长期记忆持久化与显式确认审批",
       "features": [
+        "only-local-owner-can-manage-desktop-memory",
         "saved-memory-list-loads-independently-of-pending-review-with-bounded-retries",
         "query-matched-original-excerpts-in-local-recall-preserve-scope-and-rank",
         "ctrl-k-searches-authorized-workspace-knowledge-and-copies-source-without-mixing-scopes",
@@ -397,6 +404,7 @@
       "description": "安全可回放的会话 Artifact 工具与渲染卡片",
       "patchId": "chat-artifacts",
       "features": [
+        "theme-messages-validate-palette-without-disclosing-frame-token",
         "native-assistant-actions-redacted-local-share-and-read-only-replay",
         "private-table-custom-fields-user-confirmed-rows-undo-revisions-and-legacy-work-pack-import",
         "private-tables-preserve-row-revisions-and-leave-legacy-pins-and-backups-readable-on-downgrade",
@@ -520,6 +528,7 @@
       "description": "通过工作模式读取本地文档和经批准的公开网页",
       "patchId": "doc-ingest",
       "features": [
+        "web-fetch-closes-active-socket-after-tunnel-request",
         "workspace-document-version-comparison-with-reauthorized-selections-formulas-and-paged-redacted-diffs",
         "work-office-document-inspection-and-markdown-reading",
         "workbook-formula-extraction-limits-apply-to-selected-visible-sheets",
@@ -561,6 +570,7 @@
     {
       "id": "ui-task-board",
       "features": [
+        "failed-worktree-launch-releases-active-execution",
         "handoff-search-keyboard-navigation-preserves-project-drafts-and-reuses-folded-text",
         "task-detail-opens-scoped-handoff-preserving-drafts-and-search",
         "approval-links-to-existing-task-without-deciding",
@@ -693,6 +703,7 @@
       "path": "packages/dsh-git-graph",
       "description": "本地 Git 分支树图谱展示面板",
       "features": [
+        "concurrent-worktree-registry-loads-share-initialization",
         "native-composer-branch-icon-opens-current-branch-and-git-actions"
       ],
       "patchId": "ui-git-graph",
@@ -762,6 +773,7 @@
       "desktopMount": "via-legacy-web-all",
       "desktopPatchId": "web-ui-remote-web-ui",
       "features": [
+        "mobile-model-changes-invalidate-session-projections",
         "pairing-and-update-dialogs-own-keyboard-focus-and-restore-the-invoking-control",
         "paired-workbench-scope-and-stable-prompt-request-identity",
         "mobile-approval-reconciles-uncertain-receipts-before-explicit-retry",
@@ -825,6 +837,7 @@
     {
       "id": "ssh",
       "features": [
+        "tunnel-stream-closes-if-socket-disconnects-during-open",
         "openssh-known-hosts-and-explicit-first-use-fingerprint-confirmation",
         "host-isolated-transfer-browser",
         "active-transfer-target-lock",
@@ -952,6 +965,7 @@
       "description": "本地隐私设置、出站审计、环境过滤、发送前确认和敏感读取审批",
       "patchId": "privacy-shield",
       "features": [
+        "sensitive-reads-cover-comparison-and-local-file-arguments",
         "native-telemetry-opt-outs",
         "subprocess-environment-and-network-policy",
         "first-party-child-process-fallbacks-omit-undeclared-ambient-environment",

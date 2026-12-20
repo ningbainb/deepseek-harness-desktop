@@ -400,6 +400,16 @@ async function sendResponse(socket, response, signal, method, responseBytes) {
   await writeFrame(socket, { type: 'response-end' })
 }
 
+const DISCONNECT_ERROR_CODES = new Set(['EPIPE', 'ECONNRESET', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END'])
+
+function isDisconnectError(error, reason) {
+  if (error === reason) return true
+  if (error instanceof Error && error.cause === reason) return true
+  if (error?.name === 'AbortError') return true
+  if (error?.code === 'transport/closed') return true
+  return typeof error?.code === 'string' && DISCONNECT_ERROR_CODES.has(error.code)
+}
+
 export async function createRuntimePipeServer({ identity, runtimeVersion, profile, fetch: fetchHandler, openStream, openDuplex, onFailure }) {
   const address = assertAddress(identity?.address)
   const token = assertToken(identity?.token, 'runtime pipe token')
@@ -503,8 +513,9 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
                 input.push(frame.value)
               }
             } catch (error) {
-              input.fail(error)
-              socket.destroy(error)
+              const disconnect = abort.signal.aborted && isDisconnectError(error, abort.signal.reason)
+              input.fail(disconnect ? abort.signal.reason : error)
+              if (!socket.destroyed) socket.destroy(disconnect ? undefined : error)
             }
           })()
           const source = await openDuplex(start.endpoint, start.payload, input.iterable, abort.signal)
@@ -517,7 +528,7 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
       } catch (error) {
         // A cooperative producer rejects with this exact reason when the
         // renderer leaves. Keep unrelated host errors and malformed frames visible.
-        if (abort.signal.aborted && error === abort.signal.reason) return
+        if (abort.signal.aborted && isDisconnectError(error, abort.signal.reason)) return
         const diagnostic = failureDiagnostic(error, operation, endpoint)
         try {
           if (typeof onFailure === 'function') onFailure(diagnostic)

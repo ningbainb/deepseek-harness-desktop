@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 //#region src/host/no-store-json-response.ts
@@ -1084,6 +1084,50 @@ function headerValue(headers, name) {
 		return Array.isArray(v) ? v[0] : v;
 	}
 }
+function isPrivateOrLoopbackHost(hostname) {
+	const host = hostname.toLowerCase().replace(/^\[|\]$/gu, "");
+	if (host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0" || host === "::" || host === "::1") return true;
+	const mapped = host.startsWith("::ffff:") ? host.slice(7) : host;
+	const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(mapped);
+	if (ipv4) {
+		const a = Number(ipv4[1]);
+		const b = Number(ipv4[2]);
+		if (a === 0 || a === 10 || a === 127) return true;
+		if (a === 169 && b === 254) return true;
+		if (a === 172 && b >= 16 && b <= 31) return true;
+		if (a === 192 && b === 168) return true;
+		if (a === 100 && b >= 64 && b <= 127) return true;
+		return false;
+	}
+	if (/^fc|^fd|^fe80:/u.test(host)) return true;
+	return false;
+}
+function resolveReplyTarget(rawReplyUrl, configuredOutboundUrl) {
+	let configuredOrigin;
+	if (configuredOutboundUrl) try {
+		configuredOrigin = new URL(configuredOutboundUrl).origin;
+	} catch {}
+	if (!rawReplyUrl) return configuredOutboundUrl ? {
+		url: configuredOutboundUrl,
+		sameOriginAsConfigured: true
+	} : void 0;
+	let parsed;
+	try {
+		parsed = new URL(rawReplyUrl);
+	} catch {
+		return;
+	}
+	if (configuredOrigin !== void 0 && parsed.origin === configuredOrigin) return {
+		url: parsed.toString(),
+		sameOriginAsConfigured: true
+	};
+	if (parsed.protocol !== "https:" || parsed.username || parsed.password) return void 0;
+	if (isPrivateOrLoopbackHost(parsed.hostname)) return void 0;
+	return {
+		url: parsed.toString(),
+		sameOriginAsConfigured: false
+	};
+}
 var GenericWebhookAdapter = class {
 	id = "webhook";
 	getConfig;
@@ -1148,8 +1192,12 @@ var GenericWebhookAdapter = class {
 	}
 	async send(conversationId, reply) {
 		const cfg = this.getConfig();
-		const targetUrl = typeof reply.replyContext?.replyUrl === "string" && reply.replyContext.replyUrl ? reply.replyContext.replyUrl : cfg.outboundUrl;
-		if (!targetUrl) return;
+		const rawReplyUrl = typeof reply.replyContext?.replyUrl === "string" && reply.replyContext.replyUrl ? reply.replyContext.replyUrl : void 0;
+		const target = resolveReplyTarget(rawReplyUrl, cfg.outboundUrl);
+		if (!target) {
+			if (rawReplyUrl) throw new Error("webhook replyUrl rejected");
+			return;
+		}
 		const timestamp = String(Math.floor(this.nowMs() / 1e3));
 		const payload = JSON.stringify({
 			conversationId,
@@ -1158,12 +1206,12 @@ var GenericWebhookAdapter = class {
 			timestamp
 		});
 		const headers = {
-			...cfg.outboundHeaders,
+			...target.sameOriginAsConfigured ? cfg.outboundHeaders : {},
 			"content-type": "application/json; charset=utf-8",
 			"x-im-hub-timestamp": timestamp
 		};
 		if (cfg.signingSecret) headers["x-im-hub-signature"] = signWebhookPayload(cfg.signingSecret, timestamp, payload);
-		const response = await this.fetchImpl(targetUrl, {
+		const response = await this.fetchImpl(target.url, {
 			method: "POST",
 			headers,
 			body: payload
@@ -1226,21 +1274,39 @@ var GenericWebhookAdapter = class {
 			})
 		};
 		const chatType = body.chatType === "group" ? "group" : "direct";
-		const replyUrl = typeof body.replyUrl === "string" ? body.replyUrl.trim() : void 0;
+		const rawReplyUrl = typeof body.replyUrl === "string" ? body.replyUrl.trim() : void 0;
+		const validatedReply = rawReplyUrl ? resolveReplyTarget(rawReplyUrl, cfg.outboundUrl) : void 0;
+		if (rawReplyUrl && !validatedReply) return {
+			status: 400,
+			headers: { "content-type": "application/json; charset=utf-8" },
+			body: JSON.stringify({ error: "invalid replyUrl" })
+		};
 		this.status.lastEventAt = this.nowMs();
 		this.status.messageCount += 1;
-		await this.onMessage({
-			channel: "webhook",
-			messageId,
-			conversationId,
-			chatType,
-			senderId,
-			senderName: typeof body.senderName === "string" ? body.senderName : void 0,
-			text,
-			mentioned: typeof body.mentioned === "boolean" ? body.mentioned : chatType === "direct",
-			replyContext: replyUrl ? { replyUrl } : void 0,
-			receivedAt: this.nowMs()
-		});
+		try {
+			const result = this.onMessage({
+				channel: "webhook",
+				messageId,
+				conversationId,
+				chatType,
+				senderId,
+				senderName: typeof body.senderName === "string" ? body.senderName : void 0,
+				text,
+				mentioned: typeof body.mentioned === "boolean" ? body.mentioned : chatType === "direct",
+				replyContext: validatedReply ? { replyUrl: validatedReply.url } : void 0,
+				receivedAt: this.nowMs()
+			});
+			Promise.resolve(result).catch((error) => {
+				this.onEvent?.("error", `webhook message handler failed: ${error instanceof Error ? error.message : String(error)}`);
+			});
+		} catch (error) {
+			this.onEvent?.("error", `webhook message admission failed: ${error instanceof Error ? error.message : String(error)}`);
+			return {
+				status: 503,
+				headers: { "content-type": "application/json; charset=utf-8" },
+				body: JSON.stringify({ error: "message queue unavailable" })
+			};
+		}
 		return {
 			status: 202,
 			headers: { "content-type": "application/json; charset=utf-8" },
@@ -1397,6 +1463,7 @@ var WeComAdapter = class {
 	onMessage;
 	onEvent;
 	fetchImpl;
+	nowMs;
 	tokenCache = null;
 	dedupIds = /* @__PURE__ */ new Set();
 	pendingIds = /* @__PURE__ */ new Set();
@@ -1411,6 +1478,7 @@ var WeComAdapter = class {
 		this.onMessage = options.onMessage;
 		this.onEvent = options.onEvent;
 		this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+		this.nowMs = options.nowMs ?? (() => Date.now());
 	}
 	getStatus() {
 		return { ...this.status };
@@ -1579,6 +1647,16 @@ var WeComAdapter = class {
 		if (method !== "POST") return {
 			status: 405,
 			body: "method not allowed"
+		};
+		if (!/^\d+$/u.test(timestamp)) return {
+			status: 403,
+			body: "invalid timestamp"
+		};
+		const tsSec = Number(timestamp);
+		const nowSec = Math.floor(this.nowMs() / 1e3);
+		if (!Number.isSafeInteger(tsSec) || Math.abs(nowSec - tsSec) > 300) return {
+			status: 403,
+			body: "timestamp expired"
 		};
 		let encrypted = extractXmlTag(req.rawBody, "Encrypt");
 		if (!encrypted && req.rawBody.trim().startsWith("{")) try {
@@ -2241,7 +2319,7 @@ function admitWorkspace(ctx, requested) {
 			workspaceId
 		}).allowed) continue;
 		const path = canonicalDirectory(workspace.path);
-		if (path === resolve(workspace.path) && (!requestedPath || path === requestedPath)) return {
+		if (path && relative(path, resolve(workspace.path)) === "" && (!requestedPath || relative(path, requestedPath) === "")) return {
 			path,
 			scope,
 			service
@@ -3122,11 +3200,31 @@ function apply(ctx, options = {}) {
 	};
 	ctx.effect(() => hub.install(ctx));
 	const mountWebServer = (webServer) => {
-		if (typeof webServer.register === "function") return webServer.register({
-			path: "/api/dsh-im-hub",
-			kind: "prefix",
-			handler: handleRequest
-		}) ?? (() => {});
+		if (typeof webServer.register === "function") {
+			const stops = [
+				webServer.register({
+					path: `${ROUTE_PREFIX}/webhook/wecom`,
+					kind: "exact",
+					auth: "anonymous",
+					handler: handleRequest
+				}),
+				webServer.register({
+					path: `${ROUTE_PREFIX}/webhook/generic`,
+					kind: "exact",
+					auth: "anonymous",
+					handler: handleRequest
+				}),
+				webServer.register({
+					path: ROUTE_PREFIX,
+					kind: "prefix",
+					auth: "required",
+					handler: handleRequest
+				})
+			].filter((stop) => typeof stop === "function");
+			return () => {
+				for (const stop of stops) stop();
+			};
+		}
 		const stops = [
 			["GET", `${ROUTE_PREFIX}/state`],
 			["GET", `${ROUTE_PREFIX}/settings`],

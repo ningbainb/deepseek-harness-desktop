@@ -22,6 +22,17 @@ const MAX_PENDING = 128
 const poolKey = Symbol.for('ningbainb.dsh.shared-sqlite-worker.v1')
 const globalWorkers = globalThis as typeof globalThis & { [poolKey]?: WorkerPool }
 
+const WORKER_ENV_ALLOWLIST = ['TEMP', 'TMP', 'TMPDIR', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'WINDIR'] as const
+
+function safeWorkerEnv(): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const key of WORKER_ENV_ALLOWLIST) {
+    const value = process.env[key]
+    if (typeof value === 'string') env[key] = value
+  }
+  return env
+}
+
 class WorkerPool {
   private readonly worker: Worker
   private readonly channels = new Set<string>()
@@ -31,7 +42,7 @@ class WorkerPool {
 
   constructor(url: URL) {
     this.worker = new Worker(url, {
-      env: {}, execArgv: [], stdout: true, stderr: true,
+      env: safeWorkerEnv(), execArgv: [], stdout: true, stderr: true,
       resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 24 },
     })
     this.worker.stdout.resume()
@@ -53,9 +64,11 @@ class WorkerPool {
     if (this.dead || this.pending.size >= MAX_PENDING && command.operation !== '$close') {
       return Promise.reject(new SqliteWorkerError('busy'))
     }
-    if (command.operation === '$close') {
+    const isClose = command.operation === '$close'
+    const isNewChannel = !isClose && !this.channels.has(command.channel)
+    if (isClose) {
       if (!this.channels.delete(command.channel)) return Promise.resolve(undefined)
-    } else this.channels.add(command.channel)
+    } else if (isNewChannel) this.channels.add(command.channel)
     const id = this.nextId++
     this.worker.ref()
     return new Promise((resolve, reject) => {
@@ -63,6 +76,7 @@ class WorkerPool {
       try { this.worker.postMessage({ id, ...command }) }
       catch {
         this.pending.delete(id)
+        if (isNewChannel) this.channels.delete(command.channel)
         this.releaseIfIdle()
         reject(new SqliteWorkerError())
       }

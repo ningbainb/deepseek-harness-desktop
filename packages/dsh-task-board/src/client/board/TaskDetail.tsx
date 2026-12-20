@@ -287,6 +287,10 @@ export function TaskDetail({
   const ruleVersion = () => JSON.stringify([rule, current.title, current.prompt, workflowEnabled])
   const changed = editingWorkflow && editingRule !== ruleVersion()
   const editRule = () => {
+    if (!local && !manual && !workflowsLoaded) {
+      workflowSync.refresh()
+      return
+    }
     setWfDraft(workflowDraftFromDefinition(rule))
     setRuleError(undefined)
     setSaveError(false)
@@ -307,6 +311,10 @@ export function TaskDetail({
 
   const saveWorkflowRule = () => {
     if (wfBusy || changed) return
+    if (!local && !manual && !workflowsLoaded) {
+      workflowSync.refresh()
+      return
+    }
     const invalid = validateWorkflowDraft(wfDraft)
     if (invalid) { setRuleError(invalid); return }
     const next = buildWorkflowFromDraft(wfDraft, { intentSummary: current.prompt || current.title })
@@ -410,7 +418,7 @@ export function TaskDetail({
                     <button
                       type="button"
                       className={css.ghostButton}
-                      disabled={wfBusy}
+                      disabled={wfBusy || (!local && !manual && !workflowsLoaded)}
                       onClick={editRule}
                     >
                       {t('detail.workflow.edit')}

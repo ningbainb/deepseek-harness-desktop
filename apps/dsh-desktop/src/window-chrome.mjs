@@ -558,10 +558,13 @@ export function observeWindowChromeDocument({ document, window, chrome, syncThem
       // RC2 streams also update session rows, token counts and toolbar
       // controls outside the transcript. Internal content cannot reposition
       // the viewport root. Body, skin and modal changes still get measured.
+      const hasStyleNode = nodes => Array.from(nodes ?? []).some(node =>
+        node.matches?.('style, link[rel="stylesheet"]')
+        || Boolean(node.querySelector?.('style, link[rel="stylesheet"]')))
       const insideShell = target?.parentElement?.closest?.('#root') && !dialogs.size
         && !target.closest?.('style, link[rel="stylesheet"]')
-        && !Array.from(record.addedNodes ?? []).some(node => node.matches?.('style, link[rel="stylesheet"]'))
-        && !Array.from(record.removedNodes ?? []).some(node => node.matches?.('style, link[rel="stylesheet"]'))
+        && !hasStyleNode(record.addedNodes)
+        && !hasStyleNode(record.removedNodes)
       if (!needsLayout && !insideShell && !target?.closest?.('[data-chat-flow]')
         && !target?.closest?.('[data-pane="conversation"]')) needsLayout = true
       if (record.type === 'attributes') {

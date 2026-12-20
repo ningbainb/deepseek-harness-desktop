@@ -223,7 +223,16 @@ describe('folder watcher', () => {
     Object.assign(document[0], { source: 'new-inbox', sourceIdentity: `${dev}:${ino}` })
     const restore = file + '.restoring'
     await writeFile(restore, JSON.stringify(document))
-    await rename(restore, file)
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(restore, file)
+        break
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code
+        if (attempt >= 10 || (code !== 'EPERM' && code !== 'EBUSY')) throw error
+        await new Promise<void>(resolve => setImmediate(resolve))
+      }
+    }
     await writeFile(join(newInbox, 'first.txt'), 'ready for archive')
     await writeFile(join(inbox, 'left.txt'), 'stay here')
     emitState('rename', 'FOLDER-WATCH.JSON')

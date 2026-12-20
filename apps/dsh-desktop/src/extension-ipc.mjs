@@ -23,6 +23,10 @@ import { AgentShellPermissionStore, AGENT_SHELL_PERMISSION_MODES } from './agent
 import { runBestEffort } from './best-effort-events.mjs'
 import { writeOrderedJsonAtomic } from './atomic-write-adapter.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
+import { DESKTOP_PATCH_END, DESKTOP_PATCH_START } from './profile.mjs'
+import { QQBOT_PATCH_END, QQBOT_PATCH_START } from './extensions/qqbot-profile-patch.mjs'
+import { MARKET_SKIN_STATE_END, MARKET_SKIN_STATE_START } from './desktop-market-skin-state.mjs'
+import { joinPatchFragments, managedPatchBounds } from './managed-profile-patch.mjs'
 import { desktopRuntimeOrigin } from './runtime-origin.mjs'
 
 export const EXTENSION_QUIESCE_TIMEOUT_MS = 15_000
@@ -1152,28 +1156,76 @@ export function registerExtensionIpc({
       try { backupContent = await readFile(backupPatchPath, 'utf8') } catch {}
 
       if (backupContent) {
-        let backupDoc
-        try { backupDoc = parse(backupContent) } catch {}
+        const MANAGED_SECTIONS = [
+          [DESKTOP_PATCH_START, DESKTOP_PATCH_END],
+          [QQBOT_PATCH_START, QQBOT_PATCH_END],
+          [MARKET_SKIN_STATE_START, MARKET_SKIN_STATE_END],
+        ]
+        const splitManagedSections = (source) => {
+          const sections = []
+          const ranges = []
+          for (const [startMarker, endMarker] of MANAGED_SECTIONS) {
+            try {
+              const bounds = managedPatchBounds(source, startMarker, endMarker)
+              if (bounds?.complete) {
+                sections.push({ startMarker, endMarker, text: source.slice(bounds.start, bounds.after), body: source.slice(bounds.bodyStart, bounds.bodyEnd) })
+                ranges.push([bounds.start, bounds.after])
+              }
+            } catch {}
+          }
+          ranges.sort((a, b) => a[0] - b[0])
+          let remainder = ''
+          let cursor = 0
+          for (const [start, end] of ranges) {
+            if (start < cursor) continue
+            remainder += source.slice(cursor, start)
+            cursor = end
+          }
+          remainder += source.slice(cursor)
+          return { sections, remainder }
+        }
 
-        if (Array.isArray(backupDoc)) {
+        const collectIds = (text) => {
+          const ids = new Set()
+          let doc
+          try { doc = parse(text) } catch {}
+          if (Array.isArray(doc)) {
+            for (const item of doc) {
+              if (item && typeof item.id === 'string') ids.add(item.id)
+              if (Array.isArray(item?.insert)) {
+                for (const child of item.insert) {
+                  if (child && typeof child.id === 'string') ids.add(child.id)
+                }
+              }
+            }
+          }
+          return ids
+        }
+
+        let backupFullDoc
+        try { backupFullDoc = parse(backupContent) } catch {}
+        const backupSplit = splitManagedSections(backupContent)
+        let backupUserDoc
+        try { backupUserDoc = backupSplit.remainder.trim() ? parse(backupSplit.remainder) : [] } catch { backupUserDoc = [] }
+        const backupManagedIds = new Set()
+        for (const section of backupSplit.sections) {
+          for (const id of collectIds(section.body)) backupManagedIds.add(id)
+        }
+
+        if (Array.isArray(backupFullDoc)) {
           let profileContent
           try { profileContent = await readFile(profilePatchPath, 'utf8') } catch {}
 
           if (profileContent) {
-            let profileDoc
-            try { profileDoc = parse(profileContent) } catch {}
+            const profileSplit = splitManagedSections(profileContent)
+            let profileUserDoc
+            try { profileUserDoc = profileSplit.remainder.trim() ? parse(profileSplit.remainder) : [] } catch {}
+            const profileManagedIds = new Set()
+            for (const section of profileSplit.sections) {
+              for (const id of collectIds(section.body)) profileManagedIds.add(id)
+            }
 
-            if (Array.isArray(profileDoc)) {
-              const backupLlm = backupDoc.findLast(item => item && item.id === 'llm-pi-ai' && Object.hasOwn(item, 'config'))
-              if (backupLlm) {
-                let targetLlm = profileDoc.find(item => item && item.id === 'llm-pi-ai')
-                if (!targetLlm) {
-                  targetLlm = { id: 'llm-pi-ai' }
-                  profileDoc.push(targetLlm)
-                }
-                targetLlm.config = structuredClone(backupLlm.config)
-              }
-
+            if (Array.isArray(profileUserDoc)) {
               const managedDesktopIds = new Set([
                 'directory-picker',
                 'directory-picker-desktop-host',
@@ -1182,11 +1234,36 @@ export function registerExtensionIpc({
                 'authorization',
                 'llm-pi-ai',
                 'llm-deepseek',
+                ...backupManagedIds,
+                ...profileManagedIds,
               ])
 
-              for (const item of backupDoc) {
+              const backupLlm = backupFullDoc.findLast(item => item && item.id === 'llm-pi-ai' && Object.hasOwn(item, 'config'))
+              const updatedManagedSections = profileSplit.sections.map((section) => {
+                if (!backupLlm || section.startMarker !== DESKTOP_PATCH_START) return section.text
+                let bodyDoc
+                try { bodyDoc = parse(section.body) } catch {}
+                if (!Array.isArray(bodyDoc)) return section.text
+                const targetLlm = bodyDoc.find(item => item && item.id === 'llm-pi-ai')
+                if (!targetLlm) return section.text
+                targetLlm.config = structuredClone(backupLlm.config)
+                return `${section.startMarker}\n${stringify(bodyDoc)}${section.endMarker}\n`
+              })
+
+              if (backupLlm && !profileManagedIds.has('llm-pi-ai')) {
+                let targetLlm = profileUserDoc.find(item => item && item.id === 'llm-pi-ai')
+                if (!targetLlm) {
+                  targetLlm = { id: 'llm-pi-ai' }
+                  profileUserDoc.push(targetLlm)
+                }
+                targetLlm.config = structuredClone(backupLlm.config)
+              }
+
+              const userItems = Array.isArray(backupUserDoc) ? backupUserDoc : []
+              for (const item of userItems) {
                 if (!item || !item.id || item.id === 'llm-pi-ai') continue
-                const existingItem = profileDoc.find(target => target && target.id === item.id)
+                if (managedDesktopIds.has(item.id)) continue
+                const existingItem = profileUserDoc.find(target => target && target.id === item.id)
                 if (existingItem) {
                   if (item.config && typeof item.config === 'object') {
                     existingItem.config = {
@@ -1194,12 +1271,14 @@ export function registerExtensionIpc({
                       ...item.config,
                     }
                   }
-                } else if (!managedDesktopIds.has(item.id)) {
-                  profileDoc.push(item)
+                } else {
+                  profileUserDoc.push(item)
                 }
               }
 
-              await writeFile(profilePatchPath, stringify(profileDoc), 'utf8')
+              const renderedUser = profileUserDoc.length > 0 ? stringify(profileUserDoc) : ''
+              const nextContent = joinPatchFragments(...updatedManagedSections, renderedUser)
+              await writeFile(profilePatchPath, nextContent, 'utf8')
             }
           }
         }

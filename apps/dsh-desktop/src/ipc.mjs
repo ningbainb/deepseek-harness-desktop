@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { lstat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
+import { basename, isAbsolute, resolve } from 'node:path'
 
 import {
   DESKTOP_ERROR_CODES,
@@ -527,6 +527,7 @@ export function registerDesktopIpc({
   getRuntimeOrigin = () => undefined,
   getWorkspaceFileOpenToken = () => undefined,
   openWorkspaceTarget = openWorkspaceFile,
+  isAllowedDragPath,
   conversationImportService,
   openConversationImport,
   pickProjectDirectory,
@@ -841,7 +842,10 @@ export function registerDesktopIpc({
   })
   handle('desktop:conversation-import-batch-preview', [main, extensions], async (_event, _surface, options) => {
     if (!conversationImportService) throw new Error('conversation import service is unavailable')
-    return await conversationImportService.createBatchPreviewPlan(options || {})
+    const safeOptions = options && typeof options === 'object'
+      ? Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'sourceRoots'))
+      : {}
+    return await conversationImportService.createBatchPreviewPlan(safeOptions)
   })
   const batchImportNotifications = new WeakMap()
   handle('desktop:conversation-import-batch-confirm', [main, extensions], async (_event, _surface, planId) => {
@@ -871,22 +875,45 @@ export function registerDesktopIpc({
     return await conversationImportService.searchContent(query, { scoped: options?.scoped === true })
   })
   handle('desktop:drag-file', [main, extensions], async (event, _surface, rawPath) => {
-    if (typeof rawPath !== 'string' || rawPath.length === 0) return false
+    if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.includes('\0')) return false
+    if (/^(\\\\|\/\/)/u.test(rawPath) || !isAbsolute(rawPath)) return false
     const cleanPath = resolve(rawPath)
+    if (/^(\\\\|\/\/)/u.test(cleanPath)) return false
+    let canonicalPath
     try {
       const stat = await lstat(cleanPath)
-      if (!stat.isFile() && !stat.isDirectory()) return false
+      if (!stat.isFile() || stat.isSymbolicLink()) return false
+      canonicalPath = await realpath(cleanPath)
+      if (/^(\\\\|\/\/)/u.test(canonicalPath)) return false
+      const realStat = await lstat(canonicalPath)
+      if (!realStat.isFile()) return false
     } catch {
       return false
+    }
+    const lowerName = basename(canonicalPath).toLowerCase()
+    if (lowerName === '.credentials.yaml' || lowerName === '.credentials.yml'
+      || lowerName === '.env' || lowerName.startsWith('.env.')) {
+      return false
+    }
+    const normalizedSegments = canonicalPath.split(/[\\/]+/u).map(segment => segment.toLowerCase())
+    if (normalizedSegments.includes('.ssh') && /^(?:id_(?:rsa|dsa|ecdsa|ed25519)|config|authorized_keys|known_hosts)/u.test(lowerName)) {
+      return false
+    }
+    if (typeof isAllowedDragPath === 'function') {
+      try {
+        if (!(await isAllowedDragPath(canonicalPath))) return false
+      } catch {
+        return false
+      }
     }
     let icon = ''
     try {
       if (typeof app?.getFileIcon === 'function') {
-        icon = await app.getFileIcon(cleanPath)
+        icon = await app.getFileIcon(canonicalPath)
       }
     } catch {}
     try {
-      event.sender.startDrag({ file: cleanPath, icon })
+      event.sender.startDrag({ file: canonicalPath, icon })
       return true
     } catch {
       return false

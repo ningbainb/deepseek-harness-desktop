@@ -150,7 +150,12 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
   let heartbeatTimer: NodeJS.Timeout | undefined
 
   const push = (subscriber: Subscriber, payload: unknown): void => {
-    subscriber.res.write(`event: change\ndata: ${JSON.stringify(payload)}\n\n`)
+    if (!subscribers.has(subscriber) || subscriber.res.writableEnded || subscriber.res.destroyed) return
+    try {
+      subscriber.res.write(`event: change\ndata: ${JSON.stringify(payload)}\n\n`)
+    } catch {
+      subscribers.delete(subscriber)
+    }
   }
 
   // One PollGuard owns the whole poll lifecycle: at most one status round
@@ -161,11 +166,12 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
   // wedge the loop forever.
   const runPoll = async (): Promise<void> => {
     await Promise.all([...subscribers].map(async (subscriber) => {
+      let timer: NodeJS.Timeout | undefined
       try {
         const status = await Promise.race([
           service.status(subscriber.path),
           new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('git status timed out')), STATUS_TIMEOUT_MS)
+            timer = setTimeout(() => reject(new Error('git status timed out')), STATUS_TIMEOUT_MS)
           }),
         ])
         const key = status === null ? 'no-repo' : `${status.root}|${status.branch}|${status.head}`
@@ -174,6 +180,8 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
         push(subscriber, { path: subscriber.path, status })
       } catch (error: unknown) {
         ctx.logger.warn(`dsh-git-graph: status poll failed for ${subscriber.path}: ${String(error)}`)
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
       }
     }))
   }
@@ -285,7 +293,17 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
     guard.start()
     if (heartbeatTimer === undefined) {
       heartbeatTimer = setInterval(() => {
-        for (const current of subscribers) current.res.write(': ping\n\n')
+        for (const current of [...subscribers]) {
+          if (current.res.writableEnded || current.res.destroyed) {
+            subscribers.delete(current)
+            continue
+          }
+          try {
+            current.res.write(': ping\n\n')
+          } catch {
+            subscribers.delete(current)
+          }
+        }
       }, HEARTBEAT_INTERVAL_MS)
     }
     req.on('close', () => {

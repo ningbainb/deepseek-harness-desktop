@@ -13,9 +13,10 @@ function controlledWorkers(t) {
   const workers = []
   const original = threads.Worker
   threads.Worker = class extends EventEmitter {
-    constructor(_url, { workerData }) {
+    constructor(_url, { workerData, env }) {
       super()
       this.entries = workerData.entries
+      this.env = env
       workers.push(this)
     }
     async terminate() { this.stopped = true }
@@ -123,4 +124,38 @@ test('a timeout retry reads only missing packages and retains earlier batches th
   assert.equal(workers[2].entries.length, 2)
   source.dispose()
   await replacement
+})
+
+test('display worker forwards allowlisted OS temp/cache vars without leaking secrets', async t => {
+  const workers = controlledWorkers(t)
+  const saved = {
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    TEMP: process.env.TEMP,
+    TMP: process.env.TMP,
+    SystemRoot: process.env.SystemRoot,
+    DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.LOCALAPPDATA = 'C:\\Users\\test\\AppData\\Local'
+  process.env.TEMP = 'C:\\Users\\test\\Temp'
+  process.env.TMP = 'C:\\Users\\test\\Temp'
+  process.env.SystemRoot = 'C:\\Windows'
+  process.env.DEEPSEEK_API_KEY = 'sk-should-not-leak'
+  const { modules, entries } = sourceTree(tmpdir())
+  const source = createSourceDisplayLookup({ packageOf: () => undefined }, modules)
+  t.after(() => source.dispose())
+  const pending = source.prepare({ entries })
+  assert.equal(workers.length, 1)
+  assert.equal(workers[0].env.LOCALAPPDATA, 'C:\\Users\\test\\AppData\\Local')
+  assert.equal(workers[0].env.TEMP, 'C:\\Users\\test\\Temp')
+  assert.equal(workers[0].env.TMP, 'C:\\Users\\test\\Temp')
+  assert.equal(workers[0].env.SystemRoot, 'C:\\Windows')
+  assert.equal(Object.hasOwn(workers[0].env, 'DEEPSEEK_API_KEY'), false)
+  workers[0].emit('message', { records: {}, roots: {}, complete: true })
+  await pending
 })

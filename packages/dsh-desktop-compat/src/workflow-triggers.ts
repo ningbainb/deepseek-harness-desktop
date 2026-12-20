@@ -21,6 +21,7 @@ import { SessionId, type SessionStore } from '@deepseek-ai/dsh-session'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { routineScope } from './personal-routines.ts'
+import { isLoopbackRequest } from './loopback-request.ts'
 import { normalizeWatchPage, publicWatchUrl, watchContentHash } from './web-change-watch-content.ts'
 import { createWebChangeTransport } from './web-change-watch-transport.ts'
 
@@ -112,13 +113,26 @@ interface ApprovalService {
 }
 
 interface PersonalRoutineCreator {
-  create?: (input: {
-    owner: string
-    title: string
-    prompt: string
-    cron: string
-    timezone?: string
-  }) => Promise<unknown>
+  create?: (
+    owner: string,
+    args: {
+      title: string
+      prompt: string
+      time: string
+      timezone?: string
+    },
+    signal: AbortSignal,
+  ) => Promise<{ taskId: string; nextRunAt: number; timezone: string }>
+}
+
+function dailyTimeFromCron(cron: string): string | undefined {
+  const match = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/u.exec(cron.trim())
+  if (!match) return undefined
+  const minute = Number(match[1])
+  const hour = Number(match[2])
+  if (!Number.isInteger(minute) || minute < 0 || minute > 59) return undefined
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return undefined
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
 
 const HTTPS_URL_RE = /https:\/\/[^\s"'`<>()[\]，。；！]+/iu
@@ -379,8 +393,10 @@ function savePersistedWorkflows(filePath: string, specs: readonly PilotWorkflowS
   }
 }
 
-function isLoopback(address: string | undefined): boolean {
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+function isJsonContentType(request: IncomingMessage): boolean {
+  const raw = request.headers?.['content-type']
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && value.toLowerCase().trimStart().startsWith('application/json')
 }
 
 function sendJson(response: ServerResponse, status: number, payload: unknown): void {
@@ -668,7 +684,29 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
       }))
       await agent.whenIdle()
       await sessions?.flush?.(agent.session).catch(() => {})
-      outcome = 'succeeded'
+      const sessionQuery = ctx.get('sessionQuery' as never, false) as {
+        readSession?(id: unknown): Promise<{ events?: ReadonlyArray<{ type?: string; data?: { reason?: { kind?: string; message?: string; error?: string } } }> }>
+      } | undefined
+      if (typeof sessionQuery?.readSession === 'function' && agent.session?.id !== undefined) {
+        const transcript = await sessionQuery.readSession(agent.session.id)
+        const events = transcript?.events ?? []
+        let terminal: { kind?: string; message?: string; error?: string } | undefined
+        for (let idx = events.length - 1; idx >= 0; idx -= 1) {
+          const event = events[idx]
+          if (event?.type === 'turn/end') {
+            terminal = event.data?.reason
+            break
+          }
+        }
+        if (terminal?.kind === 'error' || terminal?.kind === 'aborted' || terminal?.kind === 'max-tokens') {
+          outcome = 'failed'
+          errorMessage = terminal.message ?? terminal.error ?? `Turn ended with ${terminal.kind}`
+        } else {
+          outcome = 'succeeded'
+        }
+      } else {
+        outcome = 'succeeded'
+      }
     } catch (error) {
       outcome = 'failed'
       errorMessage = error instanceof Error ? error.message : String(error)
@@ -928,8 +966,8 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     routeDisposers.push(webServer.register({
       kind: 'exact',
       path: PILOT_WORKFLOWS_PATH,
-      handler(request, response) {
-        if (!isLoopback(request.socket?.remoteAddress)) { sendJson(response, 403, { ok: false }); return }
+      handler(request, response, peer) {
+        if (peer?.principal.kind !== 'owner' || !isLoopbackRequest(request)) { sendJson(response, 403, { ok: false }); return }
         if (request.method !== 'GET') { sendJson(response, 405, { ok: false }); return }
         sendJson(response, 200, {
           ok: true,
@@ -942,9 +980,10 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     routeDisposers.push(webServer.register({
       kind: 'exact',
       path: PILOT_WORKFLOWS_APPROVE_PATH,
-      async handler(request, response) {
-        if (!isLoopback(request.socket?.remoteAddress)) { sendJson(response, 403, { ok: false }); return }
+      async handler(request, response, peer) {
+        if (peer?.principal.kind !== 'owner' || !isLoopbackRequest(request)) { sendJson(response, 403, { ok: false }); return }
         if (request.method !== 'POST') { sendJson(response, 405, { ok: false }); return }
+        if (!isJsonContentType(request)) { sendJson(response, 415, { ok: false, error: 'unsupported-media-type' }); return }
         try {
           const body = await readJsonBody(request) as Record<string, unknown>
           const workflowId = typeof body.workflowId === 'string' && body.workflowId.trim() ? body.workflowId.trim() : undefined
@@ -975,9 +1014,10 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
     routeDisposers.push(webServer.register({
       kind: 'exact',
       path: PILOT_WORKFLOWS_SYNC_PATH,
-      async handler(request, response) {
-        if (!isLoopback(request.socket?.remoteAddress)) { sendJson(response, 403, { ok: false }); return }
+      async handler(request, response, peer) {
+        if (peer?.principal.kind !== 'owner' || !isLoopbackRequest(request)) { sendJson(response, 403, { ok: false }); return }
         if (request.method !== 'POST') { sendJson(response, 405, { ok: false }); return }
+        if (!isJsonContentType(request)) { sendJson(response, 415, { ok: false, error: 'unsupported-media-type' }); return }
         try {
           const body = await readJsonBody(request) as Record<string, unknown>
           const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim().slice(0, 80) : undefined
@@ -1042,6 +1082,7 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
           workflows: { type: 'array', items: { type: 'object', additionalProperties: true } },
           armed: { type: 'boolean' },
           removed: { type: 'boolean' },
+          error: { type: 'string' },
         },
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -1086,12 +1127,23 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
       if (spec.trigger.kind === 'cron' && spec.trigger.cron) {
         const routines = ctx.get('taskBoardPersonalRoutines' as never, false) as PersonalRoutineCreator | undefined
         if (typeof routines?.create === 'function') {
-          await routines.create({
-            owner: scope.principalId,
-            title: spec.title,
-            prompt: spec.prompt,
-            cron: spec.trigger.cron,
-          }).catch(() => undefined)
+          const time = dailyTimeFromCron(spec.trigger.cron)
+          if (!time) {
+            return { workflow: toRecord(spec), armed: false, error: 'cron schedule cannot be registered as a daily HH:MM personal routine' }
+          }
+          try {
+            await routines.create(scope.principalId, {
+              title: spec.title,
+              prompt: spec.prompt,
+              time,
+            }, exec.signal)
+          } catch (error) {
+            return {
+              workflow: toRecord(spec),
+              armed: false,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          }
         }
       }
       return { workflow: toRecord(spec), armed: true }

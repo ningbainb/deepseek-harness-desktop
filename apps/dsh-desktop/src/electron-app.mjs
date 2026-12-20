@@ -4,7 +4,7 @@ import { createDesktopProviderHostReader } from './runtime-privacy-provider-host
 import { isModelCatalogPath } from './model-catalog-route.mjs'
 import { spawnSync } from 'node:child_process'
 import { homedir, release as osRelease } from 'node:os'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1657,7 +1657,7 @@ export async function startElectronApp(metadata) {
     })
     let lockfileSha256 = knownGood.lockfile.sha256
     if (!app.isPackaged) {
-      const currentLockfileSha256 = sha256(await readFile(developmentLockfilePath))
+      const currentLockfileSha256 = createHash('sha256').update(await readFile(developmentLockfilePath)).digest('hex')
       if (currentLockfileSha256 !== knownGood.lockfile.sha256) {
         throw new Error('development lockfile does not match known-good Runtime evidence; regenerate the Runtime support artifacts')
       }
@@ -2383,7 +2383,12 @@ export async function startElectronApp(metadata) {
         // Only the current workbench owns this local view. Never queue a launch
         // for a replacement document or fall through to the settings dock.
         if (!mainWindow || mainWindow.isDestroyed() || runtimeProvider.status.state !== 'ready') return
-        const page = new URL(mainWindow.webContents.getURL())
+        let page
+        try {
+          page = new URL(mainWindow.webContents.getURL())
+        } catch {
+          return
+        }
         if (page.protocol !== 'dsh-runtime:' || page.host !== 'app' || page.searchParams.has('desktop-dock-setting')) return
         mainWindow.webContents.send('desktop:whale-island-open', action.slice('whale-'.length))
         return
@@ -2721,18 +2726,35 @@ export async function startElectronApp(metadata) {
         }
         return result
       },
-      setRecording: (recording) => {
-        const nextRecording = recording === true
-        const state = screenshotSelection.setRecording(nextRecording)
-        if (nextRecording) {
-          const dockWindow = desktopWindowFactory.extensionWindow
-          if (dockWindow && !dockWindow.isDestroyed()) {
-            dockWindow.once('closed', () => { screenshotSelection.setRecording(false) })
-            dockWindow.once('blur', () => { screenshotSelection.setRecording(false) })
+      setRecording: (() => {
+        let recordingDockWindow
+        const stopRecording = () => {
+          if (recordingDockWindow) {
+            recordingDockWindow.off?.('closed', stopRecording)
+            recordingDockWindow.off?.('blur', stopRecording)
+            recordingDockWindow = undefined
           }
+          screenshotSelection.setRecording(false)
         }
-        return state
-      },
+        return (recording) => {
+          const nextRecording = recording === true
+          if (recordingDockWindow) {
+            recordingDockWindow.off?.('closed', stopRecording)
+            recordingDockWindow.off?.('blur', stopRecording)
+            recordingDockWindow = undefined
+          }
+          const state = screenshotSelection.setRecording(nextRecording)
+          if (nextRecording) {
+            const dockWindow = desktopWindowFactory.extensionWindow
+            if (dockWindow && !dockWindow.isDestroyed()) {
+              recordingDockWindow = dockWindow
+              dockWindow.once('closed', stopRecording)
+              dockWindow.once('blur', stopRecording)
+            }
+          }
+          return state
+        }
+      })(),
     }),
     pluginRecovery,
     presetService,
@@ -3440,6 +3462,11 @@ export async function startElectronApp(metadata) {
       runtimeProtocolLifecycle.resume()
       unregisterRuntimeStreamIpc.resume()
       await unregisterExtensionIpc.resume()
+      try {
+        await lanGateway.start()
+      } catch (error) {
+        await logStore.append(`[shutdown] lan gateway resume failed: ${String(error?.message ?? error)}`)
+      }
     },
     startRuntime: () => runtimeProvider.start(),
     log: (message) => logStore.append(`[shutdown] ${message}`),

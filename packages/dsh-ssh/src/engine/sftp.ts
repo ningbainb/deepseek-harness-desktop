@@ -4,7 +4,7 @@
  * released exactly once so sshd's MaxSessions cap is never exhausted.
  */
 
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { dirname, join, relative, resolve as resolvePath } from 'node:path'
 import type { FileEntryWithStats, Stats } from 'ssh2'
@@ -14,18 +14,32 @@ import { receiveSftpFile, sendSftpFile } from './sftp-copy.ts'
 import { withSftp, type SftpRequest, type SftpSession } from './sftp-session.ts'
 import { commitStagedDownload } from './staged-download.ts'
 
-/** Walk a local directory, collecting relative paths of every file. */
+const MAX_WALK_DEPTH = 64
+
+/** Walk a local directory, collecting relative paths of every regular file without following symlinks. */
 export function walkLocalDir(root: string): string[] {
   const files: string[] = []
-  const visit = (dir: string): void => {
+  const visited = new Set<string>()
+  const rootStat = lstatSync(root)
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return files
+  visited.add(`${rootStat.dev}:${rootStat.ino}`)
+  const visit = (dir: string, depth: number): void => {
+    if (depth > MAX_WALK_DEPTH) return
     for (const name of readdirSync(dir)) {
       const full = join(dir, name)
-      const stat = statSync(full)
-      if (stat.isDirectory()) visit(full)
-      else if (stat.isFile()) files.push(relative(root, full).split(/[\\/]/).join('/'))
+      const stat = lstatSync(full)
+      if (stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) {
+        const key = `${stat.dev}:${stat.ino}`
+        if (visited.has(key)) continue
+        visited.add(key)
+        visit(full, depth + 1)
+      } else if (stat.isFile()) {
+        files.push(relative(root, full).split(/[\\/]/).join('/'))
+      }
     }
   }
-  visit(root)
+  visit(root, 0)
   return files
 }
 

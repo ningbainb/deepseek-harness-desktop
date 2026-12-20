@@ -440,3 +440,82 @@ test('aborting an upload unblocks the request reader and rejects with the caller
   assert.equal(cancelled, reason)
   assert.equal(body.locked, false)
 })
+
+test('duplex disconnect and server close suppress disconnect noise while keeping host and frame errors visible', async t => {
+  const identity = createRuntimePipeIdentity()
+  const failures = []
+  const opened = Promise.withResolvers()
+  const server = await createRuntimePipeServer({
+    identity, profile: 'desktop', runtimeVersion: 'test',
+    fetch: async () => new Response('ok'),
+    openStream: async function * () {},
+    onFailure: diagnostic => failures.push(diagnostic),
+    openDuplex: async function * (endpoint, _payload, input, signal) {
+      if (endpoint === 'host-error') throw new Error('boom')
+      if (endpoint === 'wait-close') {
+        opened.resolve()
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }
+      for await (const value of input) yield value
+    },
+  })
+  t.after(() => server.close().catch(() => {}))
+
+  // (a) Aborting client during active duplex-open emits no failure diagnostic
+  const client = new RuntimePipeClient(identity)
+  const waitController = new AbortController()
+  const waiting = client.openDuplex('wait-close', {}, waitController.signal)
+  const iter = waiting[Symbol.asyncIterator]()
+  const nextItem = iter.next()
+  await opened.promise
+  waitController.abort(new Error('client closed'))
+  await assert.rejects(nextItem)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.deepEqual(failures, [])
+
+  // (b) Invalid duplex input frame still triggers onFailure
+  const badSocket = createConnection(identity.address)
+  t.after(() => badSocket.destroy())
+  const read = createFrameReader(badSocket)
+  await writeFrame(badSocket, {
+    type: 'hello', protocolVersion: RUNTIME_PIPE_PROTOCOL_VERSION, token: identity.token, generation: identity.generation,
+  })
+  await read()
+  await writeFrame(badSocket, { type: 'duplex-open', endpoint: 'echo', payload: {} })
+  await writeFrame(badSocket, { type: 'not-a-valid-frame' })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.ok(failures.some(item => item.operation === 'duplex-open'))
+
+  // (c) Real host error still triggers onFailure
+  failures.length = 0
+  const failing = client.openDuplex('host-error', {})
+  await assert.rejects(failing[Symbol.asyncIterator]().next(), /transport\/host-failure/u)
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0].code, 'transport/host-failure')
+  assert.equal(failures[0].operation, 'duplex-open')
+
+  // (d) server.close() during active duplex-open emits no failure diagnostic
+  failures.length = 0
+  const openedForClose = Promise.withResolvers()
+  const server2Identity = createRuntimePipeIdentity()
+  const server2 = await createRuntimePipeServer({
+    identity: server2Identity, profile: 'desktop', runtimeVersion: 'test',
+    fetch: async () => new Response('ok'),
+    openStream: async function * () {},
+    onFailure: diagnostic => failures.push(diagnostic),
+    openDuplex: async function * (_endpoint, _payload, input) {
+      openedForClose.resolve()
+      for await (const value of input) yield value
+    },
+  })
+  const client2 = new RuntimePipeClient(server2Identity)
+  const d2 = client2.openDuplex('hold', {})
+  const d2Next = d2[Symbol.asyncIterator]().next()
+  await openedForClose.promise
+  await server2.close()
+  await assert.rejects(d2Next)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.deepEqual(failures, [])
+})

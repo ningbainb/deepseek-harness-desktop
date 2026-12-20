@@ -558,7 +558,7 @@ export function runPnpm({
       signal?.removeEventListener?.('abort', onAbort)
       reject(error)
     })
-    child.once('exit', (code) => {
+    child.once('close', (code) => {
       if (timer) clearTimeout(timer)
       signal?.removeEventListener?.('abort', onAbort)
       if (code === 0) resolve(output)

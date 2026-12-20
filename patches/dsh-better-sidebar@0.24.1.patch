@@ -74,8 +74,10 @@ index 5e5a820..9694cca 100644
  				diagnostics: member.error === void 0 ? [] : [member.error]
 @@ -16196,11 +16231,11 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
  				}), props.members.map((member) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Pill, {
- 					className: clsx(tasks_graph_module_css_default.taskOwnerPill, props.owner === member.name && tasks_graph_module_css_default.taskOwnerPillActive),
- 					active: props.owner === member.name,
+-					className: clsx(tasks_graph_module_css_default.taskOwnerPill, props.owner === member.name && tasks_graph_module_css_default.taskOwnerPillActive),
+-					active: props.owner === member.name,
++					className: clsx(tasks_graph_module_css_default.taskOwnerPill, (props.owner === (member.assignmentId ?? member.name) || props.owner === member.name) && tasks_graph_module_css_default.taskOwnerPillActive),
++					active: props.owner === (member.assignmentId ?? member.name) || props.owner === member.name,
  					disabled: props.disabled,
  					onClick: () => {
 -						props.onPick(member.name);
@@ -248,8 +250,10 @@ index 316d8b4..8e6a874 100644
  				diagnostics: member.error === void 0 ? [] : [member.error]
 @@ -16196,11 +16231,11 @@ Mode: this is a continuable side conversation. Your answers stay in this side th
  				}), props.members.map((member) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Pill, {
- 					className: clsx(tasks_graph_module_css_default.taskOwnerPill, props.owner === member.name && tasks_graph_module_css_default.taskOwnerPillActive),
- 					active: props.owner === member.name,
+-					className: clsx(tasks_graph_module_css_default.taskOwnerPill, props.owner === member.name && tasks_graph_module_css_default.taskOwnerPillActive),
+-					active: props.owner === member.name,
++					className: clsx(tasks_graph_module_css_default.taskOwnerPill, (props.owner === (member.assignmentId ?? member.name) || props.owner === member.name) && tasks_graph_module_css_default.taskOwnerPillActive),
++					active: props.owner === (member.assignmentId ?? member.name) || props.owner === member.name,
  					disabled: props.disabled,
  					onClick: () => {
 -						props.onPick(member.name);
@@ -669,8 +673,10 @@ index 8a06c70..dbf6567 100644
 @@ -85,11 +85,11 @@ function OwnerPicker(props: {
          <Pill
            key={member.id}
-           className={clsx(css.taskOwnerPill, props.owner === member.name && css.taskOwnerPillActive)}
-           active={props.owner === member.name}
+-          className={clsx(css.taskOwnerPill, props.owner === member.name && css.taskOwnerPillActive)}
+-          active={props.owner === member.name}
++          className={clsx(css.taskOwnerPill, (props.owner === (member.assignmentId ?? member.name) || props.owner === member.name) && css.taskOwnerPillActive)}
++          active={props.owner === (member.assignmentId ?? member.name) || props.owner === member.name}
            disabled={props.disabled}
 -          onClick={() => { props.onPick(member.name) }}
 +          onClick={() => { props.onPick(member.assignmentId ?? member.name) }}

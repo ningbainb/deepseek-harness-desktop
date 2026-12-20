@@ -127,7 +127,7 @@ export function createDesktopConfigEditor(ConfigEditor) {
       }
       const update = (method, entry, change) => {
         const target = targetFor(entry)
-        const providerEdit = target.options.id === 'llm-pi-ai' && target.options.name === '@deepseek-ai/dsh-llm-pi-ai'
+        const providerEdit = target?.options?.id === 'llm-pi-ai' && target?.options?.name === '@deepseek-ai/dsh-llm-pi-ai'
         return method.call(this, target, providerEdit ? retainCatalogReset(change) : change)
       }
       this.edit = async (entry, change) => update(super.edit, entry, change)

@@ -108,11 +108,15 @@ const INTERACTIVE_BRIDGE = String.raw `
 const BRIDGE_CLOSE = String.raw `
   window.addEventListener('message', event => {
     const { data } = event;
-    if (event.source !== owner || data?.channel !== channel || data.token !== token || data.type !== 'theme') return;
-    const { scheme, tokens } = data.theme;
+    if (event.source !== owner || data?.channel !== channel || data.type !== 'theme') return;
+    const theme = data.theme;
+    if (!theme || typeof theme !== 'object' || (theme.scheme !== 'light' && theme.scheme !== 'dark')
+        || !theme.tokens || typeof theme.tokens !== 'object' || Array.isArray(theme.tokens)) return;
     const root = document.documentElement;
-    root.style.colorScheme = scheme;
-    for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
+    root.style.colorScheme = theme.scheme;
+    for (const [name, value] of Object.entries(theme.tokens)) {
+      if (typeof value === 'string') root.style.setProperty(name, value);
+    }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -192,6 +196,6 @@ export function readArtifactFrameMessage(event, source, token) {
         }
     }
 }
-export function sendArtifactTheme(frame, token, theme) {
-    frame?.postMessage({ channel: CHANNEL, token, type: 'theme', theme }, '*');
+export function sendArtifactTheme(frame, theme) {
+    frame?.postMessage({ channel: CHANNEL, type: 'theme', theme }, '*');
 }

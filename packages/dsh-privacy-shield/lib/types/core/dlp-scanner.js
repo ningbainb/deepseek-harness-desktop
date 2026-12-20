@@ -31,7 +31,7 @@ export function scanDlp(text, rules = defaultRules) {
     collect('privateKeys', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[ \t]*(?:\r?\n|\\(?:r\\)?n)[ \t]*[A-Za-z0-9+/]{16,}={0,2}(?:[ \t]*(?:\r?\n|\\(?:r\\)?n)[ \t]*[A-Za-z0-9+/]{16,}={0,2})*/g);
     collect('connectionStrings', /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis(?:s)?|amqps?|mssql):\/\/[^\s/@:]+:[^\s/@]+@[^\s"'<>]+/gi);
     collect('apiKeys', /\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{24,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{12,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|mfa\.[\w-]{20,}|[A-Za-z0-9_-]{24,28}\.[\w-]{6}\.[\w-]{25,})\b/g);
-    collect('apiKeys', /(?<=\b(?:api[_-]?key|token|secret|password|authorization|cloudflare_api_token)\s{0,8}[:=]\s{0,8}["']?(?:Bearer )?)[\w.+/=-]{12,}/gi, (value, index) => !isDocumentationPlaceholder(text, index, value) && !isEnvironmentReference(text, index, value));
+    collect('apiKeys', /(?<=\b(?:api[_-]?key|token|secret|password|authorization|cloudflare_api_token)["']?\s{0,8}[:=]\s{0,8}["']?(?:Bearer )?)[\w.+/=-]{12,}/gi, (value, index) => !isDocumentationPlaceholder(text, index, value) && !isEnvironmentReference(text, index, value));
     collect('highEntropy', /[A-Za-z0-9_+/=-]{24,}/g, s => /[a-zA-Z]/.test(s) && /\d/.test(s) && entropy(s) >= 4.4);
     collect('piiAndInternalNet', /\b(?:1[3-9]\d{9}|\d{17}[\dXx]|(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2})\b/g, s => !s.includes('.') || s.split('.').every(n => Number(n) <= 255));
     const merged = [];

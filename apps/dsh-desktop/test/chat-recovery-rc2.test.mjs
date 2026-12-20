@@ -213,6 +213,69 @@ test('Retry follows the intended child during overlapping RC1 main-view referenc
     ['retain', id], ['release', id]])
 })
 
+test('Edit and retry wait for overlapping source mainView release, but still reject return-to-source or unrelated 3rd overlap', async () => {
+  // 1. createSubmitEdit waits for source release
+  {
+    const state = fixture()
+    state.navigation.openSession = child => {
+      state.actions.push(['navigate', child])
+      state.list.byId[child].retainedBy.mainView = 1
+      setTimeout(() => {
+        state.select(child)
+        state.listListener?.()
+      }, 15)
+    }
+    const submit = wiring.createSubmitEdit(state.sessions, state.workspaces, state.navigation)
+    await submit({ sessionId: 'source', forkAtSeq: 10, editedText: 'after overlap' })
+    assert.deepEqual(state.actions.map(([kind]) => kind), ['fork', 'navigate', 'retain', 'prompt', 'release'])
+  }
+
+  // 2. createRetryPorts waits for source release
+  {
+    const state = fixture()
+    const ports = wiring.createRetryPorts(state.sessions, state.workspaces, state.conversations, state.navigation)
+    const id = await ports.fork({ sessionId: 'source', atSeq: 4, increaseTitle: false })
+    state.navigation.openSession = child => {
+      state.list.byId[child].retainedBy.mainView = 1
+      setTimeout(() => {
+        state.select(child)
+        state.listListener?.()
+      }, 15)
+    }
+    ports.open(id)
+    const result = await ports.prompt(id, 'retry after overlap')
+    assert.equal(result.ok, true)
+  }
+
+  // 3. Returning to source during overlap still rejects
+  {
+    const state = fixture()
+    state.navigation.openSession = child => {
+      state.list.byId[child].retainedBy.mainView = 1
+      setTimeout(() => {
+        state.select('source')
+        state.listListener?.()
+      }, 15)
+    }
+    const submit = wiring.createSubmitEdit(state.sessions, state.workspaces, state.navigation)
+    await assert.rejects(submit({ sessionId: 'source', forkAtSeq: 10, editedText: 'must reject' }), /changed before recovery/)
+    assert.equal(state.activeReferences, 0)
+  }
+
+  // 4. Overlapping an unrelated 3rd mainView still rejects immediately
+  {
+    const state = fixture()
+    state.publish('third')
+    state.navigation.openSession = child => {
+      state.list.byId[child].retainedBy.mainView = 1
+      state.list.byId.third.retainedBy.mainView = 1
+    }
+    const submit = wiring.createSubmitEdit(state.sessions, state.workspaces, state.navigation)
+    await assert.rejects(submit({ sessionId: 'source', forkAtSeq: 10, editedText: 'must reject' }), /changed before recovery/)
+    assert.equal(state.activeReferences, 0)
+  }
+})
+
 test('A completed turn cannot leave its retry button locked by an old host countdown', () => {
   const pending = runInNewContext(
     `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; hostRetryPending`, { console },

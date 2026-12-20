@@ -125,14 +125,24 @@ interface ActiveAttempt {
   readonly startedAfterSeq: number
   readonly turn: number
   readonly step: number
-  readonly denominator: number
+  lastSeq: number
+}
+
+function nextSyntheticSeq(base: number, prevSeq: number, index: number): number {
+  const upper = base + 1
+  const safeIndex = Math.max(0, index)
+  const candidate = base + (safeIndex + 1) / (safeIndex + 1025)
+  if (candidate > prevSeq && candidate < upper) return candidate
+  const nudged = prevSeq + (upper - prevSeq) / 2
+  return nudged > prevSeq && nudged < upper ? nudged : prevSeq
 }
 
 function liveEvent(attempt: ActiveAttempt, index: number, time: number, chunk: StreamChunk): SessionWireEvent {
-  const fraction = (index + 1) / attempt.denominator
+  const seq = nextSyntheticSeq(attempt.startedAfterSeq, attempt.lastSeq, index)
+  attempt.lastSeq = seq
   return {
     type: 'assistant/chunk',
-    seq: attempt.startedAfterSeq + fraction,
+    seq,
     time,
     data: { turn: attempt.turn, step: attempt.step, chunk } as never,
     ignorable: true,
@@ -182,7 +192,7 @@ async function* followFrames(
           startedAfterSeq: active.startedAfterSeq,
           turn: active.turn,
           step: active.step,
-          denominator: expanded.length + 2,
+          lastSeq: active.startedAfterSeq,
         }
         attempts.set(String(active.attemptId), attempt)
         for (let index = 0; index < expanded.length; index += 1) {
@@ -203,7 +213,7 @@ async function* followFrames(
         startedAfterSeq: assistant.startedAfterSeq,
         turn: assistant.turn,
         step: assistant.step,
-        denominator: Number.MAX_SAFE_INTEGER,
+        lastSeq: assistant.startedAfterSeq,
       })
     } else if (assistant.type === 'chunk') {
       const attempt = attempts.get(attemptId)
@@ -224,6 +234,7 @@ async function* controlFrames(
   gateway: MobileGateway,
   sessionId: string,
   signal: AbortSignal,
+  onProjectionUpdate?: (sessionId: string, seq: number, changes: readonly { key: string; val: unknown }[]) => void,
 ): AsyncGenerator<MobileMuxFrame> {
   const stream = await gateway.stream({ namespace: 'session', method: 'control', args: {}, signal })
   for await (const value of stream) {
@@ -253,6 +264,7 @@ async function* controlFrames(
     if (legacy.type === 'queue' && legacy.items !== undefined) yield { type: 'session/queue', sessionId, items: legacy.items }
     else if (legacy.type === 'jobs' && legacy.jobs !== undefined) yield { type: 'session/jobs', sessionId, jobs: legacy.jobs }
     else if (frame.type === 'projection') {
+      onProjectionUpdate?.(sessionId, frame.seq, frame.changes)
       for (const change of frame.changes) {
         yield { type: 'session/projection', sessionId, key: change.key, value: change.val, seq: frame.seq }
       }
@@ -266,16 +278,42 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
     invoke: request => source.invoke({ ...request, peer }),
     stream: request => source.stream({ ...request, peer }),
   }
+  const MAX_CACHE_ENTRIES = 256
   const cursors = new Map<string, number>()
   const projections = new Map<string, SessionProjectionBaseline>()
+
+  function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
+    if (map.has(key)) map.delete(key)
+    map.set(key, value)
+    while (map.size > MAX_CACHE_ENTRIES) {
+      const oldest = map.keys().next().value
+      if (oldest === undefined) break
+      map.delete(oldest)
+    }
+  }
+
+  function applyProjectionChanges(sessionId: string, seq: number, changes: readonly { key: string; val: unknown }[]): void {
+    const existing = projections.get(sessionId)
+    if (existing === undefined) return
+    const nextValues: Record<string, unknown> = { ...existing.values }
+    for (const change of changes) {
+      if (change.val === null || change.val === undefined) delete nextValues[change.key]
+      else nextValues[change.key] = change.val
+    }
+    setBounded(projections, sessionId, {
+      ...existing,
+      asOfSeq: Math.max(existing.asOfSeq, seq),
+      values: nextValues as SessionProjectionBaseline['values'],
+    })
+  }
 
   async function snapshot(sessionId: string, maxMessages: number, signal?: AbortSignal): Promise<Extract<SessionFollowFrame, { type: 'snapshot' }>> {
     const value = await firstStreamValue<SessionFollowFrame>(gateway, 'session', 'follow', {
       request: { address: sessionAddress(sessionId), maxMessages },
     }, signal)
     if (value.type !== 'snapshot') throw new Error('session follow did not open with a snapshot')
-    cursors.set(sessionId, value.cursor)
-    projections.set(sessionId, value.projections)
+    setBounded(cursors, sessionId, value.cursor)
+    setBounded(projections, sessionId, value.projections)
     return value
   }
 
@@ -369,7 +407,15 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
         } catch { return failed(request.rpcId) }
       },
       async selectModel(request) {
-        try { return ok(request.rpcId, await invoke(gateway, 'session', 'selectModel', { request: request.payload })) } catch { return failed(request.rpcId) }
+        try {
+          const result = await invoke(gateway, 'session', 'selectModel', { request: request.payload })
+          const payload = isRecord(request.payload) ? request.payload : {}
+          const sessionId = typeof payload.sessionId === 'string'
+            ? payload.sessionId
+            : (isRecord(payload.address) && typeof payload.address.sessionId === 'string' ? payload.address.sessionId : '')
+          if (sessionId) projections.delete(sessionId)
+          return ok(request.rpcId, result)
+        } catch { return failed(request.rpcId) }
       },
       async rename(request) {
         try { return ok(request.rpcId, await invoke(gateway, 'session', 'rename', { request: request.payload })) } catch { return failed(request.rpcId) }
@@ -385,7 +431,7 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
         let index = 0
         for await (const payload of merge([
           followFrames(gateway, sessionId, signal),
-          controlFrames(gateway, sessionId, signal),
+          controlFrames(gateway, sessionId, signal, applyProjectionChanges),
         ])) {
           yield { rpcId: `${request.rpcId}-${String(index++)}`, payload }
         }

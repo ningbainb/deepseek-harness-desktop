@@ -225,24 +225,31 @@ async function writeResponseBody(source, response, signal) {
   const reader = source.body.getReader()
   try {
     for (;;) {
+      if (signal.aborted || response.destroyed || response.writableEnded) break
       const chunk = await reader.read()
-      if (chunk.done || signal.aborted || response.destroyed) break
+      if (chunk.done || signal.aborted || response.destroyed || response.writableEnded) break
       if (!response.write(Buffer.from(chunk.value))) {
         await new Promise((resolve, reject) => {
           const done = () => { cleanup(); resolve() }
           const failed = (error) => { cleanup(); reject(error) }
           const cleanup = () => {
             response.off('drain', done)
+            response.off('close', done)
             response.off('error', failed)
+            signal.removeEventListener('abort', done)
           }
           response.once('drain', done)
+          response.once('close', done)
           response.once('error', failed)
+          signal.addEventListener('abort', done, { once: true })
+          if (signal.aborted || response.destroyed || response.writableEnded) done()
         })
       }
     }
     if (!response.destroyed && !response.writableEnded) response.end()
   } finally {
-    if (signal.aborted) await reader.cancel(signal.reason).catch(() => {})
+    if (signal.aborted || response.destroyed) await reader.cancel(signal.reason).catch(() => {})
+    reader.releaseLock()
   }
 }
 
@@ -365,6 +372,15 @@ export class DesktopLanGateway {
     this.server = undefined
     this.sockets = new Set()
     this.listeners = new Set()
+    this.#lifecycleQueue = Promise.resolve()
+  }
+
+  #lifecycleQueue
+
+  #enqueueLifecycle(operation) {
+    const run = this.#lifecycleQueue.then(operation, operation)
+    this.#lifecycleQueue = run.catch(() => {})
+    return run
   }
 
   get availableAddresses() { return desktopLanAddresses(this.interfacesProvider()) }
@@ -400,30 +416,36 @@ export class DesktopLanGateway {
     }
   }
 
-  async configure(input) {
-    const detail = input?.enabled === true
-      ? this.config.enabled ? 'reconfigure' : 'enable'
-      : 'disable'
-    try {
-      const next = normalizeDesktopLanGatewayConfig(input, {
-        availableAddresses: this.availableAddresses,
-        requireAvailable: input?.enabled === true,
-      })
-      await this.stop()
-      this.config = await this.store.save(next)
-      if (this.config.enabled) await this.start()
-      else this.#publish()
-      const status = this.status
-      const outcome = status.state === 'error' ? 'failed' : 'succeeded'
-      try { this.recordFeatureEvent({ feature: 'local-lan', outcome, detail }) } catch {}
-      return status
-    } catch (error) {
-      try { this.recordFeatureEvent({ feature: 'local-lan', outcome: 'failed', detail }) } catch {}
-      throw error
-    }
+  configure(input) {
+    return this.#enqueueLifecycle(async () => {
+      const detail = input?.enabled === true
+        ? this.config.enabled ? 'reconfigure' : 'enable'
+        : 'disable'
+      try {
+        const next = normalizeDesktopLanGatewayConfig(input, {
+          availableAddresses: this.availableAddresses,
+          requireAvailable: input?.enabled === true,
+        })
+        await this.#stopLocked()
+        this.config = await this.store.save(next)
+        if (this.config.enabled) await this.#startLocked()
+        else this.#publish()
+        const status = this.status
+        const outcome = status.state === 'error' ? 'failed' : 'succeeded'
+        try { this.recordFeatureEvent({ feature: 'local-lan', outcome, detail }) } catch {}
+        return status
+      } catch (error) {
+        try { this.recordFeatureEvent({ feature: 'local-lan', outcome: 'failed', detail }) } catch {}
+        throw error
+      }
+    })
   }
 
-  async start() {
+  start() {
+    return this.#enqueueLifecycle(() => this.#startLocked())
+  }
+
+  async #startLocked() {
     if (!this.config.enabled || this.server !== undefined) return this.status
     const baseUrl = this.baseUrl
     if (baseUrl === undefined) {
@@ -467,7 +489,11 @@ export class DesktopLanGateway {
     return this.status
   }
 
-  async stop() {
+  stop() {
+    return this.#enqueueLifecycle(() => this.#stopLocked())
+  }
+
+  async #stopLocked() {
     const server = this.server
     this.server = undefined
     for (const socket of this.sockets) socket.destroy()
@@ -482,8 +508,10 @@ export class DesktopLanGateway {
     return this.status
   }
 
-  async dispose() {
-    await this.stop()
-    this.listeners.clear()
+  dispose() {
+    return this.#enqueueLifecycle(async () => {
+      await this.#stopLocked()
+      this.listeners.clear()
+    })
   }
 }

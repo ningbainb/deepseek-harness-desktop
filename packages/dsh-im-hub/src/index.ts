@@ -263,7 +263,12 @@ export function apply(ctx: Context, options: ApplyImHubOptions = {}): ImHubManag
   ctx.effect(() => hub.install(ctx))
   const mountWebServer = (webServer: WebServerLike): (() => void) => {
     if (typeof webServer.register === 'function') {
-      return webServer.register({ path: ROUTE_PREFIX, kind: 'prefix', handler: handleRequest }) ?? (() => {})
+      const stops = [
+        webServer.register({ path: `${ROUTE_PREFIX}/webhook/wecom`, kind: 'exact', auth: 'anonymous', handler: handleRequest }),
+        webServer.register({ path: `${ROUTE_PREFIX}/webhook/generic`, kind: 'exact', auth: 'anonymous', handler: handleRequest }),
+        webServer.register({ path: ROUTE_PREFIX, kind: 'prefix', auth: 'required', handler: handleRequest }),
+      ].filter((stop): stop is () => void => typeof stop === 'function')
+      return () => { for (const stop of stops) stop() }
     }
     const routes: Array<[string, string]> = [
       ['GET', `${ROUTE_PREFIX}/state`],

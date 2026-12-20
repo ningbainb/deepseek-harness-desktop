@@ -280,7 +280,7 @@ async function run(output) {
       for (const config of order) {
         const path = join(output, artifactName(config.id, fixture.id, repetition))
         try {
-          await exec(process.execPath, ['--experimental-transform-types', script, 'sample', config.id, fixture.id, String(repetition),
+          await exec(process.execPath, [script, 'sample', config.id, fixture.id, String(repetition),
             path, sources[config.cache].cache, sources[config.pipe].pipe, sources[config.memory].memory],
           { env, timeout: 45_000, windowsHide: true })
         } catch (error) {

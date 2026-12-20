@@ -26,6 +26,6 @@ type FrameMessage = {
     type: 'action';
 } & ArtifactActionRequest);
 export declare function readArtifactFrameMessage(event: Pick<MessageEvent<unknown>, 'source' | 'origin' | 'data'>, source: Window, token: string): FrameMessage | undefined;
-export declare function sendArtifactTheme(frame: Window | null | undefined, token: string, theme: ArtifactTheme): void;
+export declare function sendArtifactTheme(frame: Window | null | undefined, theme: ArtifactTheme): void;
 export {};
 //# sourceMappingURL=frame-document.d.ts.map

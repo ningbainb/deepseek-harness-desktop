@@ -147,19 +147,30 @@ export class ConnectorPackageManager {
     const versionDir = join(connectorRoot, ver)
     await mkdir(stageDir, { recursive: true })
 
+    let createdNewVersionDir = false
+    let versionDirExisted = false
     try {
       await stageFilesFn(stageDir, payload)
-      await rm(versionDir, { recursive: true, force: true })
-      await rename(stageDir, versionDir)
-      await assertContainedPath(this.packagesDir, versionDir)
-
-      const healthy = await healthCheckFn(versionDir)
+      const healthy = await healthCheckFn(stageDir)
       if (!healthy) {
-        await rm(versionDir, { recursive: true, force: true })
         throw new ConnectorPackageError('HEALTH_CHECK_FAILED', `staged package ${cid}@${ver} failed health check`)
       }
 
-      if (await isBusyFn(cid)) {
+      const busy = await isBusyFn(cid)
+      if (busy && existing.activeVersion === ver) {
+        throw new ConnectorPackageError('CONNECTOR_BUSY', `connector "${cid}" is busy and cannot replace active version ${ver}`)
+      }
+
+      try {
+        await lstat(versionDir)
+        versionDirExisted = true
+      } catch {}
+      await rm(versionDir, { recursive: true, force: true })
+      await rename(stageDir, versionDir)
+      createdNewVersionDir = !versionDirExisted
+      await assertContainedPath(this.packagesDir, versionDir)
+
+      if (busy) {
         state.connectors[cid] = {
           ...existing,
           pendingSwitchVersion: ver,
@@ -184,6 +195,9 @@ export class ConnectorPackageManager {
       return { status: 'activated', versionDir, state: { ...state.connectors[cid] } }
     } catch (error) {
       await rm(stageDir, { recursive: true, force: true })
+      if (createdNewVersionDir) {
+        await rm(versionDir, { recursive: true, force: true }).catch(() => {})
+      }
       const nextError = error instanceof Error ? error.message : String(error)
       state.connectors[cid] = { ...existing, lastError: nextError }
       await this.#writeState(state).catch(() => {})

@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AccessScope, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { getHostService, type WorkspaceRegistryLike } from '../../core/host-types.ts'
@@ -48,7 +48,7 @@ export function admitWorkspace(ctx: Context, requested?: string): {
     const workspaceId = workspace.id as WorkspaceId
     if (!service.canAccess(scope, { kind: 'workspace', workspaceId }).allowed) continue
     const path = canonicalDirectory(workspace.path)
-    if (path === resolve(workspace.path) && (!requestedPath || path === requestedPath)) return { path, scope, service }
+    if (path && relative(path, resolve(workspace.path)) === '' && (!requestedPath || relative(path, requestedPath) === '')) return { path, scope, service }
   }
   throw new ImWorkspaceUnavailableError()
 }

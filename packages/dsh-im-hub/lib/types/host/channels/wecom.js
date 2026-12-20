@@ -92,6 +92,7 @@ export class WeComAdapter {
     onMessage;
     onEvent;
     fetchImpl;
+    nowMs;
     tokenCache = null;
     dedupIds = new Set();
     pendingIds = new Set();
@@ -106,6 +107,7 @@ export class WeComAdapter {
         this.onMessage = options.onMessage;
         this.onEvent = options.onEvent;
         this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+        this.nowMs = options.nowMs ?? (() => Date.now());
     }
     getStatus() {
         return { ...this.status };
@@ -270,6 +272,14 @@ export class WeComAdapter {
         }
         if (method !== 'POST') {
             return { status: 405, body: 'method not allowed' };
+        }
+        if (!/^\d+$/u.test(timestamp)) {
+            return { status: 403, body: 'invalid timestamp' };
+        }
+        const tsSec = Number(timestamp);
+        const nowSec = Math.floor(this.nowMs() / 1000);
+        if (!Number.isSafeInteger(tsSec) || Math.abs(nowSec - tsSec) > 300) {
+            return { status: 403, body: 'timestamp expired' };
         }
         let encrypted = extractXmlTag(req.rawBody, 'Encrypt');
         if (!encrypted && req.rawBody.trim().startsWith('{')) {

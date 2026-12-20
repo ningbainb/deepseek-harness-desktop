@@ -1218,6 +1218,10 @@ test('desktop:drag-file initiates drag for existing files and rejects nonexisten
     assert.equal(await invoke('non-existent-file-path-123456.tmp'), false)
     assert.equal(dragged.length, 0)
 
+    assert.equal(await invoke('\\\\server\\share\\file.txt'), false)
+    assert.equal(await invoke(fileURLToPath(new URL('..', import.meta.url))), false)
+    assert.equal(dragged.length, 0)
+
     const existingFile = fileURLToPath(new URL('../package.json', import.meta.url))
     const result = await invoke(existingFile)
     assert.equal(result, true)

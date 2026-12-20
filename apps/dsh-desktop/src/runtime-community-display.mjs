@@ -4,6 +4,21 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
+const ALLOWED_WORKER_ENV = [
+  'SystemRoot', 'WINDIR', 'SystemDrive',
+  'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR',
+  'NARB_NATIVE_CACHE_DIR', 'NARB_DISABLE_NATIVE_CACHE',
+]
+
+function workerEnv() {
+  const env = {}
+  for (const key of ALLOWED_WORKER_ENV) {
+    const value = process.env[key]
+    if (typeof value === 'string' && value.length > 0) env[key] = value
+  }
+  return env
+}
+
 const displayIndex = 'desktop-display-index.json'
 const maxIndexBytes = 16 * 1024 * 1024
 const bundledSpecifier = /^(@(?:deepseek-ai\/|(?:ningbainb|linxin666)\/dsh-)[a-z0-9][a-z0-9_.-]*)(\/[a-z0-9][a-z0-9_.-]*)?$/u
@@ -173,8 +188,8 @@ export function createSourceDisplayLookup(packages, nodeModulesRoot = fileURLToP
       try {
         worker = new Worker(new URL('./source-display-worker.mjs', import.meta.url), {
           workerData: { entries, store }, execArgv: [],
-          // Windows needs SystemRoot for the SDK's native Node resolver.
-          env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {},
+          // Preserve OS temp/cache locations without exposing secrets to the worker.
+          env: workerEnv(),
         })
         worker.on('message', batch => {
           if (stop !== finish) return

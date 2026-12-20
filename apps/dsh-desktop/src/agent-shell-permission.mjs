@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { runOrderedFileOperation, writeFileAtomic } from './atomic-write-adapter.mjs'
 import {
   INVALID_AGENT_SHELL_PERMISSION, agentShellPermissionPath, parseAgentShellPermission, serializeAgentShellPermission,
@@ -18,6 +20,37 @@ async function readStatus(path) {
   return parseAgentShellPermission(raw)
 }
 
+const WINDOWS_TRANSIENT_RENAME_ERRORS = new Set(['EACCES', 'EBUSY', 'EPERM'])
+
+async function isDirectory(path) {
+  return Boolean((await lstat(path).catch(() => undefined))?.isDirectory())
+}
+
+async function replaceAtomicWindowsContended(path, content, { mode, dirMode }) {
+  await mkdir(dirname(path), { recursive: true, mode: dirMode })
+  const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  await writeFile(temp, content, { mode, flag: 'wx' })
+  let renamed = false
+  try {
+    const deadline = Date.now() + 4000
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temp, path)
+        renamed = true
+        return
+      } catch (error) {
+        if (!WINDOWS_TRANSIENT_RENAME_ERRORS.has(error?.code)) throw error
+        if (error?.code === 'EPERM' && await isDirectory(path)) throw error
+        if (Date.now() >= deadline) throw error
+        if (attempt % 4 === 3) await new Promise(resolve => setTimeout(resolve, 1 + Math.floor(Math.random() * 5)))
+        else await new Promise(resolve => setImmediate(resolve))
+      }
+    }
+  } finally {
+    if (!renamed) await rm(temp, { force: true }).catch(() => {})
+  }
+}
+
 export class AgentShellPermissionStore {
   #path
 
@@ -30,14 +63,12 @@ export class AgentShellPermissionStore {
   async setMode(mode) {
     const content = serializeAgentShellPermission(mode)
     return runOrderedFileOperation(this.#path, async path => {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await writeFileAtomic(path, content, { mode: 0o600, dirMode: 0o700 })
-          break
-        } catch (error) {
-          if (process.platform !== 'win32' || !['EACCES', 'EBUSY', 'EPERM'].includes(error?.code) || attempt >= 4) throw error
-          await new Promise(resolve => setTimeout(resolve, 50 + Math.floor(Math.random() * 150)))
-        }
+      try {
+        await writeFileAtomic(path, content, { mode: 0o600, dirMode: 0o700 })
+      } catch (error) {
+        if (process.platform !== 'win32' || !WINDOWS_TRANSIENT_RENAME_ERRORS.has(error?.code)) throw error
+        if (error?.code === 'EPERM' && await isDirectory(path)) throw error
+        await replaceAtomicWindowsContended(path, content, { mode: 0o600, dirMode: 0o700 })
       }
       return readStatus(path)
     })

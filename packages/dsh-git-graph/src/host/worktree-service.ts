@@ -276,6 +276,7 @@ export class WorktreeHostService {
   private readonly fs: WorktreeFileSystem
   private readonly records = new Map<string, WorktreeRecord>()
   private loaded = false
+  private loadPromise?: Promise<void>
   private queue: Promise<void> = Promise.resolve()
 
   constructor(private readonly options: WorktreeHostServiceOptions) {
@@ -294,11 +295,15 @@ export class WorktreeHostService {
     for (const workspace of this.options.registry.list()) {
       const list = await this.options.runner.run(worktreeListArgv(), workspace.canonicalRoot)
       if (list.exitCode !== 0) continue
-      const actualPaths = new Set(parseWorktreeList(list.stdout).map(item => resolve(item.path)))
+      const normalizePathKey = (value: string): string => {
+        const resolved = resolve(value)
+        return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+      }
+      const actualPaths = new Set(parseWorktreeList(list.stdout).map(item => normalizePathKey(item.path)))
       for (const record of this.records.values()) {
-        if (record.repoRoot !== workspace.canonicalRoot) continue
+        if (normalizePathKey(record.repoRoot) !== normalizePathKey(workspace.canonicalRoot)) continue
         if (record.state === 'removed') continue
-        if (!actualPaths.has(resolve(record.path))) record.state = 'orphaned'
+        if (!actualPaths.has(normalizePathKey(record.path))) record.state = 'orphaned'
       }
     }
     await this.persist()
@@ -560,18 +565,24 @@ export class WorktreeHostService {
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return
-    this.loaded = true
-    try {
-      const raw = await this.fs.readFile(this.registryPath(), 'utf8')
-      const value = JSON.parse(raw) as unknown
-      if (Array.isArray(value)) {
-        for (const entry of value) {
-          if (isRecord(entry)) this.records.set(entry.worktreeId, entry)
+    if (this.loadPromise !== undefined) return this.loadPromise
+    this.loadPromise = (async () => {
+      try {
+        const raw = await this.fs.readFile(this.registryPath(), 'utf8')
+        const value = JSON.parse(raw) as unknown
+        if (Array.isArray(value)) {
+          for (const entry of value) {
+            if (isRecord(entry)) this.records.set(entry.worktreeId, entry)
+          }
         }
+      } catch {
+        // Missing or malformed registry is reconciled from Git; it never blocks startup.
       }
-    } catch {
-      // Missing or malformed registry is reconciled from Git; it never blocks startup.
-    }
+      this.loaded = true
+    })().finally(() => {
+      this.loadPromise = undefined
+    })
+    return this.loadPromise
   }
 
   private async recordOf(worktreeId: string): Promise<WorktreeRecord | undefined> {

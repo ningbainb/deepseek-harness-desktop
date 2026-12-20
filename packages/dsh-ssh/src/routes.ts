@@ -13,6 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isLoopbackRequest } from './loopback-request.ts'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { StringDecoder } from 'node:string_decoder'
 import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -616,8 +617,14 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
           }
           session = opened
           sendFrame({ type: 'ready', alias })
-          opened.onData = (data) => sendFrame({ type: 'output', data: data.toString('utf8') })
+          const decoder = new StringDecoder('utf8')
+          opened.onData = (data) => {
+            const text = decoder.write(data)
+            if (text.length > 0) sendFrame({ type: 'output', data: text })
+          }
           opened.onExit = (code, error) => {
+            const tail = decoder.end()
+            if (tail.length > 0) sendFrame({ type: 'output', data: tail })
             sendFrame({ type: 'exit', code, error })
             closed = true
             try { ws.close(1000) } catch { /* already closed */ }

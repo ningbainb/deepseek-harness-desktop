@@ -550,7 +550,13 @@ export class BoardController {
     const observe = (event: ExecutionEvent) => this.handleExecutionEvent(event, stillAuthorized)
     const worktree = this.deps.worktreeExecution
     if (task.isolationMode === 'git-worktree' && worktree !== undefined) {
-      const result = await worktree.runTask(next, execution, worktree.resolveProject?.(task), event => { this.handleExecutionEvent(event) })
+      let result
+      try {
+        result = await worktree.runTask(next, execution, worktree.resolveProject?.(task), event => { this.handleExecutionEvent(event) })
+      } catch (error) {
+        this.activeExecutionIds.delete(execution.id)
+        throw error
+      }
       if (result.mode === 'shared-workspace-fallback') {
         this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution unavailable; shared workspace used', result.capabilityEvidence)
         await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, observe)
@@ -735,7 +741,10 @@ export class BoardController {
         if (execution !== undefined && run?.worktreeId !== undefined && worktree?.reconcileTask !== undefined) {
           this.activeExecutionIds.add(execution.id)
           void worktree.reconcileTask(task, execution, worktree.resolveProject?.(task)).then((result) => {
-            if (result === undefined) return
+            if (result === undefined) {
+              this.activeExecutionIds.delete(execution.id)
+              return
+            }
             this.attachRunResult(execution.id, result.run)
             const status = result.resultStatus ?? result.run.resultStatus
             const outcome = status === 'cancelled' ? 'cancelled' : status === 'failed' ? 'failed' : 'succeeded'
@@ -750,6 +759,8 @@ export class BoardController {
             const reason = error instanceof Error ? error.message : String(error)
             this.annotateRunFallback(execution.id, `Worktree reconciliation failed: ${reason}`)
             this.handleExecutionEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed', error: reason })
+          }).finally(() => {
+            this.activeExecutionIds.delete(execution.id)
           })
           continue
         }

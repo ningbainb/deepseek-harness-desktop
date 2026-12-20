@@ -47,6 +47,26 @@ function fixture() {
   }
 }
 
+it('rejects guest catalog reads and writes before resolving the desktop owner', async () => {
+  const { service } = fixture()
+  const resolveOwner = vi.spyOn(service, 'desktopScope')
+  const route = makeMemoryRoutes({ service }).find(candidate => candidate.kind === 'prefix')!
+  for (const method of ['GET', 'POST']) {
+    for (const path of ['items?view=manage&refresh=1', 'pending']) {
+      const request = {
+        method, url: '/api/dsh-memory/' + path,
+        socket: { remoteAddress: '127.0.0.1' },
+        headers: { host: '127.0.0.1:31000', 'sec-fetch-site': 'same-origin' },
+      } as unknown as IncomingMessage
+      const writeHead = vi.fn()
+      const response = { writeHead, end: vi.fn(), destroyed: false } as unknown as ServerResponse
+      await route.handler(request, response, { principal: { kind: 'guest' } } as never)
+      expect(writeHead.mock.calls[0]?.[0]).toBe(403)
+    }
+  }
+  expect(resolveOwner).not.toHaveBeenCalled()
+})
+
 it('accepts only the authenticated desktop pipe and returns current state for a stale setting', async () => {
   const { service, store, handleScope } = fixture()
   const route = makeMemoryRoutes({ service }).find(candidate => candidate.path === endpoint)!

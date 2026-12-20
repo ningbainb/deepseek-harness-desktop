@@ -53,7 +53,7 @@ overrides:
 packageExtensionsChecksum: sha256-i6jwZwcI/kAJ9KhOs3/2f22JRe+X7/P4PmOsF5PRYYo=
 
 patchedDependencies:
-  '@linxin666/dsh-chat-recovery@0.3.5': 5a6419227612f88647dc2800136a1965cfc73761ef06b024f6d83c5f369eb274
+  '@linxin666/dsh-chat-recovery@0.3.5': 8fd51f38252aa89610738cad2639a17bee1c6a3f608c8532b73293551652b64f
   '@linxin666/dsh-client-ui-community-plugins@0.4.4': 07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f
   '@linxin666/dsh-client-ui-model-capabilities@0.4.4': 2eadf7794ca78e064a7d1a67ab1811a0d5daaf8cebfa9e2d2a7b07da8279cf3d
   '@linxin666/dsh-client-ui-skin-center': 5ae8f8024d97a3fd8d4bf66c5fe4b49b825442a2586d90ba45c47228eb044a43
@@ -63,7 +63,7 @@ patchedDependencies:
   '@local/dsh-prompt-pilot@1.2.3': 8b7c7fb22bc75b3babd94b47f7ed1be8e9b41544b7969a3f47e53ae31d365bfd
   '@tencent-connect/dsh-qqbot@0.5.5': 583d112c465dfd7e6d54f79a215d03f66e3814dcec62684fc1bdf353b7d7d424
   dsh-agent-plugins-market@0.11.1: 07e01f0bffbec69d1b0e5b797c4ea6bc41c0abde1f0f479edc6e639024162955
-  dsh-better-sidebar@0.24.1: 4993b79d138ab68d3b6c140a982ffc01c5244bf885a14ab8549c090ea49583d6
+  dsh-better-sidebar@0.24.1: 1abe65331864034546cf0bad1f24ebb5b7a82e052e34d3168d922c26be953850
   dsh-context-memory@1.2.0: 9622653c697c67059fcbd2c027f8cc26f5ca318e8b2cf8c778bfa8049df1abaa
   dsh-dafeiyu-pet@0.2.0: fecb82a5c1dd954516854cd61633908c3bd62df7e8d15ebe5550ce464259669f
   dsh-prompt-customizer@2.2.0: 472df32374575812fa90eb8f6b7ddd60f3022f0e9b778337c47dd35b31bc5f36
@@ -404,7 +404,7 @@ importers:
         version: 0.1.2
       '@linxin666/dsh-chat-recovery':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=5a6419227612f88647dc2800136a1965cfc73761ef06b024f6d83c5f369eb274)
+        version: 0.3.5(patch_hash=8fd51f38252aa89610738cad2639a17bee1c6a3f608c8532b73293551652b64f)
       '@linxin666/dsh-client-ui-aionui-panel':
         specifier: workspace:@ningbainb/dsh-client-ui-aionui-panel@*
         version: link:../../packages/dsh-aionui-panel
@@ -620,7 +620,7 @@ importers:
         version: 0.11.1(patch_hash=07e01f0bffbec69d1b0e5b797c4ea6bc41c0abde1f0f479edc6e639024162955)(acbd14319be4cdf504953d1d69de8dbd)
       dsh-better-sidebar:
         specifier: 0.24.1
-        version: 0.24.1(patch_hash=4993b79d138ab68d3b6c140a982ffc01c5244bf885a14ab8549c090ea49583d6)(2a8d2c4085e4267a0de398c80467ff64)
+        version: 0.24.1(patch_hash=1abe65331864034546cf0bad1f24ebb5b7a82e052e34d3168d922c26be953850)(2a8d2c4085e4267a0de398c80467ff64)
       dsh-builtin-browser:
         specifier: file:../../vendor/plugins-20261026/dsh-builtin-browser-0.4.14.tgz
         version: file:vendor/plugins-20261026/dsh-builtin-browser-0.4.14.tgz(c9fccd6b0d65c936945aaa849a1317bc)
@@ -2011,7 +2011,7 @@ importers:
     dependencies:
       '@linxin666/dsh-chat-recovery':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=5a6419227612f88647dc2800136a1965cfc73761ef06b024f6d83c5f369eb274)
+        version: 0.3.5(patch_hash=8fd51f38252aa89610738cad2639a17bee1c6a3f608c8532b73293551652b64f)
       '@linxin666/dsh-client-ui-community-plugins':
         specifier: 0.4.4
         version: 0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.3.0-rc.2(3c1b1adb0e0bdbdf137c21419e4f4eae))
@@ -3087,7 +3087,7 @@ importers:
     dependencies:
       '@linxin666/dsh-chat-recovery':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=5a6419227612f88647dc2800136a1965cfc73761ef06b024f6d83c5f369eb274)
+        version: 0.3.5(patch_hash=8fd51f38252aa89610738cad2639a17bee1c6a3f608c8532b73293551652b64f)
       '@linxin666/dsh-client-ui-community-plugins':
         specifier: 0.4.4
         version: 0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.3.0-rc.2(cf0a10d90ad3e87a5780974e8e5e0a6e))
@@ -21596,7 +21596,7 @@ snapshots:
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
 
-  '@linxin666/dsh-chat-recovery@0.3.5(patch_hash=5a6419227612f88647dc2800136a1965cfc73761ef06b024f6d83c5f369eb274)': {}
+  '@linxin666/dsh-chat-recovery@0.3.5(patch_hash=8fd51f38252aa89610738cad2639a17bee1c6a3f608c8532b73293551652b64f)': {}
 
   '@linxin666/dsh-client-ui-community-plugins@0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.3.0-rc.2(3c1b1adb0e0bdbdf137c21419e4f4eae))':
     dependencies:
@@ -24240,7 +24240,7 @@ snapshots:
       - '@deepseek-ai/dsh-working-directory'
       - supports-color
 
-  dsh-better-sidebar@0.24.1(patch_hash=4993b79d138ab68d3b6c140a982ffc01c5244bf885a14ab8549c090ea49583d6)(2a8d2c4085e4267a0de398c80467ff64):
+  dsh-better-sidebar@0.24.1(patch_hash=1abe65331864034546cf0bad1f24ebb5b7a82e052e34d3168d922c26be953850)(2a8d2c4085e4267a0de398c80467ff64):
     dependencies:
       '@codemirror/commands': 6.11.0
       '@codemirror/lang-cpp': 6.0.3

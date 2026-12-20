@@ -71,7 +71,7 @@ export function SafeArtifactFrame({ html, title, height, expanded, unloadedLabel
     useLayoutEffect(() => {
         themeRef.current = theme;
         if (bridgeToken !== undefined)
-            sendArtifactTheme(frameRef.current?.contentWindow, bridgeToken, theme);
+            sendArtifactTheme(frameRef.current?.contentWindow, theme);
     }, [bridgeToken, theme]);
     useLayoutEffect(() => {
         if (bridgeToken === undefined)
@@ -134,6 +134,6 @@ export function SafeArtifactFrame({ html, title, height, expanded, unloadedLabel
         : expanded && bridgeToken === undefined && measuredHeight === undefined ? 'min(' + automatic + 'px, 82vh)' : automatic + 'px';
     return (_jsx("div", { ref: rootRef, className: css.frameViewport, style: { height: frameHeight }, children: mounted ? (_jsx("iframe", { ref: frameRef, className: css.frame, "data-artifact-frame-mode": interactive ? 'interactive' : 'static', "data-artifact-frame-sizing": bridgeToken === undefined ? 'fixed' : 'content', title: title, srcDoc: srcDoc, sandbox: interactive ? 'allow-scripts allow-forms' : bridgeToken !== undefined ? 'allow-scripts' : '', loading: "lazy", onLoad: () => {
                 if (bridgeToken !== undefined)
-                    sendArtifactTheme(frameRef.current?.contentWindow, bridgeToken, themeRef.current);
+                    sendArtifactTheme(frameRef.current?.contentWindow, themeRef.current);
             }, referrerPolicy: "no-referrer" }, bridgeToken ?? runNonce)) : (_jsx("div", { className: css.unloaded, role: "status", children: unloadedLabel })) }));
 }

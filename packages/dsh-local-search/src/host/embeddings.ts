@@ -49,7 +49,10 @@ export class Embeddings {
           pipeline(task: string, model: string, config: object): Promise<Pipeline>
         }
         return engine.pipeline('feature-extraction', model, { local_files_only: true, dtype: 'q8', device: 'cpu' })
-      })()
+      })().catch((error: unknown) => {
+        this.pipeline = undefined
+        throw error
+      })
       return (await (await this.pipeline)(input, { pooling: 'mean', normalize: true })).tolist()
     }
     const envName = this.config.apiKeyEnv

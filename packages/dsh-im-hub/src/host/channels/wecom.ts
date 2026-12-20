@@ -21,6 +21,7 @@ export interface WeComAdapterOptions {
   onMessage: (message: InboundMessage) => Promise<void> | void
   onEvent?: (level: 'info' | 'warn' | 'error', message: string) => void
   fetchImpl?: FetchLike
+  nowMs?: () => number
 }
 
 export function computeWeComSignature(
@@ -133,6 +134,7 @@ export class WeComAdapter implements ChannelAdapter {
   private readonly onMessage: WeComAdapterOptions['onMessage']
   private readonly onEvent?: WeComAdapterOptions['onEvent']
   private readonly fetchImpl: FetchLike
+  private readonly nowMs: () => number
 
   private tokenCache: { corpId: string; corpSecret: string; token: string; expiresAt: number } | null = null
   private readonly dedupIds = new Set<string>()
@@ -149,6 +151,7 @@ export class WeComAdapter implements ChannelAdapter {
     this.onMessage = options.onMessage
     this.onEvent = options.onEvent
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
+    this.nowMs = options.nowMs ?? (() => Date.now())
   }
 
   getStatus(): ChannelStatusSnapshot {
@@ -329,6 +332,15 @@ export class WeComAdapter implements ChannelAdapter {
 
     if (method !== 'POST') {
       return { status: 405, body: 'method not allowed' }
+    }
+
+    if (!/^\d+$/u.test(timestamp)) {
+      return { status: 403, body: 'invalid timestamp' }
+    }
+    const tsSec = Number(timestamp)
+    const nowSec = Math.floor(this.nowMs() / 1000)
+    if (!Number.isSafeInteger(tsSec) || Math.abs(nowSec - tsSec) > 300) {
+      return { status: 403, body: 'timestamp expired' }
     }
 
     let encrypted = extractXmlTag(req.rawBody, 'Encrypt')

@@ -222,8 +222,13 @@ export class CheckpointHost {
     const turnId = String(turn)
     const active = { ...target, turnId } as ActiveTurn
     this.turns.set(key, active)
-    const checkpoint = await this.options.store.capture(target.root, { sessionId, turnId, source: 'pre-turn' }, signal)
-    active.baseCheckpointId = checkpoint?.checkpointId ?? (await this.options.store.list(target.root, undefined, signal))[0]?.checkpointId
+    try {
+      const checkpoint = await this.options.store.capture(target.root, { sessionId, turnId, source: 'pre-turn' }, signal)
+      active.baseCheckpointId = checkpoint?.checkpointId ?? (await this.options.store.list(target.root, undefined, signal))[0]?.checkpointId
+    } catch (error) {
+      if (this.turns.get(key) === active) this.turns.delete(key)
+      throw error
+    }
   }
 
   async endTurn(sessionId: string, turn: number, signal?: AbortSignal, closing = true): Promise<void> {

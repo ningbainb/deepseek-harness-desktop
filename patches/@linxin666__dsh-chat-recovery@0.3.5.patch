@@ -2,7 +2,7 @@ diff --git a/lib/client.js b/lib/client.js
 index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29ba0cf94c 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -26,78 +26,131 @@ window.__ModuleLoader__.load({
+@@ -26,78 +26,171 @@ window.__ModuleLoader__.load({
  		* @param workspaces - the workspaces service.
  		* @param cwd - the source session's workspace directory.
  		*/
@@ -135,9 +135,44 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		        workspaceId = (await workspaces.create({ path: cwd })).workspaceId;
 +		    return sessions.create({ workspaceId, cwd });
 +		}
-+		async function promptRetained(sessions, id, text, prepare) {
++		async function waitForMainView(sessions, id, previousId, timeoutMs = 500) {
++		    if (!previousId || previousId === id || typeof sessions.list.subscribe !== 'function')
++		        return;
++		    const overlapOnly = () => {
++		        const list = sessions.list.getSnapshot();
++		        if (list.phase !== 'ready' || !list.ids.includes(id))
++		            return false;
++		        const rows = Object.values(list.byId).filter(row => (row.retainedBy?.mainView ?? 0) > 0);
++		        return rows.length === 2 && rows.some(row => row.id === id) && rows.some(row => row.id === previousId);
++		    };
++		    if (!overlapOnly())
++		        return;
++		    await new Promise(resolve => {
++		        let done = false;
++		        let unsubscribe;
++		        let timer;
++		        const finish = () => {
++		            if (done)
++		                return;
++		            done = true;
++		            if (timer !== undefined)
++		                clearTimeout(timer);
++		            unsubscribe?.();
++		            resolve();
++		        };
++		        timer = setTimeout(finish, timeoutMs);
++		        unsubscribe = sessions.list.subscribe(() => {
++		            if (!overlapOnly())
++		                finish();
++		        });
++		        if (!overlapOnly())
++		            finish();
++		    });
++		}
++		async function promptRetained(sessions, id, text, prepare, previousId) {
 +		    return sessions.using(id, { source: 'controllerOperation' }, async (reference) => {
 +		        await reference.ready;
++		        await waitForMainView(sessions, id, previousId);
 +		        const binding = currentBinding(sessions, id);
 +		        if (reference.sessionId !== id || reference.binding !== binding)
 +		            throw new Error('The recovery binding changed.');
@@ -154,9 +189,10 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		    let pending;
 +		    const remember = (id, source) => {
 +		        const selection = projectedModel(source);
-+		        pending = selection ? { id, selection: { ...selection } } : undefined;
++		        pending = { id, sourceId: source.sessionId, selection: selection ? { ...selection } : undefined };
 +		    };
 +		    // RC1 retains the new main view before releasing the previous one.
++		    let lastTransition;
 +		    let opening;
 +		    return {
 +		        currentId: () => opening ?? currentSessionId(sessions.list.getSnapshot()),
@@ -165,6 +201,8 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		        fork: opts => checkedChild(sessions, workspaces, opts.sessionId, () => sessions.fork(opts), remember),
 +		        connectBlank: cwd => checkedChild(sessions, workspaces, currentSessionId(sessions.list.getSnapshot()), () => connectBlank(sessions, workspaces, cwd), remember),
 +		        open: id => {
++		            const previous = currentSessionId(sessions.list.getSnapshot());
++		            lastTransition = previous && previous !== id ? { from: previous, to: id } : undefined;
 +		            opening = id;
 +		            try {
 +		                navigation.openSession(id);
@@ -175,7 +213,9 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		        },
 +		        prompt: async (id, text) => {
 +		            const selection = pending?.id === id ? pending.selection : undefined;
++		            const previousId = (pending?.id === id ? pending.sourceId : undefined) ?? (lastTransition?.to === id ? lastTransition.from : undefined);
 +		            pending = undefined;
++		            lastTransition = undefined;
 +		            const result = await promptRetained(sessions, id, text, selection && (async (binding) => {
 +		                const current = projectedModel(binding);
 +		                if (current?.provider === selection.provider && current.model === selection.model
@@ -184,7 +224,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		                if (!applySelection)
 +		                    throw new Error('Cannot confirm the retry model.');
 +		                await applySelection(id, selection);
-+		            }));
++		            }), previousId);
 +		            return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message };
 +		        },
 +		        schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
@@ -197,7 +237,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		            ? connectBlank(sessions, workspaces, cwd)
 +		            : sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true }));
 +		        navigation.openSession(targetId);
-+		        const result = await promptRetained(sessions, targetId, input.editedText);
++		        const result = await promptRetained(sessions, targetId, input.editedText, undefined, input.sessionId);
 +		        if (!result.ok)
 +		            throw new Error(`${result.error.code}: ${result.error.message}`);
 +		    };
@@ -926,7 +966,7 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56fec5f27d3 100644
 --- a/src/client/wiring.ts
 +++ b/src/client/wiring.ts
-@@ -1,94 +1,129 @@
+@@ -1,94 +1,163 @@
 -/**
 - * Runtime wiring: fills the framework-free supervisor ports and the edit
 - * submission path with the real client services (ctx.sessions / ctx.workspaces).
@@ -1026,9 +1066,38 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +  return sessions.create({ workspaceId, cwd })
 +}
 +
-+export async function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>) {
++async function waitForMainView(sessions: ISessions, id: SessionId, previousId: SessionId | undefined, timeoutMs = 500): Promise<void> {
++  if (!previousId || previousId === id || typeof sessions.list.subscribe !== 'function') return
++  const overlapOnly = () => {
++    const list = sessions.list.getSnapshot()
++    if (list.phase !== 'ready' || !list.ids.includes(id)) return false
++    const rows = Object.values(list.byId).filter(row => (row.retainedBy?.mainView ?? 0) > 0)
++    return rows.length === 2 && rows.some(row => row.id === id) && rows.some(row => row.id === previousId)
++  }
++  if (!overlapOnly()) return
++  await new Promise<void>(resolve => {
++    let done = false
++    let unsubscribe: (() => void) | undefined
++    let timer: ReturnType<typeof setTimeout> | undefined
++    const finish = () => {
++      if (done) return
++      done = true
++      if (timer !== undefined) clearTimeout(timer)
++      unsubscribe?.()
++      resolve()
++    }
++    timer = setTimeout(finish, timeoutMs)
++    unsubscribe = sessions.list.subscribe(() => {
++      if (!overlapOnly()) finish()
++    })
++    if (!overlapOnly()) finish()
++  })
++}
++
++export async function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>, previousId?: SessionId) {
 +  return sessions.using(id, { source: 'controllerOperation' }, async reference => {
 +    await reference.ready
++    await waitForMainView(sessions, id, previousId)
 +    const binding = currentBinding(sessions, id)
 +    if (reference.sessionId !== id || reference.binding !== binding) throw new Error('The recovery binding changed.')
 +    if (prepare) {
@@ -1041,12 +1110,13 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +
 +export function createRetryPorts(sessions: ISessions, workspaces: IWorkspaces, conversations: UiConversation, navigation: UiWorkspace, applySelection?: ApplySelection): RetryPorts {
 +  // The fork boundary can precede the user's latest model selection.
-+  let pending: { id: SessionId; selection: ModelSelection } | undefined
++  let pending: { id: SessionId; sourceId: SessionId; selection?: ModelSelection } | undefined
 +  const remember = (id: SessionId, source: SessionBinding) => {
 +    const selection = projectedModel(source)
-+    pending = selection ? { id, selection: { ...selection } } : undefined
++    pending = { id, sourceId: source.sessionId, ...(selection ? { selection: { ...selection } } : {}) }
 +  }
 +  // RC1 retains the new main view before releasing the previous one.
++  let lastTransition: { from: SessionId; to: SessionId } | undefined
 +  let opening: SessionId | undefined
    return {
 -    currentId: () => sessions.list.getSnapshot().current,
@@ -1063,6 +1133,8 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +    connectBlank: cwd => checkedChild(sessions, workspaces, currentSessionId(sessions.list.getSnapshot()),
 +      () => connectBlank(sessions, workspaces, cwd), remember),
 +    open: id => {
++      const previous = currentSessionId(sessions.list.getSnapshot())
++      lastTransition = previous && previous !== id ? { from: previous, to: id } : undefined
 +      opening = id
 +      try { navigation.openSession(id) } finally { opening = undefined }
      },
@@ -1081,14 +1153,16 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 -        clearTimeout(timer)
 -      }
 +      const selection = pending?.id === id ? pending.selection : undefined
++      const previousId = (pending?.id === id ? pending.sourceId : undefined) ?? (lastTransition?.to === id ? lastTransition.from : undefined)
 +      pending = undefined
++      lastTransition = undefined
 +      const result = await promptRetained(sessions, id, text, selection && (async binding => {
 +        const current = projectedModel(binding)
 +        if (current?.provider === selection.provider && current.model === selection.model
 +          && current.reasoningEffort === selection.reasoningEffort) return
 +        if (!applySelection) throw new Error('Cannot confirm the retry model.')
 +        await applySelection(id, selection)
-+      }))
++      }), previousId)
 +      return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message }
      },
 +    schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer) },
@@ -1127,7 +1201,7 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +      ? connectBlank(sessions, workspaces, cwd)
 +      : sessions.fork({ sessionId: input.sessionId, atSeq: input.forkAtSeq, increaseTitle: true }))
 +    navigation.openSession(targetId)
-+    const result = await promptRetained(sessions, targetId, input.editedText)
++    const result = await promptRetained(sessions, targetId, input.editedText, undefined, input.sessionId)
      if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
    }
  }

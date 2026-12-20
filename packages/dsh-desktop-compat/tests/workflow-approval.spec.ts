@@ -23,7 +23,7 @@ function setup(initial?: PilotWorkflowSpec[]) {
   if (initial) writeFileSync(file, JSON.stringify(initial))
   vi.stubEnv('DSH_HOME', home)
   const ctx = new Context()
-  type Route = { path: string; handler: (request: unknown, response: unknown) => unknown }
+  type Route = { path: string; handler: (request: unknown, response: unknown, peer?: unknown) => unknown }
   const routes = new Map<string, Route>()
   const followup = vi.fn()
   const handle = { agent: { followup, whenIdle: async () => {} }, dispose: vi.fn(async () => {}) }
@@ -43,9 +43,11 @@ function setup(initial?: PilotWorkflowSpec[]) {
     const route = routes.get(path)!
     const response = { writeHead: vi.fn(), end: vi.fn() }
     await route.handler({
-      method: body ? 'POST' : 'GET', socket: { remoteAddress: '127.0.0.1' },
+      method: body ? 'POST' : 'GET',
+      headers: { host: '127.0.0.1:1234', ...(body ? { 'content-type': 'application/json' } : {}) },
+      socket: { remoteAddress: '127.0.0.1' },
       async *[Symbol.asyncIterator]() { yield JSON.stringify(body) },
-    }, response)
+    }, response, { principal: { kind: 'owner' } })
     return { status: response.writeHead.mock.calls[0][0], json: JSON.parse(response.end.mock.calls[0][0]) }
   }
   const pending = async () => (await request()).json.pendingApprovals as { approvalId: string }[]

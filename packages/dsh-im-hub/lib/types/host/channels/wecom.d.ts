@@ -5,6 +5,7 @@ export interface WeComAdapterOptions {
     onMessage: (message: InboundMessage) => Promise<void> | void;
     onEvent?: (level: 'info' | 'warn' | 'error', message: string) => void;
     fetchImpl?: FetchLike;
+    nowMs?: () => number;
 }
 export declare function computeWeComSignature(token: string, timestamp: string, nonce: string, encrypt?: string): string;
 export declare function verifyWeComSignature(expectedSig: string, token: string, timestamp: string, nonce: string, encrypt?: string): boolean;
@@ -20,6 +21,7 @@ export declare class WeComAdapter implements ChannelAdapter {
     private readonly onMessage;
     private readonly onEvent?;
     private readonly fetchImpl;
+    private readonly nowMs;
     private tokenCache;
     private readonly dedupIds;
     private readonly pendingIds;

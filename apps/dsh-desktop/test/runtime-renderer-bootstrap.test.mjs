@@ -402,3 +402,26 @@ test('typed stream input failure reaches the reader and cancels the carrier', as
   await assert.rejects(Array.fromAsync(stream), /uplink failure/u)
   assert.deepEqual(fixture.cancelled, ['stream-1'])
 })
+
+test('already-aborted follow stream rejects immediately without calling openRuntimeStream or arming catalogWait', async () => {
+  const fixture = testTarget()
+  const calls = []
+  fixture.target.dshDesktop.openRuntimeStream = async endpoint => { calls.push(endpoint); return endpoint }
+  const origSetTimeout = globalThis.setTimeout
+  const timeouts = []
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    timeouts.push(ms)
+    return origSetTimeout(fn, ms, ...args)
+  }
+  try {
+    installDesktopTransportBridge(fixture.target)
+    const aborted = new AbortController()
+    aborted.abort()
+    const stream = fixture.target.__DSH_TRANSPORT__.openStream('workspace/follow', {}, aborted.signal)
+    await assert.rejects(stream[Symbol.asyncIterator]().next(), { name: 'AbortError' })
+    assert.deepEqual(calls, [])
+    assert.equal(timeouts.includes(250), false)
+  } finally {
+    globalThis.setTimeout = origSetTimeout
+  }
+})

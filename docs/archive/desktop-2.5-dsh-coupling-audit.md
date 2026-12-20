@@ -4,7 +4,7 @@ Authoritative Desktop version: 8.0.1.
 
 Stable DSH package version: 0.3.0-rc.2.
 
-Lockfile SHA-256: `7bd3c7afcc379f2e986d14d0b8213e79aa1280e8729044bba880b03c3dd0c1c5`.
+Lockfile SHA-256: `3ff573fccbf5a3ce9267463a9b74b5ebacd2c78809407005b98f29849b48d1ba`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 

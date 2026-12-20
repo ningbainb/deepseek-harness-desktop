@@ -160,9 +160,16 @@ function setOperationBusy(busy) {
 const extensionOperations = createExtensionOperationQueue({ onBusyChange: setOperationBusy })
 
 function escapeHtml(value) {
-  const element = document.createElement('span')
-  element.textContent = String(value)
-  return element.innerHTML
+  return String(value).replace(/[&<>"']/gu, (ch) => {
+    switch (ch) {
+      case '&': return '&amp;'
+      case '<': return '&lt;'
+      case '>': return '&gt;'
+      case '"': return '&quot;'
+      case "'": return '&#39;'
+      default: return ch
+    }
+  })
 }
 
 function notify(message, error = false, action = undefined) {
