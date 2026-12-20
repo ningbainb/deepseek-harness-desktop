@@ -556,7 +556,7 @@ async function readOfficeDownload(card, buttonName, suggestedName, savedAs) {
   while (!parts) {
     try { parts = unzipSync(await readFile(filePath)) }
     catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 13 || Date.now() >= deadline) throw error
+      if (!['ENOENT', 'EBUSY', 13].includes(error.code) || Date.now() >= deadline) throw error
       await new Promise(resolve => setTimeout(resolve, 100))
     }
   }

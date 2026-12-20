@@ -1205,12 +1205,22 @@ export function registerExtensionIpc({
         let backupFullDoc
         try { backupFullDoc = parse(backupContent) } catch {}
         const backupSplit = splitManagedSections(backupContent)
+        // The SDK may append a user's settings patch before a managed end
+        // marker. Only carry its config across, never old bindings or flags.
+        const embeddedSettings = []
+        for (const section of backupSplit.sections) {
+          let rows
+          try { rows = parse(section.body) } catch {}
+          if (!Array.isArray(rows)) continue
+          for (const row of rows) {
+            if (typeof row?.id !== 'string' || !row.config || typeof row.config !== 'object'
+              || Array.isArray(row.config) || row.group || row.insert) continue
+            if (section.startMarker === DESKTOP_PATCH_START && (row.disabled !== undefined || row.name)) continue
+            embeddedSettings.push({ id: row.id, config: row.config })
+          }
+        }
         let backupUserDoc
         try { backupUserDoc = backupSplit.remainder.trim() ? parse(backupSplit.remainder) : [] } catch { backupUserDoc = [] }
-        const backupManagedIds = new Set()
-        for (const section of backupSplit.sections) {
-          for (const id of collectIds(section.body)) backupManagedIds.add(id)
-        }
 
         if (Array.isArray(backupFullDoc)) {
           let profileContent
@@ -1234,7 +1244,7 @@ export function registerExtensionIpc({
                 'authorization',
                 'llm-pi-ai',
                 'llm-deepseek',
-                ...backupManagedIds,
+                'im-qqbot',
                 ...profileManagedIds,
               ])
 
@@ -1259,10 +1269,15 @@ export function registerExtensionIpc({
                 targetLlm.config = structuredClone(backupLlm.config)
               }
 
-              const userItems = Array.isArray(backupUserDoc) ? backupUserDoc : []
+              const userItems = [...embeddedSettings, ...(Array.isArray(backupUserDoc) ? backupUserDoc : [])]
               for (const item of userItems) {
                 if (!item || !item.id || item.id === 'llm-pi-ai') continue
-                if (managedDesktopIds.has(item.id)) continue
+                // A managed plugin can have a separate SDK configuration row.
+                // Do not replay plugin activation, names or insertion directives.
+                if (managedDesktopIds.has(item.id)) {
+                  const configurable = item.id === 'web-ui-desktop-launcher' || item.id === 'web-ui-community-plugins'
+                  if (!configurable || !item.config || Object.keys(item).some(key => key !== 'id' && key !== 'config')) continue
+                }
                 const existingItem = profileUserDoc.find(target => target && target.id === item.id)
                 if (existingItem) {
                   if (item.config && typeof item.config === 'object') {

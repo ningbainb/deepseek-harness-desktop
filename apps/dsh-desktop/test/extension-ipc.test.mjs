@@ -2754,6 +2754,44 @@ test('extensions:profile-reset restores the old profile when startup fails', asy
   }
 })
 
+test('profile reset restores SDK settings inside a generated section without replaying managed activation', async () => {
+  const { QQBOT_PATCH_START, QQBOT_PATCH_END, qqBotPatchSection } = await import('../src/extensions/qqbot-profile-patch.mjs')
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-profile-reset-sdk-'))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const patch = join(profileDir, 'cordis.patch.yml')
+  const ipcMain = new FakeIpcMain()
+  const qqBotBinding = new EventEmitter()
+  qqBotBinding.status = () => ({ bound: false })
+  let unregister
+  try {
+    await mkdir(profileDir, { recursive: true })
+    const rows = [
+      { id: 'im-qqbot', disabled: false },
+      { id: 'client-hmr', config: { pollIntervalMs: 1250 } },
+      { id: 'agent-default-model', config: { provider: 'test', model: 'local' } },
+    ]
+    await writeFile(patch, [QQBOT_PATCH_START, stringify(rows), QQBOT_PATCH_END].join('\n'))
+    unregister = registerExtensionIpc({
+      ipcMain, dialog: {}, shell: {}, getWindow: () => undefined,
+      pluginManager: { inventory: async () => ({ plugins: [], skills: [] }) },
+      controller: { stop: async () => {}, start: async () => {} },
+      ensureProfile: async () => {
+        await mkdir(profileDir, { recursive: true })
+        await writeFile(patch, qqBotPatchSection(false))
+      },
+      projectRoot: dshHome, dshHome, qqBotBinding,
+    })
+    const result = await ipcMain.handlers.get('extensions:profile-reset')()
+    assert.equal(result.reset, true)
+    const restored = await readFile(patch, 'utf8')
+    assert.ok(restored.startsWith(qqBotPatchSection(false)))
+    assert.deepEqual(parse(restored), [{ id: 'im-qqbot', disabled: true }, ...rows.slice(1)])
+  } finally {
+    await unregister?.()
+    await rm(dshHome, { recursive: true, force: true })
+  }
+})
+
 test('extensions:profile-reset preserves user model providers and plugin configs from previous cordis.patch.yml', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-profile-reset-preserve-'))
   let unregister

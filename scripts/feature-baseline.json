@@ -1424,6 +1424,7 @@
         "corrupt-plugin-archive-forces-builtins-without-data-mutation",
         "structured-plugin-archive-recovery-diagnostics",
         "successful-profile-reset-quarantines-blocked-recovery-marker",
+        "profile-reset-preserves-sdk-settings-inside-managed-sections-without-replaying-activation",
         "profile-reset-preserves-latest-model-config-without-reviving-removed-providers",
         "atomic-node-modules-activation-with-archive-rollback",
         "staged-atomic-plugin-removal",
