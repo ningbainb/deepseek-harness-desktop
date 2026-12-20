@@ -80,18 +80,25 @@ async function requestJson(path: string, init: RequestInit): Promise<Record<stri
 }
 
 export async function readMemoryCatalog(signal: AbortSignal): Promise<MemoryCatalog> {
-  const [saved, suggestions] = await Promise.all([
-    requestJson('/api/dsh-memory/items?view=manage&refresh=1', { signal }),
-    requestJson('/api/dsh-memory/pending', { signal }),
-  ])
+  const [items, review] = await Promise.all([readSavedItems(signal), readSuggestions(signal)])
+  return { items, ...review }
+}
+
+export async function readSavedItems(signal: AbortSignal): Promise<MemoryPublicItem[]> {
+  const saved = await requestJson('/api/dsh-memory/items?view=manage&refresh=1', { signal })
   signal.throwIfAborted()
-  if (!Array.isArray(saved.items) || !saved.items.every(isMemoryItem)
-    || !Array.isArray(suggestions.items) || !suggestions.items.every((value): value is PendingMemoryItem => (
-      isRecord(value) && typeof value.id === 'string' && typeof value.createdAt === 'number' && isMemoryItem(value.item)
-    ))) throw new Error('invalid memory response')
+  if (!Array.isArray(saved.items) || !saved.items.every(isMemoryItem)) throw new Error('invalid memory response')
+  return saved.items
+}
+
+export async function readSuggestions(signal: AbortSignal): Promise<Omit<MemoryCatalog, 'items'>> {
+  const suggestions = await requestJson('/api/dsh-memory/pending', { signal })
+  signal.throwIfAborted()
+  if (!Array.isArray(suggestions.items) || !suggestions.items.every((value): value is PendingMemoryItem => (
+    isRecord(value) && typeof value.id === 'string' && typeof value.createdAt === 'number' && isMemoryItem(value.item)
+  ))) throw new Error('invalid memory response')
   const reviewStats = parseReviewStats(suggestions.review)
   return {
-    items: saved.items,
     pending: suggestions.items,
     ...(typeof suggestions.retainTurnSuggestions === 'boolean' ? { retainTurnSuggestions: suggestions.retainTurnSuggestions } : {}),
     ...(reviewStats === undefined ? {} : { reviewStats }),

@@ -29,6 +29,8 @@ export declare function memoryExpiryTimestamp({ value, saved }: MemoryExpiryDraf
 export declare function isMemoryItem(value: unknown): value is MemoryPublicItem;
 export declare function memoryRequestErrorCode(reason: unknown): unknown;
 export declare function readMemoryCatalog(signal: AbortSignal): Promise<MemoryCatalog>;
+export declare function readSavedItems(signal: AbortSignal): Promise<MemoryPublicItem[]>;
+export declare function readSuggestions(signal: AbortSignal): Promise<Omit<MemoryCatalog, 'items'>>;
 export declare function readMemorySource(id: string, updatedAt: number, signal: AbortSignal): Promise<MemorySourceEvidence>;
 export declare function postMemoryJson(path: string, body: unknown): Promise<Record<string, unknown>>;
 export declare function filterMemoryItems(items: readonly MemoryPublicItem[], scope: MemoryScope | 'all', query: string): MemoryPublicItem[];

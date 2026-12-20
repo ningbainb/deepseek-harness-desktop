@@ -16,11 +16,11 @@ import { MemoryActivityPanel } from './MemoryActivityPanel.tsx'
 import { LocalSearchPanel } from './LocalSearchPanel.tsx'
 import {
   filterMemoryItems, isMemoryItem, memoryExpiryDraft, memoryExpiryTimestamp, memoryRequestErrorCode,
-  postMemoryJson, readMemoryCatalog, readMemorySource,
+  postMemoryJson, readSavedItems, readSuggestions, readMemorySource,
   type MemoryCatalog, type MemoryExpiryDraft, type MemorySourceEvidence, type PendingMemoryItem,
 } from './settings-data.ts'
 
-type CatalogState = { status: 'loading' | 'error' } | { status: 'ready'; value: MemoryCatalog }
+type CatalogState<T> = { status: 'loading' | 'error' } | { status: 'ready'; value: T }
 
 const emptyCatalog: MemoryCatalog = { items: [], pending: [] }
 
@@ -127,7 +127,8 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const [editorOpen, setEditorOpen] = useState(false)
   const [memoryTab, setMemoryTab] = useState<'items' | 'pending'>('items')
   const [cleanDraft, setCleanDraft] = useState(() => JSON.stringify(emptyDraft()))
-  const [catalog, setCatalog] = useState<CatalogState>({ status: 'loading' })
+  const [catalog, setCatalog] = useState<CatalogState<MemoryPublicItem[]>>({ status: 'loading' })
+  const [review, setReview] = useState<CatalogState<Omit<MemoryCatalog, 'items'>>>({ status: 'loading' })
   const [selectedId, setSelectedId] = useState<string | undefined>()
   const [editorEvidence, setEditorEvidence] = useState<{ id: string; updatedAt: number; evidence: MemorySourceEvidence }>()
   const [draft, setDraft] = useState<Draft>(emptyDraft)
@@ -149,7 +150,9 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const panelId = useId()
   const expiryHelpId = panelId + '-expiry-help'
   const ready = catalog.status === 'ready'
-  const { items, pending, retainTurnSuggestions, reviewStats } = ready ? catalog.value : emptyCatalog
+  const items = ready ? catalog.value : emptyCatalog.items
+  const reviewReady = ready && review.status === 'ready'
+  const { pending, retainTurnSuggestions, reviewStats } = reviewReady ? review.value : emptyCatalog
   const mayWrite = ready && settingsSnapshot.writable && !saving
   const editorVisible = ready && editorOpen && memoryTab === 'items'
   const dirty = editorOpen && JSON.stringify(draft) !== cleanDraft
@@ -216,24 +219,33 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     setReplacements({})
     setFeedback(undefined)
     setError(null)
-    void (async () => {
-      for (let attempt = 0; attempt < 8 && !signal.aborted; attempt += 1) {
+    setReview({ status: 'loading' })
+    // Reviewing source evidence can take much longer than reading saved items.
+    // Each request has its own deadline including all startup retries.
+    const run = async <T,>(fetchData: (request: AbortSignal) => Promise<T>, publish: (state: CatalogState<T>) => void) => {
+      const request = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      for (let attempt = 0; !signal.aborted; attempt += 1) {
         try {
-          const value = await readMemoryCatalog(signal)
-          if (signal.aborted) return
-          setCatalog({ status: 'ready', value })
-          setFeedback(notice)
+          request.throwIfAborted()
+          const value = await fetchData(request)
+          request.throwIfAborted()
+          publish({ status: 'ready', value })
           return
         } catch (reason) {
           if (signal.aborted) return
-          if (!retryableLoadError(reason) || attempt === 7) {
-            setCatalog({ status: 'error' })
+          if (request.aborted || !retryableLoadError(reason) || attempt === 7) {
+            publish({ status: 'error' })
             return
           }
           await waitBeforeReload(attempt)
         }
       }
-    })()
+    }
+    void run(readSavedItems, state => {
+      setCatalog(state)
+      if (state.status === 'ready') setFeedback(notice)
+    })
+    void run(readSuggestions, setReview)
   }, [])
 
   useEffect(() => {
@@ -392,7 +404,7 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
   const requestReload = (): void => load('settings.refreshed')
   const selectMemoryTab = (tab: 'items' | 'pending'): void => {
     setMemoryTab(tab)
-    if (tab === 'pending' && memoryTab !== tab && !saving && catalog.status !== 'loading') load()
+    if (tab === 'pending' && memoryTab !== tab && !saving && catalog.status !== 'loading' && review.status !== 'loading') load()
   }
   const activityStatus = saving ? 'settings.saving' : dirty ? 'settings.unsaved' : saved ? 'settings.saved' : undefined
   const expiryText = (expiresAt?: number): string | undefined => {
@@ -401,9 +413,10 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
     if (Number.isNaN(new Date(expiresAt).getTime())) return t('settings.expiryScheduled')
     return t('settings.expiresOn', { date: dateTimeFormatter.format(expiresAt) })
   }
-  const readStatus = catalog.status === 'loading'
+  const activeStatus = memoryTab === 'pending' && ready ? review.status : catalog.status
+  const readStatus = activeStatus === 'loading'
     ? <p className={styles.muted} role="status">{t('settings.loading')}</p>
-    : catalog.status === 'error'
+    : activeStatus === 'error'
       ? <p className={styles.error} role="alert">{t('settings.errorLoad')}</p>
       : null
 
@@ -489,9 +502,9 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
           </button>
           <button type="button" id={panelId + '-pending-tab'} role="tab" aria-controls={panelId + '-pending'} tabIndex={memoryTab === 'pending' ? 0 : -1} aria-selected={memoryTab === 'pending'} onClick={() => selectMemoryTab('pending')}>
             {t('settings.pending')}
-            {ready && pending.length > 0
+            {reviewReady && pending.length > 0
               ? <span className={styles.pendingCountPill}>{pending.length}</span>
-              : ready && ` · 0`}
+              : reviewReady && ` · 0`}
           </button>
         </div>
         <div className={styles.tabsActions}>
@@ -565,20 +578,20 @@ export function MemorySettingsCard(props: MemorySettingsCardProps) {
       </section>
 
       <section className={styles.section} id={panelId + '-pending'} role="tabpanel" aria-labelledby={panelId + '-pending-tab'} hidden={memoryTab !== 'pending'}>
-        {ready && pending.length >= 2 && (
+        {reviewReady && pending.length >= 2 && (
           <div className={styles.pendingToolbar}>
             <span className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</span>
             <button type="button" className={styles.primary} disabled={!mayWrite} onClick={confirmAllPending}>{t('settings.confirmAll')}</button>
           </div>
         )}
         {readStatus}
-        {ready && pending.length === 0 && (
+        {reviewReady && pending.length === 0 && (
           <div className={styles.emptyState} data-dsh-memory-empty="pending">
             <MemoryEmptyArt className={styles.emptyArt} variant="pending" />
             <p className={styles.emptyText}>{t('settings.noPending')}</p>
           </div>
         )}
-        {ready && pending.length === 1 && <p className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</p>}
+        {reviewReady && pending.length === 1 && <p className={styles.muted}>{t(retainTurnSuggestions ? 'settings.retainedPendingHint' : 'settings.pendingHint')}</p>}
         <div className={styles.pendingList}>
           {pending.map(entry => {
             const scopeMatches = items.filter(item => item.scope === entry.item.scope && item.workspaceId === entry.item.workspaceId && item.sessionId === entry.item.sessionId)

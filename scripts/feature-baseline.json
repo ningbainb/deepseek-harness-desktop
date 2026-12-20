@@ -343,6 +343,7 @@
       "path": "packages/dsh-memory",
       "description": "用户隔离本机长期记忆持久化与显式确认审批",
       "features": [
+        "saved-memory-list-loads-independently-of-pending-review-with-bounded-retries",
         "query-matched-original-excerpts-in-local-recall-preserve-scope-and-rank",
         "ctrl-k-searches-authorized-workspace-knowledge-and-copies-source-without-mixing-scopes",
         "pressure-aware-memory-prompts-and-reuse-receipts-include-only-complete-records",

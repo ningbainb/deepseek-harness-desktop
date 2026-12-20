@@ -459,7 +459,29 @@ try {
   }
   assert.equal(scopedSave.status, 200, `scoped memory save: ${scopedSave.body.code ?? 'unknown'}`)
   assert.equal(scopedSave.body.ok, true)
+  // Hold review while the actual saved list refreshes, then verify timeout and recovery.
+  await settings.evaluate(() => {
+    const original = window.fetch
+    window.fetch = function (url, options) {
+      if (url !== '/api/dsh-memory/pending') return original.call(window, url, options)
+      window.fetch = original
+      window.reviewReadHeld = true
+      return new Promise((_, reject) => options.signal.addEventListener('abort', () => {
+        window.reviewReadHeld = false
+        reject(options.signal.reason)
+      }, { once: true }))
+    }
+  })
   await memory.getByRole('button', { name: '重新加载', exact: true }).click()
+  await memory.getByRole('listitem').filter({ hasText: 'Workspace-only verification.' }).waitFor({ timeout: 5000 })
+  assert.equal(await settings.evaluate(() => window.reviewReadHeld), true)
+  await memory.locator('[id$="-pending-tab"]').click()
+  await memory.getByText('暂时无法读取记忆。请重新加载。', { exact: true }).filter({ visible: true }).waitFor({ timeout: 15000 })
+  assert.equal(await settings.evaluate(() => window.reviewReadHeld), false)
+  assert.equal(await memory.locator('[data-dsh-memory-empty="pending"]').count(), 0)
+  await memory.getByRole('button', { name: '重新加载', exact: true }).click()
+  await memory.locator('[data-dsh-memory-empty="pending"]').waitFor()
+  await memory.locator('[id$="-items-tab"]').click()
   await memory.getByRole('listitem').filter({ hasText: 'Workspace-only verification.' }).waitFor()
   await memory.getByRole('combobox', { name: '查看范围', exact: true }).selectOption('workspace')
   assert.equal(await memory.getByRole('listitem').count(), 1)
