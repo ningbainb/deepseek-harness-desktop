@@ -41,6 +41,8 @@ describe('FastOpsDockBadge & client registration', () => {
 
     expect(summarizeFastOpsBadge({ spillTokensSaved: 3200 }, tZh).label).toBe('nbfast 省 ~3.2K')
     expect(summarizeFastOpsBadge({ filesReadInBatches: 6 }, tZh).label).toBe('nbfast 批读 6 文件')
+    expect(summarizeFastOpsBadge({ toolCalls: 1, astCalls: 1, cacheSpills: 2 }, tZh).label).toBe('nbfast 调用 1 次')
+    expect(summarizeFastOpsBadge({ toolCalls: 0, toolsActivated: 2 }, tZh).active).toBe(false)
     expect(summarizeFastOpsBadge({ astCalls: 3, cacheSpills: 2 }, tZh).label).toBe('nbfast 加速 5 次')
     expect(summarizeFastOpsBadge({ astCalls: 3, cacheSpills: 2 }, tEn).label).toBe('nbfast 5 ops')
   })

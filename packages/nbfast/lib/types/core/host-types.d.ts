@@ -8,6 +8,7 @@ export interface AgentSessionLike {
     id: string;
     header?: {
         cwd?: string;
+        origin?: string;
     };
 }
 export interface AgentLike {

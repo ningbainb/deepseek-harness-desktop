@@ -238,6 +238,49 @@ const SPECIALIZED_TOOLS = [
 ];
 const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS];
 //#endregion
+//#region src/core/tool-intent.ts
+const readHints = [
+	["fast_repo_map", /(?:项目|仓库|代码库|工程|目录|代码)的?(?:目录)?(?:结构|架构|布局|地图|概览|树)|(?:梳理|熟悉|了解|分析|介绍|浏览)(?:一下)?(?:这个|当前|整个)?(?:仓库|项目|代码库)(?:$|[，。？！,\s])|\b(?:repo(?:sitory)?|project|codebase|directory|folder)\s+(?:map|structure|layout|tree|overview|architecture)\b/iu],
+	["fast_outline", /(?:函数|方法|类|代码|模块|接口|符号)(?:的)?(?:列表|声明|签名|定义|大纲|清单)|(?:列出|有哪些|查看).{0,16}(?:函数|方法|符号)|\b(?:function|class|method|code|symbol|module)s?\s+(?:signatures?|outline|declarations?|definitions?|list)\b|\b(?:list|show)\b.{0,28}\b(?:functions|methods|symbols|classes)\b/iu],
+	["fast_stat", /文件(?:的)?(?:大小|行数|属性|元数据|哈希|校验和)|(?:文件|源码).{0,12}多少行|\b(?:file (?:size|metadata|checksum|hash)|line counts?|how many lines)\b/iu],
+	["fast_ast_search", /(?:搜索|查找|匹配|检索).{0,24}(?:\bast\b|语法树|语法模式)|(?:\bast\b|语法树).{0,16}(?:搜索|匹配|检索)|\b(?:ast[- ]grep|ast search|syntax pattern|structural search)\b/iu],
+	["fast_read_table", /(?:读取|预览|查看|读表|列出|\b(?:read|preview|show|load)\b).{0,60}\b[ct]sv\b|\b[ct]sv\b.{0,32}(?:表头|前.{0,4}行|读取|预览|\b(?:headers?|rows?|preview)\b)/iu]
+];
+function isAnalysis(text) {
+	return /(?:表格|数据表|大表|电子表|[ct]sv|excel|xlsx|parquet|spreadsheet|\btable\b)/iu.test(text) && /分析|汇总|统计|分组|平均|求和|\b(?:analy[sz]e|analysis|aggregate|group by|sum|average|totals?)\b/iu.test(text);
+}
+function readMatches(text) {
+	return readHints.filter(([name, pattern]) => pattern.test(text) && !(name === "fast_read_table" && isAnalysis(text))).map(([name]) => name);
+}
+function suggestedReads(input) {
+	const text = input.slice(0, 2048).split(/(?:\x60{3}|~~~|<attachment\b|\[(?:file|office|image) attachment\b)/iu, 1)[0].replace(/^\s*>.*$/gmu, "").trim();
+	if (!text || /翻译|\btranslate\b/iu.test(text)) return [];
+	return readMatches(text.split(/[，。！？；,;!?\n]/u).filter((part) => !/不要|别用|无需|不必|不用|禁止|请勿|\b(?:avoid|without|do not|don't|never)\b/iu.test(part)).join("\n")).slice(0, 2);
+}
+function discoverTools(input, list, catalog) {
+	const query = input.trim().toLowerCase();
+	if (!query) return list ? [...SPECIALIZED_TOOLS] : [];
+	if (query === "*" || query === "all") return [...SPECIALIZED_TOOLS];
+	if (query.startsWith("select:")) return SPECIALIZED_TOOLS.filter((name) => name === query.slice(7).trim());
+	const text = query.slice(0, 2048);
+	const tokens = text.split(/[\s,，、;；]+/u).filter(Boolean);
+	if (!tokens.length) return [];
+	const named = SPECIALIZED_TOOLS.filter((name) => tokens.includes(name));
+	if (named.length) return named;
+	const matched = SPECIALIZED_TOOLS.filter((name) => {
+		const item = catalog[name];
+		const searchable = (name + " " + item.description + " " + item.keywords).toLowerCase();
+		return tokens.every((word) => searchable.includes(word));
+	});
+	if (matched.length) return matched;
+	if (isAnalysis(text)) return ["fast_analyze_table"];
+	if (/批量替换|跨文件替换|\bbulk replace\b/u.test(text)) return ["fast_replace"];
+	if (/语法树改写|结构化重写|\bast rewrite\b/u.test(text)) return ["fast_ast_rewrite"];
+	if (/预览差异|对比修改|\bpreview diff\b/u.test(text)) return ["fast_diff"];
+	if (/结果分页|读取缓存|\bpage results\b/u.test(text)) return ["fast_result"];
+	return readMatches(text);
+}
+//#endregion
 //#region src/host/safe-child-environment.ts
 const systemKeys = new Set("PATH HOME SHELL USER LOGNAME LANG TERM COLORTERM TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME SYSTEMROOT COMSPEC SYSTEMDRIVE WINDIR TEMP TMP PATHEXT USERPROFILE APPDATA LOCALAPPDATA PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432 PSMODULEPATH NUMBER_OF_PROCESSORS OS PROCESSOR_ARCHITECTURE PROCESSOR_ARCHITEW6432 HOMEDRIVE HOMEPATH".split(" "));
 function isUnauthenticatedProxy(value) {
@@ -3706,6 +3749,7 @@ const FAST_OPS_RESULTS_SERVICE = "fastOpsResults";
 var FastOpsController = class {
 	cache;
 	counters = {
+		toolCalls: 0,
 		batchCalls: 0,
 		filesReadInBatches: 0,
 		cacheSpills: 0,
@@ -3715,6 +3759,7 @@ var FastOpsController = class {
 		spillTokensSaved: 0
 	};
 	activated = /* @__PURE__ */ new WeakMap();
+	suggested = /* @__PURE__ */ new WeakMap();
 	applied = /* @__PURE__ */ new WeakMap();
 	liveAgents = /* @__PURE__ */ new Set();
 	applying = false;
@@ -3853,7 +3898,8 @@ var FastOpsController = class {
 		if (!settings.enabled) return [...ALL_FAST_OPS_TOOLS];
 		if (!settings.lazySpecializedTools) return ["fast_discover"];
 		const revealed = this.activatedSetFor(agent);
-		return SPECIALIZED_TOOLS.filter((name) => !revealed.has(name));
+		const hints = settings.batchingGuidance ? this.suggested.get(agent)?.names : void 0;
+		return SPECIALIZED_TOOLS.filter((name) => !revealed.has(name) && !hints?.has(name));
 	}
 	releaseAgent(agent) {
 		if (!agent || typeof agent !== "object") return;
@@ -3867,6 +3913,8 @@ var FastOpsController = class {
 	applyToAgent(agent) {
 		if (this.applying || !agent || typeof agent !== "object") return;
 		this.liveAgents.add(agent);
+		const settings = this.getSettings();
+		if (!settings.enabled || !settings.batchingGuidance || !settings.lazySpecializedTools) this.suggested.delete(agent);
 		this.applying = true;
 		try {
 			const scoped = agent.ctx?.get?.("tools") ?? agent.ctx?.tools;
@@ -3905,7 +3953,38 @@ var FastOpsController = class {
 			}));
 			disposers.push(ctxAny.on("agent/disposed", (payload) => {
 				this.releaseAgent(payload?.agent);
-				if (payload?.agent) this.liveAgents.delete(payload.agent);
+				if (payload?.agent) {
+					this.liveAgents.delete(payload.agent);
+					this.suggested.delete(payload.agent);
+				}
+			}));
+			disposers.push(ctxAny.on("agent/inbox/claimed", ({ agent, message, turn }) => {
+				const previous = this.suggested.get(agent);
+				if (previous && previous.turn !== turn) this.suggested.delete(agent);
+				const settings = this.getSettings();
+				if (settings.enabled && settings.batchingGuidance && settings.lazySpecializedTools && agent.session?.id && agent.session.header?.origin !== "subagent" && getHostService(this.ctx, "userScope")?.currentScope?.()?.source !== "remote" && message.source?.kind === "user" && message.source.principal === void 0 && Array.isArray(message.content)) {
+					let text = "";
+					for (const block of message.content) {
+						if (block.type !== "text" || typeof block.text !== "string") continue;
+						text += block.text.slice(0, 2048 - text.length) + "\n";
+						if (text.length >= 2048) break;
+					}
+					const names = this.suggested.get(agent)?.names ?? /* @__PURE__ */ new Set();
+					for (const name of suggestedReads(text)) {
+						if (names.size >= 2) break;
+						if (!this.activated.get(agent)?.has(name)) names.add(name);
+					}
+					if (names.size) this.suggested.set(agent, {
+						turn,
+						names
+					});
+				}
+				if (previous || this.suggested.has(agent)) this.applyToAgent(agent);
+			}));
+			disposers.push(ctxAny.on("agent/turn-stopping", ({ agent, turn }) => {
+				if (this.suggested.get(agent)?.turn !== turn) return;
+				this.suggested.delete(agent);
+				this.applyToAgent(agent);
 			}));
 			disposers.push(ctxAny.on("agent/pre-step", async (payload, next) => {
 				try {
@@ -3934,9 +4013,11 @@ var FastOpsController = class {
 					const settings = this.getSettings();
 					if (!settings.enabled || !settings.batchingGuidance) return "";
 					return [
-						"nbfast: known lines: fast_read_files. Broad grep: fast_search view:\"find\", then fast_follow by page index. Narrow grep: view:\"matches\".",
-						"Discover fast_analyze_table for CSV, TSV, Parquet and Excel summaries and grouping.",
-						"Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions."
+						"nbfast: Prefer workspace tools over shell loops. Locate paths with fast_search mode=glob, text with mode=grep (view=find then fast_follow, or view=matches for context).",
+						"Batch known paths and ranges in one fast_read_files call (up to 32). For requested edits use fast_edit_batch with the returned revision.",
+						"Project structure: fast_repo_map. Symbols: fast_outline. Syntax: fast_ast_search. Preview fast_ast_rewrite before applying with revisions.",
+						"Use fast_read_table for CSV/TSV rows and fast_analyze_table for requested CSV, TSV, Parquet or Excel summaries and grouping.",
+						...settings.lazySpecializedTools ? ["If a specialist is missing, use fast_discover with query=\"select:fast_outline\" or a task keyword."] : []
 					].join("\n");
 				}
 			});
@@ -3956,6 +4037,10 @@ var FastOpsController = class {
 			const reg = (spec, compact = false) => {
 				const stop = tools.register({
 					...spec,
+					execute: (args, exec) => {
+						if (spec.name !== "fast_discover") this.counters.toolCalls++;
+						return spec.execute(args, exec);
+					},
 					output: {
 						schema: {
 							type: "object",
@@ -4271,7 +4356,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_discover",
-				description: "Discover specialized nbfast tools by name or keyword. List candidates without loading, or activate them for the next step.",
+				description: "Discover nbfast tools for repository maps, symbols, syntax search, file stats, diffs, bulk edits, tables and cached results. List or activate for the next step.",
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -4289,15 +4374,7 @@ var FastOpsController = class {
 				},
 				execute: (args, exec) => {
 					const list = args?.action === "list";
-					const query = String(args?.query ?? "").trim().toLowerCase();
-					const words = query.split(/\s+/u);
-					const matched = SPECIALIZED_TOOLS.filter((name) => {
-						if (!query) return list;
-						if (query.startsWith("select:")) return query.slice(7) === name;
-						if (query === "*" || query === "all" || query === name) return true;
-						const searchable = name + " " + SPECIALIZED_CATALOG[name].description.toLowerCase() + " " + SPECIALIZED_CATALOG[name].keywords;
-						return words.every((word) => searchable.includes(word));
-					});
+					const matched = discoverTools(String(args?.query ?? ""), list, SPECIALIZED_CATALOG);
 					const catalog = matched.map((name) => ({
 						name,
 						description: SPECIALIZED_CATALOG[name].description

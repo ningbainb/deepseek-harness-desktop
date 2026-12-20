@@ -69,12 +69,14 @@ describe('nbfast controller & routes', () => {
     // Activate fast_stat via fast_discover without leaking re-entrant restrictions.
     const discovered = registered.get('fast_discover')!({ query: 'select:fast_stat' }, { agent })
     expect(discovered.activated).toEqual(['fast_stat'])
+    expect(controller.counters.toolCalls).toBe(0)
     expect(restrictions.get(agent)).not.toContain('fast_stat')
 
     // Execute fast_stat cleanly.
     const statRes = await registered.get('fast_stat')!({ path: 'hello.txt' }, { agent })
     expect(statRes.ok).toBe(true)
     expect(statRes.lines).toBe(3)
+    expect(controller.counters.toolCalls).toBe(1)
 
     // agent/pre-step waterfall MUST call and return next().
     const next = vi.fn(async () => ({ kind: 'enter', messages: [] }))
@@ -83,6 +85,63 @@ describe('nbfast controller & routes', () => {
     expect(decision).toEqual({ kind: 'enter', messages: [] })
 
     stop()
+  })
+
+  it('surfaces only relevant read tools for the current local turn before SDK tool capture', async () => {
+    const ctx = new Context() as Context & Record<string, any>
+    let guidance!: () => string
+    ctx.systemPrompt = { section(spec: { text: () => string }) { guidance = spec.text } }
+    const settings = defaultSettings()
+    const controller = new FastOpsController({ ctx, getSettings: () => settings })
+    const stop = controller.mount()
+    const makeAgent = (id: string) => {
+      const hidden = new Set<string>()
+      const agent = { session: { id }, ctx: { tools: { restrict({ deny }: { deny: string[] }) {
+        deny.forEach(name => hidden.add(name))
+        return () => hidden.clear()
+      } } } }
+      controller.applyToAgent(agent)
+      const visible = () => SPECIALIZED_TOOLS.filter(name => !hidden.has(name))
+      const claim = (text: string, turn: number, source: object = { kind: 'user' }) => {
+        ;(ctx as any).emit('agent/inbox/claimed', { agent, turn, message: { source, content: [{ type: 'text', text }] } })
+      }
+      return { agent, visible, claim }
+    }
+    const one = makeAgent('one')
+    const two = makeAgent('two')
+    try {
+      expect(guidance()).toContain('fast_discover')
+      expect(guidance()).toContain('fast_edit_batch')
+      one.claim('先看看仓库结构，再列出主要函数签名', 1)
+      expect(one.visible()).toEqual(['fast_outline', 'fast_repo_map'])
+      expect(two.visible()).toEqual([])
+      expect(controller.counters.toolCalls).toBe(0)
+      one.claim('查看文件的行数', 1)
+      expect(one.visible()).toHaveLength(2)
+      one.claim('查看文件的行数', 2)
+      expect(one.visible()).toEqual(['fast_stat'])
+      await (ctx as any).serial(ctx, 'agent/turn-stopping', { agent: one.agent, turn: 2 })
+      expect(one.visible()).toEqual([])
+      for (const text of ['你好', '不要查看项目结构', '写一个演讲大纲', '统计销售额', '解释 AST 是什么',
+        '修改源码并批量替换', '请翻译下面的内容\n~~~\n项目结构\n~~~', 'How do I organize my vacation?']) {
+        one.claim(text, 3)
+        expect(one.visible()).toEqual([])
+      }
+      one.claim('查看项目结构', 4, { kind: 'plugin' })
+      one.claim('查看项目结构', 4, { kind: 'user', principal: 'remote' })
+      expect(one.visible()).toEqual([])
+      one.claim('不要写文件，先梳理一下这个仓库', 5)
+      expect(one.visible()).toEqual(['fast_repo_map'])
+      one.claim('Show the directory tree of this project', 6)
+      expect(one.visible()).toEqual(['fast_repo_map'])
+      settings.batchingGuidance = false
+      controller.reapply()
+      expect(one.visible()).toEqual([])
+      expect(guidance()).toBe('')
+      settings.enabled = false
+      one.claim('查看项目结构', 7)
+      expect(one.visible()).toEqual([])
+    } finally { stop() }
   })
 
   it.each(['prefix', 'exact'])('shares settings and desktop/owner authorization across both names using %s routes', async registration => {

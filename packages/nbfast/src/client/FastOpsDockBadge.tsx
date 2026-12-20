@@ -49,10 +49,11 @@ export function summarizeFastOpsBadge(
   const spill = Math.max(0, Number(counters?.spillTokensSaved ?? 0))
   const totalSaved = denoise + spill
   const files = Math.max(0, Number(counters?.filesReadInBatches ?? 0))
-  const ops = Math.max(0, Number(counters?.batchCalls ?? 0))
+  const legacyOps = Math.max(0, Number(counters?.batchCalls ?? 0))
     + Math.max(0, Number(counters?.astCalls ?? 0))
     + Math.max(0, Number(counters?.cacheSpills ?? 0))
 
+  const ops = counters?.toolCalls === undefined ? legacyOps : Math.max(0, counters.toolCalls)
   if (totalSaved > 0) {
     return {
       active: true,
@@ -71,7 +72,7 @@ export function summarizeFastOpsBadge(
     return {
       active: true,
       totalSaved: 0,
-      label: `${t('dockOpsPrefix')} ${ops} ${t('dockOpsUnit')}`,
+      label: `${t(counters?.toolCalls === undefined ? 'dockOpsPrefix' : 'dockCallsPrefix')} ${ops} ${t('dockOpsUnit')}`,
     }
   }
   return {
@@ -307,6 +308,11 @@ export const FastOpsDockBadge = memo(function FastOpsDockBadge({
                 ? `${spillSaved > 0 ? `~${formatCompactTokens(spillSaved)} tok` : '0'} · ${cacheSpills} ${t('dockSpillCountSuffix')}`
                 : '0'}
             </dd>
+
+            {counters.toolCalls !== undefined && <>
+              <dt>{t('dockMetricCalls')}</dt>
+              <dd>{`${counters.toolCalls} ${t('dockOpsUnit')}`}</dd>
+            </>}
 
             <dt>{t('dockMetricBatch')}</dt>
             <dd>

@@ -73,7 +73,7 @@ const filesToOrganize = [...filesForCardUndo, manuallyReturnedFile]
 const newFileBytes = Buffer.from([0xef, 0xbb, 0xbf, 0x4e, 0x65, 0x77, 0x0a])
 const followUpPrompt = 'What changes when that filter has no matching rows?'
 const followUpFinish = 'The existing diagram now includes the empty-result path.'
-const fastOpsPrompt = 'Run the syntax and terminal output verification in this project.'
+const fastOpsPrompt = '先看看项目结构。Run the syntax and terminal output verification in this project.'
 const fastOpsFinish = 'Syntax and lossless terminal verification complete.'
 const searchMarker = 'nbfastFollowupProbe'
 const pageMarker = 'nbfastCandidate'
@@ -159,6 +159,9 @@ const server = createServer(async (req, res) => {
       const responseFor = id => recentTools.find(message => message.tool_call_id === id)?.content
       const textOf = content => typeof content === 'string' ? content : content.map(item => item.text).join('')
       if (!responseFor('call_fast_catalog')) {
+        assert.ok(toolNames.has('fast_repo_map'), 'direct project structure request exposes the map before the first model call')
+        assert.ok(!toolNames.has('fast_outline') && !toolNames.has('fast_ast_rewrite') && !toolNames.has('fast_analyze_table'))
+        assert.match(JSON.stringify(body.messages), /Batch known paths and ranges in one fast_read_files/u)
         writeCall('fast_discover', 'call_fast_catalog', JSON.stringify({ action: 'list', query: '表格' }))
         writeCall('fast_search', 'call_search_files', JSON.stringify({ mode: 'grep', view: 'files', pattern: searchMarker }), 1)
         writeCall('fast_search', 'call_resident_find', JSON.stringify({ mode:'grep', view:'find', pattern:pageMarker }), 2)
@@ -438,6 +441,7 @@ async function verifyFastOps() {
     return current
   })
   assert.equal(stats.astAvailable, true)
+  assert.ok(stats.counters.toolCalls > stats.counters.astCalls, 'nbfast counts actual tool calls beyond the syntax tools')
   assert.ok(stats.counters.astCalls >= 2)
   assert.ok(stats.counters.denoiseTokensSaved > 0)
 }
@@ -839,7 +843,7 @@ async function verifyAllArtifacts() {
   while (exported === undefined) {
     try { exported = JSON.parse(await readFile(join(temporary, 'reviewed-share.json'), 'utf8')) }
     catch (error) {
-      if (Date.now() >= downloadDeadline || (!(error instanceof SyntaxError) && error.code !== 'ENOENT')) throw error
+      if (Date.now() >= downloadDeadline || (!(error instanceof SyntaxError) && !['ENOENT', 'EBUSY'].includes(error.code))) throw error
       await new Promise(resolve => setTimeout(resolve, 100))
     }
   }

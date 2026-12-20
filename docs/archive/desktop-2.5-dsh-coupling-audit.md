@@ -1136,7 +1136,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 1 | profileDir |
 | profile-home | apps/dsh-desktop/test/desktop-v53-migration.test.mjs | 3 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 66 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 70 | profileDir |
 | profile-home | apps/dsh-desktop/test/fixtures/context-suite-host.mjs | 5 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/fixtures/direct-start/probe-package/index.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/fixtures/direct-start/probe-package/index.mjs | 1 | DSH_PROFILE |

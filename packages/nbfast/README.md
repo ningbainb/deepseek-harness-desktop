@@ -8,6 +8,8 @@ nbfast (`@ningbainb/nbfast`) provides token-efficient batch file reading (`fast_
 
 Desktop integrations use `/api/nbfast` with the `x-nbfast: 1` header. Existing integrations using `/api/dsh-fast-ops` and `x-dsh-fast-ops: 1` share the same owner-only settings and cache. Upgrades reuse `dsh-fast-ops.settings.json` and the `fast-ops` profile entry.
 
+With batching guidance and progressive disclosure enabled, direct local requests can reveal up to two read-only tools for the current turn. For example, asking for the project structure reveals `fast_repo_map`. No tool runs automatically. Explicit discovery remains available and supports Chinese and English phrases. The dock counts tool calls for this runtime, including failed attempts, excluding discovery and automatic reveals.
+
 Pass `contextLines` to a grep search to get merged, line-numbered excerpts around the current page of matches. Each excerpt includes the revision of the file read by the search. Use it for a follow-up edit when the excerpt is sufficient. Results too large for the inline budget can be read from the returned `contextRef` using `fast_result`.
 
 A batch reads and hashes each distinct file once. Only the requested line ranges are decoded. AST search returns source coordinates for the current page. When the native parser is unavailable, literal search counts each non-overlapping occurrence, including multiple occurrences on one line.

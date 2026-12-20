@@ -38,6 +38,8 @@ export declare const zh: {
     dockSavedPrefix: string;
     dockBatchSuffix: string;
     dockFilesUnit: string;
+    dockCallsPrefix: string;
+    dockMetricCalls: string;
     dockOpsPrefix: string;
     dockOpsUnit: string;
     dockPopoverTitle: string;

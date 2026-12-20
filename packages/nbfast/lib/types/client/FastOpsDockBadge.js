@@ -1,4 +1,4 @@
-import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fetchFastOpsState } from "./api.js";
 import { zh } from "./locales.js";
@@ -27,9 +27,10 @@ export function summarizeFastOpsBadge(counters, t = defaultTranslate) {
     const spill = Math.max(0, Number(counters?.spillTokensSaved ?? 0));
     const totalSaved = denoise + spill;
     const files = Math.max(0, Number(counters?.filesReadInBatches ?? 0));
-    const ops = Math.max(0, Number(counters?.batchCalls ?? 0))
+    const legacyOps = Math.max(0, Number(counters?.batchCalls ?? 0))
         + Math.max(0, Number(counters?.astCalls ?? 0))
         + Math.max(0, Number(counters?.cacheSpills ?? 0));
+    const ops = counters?.toolCalls === undefined ? legacyOps : Math.max(0, counters.toolCalls);
     if (totalSaved > 0) {
         return {
             active: true,
@@ -48,7 +49,7 @@ export function summarizeFastOpsBadge(counters, t = defaultTranslate) {
         return {
             active: true,
             totalSaved: 0,
-            label: `${t('dockOpsPrefix')} ${ops} ${t('dockOpsUnit')}`,
+            label: `${t(counters?.toolCalls === undefined ? 'dockOpsPrefix' : 'dockCallsPrefix')} ${ops} ${t('dockOpsUnit')}`,
         };
     }
     return {
@@ -201,7 +202,7 @@ export const FastOpsDockBadge = memo(function FastOpsDockBadge({ t = defaultTran
     };
     return (_jsxs("div", { ref: rootRef, className: css.root, "data-nbfast-dock": "", "data-dsh-fast-ops-dock": "", "data-saved": summary.active ? 'true' : 'false', "data-open": isOpen ? 'true' : 'false', onMouseEnter: handleMouseEnter, onMouseLeave: handleMouseLeave, children: [_jsxs("button", { type: "button", className: css.pill, "aria-expanded": isOpen, "aria-haspopup": "dialog", onClick: () => setPinned(prev => !prev), children: [_jsx("svg", { className: css.icon, width: "12", height: "12", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: _jsx("path", { d: "M9.2 1.8L3.8 9h4.1l-1.1 5.2L12.2 7H8.1l1.1-5.2z" }) }), _jsx("span", { className: css.pillText, children: summary.label })] }), isOpen && (_jsxs("div", { ref: popoverRef, className: css.popover, role: "dialog", "aria-label": t('dockPopoverTitle'), style: popoverShiftX !== 0 ? { transform: `translateX(${popoverShiftX}px)` } : undefined, children: [_jsxs("div", { className: css.popoverHeader, children: [_jsxs("span", { className: css.popoverTitleWrap, children: [_jsx("svg", { width: "13", height: "13", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: _jsx("path", { d: "M9.2 1.8L3.8 9h4.1l-1.1 5.2L12.2 7H8.1l1.1-5.2z" }) }), _jsx("span", { children: t('dockPopoverTitle') })] }), _jsx("span", { className: css.statusBadge, children: t('dockPopoverActive') })] }), summary.totalSaved > 0 && (_jsxs("div", { className: css.heroSaved, children: [_jsx("span", { className: css.heroLabel, children: t('dockMetricTotalSaved') }), _jsx("span", { className: css.heroValue, children: `~${formatCompactTokens(summary.totalSaved)} tok` })] })), _jsxs("dl", { className: css.metrics, children: [_jsx("dt", { children: t('dockMetricDenoise') }), _jsx("dd", { children: denoiseSaved > 0 ? `~${formatCompactTokens(denoiseSaved)} tok` : '0' }), _jsx("dt", { children: t('dockMetricSpill') }), _jsx("dd", { children: spillSaved > 0 || cacheSpills > 0
                                     ? `${spillSaved > 0 ? `~${formatCompactTokens(spillSaved)} tok` : '0'} · ${cacheSpills} ${t('dockSpillCountSuffix')}`
-                                    : '0' }), _jsx("dt", { children: t('dockMetricBatch') }), _jsx("dd", { children: filesRead > 0 || batchCalls > 0
+                                    : '0' }), counters.toolCalls !== undefined && _jsxs(_Fragment, { children: [_jsx("dt", { children: t('dockMetricCalls') }), _jsx("dd", { children: `${counters.toolCalls} ${t('dockOpsUnit')}` })] }), _jsx("dt", { children: t('dockMetricBatch') }), _jsx("dd", { children: filesRead > 0 || batchCalls > 0
                                     ? `${filesRead} ${t('dockFilesUnit')} · ${batchCalls} ${t('dockBatchCallsSuffix')}`
                                     : `0 ${t('dockFilesUnit')}` }), _jsx("dt", { children: t('dockMetricAst') }), _jsx("dd", { children: `${astCalls} ${t('dockOpsUnit')}` }), _jsx("dt", { children: t('dockMetricTools') }), _jsx("dd", { children: `${toolsActivated} ${t('dockOpsUnit')}` })] }), _jsx("p", { className: css.footnote, children: t('dockFootnote') })] }))] }));
 });

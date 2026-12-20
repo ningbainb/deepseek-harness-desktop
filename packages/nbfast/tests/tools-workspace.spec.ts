@@ -44,6 +44,26 @@ it('looks up bilingual tools without activating them and preserves legacy select
   expect(discover({ query: 'all' }, exec).activated).toEqual([...SPECIALIZED_TOOLS])
 })
 
+it.each([
+  ['帮我梳理一下这个项目的目录结构', 'fast_repo_map'],
+  ['show me the repository layout', 'fast_repo_map'],
+  ['列出这个文件的函数签名', 'fast_outline'],
+  ['统计 Excel 里按地区分组的销售额', 'fast_analyze_table'],
+  ['GROUP BY region in sales.parquet', 'fast_analyze_table'],
+  ['读取 data.csv 的前十行', 'fast_read_table'],
+  ['帮我检查文件大小和行数', 'fast_stat'],
+  ['搜索所有匹配的 AST 节点', 'fast_ast_search'],
+  ['跨文件批量替换旧名称', 'fast_replace'],
+  ['fast_outline，fast_repo_map', 'fast_outline'],
+])('discovers a tool from %s', (query, name) => {
+  const { registered } = mount(fixture())
+  const discover = registered.get('fast_discover')!
+  const exec = { agent: { session: { id: 'discovery' } } }
+  const expected = query.startsWith('fast_outline') ? [name, 'fast_repo_map'] : [name]
+  expect(discover({ action: 'list', query }, exec).catalog.map((tool: {name: string}) => tool.name)).toEqual(expected)
+  expect(discover({ query }, exec).activated).toEqual(expected)
+})
+
 it('enables DuckDB table analysis only for the chosen conversation', () => {
   const { controller } = mount(fixture())
   const first = { session: { id: 'local-first' } }

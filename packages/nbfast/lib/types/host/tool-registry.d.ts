@@ -4,6 +4,7 @@ import type { FastOpsSettings } from '../core/settings.ts';
 import { ResultCache, type StorageReference } from './result-cache.ts';
 export { ALL_FAST_OPS_TOOLS, RESIDENT_TOOLS, SPECIALIZED_TOOLS } from '../core/tool-names.ts';
 export interface FastOpsCounters {
+    toolCalls: number;
     batchCalls: number;
     filesReadInBatches: number;
     cacheSpills: number;
@@ -25,6 +26,7 @@ export declare class FastOpsController implements FastOpsResultsService {
     readonly cache: ResultCache;
     readonly counters: FastOpsCounters;
     private readonly activated;
+    private readonly suggested;
     private readonly applied;
     private readonly liveAgents;
     private applying;

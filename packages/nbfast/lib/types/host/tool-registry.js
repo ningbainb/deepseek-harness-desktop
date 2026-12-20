@@ -1,6 +1,7 @@
 import { isAbsolute, relative } from 'node:path';
 import { getHostService, } from "../core/host-types.js";
 import { ALL_FAST_OPS_TOOLS, SPECIALIZED_TOOLS } from "../core/tool-names.js";
+import { discoverTools, suggestedReads } from "../core/tool-intent.js";
 import { isNativeAstAvailable, outlineWorkspace } from "./ast-outline.js";
 import { rewriteAst, searchAst } from "./ast-tools.js";
 import { resolveCodeWorkspace, withEditWorkspace } from "./edit-workspace.js";
@@ -65,6 +66,7 @@ export const FAST_OPS_RESULTS_SERVICE = 'fastOpsResults';
 export class FastOpsController {
     cache;
     counters = {
+        toolCalls: 0,
         batchCalls: 0,
         filesReadInBatches: 0,
         cacheSpills: 0,
@@ -74,6 +76,7 @@ export class FastOpsController {
         spillTokensSaved: 0,
     };
     activated = new WeakMap();
+    suggested = new WeakMap();
     applied = new WeakMap();
     liveAgents = new Set();
     applying = false;
@@ -215,7 +218,8 @@ export class FastOpsController {
         if (!settings.lazySpecializedTools)
             return ['fast_discover'];
         const revealed = this.activatedSetFor(agent);
-        return SPECIALIZED_TOOLS.filter(name => !revealed.has(name));
+        const hints = settings.batchingGuidance ? this.suggested.get(agent)?.names : undefined;
+        return SPECIALIZED_TOOLS.filter(name => !revealed.has(name) && !hints?.has(name));
     }
     releaseAgent(agent) {
         if (!agent || typeof agent !== 'object')
@@ -233,6 +237,9 @@ export class FastOpsController {
         if (this.applying || !agent || typeof agent !== 'object')
             return;
         this.liveAgents.add(agent);
+        const settings = this.getSettings();
+        if (!settings.enabled || !settings.batchingGuidance || !settings.lazySpecializedTools)
+            this.suggested.delete(agent);
         this.applying = true;
         try {
             const scoped = (agent.ctx?.get?.('tools') ?? agent.ctx?.tools);
@@ -274,8 +281,48 @@ export class FastOpsController {
             }));
             disposers.push(ctxAny.on('agent/disposed', (payload) => {
                 this.releaseAgent(payload?.agent);
-                if (payload?.agent)
+                if (payload?.agent) {
                     this.liveAgents.delete(payload.agent);
+                    this.suggested.delete(payload.agent);
+                }
+            }));
+            // The SDK captures tool declarations after claim and before pre-step.
+            // Keep turn hints separate from explicit discovery and result paging.
+            disposers.push(ctxAny.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+                const previous = this.suggested.get(agent);
+                if (previous && previous.turn !== turn)
+                    this.suggested.delete(agent);
+                const settings = this.getSettings();
+                if (settings.enabled && settings.batchingGuidance && settings.lazySpecializedTools
+                    && agent.session?.id && agent.session.header?.origin !== 'subagent'
+                    && getHostService(this.ctx, 'userScope')?.currentScope?.()?.source !== 'remote'
+                    && message.source?.kind === 'user' && message.source.principal === undefined && Array.isArray(message.content)) {
+                    let text = '';
+                    for (const block of message.content) {
+                        if (block.type !== 'text' || typeof block.text !== 'string')
+                            continue;
+                        text += block.text.slice(0, 2048 - text.length) + '\n';
+                        if (text.length >= 2048)
+                            break;
+                    }
+                    const names = this.suggested.get(agent)?.names ?? new Set();
+                    for (const name of suggestedReads(text)) {
+                        if (names.size >= 2)
+                            break;
+                        if (!this.activated.get(agent)?.has(name))
+                            names.add(name);
+                    }
+                    if (names.size)
+                        this.suggested.set(agent, { turn, names });
+                }
+                if (previous || this.suggested.has(agent))
+                    this.applyToAgent(agent);
+            }));
+            disposers.push(ctxAny.on('agent/turn-stopping', ({ agent, turn }) => {
+                if (this.suggested.get(agent)?.turn !== turn)
+                    return;
+                this.suggested.delete(agent);
+                this.applyToAgent(agent);
             }));
             // `agent/pre-step` is a Cordis WATERFALL: always invoke and return next().
             disposers.push(ctxAny.on('agent/pre-step', async (payload, next) => {
@@ -309,9 +356,11 @@ export class FastOpsController {
                     if (!settings.enabled || !settings.batchingGuidance)
                         return '';
                     return [
-                        'nbfast: known lines: fast_read_files. Broad grep: fast_search view:"find", then fast_follow by page index. Narrow grep: view:"matches".',
-                        'Discover fast_analyze_table for CSV, TSV, Parquet and Excel summaries and grouping.',
-                        'Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions.',
+                        'nbfast: Prefer workspace tools over shell loops. Locate paths with fast_search mode=glob, text with mode=grep (view=find then fast_follow, or view=matches for context).',
+                        'Batch known paths and ranges in one fast_read_files call (up to 32). For requested edits use fast_edit_batch with the returned revision.',
+                        'Project structure: fast_repo_map. Symbols: fast_outline. Syntax: fast_ast_search. Preview fast_ast_rewrite before applying with revisions.',
+                        'Use fast_read_table for CSV/TSV rows and fast_analyze_table for requested CSV, TSV, Parquet or Excel summaries and grouping.',
+                        ...(settings.lazySpecializedTools ? ['If a specialist is missing, use fast_discover with query="select:fast_outline" or a task keyword.'] : []),
                     ].join('\n');
                 },
             });
@@ -341,6 +390,12 @@ export class FastOpsController {
             const reg = (spec, compact = false) => {
                 const stop = tools.register({
                     ...spec,
+                    execute: (args, exec) => {
+                        // Count actual dispatches, including failed attempts. Discovery only changes visibility.
+                        if (spec.name !== 'fast_discover')
+                            this.counters.toolCalls++;
+                        return spec.execute(args, exec);
+                    },
                     output: {
                         schema: { type: 'object', additionalProperties: true },
                         render: (args, value) => [{
@@ -527,7 +582,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_discover',
-                description: 'Discover specialized nbfast tools by name or keyword. List candidates without loading, or activate them for the next step.',
+                description: 'Discover nbfast tools for repository maps, symbols, syntax search, file stats, diffs, bulk edits, tables and cached results. List or activate for the next step.',
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
@@ -538,18 +593,7 @@ export class FastOpsController {
                 },
                 execute: (args, exec) => {
                     const list = args?.action === 'list';
-                    const query = String(args?.query ?? '').trim().toLowerCase();
-                    const words = query.split(/\s+/u);
-                    const matched = SPECIALIZED_TOOLS.filter(name => {
-                        if (!query)
-                            return list;
-                        if (query.startsWith('select:'))
-                            return query.slice(7) === name;
-                        if (query === '*' || query === 'all' || query === name)
-                            return true;
-                        const searchable = name + ' ' + SPECIALIZED_CATALOG[name].description.toLowerCase() + ' ' + SPECIALIZED_CATALOG[name].keywords;
-                        return words.every(word => searchable.includes(word));
-                    });
+                    const matched = discoverTools(String(args?.query ?? ''), list, SPECIALIZED_CATALOG);
                     const catalog = matched.map(name => ({ name, description: SPECIALIZED_CATALOG[name].description }));
                     if (list)
                         return { activated: [], catalog, note: 'Use select:<tool_name> to activate a tool.' };

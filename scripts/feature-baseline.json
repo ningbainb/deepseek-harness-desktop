@@ -492,6 +492,8 @@
         "nbfast-display-name-and-legacy-search",
         "nbfast-native-grammar-and-repo-map-use-the-desktop-child-environment",
         "fast-discover-preserves-existing-tools",
+        "nbfast-runtime-call-count-excludes-discovery-and-schema-reveals",
+        "nbfast-bilingual-task-discovery-and-turn-scoped-read-suggestions-before-tool-capture",
         "bilingual-discovery-list-keeps-agent-tools-lazy",
         "file-reads-use-the-live-session-workspace-and-activate-owned-spill-references",
         "bounded-grep-windows-report-incomplete-scans-and-global-continuations",

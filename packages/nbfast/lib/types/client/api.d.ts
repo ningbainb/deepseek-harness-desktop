@@ -3,6 +3,7 @@ export interface FastOpsStateResponse {
     settings: FastOpsSettings;
     astAvailable: boolean;
     counters: {
+        toolCalls?: number;
         batchCalls: number;
         filesReadInBatches: number;
         cacheSpills: number;
