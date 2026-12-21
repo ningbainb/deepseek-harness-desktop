@@ -1,3 +1,4 @@
+import { suggestedReads } from '../src/core/tool-intent.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -85,6 +86,24 @@ describe('nbfast controller & routes', () => {
     expect(decision).toEqual({ kind: 'enter', messages: [] })
 
     stop()
+  })
+
+  it.each([
+    ['~~~ts\n// 文件大小\n~~~\n请列出函数签名', ['fast_outline']],
+    ['<attachment name="repo">查看项目结构</attachment>\n查看文件大小', ['fast_stat']],
+    ['[file attachment: sample.ts] 查看项目结构', ['fast_repo_map']],
+    ['查看文件大小\n~~~\n项目结构', ['fast_stat']],
+    ['项目结构和函数签名都不要看', []],
+    ['> 查看文件大小\n请查看仓库结构', ['fast_repo_map']],
+    ['<attachment name="test">项目结构', []],
+    ['\x60\x60\x60js\n// 查看项目结构\n\x60\x60\x60\n查看文件大小', ['fast_stat']],
+    ['不要看文件大小，查看项目结构', ['fast_repo_map']],
+    ['列出所有函数，分析 sales.csv 的统计数据', ['fast_outline']],
+    ['预览 sample.csv，另外请分析这个仓库', ['fast_repo_map', 'fast_read_table']],
+    ['分析 Excel，不要查看项目结构', []],
+    ['别看项目结构，只读文件大小', ['fast_stat']],
+  ] as const)('keeps direct instructions separate from examples and unrelated clauses: %s', (text, expected) => {
+    expect(suggestedReads(text)).toEqual(expected)
   })
 
   it('surfaces only relevant read tools for the current local turn before SDK tool capture', async () => {

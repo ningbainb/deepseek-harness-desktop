@@ -253,9 +253,11 @@ function readMatches(text) {
 	return readHints.filter(([name, pattern]) => pattern.test(text) && !(name === "fast_read_table" && isAnalysis(text))).map(([name]) => name);
 }
 function suggestedReads(input) {
-	const text = input.slice(0, 2048).split(/(?:\x60{3}|~~~|<attachment\b|\[(?:file|office|image) attachment\b)/iu, 1)[0].replace(/^\s*>.*$/gmu, "").trim();
+	const text = input.slice(0, 2048).replace(/(\x60{3,}|~{3,})[\s\S]*?(?:\1|$)|<attachment\b[\s\S]*?(?:<\/attachment>|$)|\[(?:file|office|image) attachment\b[^\]]*\]?/giu, "\n").replace(/^[ \t]*>.*$/gmu, "").trim();
 	if (!text || /翻译|\btranslate\b/iu.test(text)) return [];
-	return readMatches(text.split(/[，。！？；,;!?\n]/u).filter((part) => !/不要|别用|无需|不必|不用|禁止|请勿|\b(?:avoid|without|do not|don't|never)\b/iu.test(part)).join("\n")).slice(0, 2);
+	const requests = text.split(/[，。！？；,;!?\n]/u).filter((part) => !/不要|别(?:用|看|读|查|列|分析|展示)|无需|不必|不用|禁止|请勿|\b(?:avoid|without|do not|don't|never)\b/iu.test(part));
+	const names = new Set(requests.flatMap(readMatches));
+	return readHints.map(([name]) => name).filter((name) => names.has(name)).slice(0, 2);
 }
 function discoverTools(input, list, catalog) {
 	const query = input.trim().toLowerCase();
@@ -269,8 +271,8 @@ function discoverTools(input, list, catalog) {
 	if (named.length) return named;
 	const matched = SPECIALIZED_TOOLS.filter((name) => {
 		const item = catalog[name];
-		const searchable = (name + " " + item.description + " " + item.keywords).toLowerCase();
-		return tokens.every((word) => searchable.includes(word));
+		const searchable = (name + " " + item.description + " " + item.keywords).toLowerCase().replace(/\bfast_/gu, "");
+		return tokens.every((word) => word.startsWith("fast_") ? name.startsWith(word) : searchable.includes(word));
 	});
 	if (matched.length) return matched;
 	if (isAnalysis(text)) return ["fast_analyze_table"];

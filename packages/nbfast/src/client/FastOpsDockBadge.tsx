@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createBadgeRefresh } from './badge-refresh.ts'
 import { fetchFastOpsState, type FastOpsStateResponse } from './api.ts'
 import { zh, type FastOpsLocaleKey } from './locales.ts'
 import css from './FastOpsDockBadge.module.css'
@@ -96,55 +97,36 @@ export const FastOpsDockBadge = memo(function FastOpsDockBadge({
   const popoverRef = useRef<HTMLDivElement>(null)
   const shiftRef = useRef(0)
   const hoverCloseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const lastFetchedAtRef = useRef(0)
-  const mountedRef = useRef(true)
+  const [refresh] = useState(() => createBadgeRefresh(fetchFastOpsState, setState))
 
   const projection = useProjection('liveTokenUsage')
   const projectionActivityKey = projection
     ? `${projection.uncachedInputTokens ?? 0}:${projection.outputTokens ?? 0}:${projection.cacheReadTokens ?? 0}:${projection.cacheWriteTokens ?? 0}`
     : ''
 
-  const loadState = useCallback(async (force = false) => {
-    if (typeof fetch !== 'function') return
-    const now = Date.now()
-    if (!force && now - lastFetchedAtRef.current < OPEN_REFRESH_MIN_MS) return
-    lastFetchedAtRef.current = now
-    try {
-      const next = await fetchFastOpsState()
-      if (mountedRef.current) setState(next)
-    } catch {
-      // Keep the dock quiet if fast-ops host routes are unavailable.
-    }
-  }, [])
-
+  const lastActivity = useRef(projectionActivityKey)
   useEffect(() => {
-    mountedRef.current = true
-    void loadState(true)
+    const onStateChanged = () => refresh.request()
+    refresh.request()
+    window.addEventListener(STATE_CHANGED_EVENT, onStateChanged)
     return () => {
-      mountedRef.current = false
+      window.removeEventListener(STATE_CHANGED_EVENT, onStateChanged)
+      refresh.cancel()
       if (hoverCloseTimer.current !== undefined) clearTimeout(hoverCloseTimer.current)
     }
-  }, [loadState])
+  }, [refresh])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined
-    const onStateChanged = () => { void loadState(true) }
-    window.addEventListener(STATE_CHANGED_EVENT, onStateChanged)
-    return () => window.removeEventListener(STATE_CHANGED_EVENT, onStateChanged)
-  }, [loadState])
-
-  useEffect(() => {
-    if (!projectionActivityKey) return
-    if (Date.now() - lastFetchedAtRef.current < PROJECTION_REFRESH_MIN_MS) return
-    void loadState(true)
-  }, [projectionActivityKey, loadState])
+    if (lastActivity.current === projectionActivityKey) return
+    lastActivity.current = projectionActivityKey
+    if (projectionActivityKey) refresh.request(PROJECTION_REFRESH_MIN_MS)
+  }, [projectionActivityKey, refresh])
 
   const isOpen = pinned || hovered
 
   useEffect(() => {
-    if (!isOpen) return
-    void loadState(false)
-  }, [isOpen, loadState])
+    if (isOpen) refresh.request(OPEN_REFRESH_MIN_MS)
+  }, [isOpen, refresh])
 
   useLayoutEffect(() => {
     if (!isOpen || typeof window === 'undefined') {

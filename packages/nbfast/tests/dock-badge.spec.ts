@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { createBadgeRefresh } from '../src/client/badge-refresh.ts'
+import { describe, expect, it, vi } from 'vitest'
 import { apply, FastOpsDockBadge, formatCompactTokens, summarizeFastOpsBadge } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -97,4 +98,48 @@ describe('FastOpsDockBadge & client registration', () => {
       }),
     ])
   })
+})
+
+it('coalesces fast tool updates and publishes the final count even if the session goes quiet', async () => {
+  vi.useFakeTimers()
+  try {
+    let count = 0
+    const read = vi.fn(async () => count)
+    const publish = vi.fn()
+    const refresh = createBadgeRefresh(read, publish)
+    refresh.request()
+    await vi.advanceTimersByTimeAsync(100)
+    count = 1
+    refresh.request(2500)
+    count = 2
+    refresh.request(2500)
+    await vi.advanceTimersByTimeAsync(2399)
+    expect(read).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(publish.mock.calls).toEqual([[0], [2]])
+    refresh.request(2500)
+    refresh.request(1000)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(read).toHaveBeenCalledTimes(3)
+    refresh.request(2500)
+    refresh.cancel()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
+
+it('ignores old badge responses after a newer snapshot or unmount', async () => {
+  const results: Array<(value: number) => void> = []
+  const publish = vi.fn()
+  const refresh = createBadgeRefresh(() => new Promise<number>(resolve => results.push(resolve)), publish)
+  refresh.request()
+  refresh.request()
+  results[1](5)
+  results[0](1)
+  await Promise.resolve()
+  refresh.request()
+  refresh.cancel()
+  results[2](6)
+  await Promise.resolve()
+  expect(publish.mock.calls).toEqual([[5]])
 })

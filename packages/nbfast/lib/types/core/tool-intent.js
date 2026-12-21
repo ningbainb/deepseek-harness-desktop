@@ -17,12 +17,15 @@ function readMatches(text) {
 // Only direct requests can temporarily reveal a read schema. No file access or
 // tool execution happens here. Keep quoted examples and attachment text out.
 export function suggestedReads(input) {
-    const text = input.slice(0, 2048).split(/(?:\x60{3}|~~~|<attachment\b|\[(?:file|office|image) attachment\b)/iu, 1)[0]
-        .replace(/^\s*>.*$/gmu, '').trim();
+    const text = input.slice(0, 2048)
+        .replace(/(\x60{3,}|~{3,})[\s\S]*?(?:\1|$)|<attachment\b[\s\S]*?(?:<\/attachment>|$)|\[(?:file|office|image) attachment\b[^\]]*\]?/giu, '\n')
+        .replace(/^[ \t]*>.*$/gmu, '').trim();
     if (!text || /翻译|\btranslate\b/iu.test(text))
         return [];
-    const requests = text.split(/[，。！？；,;!?\n]/u).filter(part => !/不要|别用|无需|不必|不用|禁止|请勿|\b(?:avoid|without|do not|don't|never)\b/iu.test(part));
-    return readMatches(requests.join('\n')).slice(0, 2);
+    const requests = text.split(/[，。！？；,;!?\n]/u).filter(part => !/不要|别(?:用|看|读|查|列|分析|展示)|无需|不必|不用|禁止|请勿|\b(?:avoid|without|do not|don't|never)\b/iu.test(part));
+    // A separate analysis request must not suppress a CSV preview.
+    const names = new Set(requests.flatMap(readMatches));
+    return readHints.map(([name]) => name).filter(name => names.has(name)).slice(0, 2);
 }
 export function discoverTools(input, list, catalog) {
     const query = input.trim().toLowerCase();
@@ -42,8 +45,9 @@ export function discoverTools(input, list, catalog) {
     // Preserve keyword lookup, including exact catalog terms and listing order.
     const matched = SPECIALIZED_TOOLS.filter(name => {
         const item = catalog[name];
-        const searchable = (name + ' ' + item.description + ' ' + item.keywords).toLowerCase();
-        return tokens.every(word => searchable.includes(word));
+        // Every tool starts with fast_, which otherwise makes "ast" match the entire catalog.
+        const searchable = (name + ' ' + item.description + ' ' + item.keywords).toLowerCase().replace(/\bfast_/gu, '');
+        return tokens.every(word => word.startsWith('fast_') ? name.startsWith(word) : searchable.includes(word));
     });
     if (matched.length)
         return matched;

@@ -64,6 +64,16 @@ it.each([
   expect(discover({ query }, exec).activated).toEqual(expected)
 })
 
+it('matches an AST keyword without treating the fast_ prefix as a hit', () => {
+  const { registered, controller } = mount(fixture())
+  const discover = registered.get('fast_discover')!
+  const exec = { agent: { session: { id: 'ast-only' } } }
+  expect(discover({ query: 'AST' }, exec).activated).toEqual(['fast_ast_search', 'fast_ast_rewrite'])
+  expect(controller.counters.toolsActivated).toBe(2)
+  expect(discover({ query: 'ast search' }, exec).activated).toEqual(['fast_ast_search'])
+  expect(discover({ query: 'fast_stat' }, exec).activated).toEqual(['fast_stat'])
+})
+
 it('enables DuckDB table analysis only for the chosen conversation', () => {
   const { controller } = mount(fixture())
   const first = { session: { id: 'local-first' } }

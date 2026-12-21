@@ -73,7 +73,7 @@ const filesToOrganize = [...filesForCardUndo, manuallyReturnedFile]
 const newFileBytes = Buffer.from([0xef, 0xbb, 0xbf, 0x4e, 0x65, 0x77, 0x0a])
 const followUpPrompt = 'What changes when that filter has no matching rows?'
 const followUpFinish = 'The existing diagram now includes the empty-result path.'
-const fastOpsPrompt = '先看看项目结构。Run the syntax and terminal output verification in this project.'
+const fastOpsPrompt = '~~~函数签名~~~ 先看看项目结构。Run the syntax and terminal output verification in this project.'
 const fastOpsFinish = 'Syntax and lossless terminal verification complete.'
 const searchMarker = 'nbfastFollowupProbe'
 const pageMarker = 'nbfastCandidate'
@@ -165,11 +165,16 @@ const server = createServer(async (req, res) => {
         writeCall('fast_discover', 'call_fast_catalog', JSON.stringify({ action: 'list', query: '表格' }))
         writeCall('fast_search', 'call_search_files', JSON.stringify({ mode: 'grep', view: 'files', pattern: searchMarker }), 1)
         writeCall('fast_search', 'call_resident_find', JSON.stringify({ mode:'grep', view:'find', pattern:pageMarker }), 2)
+        writeCall('fast_discover', 'call_ast_catalog', JSON.stringify({ action: 'list', query: 'AST' }), 3)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_discover')) {
         const listing = JSON.parse(textOf(responseFor('call_fast_catalog')))
         assert.deepEqual(listing.catalog.map(tool => tool.name), ['fast_read_table'])
         assert.deepEqual(listing.activated, [])
+        const astListing = JSON.parse(textOf(responseFor('call_ast_catalog')))
+        assert.deepEqual(astListing.catalog.map(tool => tool.name), ['fast_ast_search', 'fast_ast_rewrite'])
+        assert.deepEqual(astListing.activated, [])
+        assert.equal(toolNames.has('fast_ast_search'), false)
         assert.equal(toolNames.has('fast_read_table'), false)
         assert.ok(toolNames.has('fast_discover'))
         assert.equal(toolNames.has('fast_outline'), false, 'specialized syntax tools remain lazy')
