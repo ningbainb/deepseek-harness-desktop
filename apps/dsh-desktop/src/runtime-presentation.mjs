@@ -18,3 +18,40 @@ export function createRuntimePresentationGuard() {
     },
   })
 }
+
+// This function runs in the renderer. Keep it independent of main-process state.
+function observeRoot(timeoutMs) {
+  const mounted = () => Boolean(document.querySelector(
+    '[data-pane], [data-dsh-frame], [data-dsh-dock-settings], [class*="sidebarCol"], [class*="centerCol"], [data-slot="root"] > *',
+  ))
+  if (mounted()) return true
+  return new Promise(resolve => {
+    const finish = ready => {
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve(ready)
+    }
+    const observer = new MutationObserver(() => {
+      if (mounted()) finish(true)
+    })
+    observer.observe(document, {
+      subtree: true, childList: true,
+      attributeFilter: ['class', 'data-pane', 'data-dsh-frame', 'data-dsh-dock-settings', 'data-slot'],
+    })
+    const timer = setTimeout(() => finish(mounted()), timeoutMs)
+  })
+}
+
+export async function waitForRuntimeRoot(webContents, timeoutMs = 4_500) {
+  // A hidden or stalled renderer can throttle its own timers. Keep the
+  // retry deadline in the main process as well.
+  let timer
+  try {
+    return await Promise.race([
+      webContents.executeJavaScript(`(${observeRoot})(${JSON.stringify(timeoutMs)})`).catch(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), timeoutMs) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}

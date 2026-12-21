@@ -19,6 +19,7 @@ const snapshots = {
     'cua_driver_native__list_apps', 'mcp__cua-driver-mcp__list_apps'],
 } as const
 const allSnapshots = new Set<string>([...snapshots.browser, ...snapshots.computer])
+const isWindowState = (name: string) => name === 'cua_driver_native__get_window_state' || name === 'mcp__cua-driver-mcp__get_window_state'
 const lifetimeMs = 5 * 60_000
 
 type Request = { options: ObservationOptions; name: string; expires: number; token?: ToolExecutionToken }
@@ -58,12 +59,15 @@ function suggestedArgs(tool: ToolDefinition, options: ObservationOptions) {
 
 function nativeCallHint(tool: ToolDefinition, options: ObservationOptions, matchUserGoal: boolean) {
   const args = suggestedArgs(tool, options)
-  if (matchUserGoal) delete args.query
+  if (matchUserGoal) {
+    delete args.query
+    if (isWindowState(tool.name)) delete args.max_elements
+  }
   const required = Array.isArray(tool.parameters.required)
     ? tool.parameters.required.filter((key): key is string => typeof key === 'string' && !(key in args))
     : []
   const target = tool.name.endsWith('__get_window_state')
-    ? ' Use the current window target.' + (matchUserGoal ? '' : ' For later single-label searches, call this tool directly.') : ''
+    ? ' Use the current window target.' + (matchUserGoal ? ' Omit query and element limits to check for duplicates.' : ' For later single-label searches, call this tool directly.') : ''
   const missing = required.length ? ' Supply ' + required.join(', ') + '.' : ''
   return 'Next call ' + tool.name + ' with ' + JSON.stringify(args) + '.' + missing + target
 }
@@ -149,7 +153,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
 
   const availability = registerAgentTool(ctx, defineTool({
     name: 'ningbaiuse',
-    description: 'Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For CUA use get_window_state with query and include_screenshot=false directly. Refresh after actions or window changes and use the new refs. Explicit user workflows with a verified visible status can save a local replay automatically. To replay, the user sends /dshplay replay ID followed by a newline and JSON rows of replacement values in action order. For desktop, append window WINDOW_ID:PID to the first line. Call this tool with surface and play set to that ID.',
+    description: 'Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For inspection-only CUA use get_window_state with query and include_screenshot=false directly. For actions omit query and element limits, keeping include_screenshot=false. Refresh after actions or window changes and use the new refs. Explicit user workflows with a verified visible status can save a local replay automatically. To replay, the user sends /dshplay replay ID followed by a newline and JSON rows of replacement values in action order. For desktop, append window WINDOW_ID:PID to the first line. Call this tool with surface and play set to that ID.',
     parameters: {
       surface: { type: 'string', enum: ['browser', 'computer'], required: true },
       query: { type: 'string', description: 'Optional control name or role.' },
@@ -213,8 +217,18 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
       plays.start(exec)
       const goal = agent && currentGoal(intents.get(agent.session))
       const prepared = request?.token === exec.token
-      if (goal && agent) reading.set(agent, { goal, token: exec.token })
       targets.start(exec, !!goal || !!(prepared && request.options.query))
+      // A filtered text tree cannot establish uniqueness. Do not broaden an
+      // approved read silently or pay for a tree we must discard below.
+      if (goal && agent && isWindowState(exec.name) && exec.arguments && typeof exec.arguments === 'object'
+        && Reflect.get(exec.arguments, 'include_screenshot') === false && Reflect.get(exec.arguments, 'query')) {
+        if (prepared) requests.delete(agent)
+        targets.finish(exec, { state: 'none', refs: [], selectors: [] })
+        setAutomatic(agent.session, false)
+        const message = NO_SELECTION + '. Read the current window without query or element limits, keeping include_screenshot=false.'
+        return { isError: true, content: [{ type: 'text', text: message }], error: { message } }
+      }
+      if (goal && agent) reading.set(agent, { goal, token: exec.token })
     } else {
       const reason = targets.check(exec, true, guardMode(exec))
       if (reason) return { isError: true, content: [{ type: 'text', text: reason }], error: { message: reason } }
@@ -252,7 +266,7 @@ export function installNingbaiuse(ctx: Context, playRoot?: string): void {
     const intent = automatic?.token === exec.token ? intents.get(agent.session) : undefined
     const goal = automatic && currentGoal(intent) === automatic.goal ? automatic.goal : undefined
     if (automatic?.token === exec.token) reading.delete(agent)
-    const windowState = exec.name === 'cua_driver_native__get_window_state' || exec.name === 'mcp__cua-driver-mcp__get_window_state'
+    const windowState = isWindowState(exec.name)
     if (exec.signal.aborted || result.isError || decision.kind !== 'accept' || decision.content !== undefined
       || decision.value !== undefined || !result.content.every(block => block.type === 'text')) return decision
     if (plays.current(exec)) {

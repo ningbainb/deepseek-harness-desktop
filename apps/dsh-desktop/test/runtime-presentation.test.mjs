@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
-import { createRuntimePresentationGuard } from '../src/runtime-presentation.mjs'
+import { createRuntimePresentationGuard, waitForRuntimeRoot } from '../src/runtime-presentation.mjs'
 
 test('active runtime presentation stays valid until shutdown begins', () => {
   const guard = createRuntimePresentationGuard()
@@ -57,4 +58,35 @@ test('a late renderer rejection cannot schedule recovery after quit and resume',
   await Promise.reject(new Error('current load failed'))
     .catch(() => { if (recovered()) restarts += 1 })
   assert.equal(restarts, 1)
+})
+
+test('root detection uses one renderer call and releases the observer on mount', async () => {
+  let mounted = false, notify, calls = 0, stops = 0
+  const contents = {
+    async executeJavaScript(code) {
+      calls++
+      return runInNewContext(code, {
+        document: { querySelector: () => mounted }, setTimeout, clearTimeout,
+        MutationObserver: class {
+          constructor(callback) { notify = callback }
+          observe(_, options) { assert.ok(options.childList && options.attributeFilter.includes('data-slot')) }
+          disconnect() { stops++ }
+        },
+      })
+    },
+  }
+  const ready = waitForRuntimeRoot(contents)
+  notify()
+  assert.equal(stops, 0)
+  mounted = true
+  notify()
+  assert.equal(await ready, true)
+  assert.equal(calls, 1)
+  assert.equal(stops, 1)
+  assert.equal(await waitForRuntimeRoot(contents), true)
+  assert.equal(stops, 1)
+})
+
+test('main process can retry a stalled renderer', async () => {
+  assert.equal(await waitForRuntimeRoot({ executeJavaScript: () => new Promise(() => {}) }, 10), false)
 })

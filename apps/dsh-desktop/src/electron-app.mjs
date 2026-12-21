@@ -49,7 +49,7 @@ import { createDesktopStartupMigrations } from './desktop-startup-migrations.mjs
 import { DesktopV41Migration } from './desktop-v41-migration.mjs'
 import { DesktopV42Migration, DesktopV53Migration } from './desktop-v42-migration.mjs'
 import { LegacyPluginRecovery } from './legacy-plugin-recovery.mjs'
-import { createRuntimePresentationGuard } from './runtime-presentation.mjs'
+import { createRuntimePresentationGuard, waitForRuntimeRoot } from './runtime-presentation.mjs'
 import { createDesktopInstallPreparation } from './install-preparation.mjs'
 import { ControlCenterStore } from './control-center.mjs'
 import { createDesktopCredentialHandoff } from './connectors/runtime-credential-storage.mjs'
@@ -2897,16 +2897,8 @@ export async function startElectronApp(metadata) {
         // renderSlot('root') fires before any 'root' shell plugin registers,
         // leaving the window blank except for top chrome.
         if (attempt < maxAttempts && !mainWindow.isDestroyed()) {
-          const rootDeadline = performance.now() + 4_500
-          let rootMounted = false
-          while (performance.now() < rootDeadline) {
-            if (!isCurrent() || !mainWindow || mainWindow.isDestroyed()) return
-            rootMounted = await mainWindow.webContents.executeJavaScript(
-              `Boolean(document.querySelector('[data-pane], [data-dsh-frame], [data-dsh-dock-settings], [class*="sidebarCol"], [class*="centerCol"], [data-slot="root"] > *'))`,
-            ).catch(() => true)
-            if (rootMounted) break
-            await new Promise((resolve) => setTimeout(resolve, 250))
-          }
+          const rootMounted = await waitForRuntimeRoot(mainWindow.webContents)
+          if (!isCurrent() || !mainWindow || mainWindow.isDestroyed()) return
           if (!rootMounted) {
             throw new Error('renderer root slot did not mount after load (boot order race)')
           }

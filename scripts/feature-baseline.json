@@ -1057,7 +1057,7 @@
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read", "no-selection-index-on-missing-or-tied-controls", "refined-search-preserves-user-target", "one-use-observation-receipt", "user-requested-bounded-native-visual-preview", "multi-step-advance-on-native-receipt", "bounded-workflow-observation-with-protected-groups", "verified-parameterized-dshplay-with-batch-replay-and-locator-healing"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read", "no-selection-index-on-missing-or-tied-controls", "refined-search-preserves-user-target", "one-use-observation-receipt", "reject-filtered-cua-action-text-before-driver-read", "user-requested-bounded-native-visual-preview", "multi-step-advance-on-native-receipt", "bounded-workflow-observation-with-protected-groups", "verified-parameterized-dshplay-with-batch-replay-and-locator-healing"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {
@@ -2319,6 +2319,7 @@
         "large-frontend-assets-use-cancellable-bounded-reads-and-head-skips-static-file-bodies",
         "negotiated-renderer-stream-credit-window-preserves-order-and-bounds-slow-consumer-backlog",
         "runtime-ready-follows-official-startup-listeners-and-initial-hmr-queue-without-fixed-delays",
+        "renderer-readiness-observes-root-mount-with-bounded-retry",
         "windows-startup-resolves-matching-packaged-module-directories-natively-with-live-link-fallback",
         "windows-startup-reuses-only-asar-verified-unpacked-source-bytes-preserving-module-identities-and-live-reloads",
         "startup-activity-follows-runtime-milestones-only-on-the-local-launch-page-before-readiness",

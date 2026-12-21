@@ -757,6 +757,24 @@ it('leaves other windows, invalid identifiers, refusals, replacements and images
   expect(await f.post(exec, differentResult)).toBe(accept)
 })
 
+it('avoids a filtered native read for an action and keeps manual inspection scoped', async () => {
+  for (const name of [computer, 'mcp__cua-driver-mcp__get_window_state']) {
+    const f = fixture()
+    const read = () => f.action(name, { window_id: 42, query: 'Save', include_screenshot: false })
+    const dispatch = vi.fn(async () => ({ content: [text], isError: false }))
+    const run = () => f.ctx.waterfall(f.ctx, 'tools/execute', read() as never, dispatch as never)
+    await run()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    f.user('Click the Save button')
+    const blocked = await run()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(blocked).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('without query') }] })
+    const hint = await f.arm({ surface: 'computer', query: 'Save', limit: 1 })
+    expect(hint).toContain('"include_screenshot":false')
+    expect(hint).not.toMatch(/"query"|max_elements/)
+  }
+})
+
 it('offers only currently scoped tools, checks step admission and never runs the capture itself', async () => {
   const f = fixture()
   expect(f.available(f.sibling)).toBe(false)
