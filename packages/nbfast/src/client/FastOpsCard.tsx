@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   INLINE_BYTE_OPTIONS,
   TTL_MS_OPTIONS,
@@ -31,33 +31,49 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
   const [state, setState] = useState<FastOpsStateResponse | null>(null)
   const [draft, setDraft] = useState<FastOpsSettings>(defaultSettings)
   const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [loading, setLoading] = useState(true)
+  const readId = useRef(0)
+  const locked = loading || busy || state === null
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: FastOpsLocaleKey } | null>(null)
 
   const refresh = useCallback(async () => {
+    const id = ++readId.current
+    setLoading(true)
+    setFeedback(null)
     try {
       const next = await fetchFastOpsState()
+      if (id !== readId.current) return
       setState(next)
       setDraft(next.settings)
     } catch {
-      setFeedback({ kind: 'err', text: t('errorNotice') })
+      if (id === readId.current) setFeedback({ kind: 'err', text: 'errorNotice' })
+    } finally {
+      if (id === readId.current) setLoading(false)
     }
-  }, [t])
+  }, [])
 
   useEffect(() => {
     void refresh()
+    return () => { readId.current++ }
   }, [refresh])
 
+  function editDraft(update: (current: FastOpsSettings) => FastOpsSettings) {
+    setFeedback(null)
+    setDraft(update)
+  }
+
   async function handleSave() {
+    if (locked) return
     setBusy(true)
     setFeedback(null)
     try {
       const res = await saveFastOpsSettings(draft)
       setDraft(res.settings)
       setState(prev => (prev ? { ...prev, settings: res.settings } : prev))
-      setFeedback({ kind: 'ok', text: t('savedNotice') })
+      setFeedback({ kind: 'ok', text: 'savedNotice' })
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dsh-fast-ops:state-changed'))
     } catch {
-      setFeedback({ kind: 'err', text: t('errorNotice') })
+      setFeedback({ kind: 'err', text: 'errorNotice' })
     } finally {
       setBusy(false)
     }
@@ -69,10 +85,10 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
     try {
       const res = await reclaimFastOpsCache()
       setState(prev => (prev ? { ...prev, cache: res.cache } : prev))
-      setFeedback({ kind: 'ok', text: t('reclaimedNotice') })
+      setFeedback({ kind: 'ok', text: 'reclaimedNotice' })
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dsh-fast-ops:state-changed'))
     } catch {
-      setFeedback({ kind: 'err', text: t('errorNotice') })
+      setFeedback({ kind: 'err', text: 'errorNotice' })
     } finally {
       setBusy(false)
     }
@@ -121,8 +137,9 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
               role="switch"
               aria-label={t('enableLabel')}
               className={css.switchInput}
+              disabled={locked}
               checked={draft.enabled}
-              onChange={e => setDraft(prev => ({ ...prev, enabled: e.target.checked }))}
+              onChange={e => editDraft(prev => ({ ...prev, enabled: e.target.checked }))}
             />
             <span className={css.switchTrack} aria-hidden="true" />
           </span>
@@ -180,8 +197,9 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
               role="switch"
               aria-label={t('lazyToolsLabel')}
               className={css.switchInput}
+              disabled={locked}
               checked={draft.lazySpecializedTools}
-              onChange={e => setDraft(prev => ({ ...prev, lazySpecializedTools: e.target.checked }))}
+              onChange={e => editDraft(prev => ({ ...prev, lazySpecializedTools: e.target.checked }))}
             />
             <span className={css.switchTrack} aria-hidden="true" />
           </label>
@@ -198,8 +216,9 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
               role="switch"
               aria-label={t('batchGuidanceLabel')}
               className={css.switchInput}
+              disabled={locked}
               checked={draft.batchingGuidance}
-              onChange={e => setDraft(prev => ({ ...prev, batchingGuidance: e.target.checked }))}
+              onChange={e => editDraft(prev => ({ ...prev, batchingGuidance: e.target.checked }))}
             />
             <span className={css.switchTrack} aria-hidden="true" />
           </label>
@@ -235,8 +254,9 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
                     type="checkbox"
                     role="switch"
                     className={css.switchInput}
+                    disabled={locked}
                     checked={draft.denoise[key]}
-                    onChange={event => setDraft(prev => ({ ...prev, denoise: { ...prev.denoise, [key]: event.target.checked } }))}
+                    onChange={event => editDraft(prev => ({ ...prev, denoise: { ...prev.denoise, [key]: event.target.checked } }))}
                   />
                   <span className={css.switchTrack} aria-hidden="true" />
                 </span>
@@ -258,8 +278,9 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
                   key={bytes}
                   type="button"
                   className={css.segBtn}
+                  disabled={locked}
                   aria-pressed={draft.maxInlineBytes === bytes}
-                  onClick={() => setDraft(prev => ({ ...prev, maxInlineBytes: bytes }))}
+                  onClick={() => editDraft(prev => ({ ...prev, maxInlineBytes: bytes }))}
                 >
                   {`${bytes / 1024} KB`}
                 </button>
@@ -275,8 +296,9 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
                   key={ms}
                   type="button"
                   className={css.segBtn}
+                  disabled={locked}
                   aria-pressed={draft.resultCacheTtlMs === ms}
-                  onClick={() => setDraft(prev => ({ ...prev, resultCacheTtlMs: ms }))}
+                  onClick={() => editDraft(prev => ({ ...prev, resultCacheTtlMs: ms }))}
                 >
                   {ttlLabel(ms)}
                 </button>
@@ -289,19 +311,19 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
       <footer className={css.footer}>
         <div>
           {feedback ? (
-            <span className={feedback.kind === 'ok' ? css.notice : css.error}>{feedback.text}</span>
+            <span className={feedback.kind === 'ok' ? css.notice : css.error}>{t(feedback.text)}</span>
           ) : isDirty ? (
             <span className={css.dirty}>{t('dirtyNotice')}</span>
           ) : null}
         </div>
         <div className={css.actions}>
-          <button type="button" className={css.btn} disabled={busy} onClick={() => void refresh()}>
+          <button type="button" className={css.btn} disabled={busy || loading} onClick={() => void refresh()}>
             {t('refresh')}
           </button>
-          <button type="button" className={css.btn} disabled={busy} onClick={() => void handleReclaim()}>
+          <button type="button" className={css.btn} disabled={locked} onClick={() => void handleReclaim()}>
             {t('reclaimAction')}
           </button>
-          <button type="button" className={css.primaryBtn} disabled={busy} onClick={() => void handleSave()}>
+          <button type="button" className={css.primaryBtn} disabled={locked} onClick={() => void handleSave()}>
             {busy ? t('saving') : t('saveAction')}
           </button>
         </div>

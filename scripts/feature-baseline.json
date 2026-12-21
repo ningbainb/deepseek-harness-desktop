@@ -493,6 +493,8 @@
         "nbfast-native-grammar-and-repo-map-use-the-desktop-child-environment",
         "fast-discover-preserves-existing-tools",
         "nbfast-runtime-call-count-excludes-discovery-and-schema-reveals",
+        "nbfast-first-state-waits-for-settings-and-refresh-reapplies-live-tool-restrictions",
+        "nbfast-row-preview-does-not-activate-analysis-and-new-edits-clear-save-confirmation",
         "nbfast-dock-publishes-trailing-count-and-ignores-stale-snapshots",
         "nbfast-ast-discovery-ignores-common-prefix-and-read-hints-skip-embedded-content",
         "nbfast-bilingual-task-discovery-and-turn-scoped-read-suggestions-before-tool-capture",

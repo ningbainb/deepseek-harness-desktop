@@ -414,7 +414,12 @@ try {
   assert.equal(await pathMode.getAttribute('aria-pressed'), 'true')
   const readDraft = () => nativeEditor.evaluate(editor => editor.value ?? editor.textContent ?? '')
   assert.doesNotMatch(await readDraft(), new RegExp(officeDocument.text, 'u'))
-  await summaryMode.click({ timeout })
+  const [summaryResponse] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/aionui-panel/attachments')
+      && response.request().headers()['x-dsh-attachment-mode'] === 'summary', { timeout }),
+    summaryMode.click({ timeout }),
+  ])
+  assert.equal(summaryResponse.status(), 200, 'Office excerpt request must succeed before switching modes')
   await summaryMode.and(attachment.locator('button[aria-pressed="true"]')).waitFor({ timeout })
   assert.ok((await readDraft()).includes(officeDocument.text), 'explicit extraction must add the real Office text')
   await pathMode.click({ timeout })
@@ -495,6 +500,17 @@ try {
   await nbfast.getByRole('heading', { name: 'nbfast', exact: true }).waitFor({ timeout })
   assert.equal(await nbfast.getByRole('switch', { name: /启用 nbfast 工具集|Enable nbfast tools/u }).isChecked(), true,
     'nbfast is enabled on the fresh Desktop profile after its saved state has loaded')
+  const guidance = nbfast.getByRole('switch', { name: /系统提示词批量引导|System prompt batching hint/u })
+  const save = nbfast.getByRole('button', { name: /保存设置|Save Settings/u })
+  await guidance.uncheck({ timeout })
+  await save.click({ timeout })
+  const saved = nbfast.getByText(/设置已保存并立即生效|Settings saved and applied/u)
+  await saved.waitFor({ timeout })
+  await guidance.check({ timeout })
+  await nbfast.getByText(/有未保存的更改|Unsaved changes/u).waitFor({ timeout })
+  assert.equal(await saved.count(), 0, 'a new edit invalidates the prior save confirmation')
+  await save.click({ timeout })
+  await saved.waitFor({ timeout })
   console.log('PASS nbfast is enabled by default and opens from its Dock search results')
 } catch (error) {
   const pluginRows = await page?.locator('[data-plugin-panel] [data-plugin-row]').evaluateAll(rows => rows.map(row => ({

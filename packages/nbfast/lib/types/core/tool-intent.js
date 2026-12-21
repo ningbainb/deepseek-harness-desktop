@@ -42,6 +42,11 @@ export function discoverTools(input, list, catalog) {
     const named = SPECIALIZED_TOOLS.filter(name => tokens.includes(name));
     if (named.length)
         return named;
+    // A request for rows should not match "read" inside "spreadsheet"
+    // or the preview capability in the analysis tool's description.
+    if (!isAnalysis(text) && (readMatches(text).includes('fast_read_table')
+        || /^(?:read|preview|show|load)\s+(?:a\s+)?table$/u.test(text)))
+        return ['fast_read_table'];
     // Preserve keyword lookup, including exact catalog terms and listing order.
     const matched = SPECIALIZED_TOOLS.filter(name => {
         const item = catalog[name];

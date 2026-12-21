@@ -269,6 +269,7 @@ function discoverTools(input, list, catalog) {
 	if (!tokens.length) return [];
 	const named = SPECIALIZED_TOOLS.filter((name) => tokens.includes(name));
 	if (named.length) return named;
+	if (!isAnalysis(text) && (readMatches(text).includes("fast_read_table") || /^(?:read|preview|show|load)\s+(?:a\s+)?table$/u.test(text))) return ["fast_read_table"];
 	const matched = SPECIALIZED_TOOLS.filter((name) => {
 		const item = catalog[name];
 		const searchable = (name + " " + item.description + " " + item.keywords).toLowerCase().replace(/\bfast_/gu, "");
@@ -4824,17 +4825,18 @@ var FastOpsController = class {
 //#endregion
 //#region src/index.ts
 const routePrefixes = [ROUTE_PREFIX, "/api/dsh-fast-ops"];
+var SettingsBodyTooLarge = class extends Error {};
 async function readJsonBody(request) {
 	const chunks = [];
 	let total = 0;
 	if (Symbol.asyncIterator in request && typeof request[Symbol.asyncIterator] === "function") for await (const chunk of request) {
 		const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
 		total += buf.byteLength;
-		if (total > 64 * 1024) throw new Error("request body too large");
+		if (total > 64 * 1024) throw new SettingsBodyTooLarge();
 		chunks.push(buf);
 	}
 	const text = Buffer.concat(chunks).toString("utf8").trim();
-	return text === "" ? {} : JSON.parse(text);
+	return text === "" ? void 0 : JSON.parse(text);
 }
 function isAuthorizedRequest(ctx, request, peer) {
 	const addr = request.socket?.remoteAddress;
@@ -4867,7 +4869,7 @@ function apply(ctx) {
 		state: controller.tableAnalysisState.bind(controller),
 		enable: controller.enableTableAnalysis.bind(controller)
 	});
-	readSettings(home).then((loaded) => {
+	const initialSettings = readSettings(home).then((loaded) => {
 		cachedSettings = loaded;
 		controller.reapply();
 	}).catch(() => {});
@@ -4881,6 +4883,7 @@ function apply(ctx) {
 		const path = prefix && url.pathname.slice(prefix.length);
 		const method = (request.method ?? "GET").toUpperCase();
 		try {
+			await initialSettings;
 			if (method === "GET" && path === "/state") {
 				sendJson(response, 200, {
 					settings: cachedSettings,
@@ -4892,11 +4895,23 @@ function apply(ctx) {
 			}
 			if (method === "GET" && path === "/settings") {
 				cachedSettings = await readSettings(home);
+				controller.reapply();
 				sendJson(response, 200, { settings: cachedSettings });
 				return;
 			}
 			if (method === "POST" && path === "/settings") {
-				const saved = await writeSettingsAtomic(await readJsonBody(request), home);
+				let body;
+				try {
+					body = await readJsonBody(request);
+				} catch (error) {
+					sendJson(response, error instanceof SettingsBodyTooLarge ? 413 : 400, { error: "invalid-settings-body" });
+					return;
+				}
+				if (!body || typeof body !== "object" || Array.isArray(body)) {
+					sendJson(response, 400, { error: "invalid-settings-body" });
+					return;
+				}
+				const saved = await writeSettingsAtomic(body, home);
 				cachedSettings = saved.settings;
 				controller.reapply();
 				sendJson(response, 200, saved);

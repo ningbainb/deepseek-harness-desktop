@@ -199,6 +199,24 @@ describe('nbfast controller & routes', () => {
       return { status, body: JSON.parse(payload) }
     }
 
+    scopeSource = 'desktop'
+    const currentHeaders = { 'x-nbfast': '1' }
+    const first = await call('/api/nbfast/state', 'GET', currentHeaders)
+    expect(first.body.settings.maxCachedRefs).toBe(64)
+    const restrict = vi.fn(() => () => {})
+    const agent = { session: { id: 'reload' }, ctx: { tools: { restrict } } }
+    ;(ctx as any).emit('agent/created', { agent })
+    writeFileSync(join(home, 'dsh-fast-ops.settings.json'), JSON.stringify({ enabled: false, maxCachedRefs: 64 }))
+    expect((await call('/api/dsh-fast-ops/settings', 'GET', { 'x-dsh-fast-ops': '1' })).body.settings.enabled).toBe(false)
+    expect(restrict).toHaveBeenLastCalledWith({ deny: expect.arrayContaining(['fast_search', 'fast_read_files']) })
+    for (const body of ['', 'null', '[]', 'false', '{']) {
+      expect((await call('/api/nbfast/settings', 'POST', currentHeaders, body)).status).toBe(400)
+      expect(JSON.parse(readFileSync(join(home, 'dsh-fast-ops.settings.json'), 'utf8')).enabled).toBe(false)
+    }
+    expect((await call('/api/nbfast/settings', 'POST', currentHeaders, 'x'.repeat(65537))).status).toBe(413)
+    await call('/api/nbfast/settings', 'POST', currentHeaders, '{"enabled":true,"maxCachedRefs":64}')
+    expect(restrict).toHaveBeenLastCalledWith({ deny: [...SPECIALIZED_TOOLS] })
+
     for (const name of ['nbfast', 'dsh-fast-ops']) {
       const prefix = '/api/' + name
       const headers = { ['x-' + name]: '1' }
