@@ -5,8 +5,8 @@
  * @module dsh-git-graph/client/api
  */
 
-import type {
-  BranchesView, GitError, GraphView, RepoStatus,
+import {
+  GIT_STATUS_POLL_MS, type BranchesView, type GitError, type GraphView, type RepoStatus,
 } from '../core/types.ts'
 
 /** One /git envelope response. */
@@ -77,7 +77,24 @@ export class GitApi {
  * @returns the disposer closing the stream.
  */
 export function subscribeChanges(path: string, onChange: () => void): () => void {
-  const source = new EventSource(`/git/events?path=${encodeURIComponent(path)}`)
-  source.addEventListener('change', () => { onChange() })
-  return () => { source.close() }
+  let source: EventSource | undefined
+  const subscribe = () => {
+    source = new EventSource(`/git/events?path=${encodeURIComponent(path)}`)
+    source.addEventListener('change', () => { onChange() })
+  }
+  // On HTTP/1 the idle stream can take the last connection while plugin
+  // inventory is being read. The chip already reads on mount and focus.
+  // Cover the host's first poll locally, then keep the normal SSE watcher.
+  const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
+  const delay = navigation?.nextHopProtocol === 'http/1.1' && /^https?:\/\//u.test(navigation.name)
+    ? GIT_STATUS_POLL_MS - performance.now() : 0
+  if (delay > 0) {
+    const timer = setTimeout(() => {
+      subscribe()
+      onChange()
+    }, delay)
+    return () => { clearTimeout(timer); source?.close() }
+  }
+  subscribe()
+  return () => { source?.close() }
 }

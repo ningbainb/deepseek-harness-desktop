@@ -7,6 +7,7 @@
 - **SSH 主机** 改善系统凭据读取较慢时的启动交接，兼容带 UTF-8 文件头或缺少空列表的旧配置。主机页区分读取失败、搜索无匹配和当前目录为空。使用「导入旧版 SSH 主机」只补充缺少的别名。加密配置仍需原系统账号和配套密钥，请保留原文件。
 - **模型选择** 后台刷新期间减少列表闪动。目录长时间无响应时提供重试，并保留切换模型后停止旧请求重试的修复。
 - **bai 登录** 浏览器快速返回或登录链接稍晚到达时，弹窗会及时刷新登录状态，避免重复打开同一链接。
+- **浏览器启动** 在 HTTP/1.1 下给启动请求留出连接，减少插件清单加载较慢时记忆、模型目录和桌宠状态一起卡住的情况。
 - **记忆与工具** 已保存的记忆可以独立加载。nbfast 改进中英文请求识别、设置生效和表格预览。
 - **启动与电脑操控** 仅在当前工作台完成挂载后报告就绪。减少无效窗口读取，阻止对已禁用控件的定向点击。
 - **Git 图谱** 修复从检查点打开图谱时无响应的问题，避免过期的仓库状态覆盖新分支信息。
@@ -179,6 +180,7 @@
 - **SSH hosts** Allow more time for the operating system to unlock credentials and read older settings with a UTF-8 byte order mark or missing empty lists. The panel distinguishes a failed read from an empty directory or search result. Import older SSH hosts adds only missing aliases. Keep the original files, matching key and OS account for encrypted settings.
 - **Model selection** Background refreshes keep the list in place. A stalled catalog offers a retry. Switching models still stops automatic retries on the previous route.
 - **bai sign-in** The dialog now checks sign-in status when the browser returns immediately or the sign-in link arrives late. It opens the same link automatically only once.
+- **Browser startup** On HTTP/1.1, memory, model lists and companion status can load while the plugin inventory is still being read.
 - **Memory and tools** Saved memories load independently. nbfast improves English and Chinese tool discovery, live settings and table previews.
 - **Startup and computer control** Desktop waits for the current workbench to mount, avoids redundant window reads and blocks targeted clicks on disabled controls.
 - **Git graph** Open the graph from a checkpoint as soon as the branch button appears. Late repository status replies no longer replace newer branch information.

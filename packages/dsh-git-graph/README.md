@@ -69,6 +69,7 @@ dsh plugin --profile web remove @linxin666/dsh-client-ui-git-graph
 - The icon mounts in the official session toolbar (`conversation.input.left`). The same control serves blank and active sessions in a Git worktree. The native menu anchors to its trigger, and switching sessions closes the previous worktree’s menu and dialogs.
 - Workspace selection is not inside this plugin: the official workspace pill (`conversation.input.selector.workspace`) is the only entry; this plugin only provides git branch context.
 - Branch state refresh: fetch on mount / popover open / successful switch + host SSE (`/git/events`, polling workspace state every 30s while subscribed, each probe bounded by a 15s deadline so a hung git never stalls the stream) pushing external changes + refresh on window focus (throttled to once per 5s).
+- An HTTP/1.1 page reserves a connection for startup requests by opening the Git stream at the first 30-second check after navigation. The chip reads branch state immediately on mount and refreshes when the stream opens. Desktop IPC and HTTP/2 still subscribe immediately.
 
 ## Check chain
 

@@ -11,7 +11,7 @@ import { isLoopbackRequest } from './loopback-request.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import {
-  isBranchesView, isGitError, isGraphView, isRepoStatus,
+  GIT_STATUS_POLL_MS, isBranchesView, isGitError, isGraphView, isRepoStatus,
   type GitError,
 } from '../core/types.ts'
 import { PollGuard } from './poll-guard.ts'
@@ -35,15 +35,6 @@ interface Subscriber {
   res: ServerResponse
 }
 
-/**
- * Poll interval for external git-state changes while subscribers are
- * connected. Kept deliberately long (30s): each tick spawns several git
- * processes per subscriber, and on Windows a cold git.exe costs ~0.7s per
- * spawn — a short interval turns the poll itself into a self-exciting
- * storm. Window focus and the client's own refresh calls cover the
- * interactive freshness path.
- */
-const POLL_INTERVAL_MS = 30_000
 /** SSE keep-alive comment interval (proxies drop idle connections). */
 const HEARTBEAT_INTERVAL_MS = 15_000
 
@@ -284,9 +275,9 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
     subscribers.add(subscriber)
     if (guard === undefined) {
       guard = new PollGuard({
-        intervalMs: POLL_INTERVAL_MS,
+        intervalMs: GIT_STATUS_POLL_MS,
         deadlineMs: POLL_LIFETIME_MS,
-        maxBackoffMs: POLL_INTERVAL_MS,
+        maxBackoffMs: GIT_STATUS_POLL_MS,
         onRun: runPoll,
       })
     }

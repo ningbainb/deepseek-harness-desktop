@@ -1,9 +1,16 @@
 /**
  * Wire vocabulary shared by the host git service and the browser client:
  * request/response shapes of the /git/* routes and the stable error codes
- * the client maps onto bilingual copy. Pure types — no runtime code.
+ * the client maps onto bilingual copy, poll cadence and response parsers.
  * @module dsh-git-graph/core/types
  */
+
+/**
+ * The first client refresh and the host polls for external changes share
+ * this cadence. Each host poll spawns several Git processes per subscriber,
+ * so the chip handles interactive refreshes separately on mount and focus.
+ */
+export const GIT_STATUS_POLL_MS = 30_000
 
 /** One workspace-level repository snapshot (the branch chip's data). */
 export interface RepoStatus {

@@ -69,6 +69,7 @@ dsh plugin --profile web remove @linxin666/dsh-client-ui-git-graph
 - 图标挂在官方会话工具栏 `conversation.input.left`。处于 Git 工作区的空白会话和已有对话均使用此入口。原生菜单锚定到图标，切换会话会关闭上一个工作区的菜单和对话框。
 - 工作区选择不在此插件内：官方工作区胶囊（`conversation.input.selector.workspace`）是唯一入口，本插件只提供 git 分支上下文。
 - 分支状态刷新：挂载/弹层打开/切换成功后拉取 + host SSE（`/git/events`，订阅期间每 30s 轮询 workspace 状态，单次探测有 15s 超时兜底，挂起的 git 不会卡死推送流）推送外部变更 + window focus 刷新（5s 节流）。
+- HTTP/1.1 页面在导航后首次 30 秒检查时建立 Git 长连接，给启动请求留出连接。分支控件挂载时立即读取状态，建立订阅时再刷新一次。桌面 IPC 和 HTTP/2 仍会立即订阅。
 
 ## 检查链
 

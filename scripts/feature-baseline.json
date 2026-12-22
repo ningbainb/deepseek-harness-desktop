@@ -713,6 +713,7 @@
       "features": [
         "concurrent-worktree-registry-loads-share-initialization",
         "checkpoint-opens-current-graph-without-stale-status-or-duplicate-reads",
+        "http1-startup-keeps-a-connection-free-until-the-first-git-poll",
         "native-composer-branch-icon-opens-current-branch-and-git-actions"
       ],
       "patchId": "ui-git-graph",
