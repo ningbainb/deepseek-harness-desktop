@@ -1,17 +1,19 @@
 # DeepSeek Harness Desktop
 
-> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 8.0.1 includes the official DSH 0.3.0-rc.2 release candidate runtime.
+> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 8.0.2 includes the official DSH 0.3.0-rc.2 release candidate runtime.
 
-## Desktop 8.0.1
+## Desktop 8.0.2
 
-- Release tag: desktop-v8.0.1
-- Published: 2026-12-19 (Asia/Shanghai)
-- Source commit: 52bf24883b4a6f52a41fca2fea623c60791750a2
-- Native checks: https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/50411720967
+- Release tag: desktop-v8.0.2
+- Published: 2026-12-23 (Asia/Shanghai)
+- Source commit: 281a44878f1874bf3de899967e0b704ea08e6d9d
+- Native checks: https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/51085075572
 - Platforms: Windows 10/11 x64, macOS 13+ on Apple Silicon (Preview), Linux x64 (Preview)
 - License: BSD-3-Clause
 
 ### Highlights
+
+- Improved SSH host loading and import, steadier model menus and faster access to saved memories.
 
 - Switching models stops automatic retries on the previous model. If a request fails, select Retry to use the newly selected model.
 
@@ -21,7 +23,7 @@
 - Local Growth Center shows reports and pending suggestions, with separate approvals for each evidence source.
 - Review local memories and control whether relevant memories accompany requests to the selected model. When Desktop reuses a memory, expand the evidence chip in the reply to check its source and summary.
 - Pilot workflows can run on a schedule or respond to folder, web page, and task changes. Set confirmation rules, request limits, and retries per task.
-- Windows clients with in-app updates can use Help → Check for updates. macOS and Linux Preview users can install updates manually.
+- On Windows, choose Help > Check for updates. Save your work and select Restart and install when the download finishes. If the download stops, check again or run the installer over your current version. macOS and Linux Preview users can install updates manually.
 
 - Switch between local AI assistants (Gemini / Antigravity CLI, Codex, OpenCode) per conversation or side by side in the right panel, with `/acp` support.
 - Faster, token-saving code inspection and edits (`nbfast`) with live token savings shown in the bottom usage bar.
@@ -38,13 +40,13 @@
 - Repository: https://github.com/ningbainb/deepseek-harness-desktop
 - Chinese README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.md
 - English README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.en.md
-- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.1
-- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.1/DeepSeek-Harness-Desktop-Setup-8.0.1-x64.exe
-- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.1/DeepSeek-Harness-Desktop-8.0.1-arm64.dmg
-- macOS arm64 ZIP: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.1/DeepSeek-Harness-Desktop-8.0.1-arm64.zip
-- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.1/DeepSeek-Harness-Desktop-8.0.1-amd64.deb
-- Windows installer SHA-256: bce78ef46f3e579c64dfd96b79a42c7be1c1b07e323bb3537fc440017a4a48e5
-- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.1/SHA256SUMS.txt
-- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.1/release-manifest.json
-- Windows 8.0 development screenshot provenance: https://1521003.xyz/assets/desktop-8.0.0-preview-provenance.json
+- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.2
+- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.2/DeepSeek-Harness-Desktop-Setup-8.0.2-x64.exe
+- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.2/DeepSeek-Harness-Desktop-8.0.2-arm64.dmg
+- macOS arm64 ZIP: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.2/DeepSeek-Harness-Desktop-8.0.2-arm64.zip
+- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.2/DeepSeek-Harness-Desktop-8.0.2-amd64.deb
+- Windows installer SHA-256: 38bb833a978c983defd4dd27ed44cd3a9b3781b682a4d0d600cb969aa2198bc7
+- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.2/SHA256SUMS.txt
+- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.2/release-manifest.json
+- Windows 8.0.2 release screenshot provenance: https://1521003.xyz/assets/desktop-8.0.2-preview-provenance.json
 - Privacy: https://1521003.xyz/privacy.html

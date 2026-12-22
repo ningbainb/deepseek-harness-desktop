@@ -1,0 +1,28 @@
+{
+  "version": "8.0.2",
+  "platform": "Windows x64",
+  "stage": "Desktop 8.0.2 stable release, captured from the packaged application.",
+  "sourceCommit": "281a44878f1874bf3de899967e0b704ea08e6d9d",
+  "installer": "DeepSeek-Harness-Desktop-Setup-8.0.2-x64.exe",
+  "installerSha256": "38bb833a978c983defd4dd27ed44cd3a9b3781b682a4d0d600cb969aa2198bc7",
+  "release": "https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.2",
+  "data": "Isolated workspace with a synthetic quarterly review task and a local model fixture.",
+  "images": [
+    {
+      "file": "desktop-8.0.2-work-home.webp",
+      "width": 1279,
+      "height": 752,
+      "sha256": "78bc3b0880023eaecd0a6b81f73cad60618c75b291e9e729c31e2b926cce7187",
+      "originalSha256": "15cbfbce665903403f336c84ea897128673817afffe6fa9c04d90a00ea695b93",
+      "conversion": "Lossless WebP with matching RGBA bytes"
+    },
+    {
+      "file": "desktop-8.0.2-task-draft.webp",
+      "width": 1279,
+      "height": 752,
+      "sha256": "5fed441db5befe411a9ee2eb51b2fb8e1be84d219bcb619f343d637c87f632d8",
+      "originalSha256": "cf20bd56a7121735954001f734beb9359081652960c25c86b9b80823756fc225",
+      "conversion": "Lossless WebP with matching RGBA bytes"
+    }
+  ]
+}
