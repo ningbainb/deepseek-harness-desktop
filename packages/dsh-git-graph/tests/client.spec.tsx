@@ -311,6 +311,23 @@ describe('BranchChip', () => {
     expect(calls.switchBranch).toEqual([])
   })
 
+  it('keeps the open graph stable across same-session renders and ignores an older status response', async () => {
+    const { view, props, injected, calls } = bench()
+    await screen.findByRole('button', { name: '分支：main' })
+    const refresh = vi.mocked(injected.subscribeChanges).mock.calls[0]![1]
+    const delayed = Promise.withResolvers<RepoStatus | null>()
+    vi.mocked(injected.repoStatus).mockReturnValueOnce(delayed.promise)
+    await act(async () => { refresh(); refresh() })
+    await act(async () => { delayed.resolve(null) })
+    expect(screen.getByRole('button', { name: '分支：main' })).toBeTruthy()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('dsh:open-project-git-graph', { detail: { sessionId: 'sess-1', cwd: '/ws/proj' } }))
+    })
+    await screen.findByRole('dialog')
+    view.rerender(<BranchChip {...props} />)
+    expect(calls.graph).toEqual([['sess-1', 200]])
+  })
+
   it('renders the Git graph with lanes, refs, and load-more', async () => {
     const graphView: GraphView = {
       root: '/ws/proj', branch: 'main',

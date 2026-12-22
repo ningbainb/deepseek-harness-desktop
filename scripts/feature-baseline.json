@@ -711,6 +711,7 @@
       "description": "本地 Git 分支树图谱展示面板",
       "features": [
         "concurrent-worktree-registry-loads-share-initialization",
+        "checkpoint-opens-current-graph-without-stale-status-or-duplicate-reads",
         "native-composer-branch-icon-opens-current-branch-and-git-actions"
       ],
       "patchId": "ui-git-graph",

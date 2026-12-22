@@ -17,6 +17,8 @@ export declare class IslandStore {
     private revision;
     private batch;
     private index;
+    private batchRevision;
+    private batchConfirmedIndex;
     private listeners;
     private pending?;
     private idle?;

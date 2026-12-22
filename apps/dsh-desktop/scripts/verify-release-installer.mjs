@@ -303,7 +303,7 @@ export async function verifyPreviousInstallerChecksum(path, sums) {
 
 // These shipped clients expose the updater route and status IPC used by the
 // installed-app check. The older Setup-only paths still exercise real upgrades.
-export const installedUpdaterVersions = Object.freeze(['6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2', '7.0.0', '8.0.0'])
+export const installedUpdaterVersions = Object.freeze(['6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2', '7.0.0', '8.0.0', '8.0.1'])
 
 export function previousInstallerVersion(env) {
   const version = env.DSH_DESKTOP_PREVIOUS_RELEASE_VERSION ?? '4.3.0'

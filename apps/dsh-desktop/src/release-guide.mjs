@@ -752,6 +752,12 @@ const PREVIOUS_RELEASE_GUIDES = Object.freeze({
 
 export const RELEASE_GUIDES = Object.freeze({
   ...PREVIOUS_RELEASE_GUIDES,
+  '8.0.2': Object.freeze({
+    zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.2',
+      subtitle: '改善 SSH 主机读取、模型切换和记忆加载。优化电脑操控、启动恢复和 nbfast 工具选择。' }),
+    en: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en, title: 'DeepSeek Harness Desktop 8.0.2',
+      subtitle: 'Improved SSH settings, model switching and memory loading, plus fixes for computer control, startup recovery and nbfast tool selection.' }),
+  }),
   '8.0.1': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.1',
       subtitle: '切换模型后，旧请求停止自动重试。确认新模型后，可手动重试失败的消息。' }),

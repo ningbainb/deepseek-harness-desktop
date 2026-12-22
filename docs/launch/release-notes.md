@@ -1,10 +1,14 @@
-# DeepSeek Harness Desktop 8.0.1
+# DeepSeek Harness Desktop 8.0.2
 
 ## 中文
 
 ### 本次亮点
 
-本次只修复模型切换后的重试问题。请求出错后切换模型，旧模型将停止自动重试。当前轮次结束后，历史倒计时不会再锁住「重试」按钮。确认新模型后点击一次「重试」，客户端会在重试分支中核对模型，选择失败时不会继续发送。原会话保留。
+- **SSH 主机** 改善系统凭据读取较慢时的启动交接，兼容带 UTF-8 文件头或缺少空列表的旧配置。主机页区分读取失败、搜索无匹配和当前目录为空。使用「导入旧版 SSH 主机」只补充缺少的别名。加密配置仍需原系统账号和配套密钥，请保留原文件。
+- **模型选择** 后台刷新期间减少列表闪动。目录长时间无响应时提供重试，并保留切换模型后停止旧请求重试的修复。
+- **记忆与工具** 已保存的记忆可以独立加载。nbfast 改进中英文请求识别、设置生效和表格预览。
+- **启动与电脑操控** 仅在当前工作台完成挂载后报告就绪。减少无效窗口读取，阻止对已禁用控件的定向点击。
+- **Git 图谱** 修复从检查点打开图谱时无响应的问题，避免过期的仓库状态覆盖新分支信息。
 
 以下为 8.0 系列功能回顾。
 
@@ -150,20 +154,20 @@
 
 ### 验证
 
-本地 Windows 80 组源码回归均通过，其中两组复测通过。隔离测试中，旧模型返回 503 后在重试倒计时内切换模型，旧模型没有收到重复请求，点击重试后新模型收到一次请求并成功回复。
+在隔离的 Windows 环境中验证 SSH 旧配置迁移、重启后读取、模型目录刷新与超时重试。Windows 升级验收包含从已安装的 8.0.1 客户端读取候选更新信息并下载真实安装包。
 
 正式发布须通过 Windows x64、macOS arm64 和 Linux x64 的原生构建、启动检查与发布资产校验。可在[三端发布工作流](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml)查看各平台记录。
 
 ### 下载与校验
 
-- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。若未检测到更新，可下载 8.0.1 安装包覆盖安装，无需先卸载或清空数据。
-- **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。Linux 用户请选择与现有安装方式相同的 AppImage 或 deb。
-- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.1 或下载中断，请使用 [GitHub 8.0.1 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.1)。
+- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。若未检测到更新，可下载 8.0.2 安装包覆盖安装，无需先卸载或清空数据。
+- **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。本次 Linux 提供 x64 deb 包。
+- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.2 或下载中断，请使用 [GitHub 8.0.2 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.2)。
 - **文件校验** 将安装包的 SHA-256 与 GitHub 同版的 `SHA256SUMS.txt` 中对应文件名的记录比对。Windows 可用 PowerShell 的 `Get-FileHash` 计算。实际签名状态见 `release-manifest.json`。校验不符时请勿运行。
 
 ### 说明
 
-桌面版 8.0.1 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+桌面版 8.0.2 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
 
 启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
@@ -171,7 +175,11 @@
 
 ### Highlights
 
-This patch only fixes retries after a model switch. Switching models stops automatic retries on the previous route. Once the turn ends, a past countdown no longer blocks Retry. When you click Retry, Desktop checks the model on the recovery branch before sending. The original conversation stays intact.
+- **SSH hosts** Allow more time for the operating system to unlock credentials and read older settings with a UTF-8 byte order mark or missing empty lists. The panel distinguishes a failed read from an empty directory or search result. Import older SSH hosts adds only missing aliases. Keep the original files, matching key and OS account for encrypted settings.
+- **Model selection** Background refreshes keep the list in place. A stalled catalog offers a retry. Switching models still stops automatic retries on the previous route.
+- **Memory and tools** Saved memories load independently. nbfast improves English and Chinese tool discovery, live settings and table previews.
+- **Startup and computer control** Desktop waits for the current workbench to mount, avoids redundant window reads and blocks targeted clicks on disabled controls.
+- **Git graph** Open the graph from a checkpoint as soon as the branch button appears. Late repository status replies no longer replace newer branch information.
 
 The following sections recap the 8.0 feature set.
 
@@ -317,19 +325,19 @@ The following sections recap the 8.0 feature set.
 
 ### Verification
 
-All 80 Windows source suites passed, two on retry. In an isolated test, the original model returned HTTP 503. Switching during backoff stopped further calls to that model. Clicking Retry sent one request to the new model and received a complete response.
+Isolated Windows tests cover SSH migration and relaunch, model catalog refresh and timeout recovery. Windows acceptance includes an installed 8.0.1 client reading candidate update metadata and downloading the actual installer.
 
 Publication requires native builds, launch checks and release asset verification for Windows x64, macOS arm64 and Linux x64. See the [three-platform release workflow](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for each platform's results.
 
 ### Download and verification
 
-- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the update does not appear, run the 8.0.1 installer over your existing installation. You can leave your data in place.
-- **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. On Linux, choose AppImage or deb to match your existing installation.
-- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.1 is missing or a download stops, use the [GitHub 8.0.1 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.1).
+- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the update does not appear, run the 8.0.2 installer over your existing installation. You can leave your data in place.
+- **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. The Linux download is an x64 deb package.
+- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.2 is missing or a download stops, use the [GitHub 8.0.2 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.2).
 - **File verification** Compare the installer's SHA-256 with the matching filename in `SHA256SUMS.txt` from the same GitHub release. On Windows, use PowerShell's `Get-FileHash`. See `release-manifest.json` for signature status. Do not run a file whose checksum differs.
 
 ### Notice
 
-Desktop 8.0.1 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+Desktop 8.0.2 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
 
 With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

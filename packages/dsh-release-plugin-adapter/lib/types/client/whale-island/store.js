@@ -6,6 +6,8 @@ export class IslandStore {
     revision = '';
     batch = '';
     index = 0;
+    batchRevision;
+    batchConfirmedIndex = 0;
     listeners = new Set();
     pending;
     idle;
@@ -53,6 +55,8 @@ export class IslandStore {
             if (!isObject(data) || typeof data.revision !== 'string')
                 throw new Error('Invalid revision');
             this.revision = data.revision;
+            this.batchRevision = undefined;
+            this.batchConfirmedIndex = 0;
             if (response.status === 422) {
                 this.patch({ phase: 'invalid' });
                 return;
@@ -109,12 +113,17 @@ export class IslandStore {
         if (before !== 'saving') {
             this.batch = crypto.randomUUID();
             this.index = 0;
+            this.batchRevision = undefined;
+            this.batchConfirmedIndex = 0;
         }
         const index = ++this.index, batch = this.batch;
         const latest = () => !this.disposed && batch === this.batch && index === this.index;
+        const inCurrentBatch = () => !this.disposed && batch === this.batch && this.snapshot.phase === 'saving';
         this.patch({ phase: replacement ? 'replacing' : 'saving' });
         const commit = (revision) => {
             this.revision = revision;
+            this.batchRevision = undefined;
+            this.batchConfirmedIndex = 0;
             this.patch(replacement ? { record, phase: 'ready', generation: this.snapshot.generation + 1 } : { phase: 'ready' });
             return true;
         };
@@ -124,8 +133,16 @@ export class IslandStore {
                 body: JSON.stringify({ record, revision: this.revision, replace: !!replacement, batch, index }),
                 cache: 'no-store', keepalive: true, signal: AbortSignal.timeout(8000),
             });
-            if (!latest())
+            if (!latest()) {
+                if (response.ok && inCurrentBatch()) {
+                    const data = await response.json();
+                    if (isObject(data) && typeof data.revision === 'string' && inCurrentBatch() && index > this.batchConfirmedIndex) {
+                        this.batchConfirmedIndex = index;
+                        this.batchRevision = data.revision;
+                    }
+                }
                 return false;
+            }
             if (response.status === 409) {
                 this.patch({ phase: 'conflict' });
                 return false;
@@ -150,6 +167,13 @@ export class IslandStore {
                 const saved = check.ok && parseRecord(data.record);
                 if (saved && sameRecord(saved, record))
                     return commit(data.revision);
+                if (data.revision === this.batchRevision) {
+                    this.revision = data.revision;
+                    this.batchRevision = undefined;
+                    this.batchConfirmedIndex = 0;
+                    this.patch({ phase: replacement ? before : 'unsaved' });
+                    return false;
+                }
                 if (data.revision !== this.revision) {
                     this.patch({ phase: 'conflict' });
                     return false;

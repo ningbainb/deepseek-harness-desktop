@@ -1,6 +1,6 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 8.0.1.
+Authoritative Desktop version: 8.0.2.
 
 Stable DSH package version: 0.3.0-rc.2.
 

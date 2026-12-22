@@ -148,6 +148,34 @@ async function prepareIsolatedHome(dshHome, userData, versions) {
   await seedPrimaryRuntimePermissionForTest({ userData })
 }
 
+// Only the old, isolated application writes the fixture. Subsequent launches
+// must open the same encrypted host through their own public SSH route.
+export async function verifyUpgradeSshHost(page, dshHome, alias, creating) {
+  const result = await page.evaluate(async ({ alias, creating }) => {
+    const url = '/api/dsh-ssh/hosts'
+    if (creating) {
+      const created = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alias, host: '127.0.0.1', port: 2222, user: 'fixture',
+          auth: { kind: 'password', password: 'synthetic-only-' + alias } }),
+      })
+      if (created.status !== 201) return { status: created.status, created: false }
+    }
+    const response = await fetch(url, { cache: 'no-store' })
+    if (!response.ok) return { status: response.status }
+    const { hosts } = await response.json()
+    const matches = hosts.filter(row => row.alias === alias)
+    const host = matches[0]
+    return { status: response.status, count: matches.length,
+      matches: host?.host === '127.0.0.1' && host.port === 2222 && host.user === 'fixture' && host.auth === 'password' }
+  }, { alias, creating })
+  assert.deepEqual(result, { status: 200, count: 1, matches: true }, 'installed Desktop must read the original SSH host')
+  const raw = await readFile(join(dshHome, 'dsh-ssh.json'), 'utf8')
+  assert.equal(JSON.parse(raw).format, 'dsh-desktop-credentials')
+  assert.ok(!raw.includes(alias), 'the synthetic host and password must not be stored as plaintext')
+  return { encrypted: true, readBack: true, created: creating }
+}
+
 /** A local model accepts only the synthetic Key saved by the installed old Runtime. */
 export async function createInstalledUpgradeFixture() {
   const nonce = randomUUID().replaceAll('-', '')
@@ -245,6 +273,9 @@ export async function createInstalledUpgradeFixture() {
         await page.waitForURL(/^(?:dsh-runtime:\/\/app\/|http:\/\/127\.0\.0\.1:\d+\/)/u, { timeout: 600_000 })
         await page.locator('[data-dsh-frame]').waitFor({ state: 'visible', timeout: 600_000 })
         await dismissRuntimeOnboarding(page)
+        const ssh = (previousWitness?.version ?? actualVersion) === '8.0.1'
+          ? await verifyUpgradeSshHost(page, dshHome, 'upgrade-' + nonce.slice(0, 12), creating)
+          : undefined
         const sessions = []
         if (creating) {
           const created = await rpc(page, 'workspace.create', { request: { path: workspace } })
@@ -296,7 +327,7 @@ export async function createInstalledUpgradeFixture() {
         assert.deepEqual(pageErrors, [])
         const witness = creating ? { kind: 'installed-runtime', version: actualVersion, providerId, credentialRef,
           credentialSource: 'file', authenticatedChat: true, readBack: true, workspace, sessions } : previousWitness
-        return { witness, version: actualVersion, phase, passed: true, screenshots, nativeOpenings,
+        return { witness, version: actualVersion, phase, passed: true, screenshots, nativeOpenings, ...(ssh && { ssh }),
           authenticatedRequests: calls.filter(call => call.phase === phase && call.promptMatches) }
 
         async function send(session, prompt, replyText, requireHistory) {

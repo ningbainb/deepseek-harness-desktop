@@ -200,3 +200,28 @@ test('an earlier cross-session leak sent to another model cannot hide behind a l
   assert.throws(() => assertInstalledChatEvidence(fixture.requestEvidence(), { requireHistory: true }), /another session/iu)
   assert.doesNotThrow(() => assertInstalledChatEvidence(fixture.requestEvidence().slice(1), { requireHistory: true }))
 })
+
+test('SSH upgrade evidence never recreates a missing host in the new app', async t => {
+  const { verifyUpgradeSshHost } = await import('../scripts/installed-upgrade-state-fixture.mjs')
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const home = await mkdtemp(join(tmpdir(), 'installed-ssh-check-'))
+  t.after(() => rm(home, { force: true, recursive: true }))
+  const path = join(home, 'dsh-ssh.json')
+  await writeFile(path, JSON.stringify({ format: 'dsh-desktop-credentials', version: 1, payload: 'fixture' }))
+  const alias = 'upgrade-test'
+  const callers = []
+  let exists = false
+  const page = { evaluate: async (fn, input) => {
+    callers.push(input.creating)
+    if (input.creating) exists = true
+    return { status: 200, count: exists ? 1 : 0, matches: exists }
+  } }
+  await assert.rejects(verifyUpgradeSshHost(page, home, alias, false), /original SSH host/u)
+  assert.equal((await verifyUpgradeSshHost(page, home, alias, true)).created, true)
+  assert.equal((await verifyUpgradeSshHost(page, home, alias, false)).readBack, true)
+  await writeFile(path, JSON.stringify({ format: 'dsh-desktop-credentials', alias }))
+  await assert.rejects(verifyUpgradeSshHost(page, home, alias, false), /plaintext/u)
+  assert.deepEqual(callers, [false, true, false, false])
+})

@@ -1,5 +1,5 @@
 /** Session-scoped branch selector and entry to the Git graph. */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconBranchOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { BranchSlotProps } from '../slot-contracts.ts'
@@ -71,7 +71,8 @@ function WorkspaceBranchChip(props: BranchChipProps & { sessionId: SessionId; wo
   const [graphOpen, setGraphOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
-  useEffect(() => {
+  // The checkpoint command can arrive as soon as the branch button is visible.
+  useLayoutEffect(() => {
     if (!repo) return
     const openProjectGraph = (event: Event) => {
       if (!(event instanceof CustomEvent)) return
@@ -84,13 +85,14 @@ function WorkspaceBranchChip(props: BranchChipProps & { sessionId: SessionId; wo
     return () => window.removeEventListener('dsh:open-project-git-graph', openProjectGraph)
   }, [repo, sessionId, workspaceCwd])
 
+  const statusRequest = useRef(0)
   const refetch = useCallback(() => {
-    let live = true
+    const request = ++statusRequest.current
     props.repoStatus(sessionId)
-      .then((status) => { if (live) setRepo(status) })
-      .catch(() => { if (live) setRepo(null) })
-    return () => { live = false }
+      .then((status) => { if (request === statusRequest.current) setRepo(status) })
+      .catch(() => { if (request === statusRequest.current) setRepo(null) })
   }, [props.repoStatus, sessionId])
+  const readGraph = useCallback((limit?: number) => props.graph(sessionId, limit), [props.graph, sessionId])
 
   // Initial load + host-pushed external changes + focus refresh. A session
   // switch changes props.sessionId and re-fetches through the session-keyed
@@ -98,7 +100,10 @@ function WorkspaceBranchChip(props: BranchChipProps & { sessionId: SessionId; wo
   // spawn a full git status round-trip per event; the host poll and SSE
   // pushes already keep the chip fresh within 30s).
   const lastFocusRefetch = useRef(0)
-  useEffect(() => refetch(), [refetch])
+  useEffect(() => {
+    refetch()
+    return () => { statusRequest.current++ }
+  }, [refetch])
   useEffect(() => {
     const unsubscribe = props.subscribeChanges(sessionId, () => { refetch() })
     const onFocus = (): void => {
@@ -174,7 +179,7 @@ function WorkspaceBranchChip(props: BranchChipProps & { sessionId: SessionId; wo
       )}
       {graphOpen && createPortal(
         <GraphDialog
-          graph={(limit) => props.graph(sessionId, limit)}
+          graph={readGraph}
           onClose={() => { setGraphOpen(false) }}
           t={props.t}
         />, document.body
