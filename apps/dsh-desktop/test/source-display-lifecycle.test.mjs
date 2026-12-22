@@ -128,6 +128,9 @@ test('a timeout retry reads only missing packages and retains earlier batches th
 
 test('display worker forwards allowlisted OS temp/cache vars without leaking secrets', async t => {
   const workers = controlledWorkers(t)
+  // Resolve the fixture before replacing TEMP and TMP. On Linux without
+  // TMPDIR, tmpdir() would otherwise return a relative Windows path.
+  const { modules, entries } = sourceTree(tmpdir())
   const saved = {
     LOCALAPPDATA: process.env.LOCALAPPDATA,
     TEMP: process.env.TEMP,
@@ -146,7 +149,6 @@ test('display worker forwards allowlisted OS temp/cache vars without leaking sec
   process.env.TMP = 'C:\\Users\\test\\Temp'
   process.env.SystemRoot = 'C:\\Windows'
   process.env.DEEPSEEK_API_KEY = 'sk-should-not-leak'
-  const { modules, entries } = sourceTree(tmpdir())
   const source = createSourceDisplayLookup({ packageOf: () => undefined }, modules)
   t.after(() => source.dispose())
   const pending = source.prepare({ entries })
