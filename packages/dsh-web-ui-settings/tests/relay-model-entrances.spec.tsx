@@ -29,6 +29,12 @@ function fixture(configured = false) {
   return { open, requests }
 }
 
+function delayedResponse() {
+  let resolve!: (value: Response) => void
+  const promise = new Promise<Response>(release => { resolve = release })
+  return { promise, resolve }
+}
+
 it('does not open the browser on passive installation and disposes its document entry', () => {
   const { open, requests } = fixture()
   act(() => { disposers.push(installRelayModelEntrances(document, translate)) })
@@ -173,6 +179,7 @@ it('reconciles once on return and keeps the authorized state after a delayed pro
   expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
   await waitFor(() => expect(profileReads).toBe(2))
   await act(async () => { releaseStatus(Response.json({ ...status, configured: true })) })
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
   expect(screen.getByText(translate('connected'))).toBeTruthy()
   expect(screen.queryByRole('button', { name: translate('connect') })).toBeNull()
   expect(screen.getByRole('button', { name: translate('refreshModels') })).toBeTruthy()
@@ -209,4 +216,59 @@ it('opens the handoff once when the host supplies its URL after the initial conn
   await act(async () => { fireEvent.focus(window) })
   expect(open).toHaveBeenCalledTimes(1)
   expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_PATH)).toHaveLength(1)
+})
+
+it('handles focus returning during the browser handoff before the first scheduled poll', async () => {
+  const { open, requests } = fixture()
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json(status)
+    if (path === RELAY_CONNECT_STATUS_PATH) return Response.json({ ok: true, connection: { phase: 'connected' } })
+    return Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })
+  })
+  open.mockImplementation(async () => {
+    window.dispatchEvent(new Event('focus'))
+    return true
+  })
+  await act(async () => { render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />) })
+  expect(open).toHaveBeenCalledExactlyOnceWith(connectionUrl)
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
+  expect(screen.getByText(translate('connected'))).toBeTruthy()
+})
+
+it('coalesces focus during a pending check without losing a delayed browser URL', async () => {
+  const { open, requests } = fixture()
+  const first = delayedResponse()
+  let checks = 0
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json(status)
+    if (path === RELAY_CONNECT_PATH) return Response.json({ ok: true, connection: { phase: 'starting' } })
+    if (++checks === 1) return first.promise
+    return Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })
+  })
+  await act(async () => { render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />) })
+  for (let i = 0; i < 3; i++) fireEvent.focus(window)
+  expect(checks).toBe(1)
+  expect(open).not.toHaveBeenCalled()
+  await act(async () => { first.resolve(Response.json({ ok: true, connection: { phase: 'starting' } })) })
+  expect(checks).toBe(2)
+  expect(open).toHaveBeenCalledExactlyOnceWith(connectionUrl)
+  expect(screen.getByRole('button', { name: translate('continueBrowser') })).toBeTruthy()
+})
+
+it('drops a queued return and delayed login URL when the dialog closes', async () => {
+  const { open, requests } = fixture()
+  const first = delayedResponse()
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json(status)
+    if (path === RELAY_CONNECT_PATH) return Response.json({ ok: true, connection: { phase: 'starting' } })
+    return first.promise
+  })
+  const view = render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />)
+  await screen.findByText(translate('waitingBrowser'))
+  fireEvent.focus(window)
+  fireEvent.focus(window)
+  view.unmount()
+  await act(async () => { first.resolve(Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })) })
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
+  expect(open).not.toHaveBeenCalled()
 })

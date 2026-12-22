@@ -118,6 +118,7 @@
         "latest-settings-write-wins-with-revision-fence",
         "settings-bridge-reactivation-loads-current-host-entry-and-cancels-retired-work",
         "rc2-profile-settings-legacy-alias-read-write-without-scope-expansion",
+        "bai-login-listens-before-browser-handoff-and-coalesces-focus-during-status-checks",
         "chatgpt-login-polls-until-terminal-state",
         "cancelled-login-response-isolation",
         "same-field-draft-preserved-during-save",

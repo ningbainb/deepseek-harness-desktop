@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
@@ -85,13 +85,17 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
     }
   }, [connection.phase, connection.url, openBrowser])
 
-  useEffect(() => {
+  // The browser bridge can return focus synchronously from openBrowser.
+  // Listen before that effect runs and before the pending dialog is painted.
+  useLayoutEffect(() => {
     if (!pending) return
     let cancelled = false
     let checking = false
+    let focusQueued = false
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
-      if (cancelled || checking) return
+      if (cancelled) return
+      if (checking) { focusQueued = true; return }
       checking = true
       clearTimeout(timer)
       try {
@@ -99,10 +103,14 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
         if (cancelled || !active.current) return
         setConnection(result.connection)
         setError(previous => previous === translate('errorLoad') ? undefined : previous)
-        if (!isPending(result.connection.phase)) return
+        if (!isPending(result.connection.phase)) { cancelled = true; return }
       } catch { if (!cancelled && active.current) setError(translate('errorLoad')) }
       finally { checking = false }
-      if (!cancelled) timer = setTimeout(() => { void poll() }, 1500)
+      if (cancelled) return
+      if (focusQueued) {
+        focusQueued = false
+        void poll()
+      } else timer = setTimeout(() => { void poll() }, 1500)
     }
     const checkNow = () => { void poll() }
     window.addEventListener('focus', checkNow)
