@@ -24,6 +24,8 @@ const workspace = join(temporary, 'workspace')
 const writeMarker = join(temporary, 'approved-note.txt')
 const timeout = 60_000
 const launchTimeout = 600_000
+// mcp-app-counter.html requests this height with ui/notifications/size-changed.
+const counterHeight = 290
 const toolName = 'mcp__fixture__show_counter'
 const callId = 'show_fixture_counter'
 const prompt = 'Open the fixture MCP counter and table.'
@@ -159,7 +161,7 @@ async function waitForMcpState(window, condition, description, maxWait = timeout
   let snapshot
   do {
     snapshot = await readMcpView(window)
-    if (snapshot && condition(snapshot.inner)) return snapshot
+    if (snapshot && condition(snapshot.inner, snapshot.outer)) return snapshot
     await delay(100)
   } while (Date.now() < deadline)
   throw new Error(`MCP fixture did not show ${description}. Last view: ${JSON.stringify(snapshot?.inner)}`)
@@ -352,8 +354,12 @@ try {
   await card.scrollIntoViewIfNeeded({ timeout })
   const iframe = card.locator('iframe[data-mcp-app-sandbox]')
   await iframe.waitFor({ timeout: 35_000 })
-  const ready = await waitForMcpState(window, view => view.statusVisible && view.status === 'Connected'
-    && view.handshake === 'tool-result', 'the completed handshake and tool result', 35_000)
+  // The tool result can precede the debounced resize. Projecting a click from
+  // the old viewport into the resized iframe misses the button on Windows.
+  const ready = await waitForMcpState(window, (view, proxy) =>
+    view.statusVisible && view.status === 'Connected' && view.handshake === 'tool-result'
+    && proxy.viewport.height === counterHeight && view.viewport.height === counterHeight,
+    'the completed handshake, tool result and requested counter height', 35_000)
   await card.locator('p[role="status"]').waitFor({ state: 'detached', timeout: 35_000 })
   assert.ok(await iframe.isVisible(), 'the host displays the connected MCP view')
   assert.ok(ready.directAncestry, 'the MCP view is the proxy frame direct child')
@@ -363,6 +369,8 @@ try {
   assert.equal(ready.inner.origin, 'null', 'the MCP view has an opaque origin')
   assert.equal(await iframe.getAttribute('sandbox'), 'allow-scripts')
   assert.equal(ready.outer.sandbox, 'allow-scripts', 'the MCP view receives scripts inside an opaque sandbox')
+  assert.equal(await iframe.evaluate(element => element.clientHeight), counterHeight, 'the host applies the requested MCP height')
+  assert.equal(ready.outer.embedded.height, counterHeight, 'the proxy gives the counter the full requested height')
   assert.equal(ready.inner.count, '2')
   assert.ok(ready.inner.visibleCells.includes('Red notebook'))
   await clickMcpControl(window, iframe, 'refresh', 'Refresh counter')
