@@ -248,3 +248,27 @@ it('shows the empty state when the only catalog entry requires bai sign-in', asy
   expect(document.body.textContent).toContain('暂无已配置的模型')
   expect(document.querySelector('[data-model-id="__bai_login_required__"]')).toBeNull()
 })
+
+it('keeps rows stable during refresh bursts and does not renew the loading deadline', async () => {
+  vi.useFakeTimers()
+  const fetchModels = vi.fn().mockResolvedValueOnce({ groups: [{ id: 'p', models: [{ id: 'a', name: 'First' }] }] })
+    .mockImplementation(() => new Promise(() => {}))
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  roots.push(root)
+  const draw = () => root.render(<ModelPicker title="Models" onClose={() => {}} onCatalog={() => {}} onSelect={() => {}} fetchModels={fetchModels} />)
+  await act(async () => draw())
+  const row = document.querySelector<HTMLButtonElement>('[data-model-id="a"]')!
+  expect(row).toBeTruthy()
+  await act(async () => draw())
+  expect(fetchModels).toHaveBeenCalledTimes(1)
+  const refresh = () => window.dispatchEvent(new Event('dsh-relay-models-updated'))
+  await act(async () => { refresh(); await vi.advanceTimersByTimeAsync(200) })
+  expect(document.querySelector('[data-model-id="a"]')).toBe(row)
+  expect(row.disabled).toBe(true)
+  expect(document.body.textContent).not.toContain('加载已配置模型列表中')
+  for (let i = 0; i < 3; i++) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); refresh() })
+  }
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('超时')
+})

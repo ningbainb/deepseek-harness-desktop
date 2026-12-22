@@ -10,6 +10,8 @@ export const RUNTIME_CREDENTIAL_HANDOFF_ENV = 'DSH_DESKTOP_CREDENTIAL_HANDOFF'
 export const DESKTOP_CREDENTIAL_SERVICE = 'desktopCredentialStorage'
 const ENVELOPE_FORMAT = 'dsh-desktop-credentials'
 const VERSION = 1
+// Vault lock contention and OS unlock can outlive the ticket handshake.
+const VAULT_TIMEOUT_MS = 12_000
 const KEY_BYTES = 32
 const NONCE_BYTES = 12
 const TAG_BYTES = 16
@@ -67,7 +69,7 @@ async function getStorageKey(home, safeStorage, platform) {
       for (const filename of STORAGE_FILES) {
         const raw = await readFileIfPresent(join(home, filename), 'utf8')
         let saved
-        try { if (raw !== undefined) saved = JSON.parse(raw) } catch { /* Invalid settings are handled by their plugin. */ }
+        try { if (raw !== undefined) saved = JSON.parse(raw.replace(/^\uFEFF/u, '')) } catch { /* Invalid settings are handled by their plugin. */ }
         if (saved?.format === ENVELOPE_FORMAT) return undefined
       }
       const key = randomBytes(KEY_BYTES)
@@ -81,7 +83,7 @@ async function getStorageKey(home, safeStorage, platform) {
       }
       return key
     }
-    const key = decryptSafeStorageEnvelope(safeStorage, content)
+    const key = decryptSafeStorageEnvelope(safeStorage, content.replace(/^\uFEFF/u, ''))
     if (!/^[a-f0-9]{64}$/u.test(key)) return undefined
     return Buffer.from(key, 'hex')
   })
@@ -106,7 +108,7 @@ export async function createDesktopCredentialHandoff({ home, safeStorage, platfo
   const server = createServer(socket => {
     if (sockets.size >= 4) { socket.destroy(); return }
     sockets.add(socket)
-    const deadline = setTimeout(() => socket.destroy(), 2_000)
+    let deadline = setTimeout(() => socket.destroy(), 2_000)
     socket.on('error', () => {})
     socket.on('close', () => { clearTimeout(deadline); sockets.delete(socket) })
     let input = ''
@@ -118,6 +120,8 @@ export async function createDesktopCredentialHandoff({ home, safeStorage, platfo
       const match = [...tickets].find(ticket => timingSafeEqual(ticket, presented))
       if (!match) { socket.destroy(); return }
       tickets.delete(match)
+      clearTimeout(deadline)
+      deadline = setTimeout(() => socket.destroy(), VAULT_TIMEOUT_MS)
       socket.off('data', readTicket)
       void getStorageKey(home, safeStorage, platform).catch(() => undefined).then(value => {
         if (!socket.destroyed) socket.end(value)
@@ -165,7 +169,10 @@ export async function loadCredentialStorage(environment = process.env) {
       let response = Buffer.alloc(0)
       const finish = value => { resolve(value); socket.destroy() }
       socket.setTimeout(3_000, () => finish(undefined))
-      socket.once('connect', () => socket.write(`${ticket}\n`))
+      socket.once('connect', () => {
+        socket.setTimeout(VAULT_TIMEOUT_MS + 1_000)
+        socket.write(`${ticket}\n`)
+      })
       socket.on('data', chunk => {
         response = Buffer.concat([response, chunk])
         if (response.length > KEY_BYTES) finish(undefined)

@@ -65,6 +65,62 @@ describe('validation', () => {
 })
 
 describe('CRUD', () => {
+  it('reads older version-one rows without optional lists and preserves credentials through migration', () => {
+    const file = makeStore()
+    const first = file.create(basePayload)
+    const second = file.create({ ...basePayload, alias: 'old', proxyJump: ['web-01'] })
+    const document = { version: 1, hosts: [{ ...first, tags: undefined, proxyJump: undefined }, second] }
+    writeFileSync(file.path, JSON.stringify(document))
+    let saved: unknown
+    const desktop = new HostStore(file.path, undefined, {
+      seal(_scope, data) { saved = structuredClone(data); return { format: 'dsh-desktop-credentials' } },
+      open: () => structuredClone(saved),
+    })
+    expect(desktop.list().map(row => desktop.summarize(row).alias)).toEqual(['web-01', 'old'])
+    expect(desktop.find('old')?.proxyJump).toEqual(['web-01'])
+    expect(desktop.find('web-01')?.auth.password === basePayload.auth?.password).toBe(true)
+    expect(desktop.find('web-01')?.tags).toEqual([])
+  })
+
+  it('reads BOM-prefixed Windows stores without treating them as corrupt or skipping legacy import', () => {
+    const legacy = makeStore()
+    const row = legacy.create(basePayload)
+    const original = '\uFEFF' + JSON.stringify({ version: 1, hosts: [{ ...row, tags: undefined }] })
+    writeFileSync(legacy.path, original)
+    const desktop = new HostStore(makeStore().path, undefined, {
+      seal: () => ({ format: 'dsh-desktop-credentials' }), open: () => { throw new Error() },
+    })
+    expect(desktop.importLegacyHosts(legacy.path)).toEqual({ added: 1, skipped: 0 })
+    expect(legacy.list()).toHaveLength(1)
+    expect(readFileSync(legacy.path, 'utf8')).toBe(original)
+  })
+
+  it('imports a compatible encrypted older store only after confirmation and leaves both files intact on key mismatch', () => {
+    const legacy = makeStore()
+    const old = legacy.create(basePayload)
+    const original = JSON.stringify({ format: 'dsh-desktop-credentials', version: 1, payload: 'fixture' })
+    writeFileSync(legacy.path, original)
+    const target = makeStore()
+    target.create({ ...basePayload, alias: 'current' })
+    const before = readFileSync(target.path, 'utf8')
+    let unlock = false
+    let saved: unknown
+    const desktop = new HostStore(target.path, undefined, {
+      seal(_scope, data) { saved = structuredClone(data); return { format: 'dsh-desktop-credentials' } },
+      open(scope, envelope) {
+        if (!unlock || scope !== 'ssh') throw new Error('unavailable')
+        return (envelope as { payload?: string }).payload ? { version: 1, hosts: [old] } : structuredClone(saved)
+      },
+    })
+    expect(() => desktop.importLegacyHosts(legacy.path)).toThrow()
+    expect(readFileSync(target.path, 'utf8') === before).toBe(true)
+    unlock = true
+    expect(desktop.importLegacyHosts(legacy.path)).toEqual({ added: 1, skipped: 0 })
+    expect(desktop.list().map(host => host.alias)).toEqual(['current', 'web-01'])
+    expect(desktop.importLegacyHosts(legacy.path)).toEqual({ added: 0, skipped: 1 })
+    expect(readFileSync(legacy.path, 'utf8')).toBe(original)
+  })
+
   it('imports a bounded legacy SSH store only into encrypted storage and keeps existing aliases', () => {
     const legacy = makeStore()
     const target = makeStore()

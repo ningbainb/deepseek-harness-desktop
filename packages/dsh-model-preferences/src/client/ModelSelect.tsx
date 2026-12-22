@@ -123,7 +123,19 @@ function SessionModelSelect(props: ModelSelectProps) {
   const modelLabel = currentName || t('trigger.fallback')
   const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
 
+  // The SDK keeps usable groups during background refreshes. Inserting a
+  // status row above them on each update moves the menu under the pointer.
+  const waiting = open && pane === 'model' && state.status === 'loading' && options.length === 0 && acpModels.length === 0
+  const [timedOut, setTimedOut] = useState(false)
+  useEffect(() => {
+    if (!waiting) { setTimedOut(false); return }
+    if (timedOut) return
+    const timer = setTimeout(() => setTimedOut(true), 12_000)
+    return () => clearTimeout(timer)
+  }, [waiting, timedOut])
+
   const reload = useCallback((): void => {
+    setTimedOut(false)
     lastActionRef.current = 'load'
     loadRef.current()
   }, [])
@@ -373,7 +385,7 @@ function SessionModelSelect(props: ModelSelectProps) {
           className={styles.menu}
           role="menu"
           aria-label={t('menu.aria')}
-          aria-busy={state.status === 'loading' || busy}
+          aria-busy={(waiting && !timedOut) || busy}
         >
           {pane === 'root' && (
             <>
@@ -402,7 +414,11 @@ function SessionModelSelect(props: ModelSelectProps) {
 
           {pane === 'model' && (
             <>
-              {state.status === 'loading' && <div className={styles.status} role="status">{t('status.loading')}</div>}
+              {waiting && !timedOut && <div className={styles.status} role="status">{t('status.loading')}</div>}
+              {waiting && timedOut && <div className={styles.error} role="alert">
+                <span>{t('error.timeout')}</span>
+                <button type="button" className={styles.retry} onClick={reload}>{t('action.reload')}</button>
+              </div>}
               {state.error !== null && lastActionRef.current === 'load' && (
                 <div className={styles.error} role="alert">
                   <span>{t('error.load')} {state.error}</span>

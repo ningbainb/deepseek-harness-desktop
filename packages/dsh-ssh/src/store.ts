@@ -26,7 +26,15 @@ export function storePath(environment: NodeJS.ProcessEnv = process.env): string 
   return join(environment.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-ssh.json')
 }
 
-function readLegacyHosts(path: string): unknown[] {
+// Older v1 records can omit empty arrays. Never replace an explicit
+// jump chain (or an invalid value) with a direct connection.
+function fillMissingLists(value: unknown): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  if (!('tags' in value)) Object.assign(value, { tags: [] })
+  if (!('proxyJump' in value)) Object.assign(value, { proxyJump: [] })
+}
+
+function readLegacyHosts(path: string, storage: DesktopCredentialStorage): unknown[] {
   let fd: number
   try {
     if (!lstatSync(dirname(path)).isDirectory() || !lstatSync(path).isFile()) {
@@ -50,9 +58,13 @@ function readLegacyHosts(path: string): unknown[] {
     }
     if (bytes > LEGACY_STORE_MAX_BYTES) throw new Error('Legacy SSH settings file is too large')
     let value: unknown
-    try { value = JSON.parse(buffer.toString('utf8', 0, bytes)) } catch { throw new Error('Invalid legacy SSH settings') }
+    try { value = JSON.parse(buffer.toString('utf8', 0, bytes).replace(/^\uFEFF/u, '')) } catch { throw new Error('Invalid legacy SSH settings') }
+    // Only the selected Desktop vault can authenticate a source. Never
+    // load another Home's key or fall back to plaintext on failure.
+    if (isDesktopCredentialEnvelope(value)) value = openDesktopCredentialEnvelope(storage, 'ssh', value)
     if (!value || typeof value !== 'object' || !('version' in value) || value.version !== FORMAT_VERSION
       || !('hosts' in value) || !Array.isArray(value.hosts)) throw new Error('Invalid legacy SSH settings')
+    value.hosts.forEach(fillMissingLists)
     return value.hosts
   } finally {
     closeSync(fd)
@@ -313,7 +325,7 @@ export class HostStore {
     if (!this.credentialStorage) throw new Error('Desktop credential storage is required for legacy SSH import')
     const source = resolve(sourcePath)
     if (isCurrentStore(source, this.path)) return { added: 0, skipped: 0 }
-    const legacy = readLegacyHosts(source)
+    const legacy = readLegacyHosts(source, this.credentialStorage)
     if (legacy.length === 0) return { added: 0, skipped: 0 }
     const current = this.load(false)
     const existing = new Map(current.hosts.map(host => [host.alias, host]))
@@ -442,7 +454,7 @@ export class HostStore {
     }
     let parsed: unknown
     try {
-      parsed = JSON.parse(readFileSync(this.path, 'utf8'))
+      parsed = JSON.parse(readFileSync(this.path, 'utf8').replace(/^\uFEFF/u, ''))
     } catch {
       return this.recoverInvalidLegacyFile()
     }
@@ -452,6 +464,7 @@ export class HostStore {
       return this.recoverInvalidLegacyFile()
     }
     const file = parsed as StoreFile
+    if (file.version === FORMAT_VERSION) file.hosts.forEach(fillMissingLists)
     if (this.credentialStorage) {
       if (file.version !== FORMAT_VERSION) throw new Error('Unsupported SSH settings file version')
       if (!encrypted && migrateLegacy) this.save(file)

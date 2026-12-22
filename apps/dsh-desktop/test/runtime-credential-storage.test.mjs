@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
+import { runSafeStorageTransaction } from '../src/safe-storage-envelope.mjs'
 import {
   createDesktopCredentialHandoff,
   loadCredentialStorage,
@@ -68,4 +69,33 @@ test('unavailable OS credential encryption cannot create a vault and a damaged v
   const locked = await loadCredentialStorage({ [RUNTIME_CREDENTIAL_HANDOFF_ENV]: available.issue().value })
   assert.throws(() => locked.seal('ssh', {}), /unavailable/i)
   assert.equal(await readFile(path, 'utf8'), '{"version":99}')
+})
+
+test('a BOM-prefixed encrypted SSH store never triggers replacement key creation', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-ssh-vault-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const handoff = await createDesktopCredentialHandoff({ home, safeStorage: fakeSafeStorage() })
+  t.after(() => handoff.close())
+  const path = join(home, 'dsh-ssh.json')
+  const original = '\uFEFF' + JSON.stringify({ format: 'dsh-desktop-credentials', version: 1, payload: 'fixture' })
+  await writeFile(path, original)
+  const storage = await loadCredentialStorage({ [RUNTIME_CREDENTIAL_HANDOFF_ENV]: handoff.issue().value })
+  assert.throws(() => storage.seal('ssh', {}), /unavailable/i)
+  await assert.rejects(readFile(join(home, 'desktop-credential-key.json')), { code: 'ENOENT' })
+  assert.equal(await readFile(path, 'utf8'), original)
+})
+
+test('an authenticated handoff tolerates a slow vault transaction during upgrade', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-ssh-slow-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const handoff = await createDesktopCredentialHandoff({ home, safeStorage: fakeSafeStorage() })
+  t.after(() => handoff.close())
+  const read = () => loadCredentialStorage({ [RUNTIME_CREDENTIAL_HANDOFF_ENV]: handoff.issue().value })
+  const envelope = (await read()).seal('ssh', { version: 1, hosts: [] })
+  let pending
+  await runSafeStorageTransaction(join(home, 'desktop-credential-key.json'), async () => {
+    pending = read()
+    await new Promise(resolve => setTimeout(resolve, 3200))
+  })
+  assert.deepEqual((await pending).open('ssh', envelope), { version: 1, hosts: [] })
 })

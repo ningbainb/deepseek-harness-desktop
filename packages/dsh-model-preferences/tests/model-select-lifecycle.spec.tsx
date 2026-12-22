@@ -48,6 +48,33 @@ function createProps(load: () => void, modelSessionId = 'session-a') {
 afterEach(() => cleanup())
 
 describe('model selector lifecycle', () => {
+  it('keeps populated menus steady during background loads and bounds an empty loading pane', async () => {
+    vi.useFakeTimers()
+    try {
+      const props = createProps(vi.fn())
+      const loading = { ...READY_DIRECTORY_STATE, status: 'loading', groups: [{ id: 'fx', name: 'FX', models: [{ id: 'a', name: 'First' }] }] }
+      let state = loading
+      const directory = { ...props.directory, getSnapshot: () => state }
+      const draw = () => <ModelSelect {...{ ...props, directory } as never} />
+      const view = render(draw())
+      fireEvent.click(view.getByRole('button', { name: 'trigger.fallback' }))
+      fireEvent.click(view.getByRole('menuitem', { name: /menu.models/ }))
+      expect(view.getByRole('menuitemradio', { name: 'First' })).toBeTruthy()
+      expect(view.queryByText('status.loading')).toBeNull()
+      state = { ...loading, groups: [] }
+      view.rerender(draw())
+      expect(view.getByText('status.loading')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(12000) })
+      expect(view.queryByText('status.loading')).toBeNull()
+      fireEvent.click(view.getByText('action.reload'))
+      expect(props.load).toHaveBeenCalledTimes(2)
+      expect(view.getByText('status.loading')).toBeTruthy()
+      state = loading
+      view.rerender(draw())
+      expect(view.queryByText('status.loading')).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
   it('keeps the next session usable while a previous model switch is pending', async () => {
     const state = {
       ...READY_DIRECTORY_STATE, current: { provider: 'fx', model: 'a' },

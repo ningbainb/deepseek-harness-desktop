@@ -174,6 +174,7 @@
       "requiredInDesktop": false,
       "features": [
         "menu-open-does-not-reload",
+        "background-model-refresh-keeps-menu-stable-and-empty-reads-offer-retry",
         "recovery-event-refresh-throttle",
         "same-session-broadcast-refresh",
         "compact-name-only-model-menu",
@@ -853,6 +854,9 @@
         "ssh-sftp-channel-loss-settles-pending-requests",
         "desktop-dock-opens-existing-ssh-panel-with-web-entry-preserved",
         "desktop-ssh-credentials-migrate-within-the-selected-home",
+        "authenticated-credential-handoff-allows-bounded-vault-lock-wait",
+        "ssh-v1-missing-lists-and-bom-recovery-with-authenticated-owner-import",
+        "ssh-distinguishes-read-failure-filtered-results-and-empty-home",
         "desktop-owner-can-import-legacy-ssh-without-overwriting-hosts"
       ],
       "package": "@ningbainb/dsh-ssh",
@@ -1725,6 +1729,7 @@
       "desktopLocation": "extension-dock/value-mode",
       "e2eScript": "scripts/verify-dock-settings.mjs",
       "features": [
+        "model-picker-refresh-bursts-share-one-deadline-and-keep-visible-options-stable",
         "routed-inherited-reasoning-effort-revalidated-against-exact-destination",
         "manual-catalog-recovery-with-same-provider-alternatives-and-checked-undo-without-paid-probes",
         "failure-driven-effort-adjustment-cannot-switch-models-or-providers-in-an-active-turn",
@@ -1954,6 +1959,7 @@
       "e2eScript": "scripts/verify-packaged-model-preferences.mjs",
       "features": [
         "menu-open-does-not-reload",
+        "background-model-refresh-keeps-menu-stable-and-empty-reads-offer-retry",
         "recovery-event-refresh-throttle",
         "same-session-broadcast-refresh",
         "nonblocking-bounded-recent-model-persistence",

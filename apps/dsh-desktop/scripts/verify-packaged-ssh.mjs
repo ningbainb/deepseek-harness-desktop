@@ -273,7 +273,11 @@ try {
   await mkdir(dshHome, { recursive: true })
   await seedPrimaryRuntimePermissionForTest({ userData })
   sshServer = await TestSshServer.start()
-  await writeFile(storeFile, JSON.stringify({ version: 1, hosts: [{
+  const compactHost = 'upgrade-no-lists'
+  await writeFile(storeFile, '\uFEFF' + JSON.stringify({ version: 1, hosts: [{
+    alias: compactHost, host: '127.0.0.1', port: sshServer.port, user: TEST_USER,
+    auth: { kind: 'password', password: TEST_PASSWORD }, createdAt: 1, updatedAt: 1,
+  }, {
     alias: legacyHost, host: '127.0.0.1', port: sshServer.port, user: TEST_USER,
     auth: { kind: 'password', password: TEST_PASSWORD }, proxyJump: [], tags: [],
     createdAt: Date.now(), updatedAt: Date.now(),
@@ -291,6 +295,7 @@ try {
   const first = await launchDesktop()
   activeApplication = first.application
   await openSshPanel(first.application, first.page)
+  await first.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: compactHost }).waitFor({ state: 'visible', timeout: 10_000 })
   await first.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: legacyHost }).waitFor({ state: 'visible', timeout: 10_000 })
   const imported = first.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: importedHost })
   assert.equal(await imported.count(), 0, 'Desktop does not import another Home without a user action')
@@ -317,6 +322,7 @@ try {
   const second = await launchDesktop()
   activeApplication = second.application
   await openSshPanel(second.application, second.page)
+  await second.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: compactHost }).waitFor({ state: 'visible', timeout: 10_000 })
   await second.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: importedHost }).waitFor({ state: 'visible', timeout: 10_000 })
   const secondRow = await persistedHostRow(second.page)
   await exerciseTerminal(second.page, secondRow, '__DSH_SSH_SECOND__')

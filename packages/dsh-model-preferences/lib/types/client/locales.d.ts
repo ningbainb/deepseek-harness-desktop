@@ -33,6 +33,7 @@ export declare const zh: {
     readonly 'status.notRoutable': "当前供应商暂不可用，请选择其他模型。";
     readonly 'status.providerDisabled': "当前供应商已禁用，请选择其他模型。";
     readonly 'status.providerFailure': "部分供应商加载失败，已加载的模型仍可选择。";
+    readonly 'error.timeout': "模型目录加载超时，请重试。";
     readonly 'error.load': "模型目录加载失败。";
     readonly 'error.select': "模型切换失败，请重试。";
     readonly 'effort.default': "默认";

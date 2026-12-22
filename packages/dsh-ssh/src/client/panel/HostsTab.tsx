@@ -24,6 +24,7 @@ type DialogState = { mode: 'create' } | { mode: 'edit'; host: SshHostSummary }
 export function HostsTab({ api, onConnect }: HostsTabProps) {
   const [hosts, setHosts] = useState<SshHostSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [readFailed, setReadFailed] = useState(false)
   const [search, setSearch] = useState('')
   const [testingAlias, setTestingAlias] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
@@ -38,21 +39,24 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
     try {
       const list = await api.listHosts(query)
       if (seq !== seqRef.current) return
+      setReadFailed(false)
       setHosts(list)
       setError(null)
     } catch (cause) {
       if (seq !== seqRef.current) return
-      setError(errorMessage(cause))
+      setReadFailed(true)
+      setError(desktop ? tt('hosts.readFailed') : errorMessage(cause))
     }
-  }, [api])
-
-  useEffect(() => { void load() }, [load])
+  }, [api, desktop])
 
   // Debounced search: every keystroke re-filters through the API.
   useEffect(() => {
+    if (!search.trim()) {
+      void load()
+      return
+    }
     const timer = setTimeout(() => {
-      const query = search.trim()
-      void load(query === '' ? undefined : query)
+      void load(search.trim())
     }, 300)
     return () => { clearTimeout(timer) }
   }, [search, load])
@@ -81,18 +85,20 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
 
   const importConfig = async (legacy = false): Promise<void> => {
     if (legacy && !window.confirm(tt('hosts.importLegacyConfirm'))) return
+    setNotice(null)
     setImporting(true)
     try {
       if (legacy) {
         const { added, skipped } = await api.importLegacyHosts()
-        setNotice(tt('hosts.legacyImported', { added, skipped }))
+        setNotice(!added && !skipped ? tt('hosts.legacyMissing') : tt('hosts.legacyImported', { added, skipped }))
       } else {
         const { parsed, added, skipped } = await api.importSshConfig()
         setNotice(tt('hosts.imported', { parsed, added, skipped }))
       }
-      void load()
+      if (search.trim()) setSearch('')
+      else void load()
     } catch (cause) {
-      setError(errorMessage(cause))
+      setError(legacy ? tt('hosts.legacyFailed') : errorMessage(cause))
     } finally {
       setImporting(false)
     }
@@ -110,8 +116,9 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
       {notice !== null && <div className={css.banner} data-kind="ok">{notice}</div>}
       {error !== null && <div className={css.banner} data-kind="error">{tt('common.error', { error })}</div>}
       {hosts === null && error === null && <div className={css.loading}>{tt('common.loading')}</div>}
-      {hosts !== null && hosts.length === 0 && <div className={css.empty}>{tt('hosts.empty')}</div>}
-      {hosts !== null && hosts.length > 0 && (
+      {readFailed && <button type="button" className={css.ghostButton} onClick={() => { void load(search.trim() || undefined) }}>{tt('common.refresh')}</button>}
+      {!readFailed && hosts !== null && hosts.length === 0 && <div className={css.empty}>{tt(search.trim() ? 'hosts.noMatch' : desktop ? 'hosts.desktopEmpty' : 'hosts.empty')}</div>}
+      {!readFailed && hosts !== null && hosts.length > 0 && (
         <div className={css.tableWrap}>
           <table className={css.table}>
             <thead>

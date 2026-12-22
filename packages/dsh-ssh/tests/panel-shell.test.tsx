@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SshApi } from '../src/client/api.ts'
 import type { PanelController } from '../src/client/panel/controller.ts'
+import { HostsTab } from '../src/client/panel/HostsTab.tsx'
+import { tt } from '../src/client/panel/helpers.ts'
 import { SshPanel } from '../src/client/panel/SshPanel.tsx'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,6 +16,22 @@ afterEach(() => {
 })
 
 describe('SshPanel shell', () => {
+  it('distinguishes a failed host read from an empty store and allows retry', async () => {
+    const listHosts = vi.fn().mockRejectedValueOnce(new Error('fixture read failed')).mockResolvedValue([])
+    const api = { listHosts } as unknown as SshApi
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    await act(async () => { root.render(<HostsTab api={api} onConnect={() => {}} />) })
+    expect(document.body.textContent).not.toContain(tt('hosts.empty'))
+    expect(document.querySelector('[data-kind="error"]')).not.toBeNull()
+    const retry = [...document.querySelectorAll('button')].find(button => button.textContent === tt('common.refresh'))
+    expect(retry).toBeDefined()
+    await act(async () => { retry!.click() })
+    expect(listHosts).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain(tt('hosts.empty'))
+    expect(document.querySelector('[data-kind="error"]')).toBeNull()
+    await act(async () => { root.unmount() })
+  })
+
   it('supports arrow-key tab navigation and keeps one tab in the tab order', async () => {
     const api = { listHosts: vi.fn(async () => []) } as unknown as SshApi
     const controller = { close: vi.fn() } as unknown as PanelController

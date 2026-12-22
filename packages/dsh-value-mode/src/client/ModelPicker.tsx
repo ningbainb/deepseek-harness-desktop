@@ -44,12 +44,21 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
   const [error, setError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const manualRetry = useRef(false)
+  const deadline = useRef<number | null>(null)
+  const callbacks = useRef({ onCatalog, onClose })
+  callbacks.current = { onCatalog, onClose }
   const recovered = useRef(false)
   const labels = currentValueModeDictionary()
   const dialogRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const refresh = () => setReloadToken(value => value + 1)
+    // A relay update may arrive via both the local event and the channel.
+    let scheduled: ReturnType<typeof setTimeout> | undefined
+    const refresh = () => {
+      if (scheduled !== undefined || (deadline.current !== null && Date.now() >= deadline.current)) return
+      setReloadToken(value => value + 1)
+      scheduled = setTimeout(() => { scheduled = undefined }, 80)
+    }
     window.addEventListener('dsh-relay-models-updated', refresh)
     window.addEventListener(CODEX_MODEL_CATALOG_CHANGED, refresh)
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('dsh-model-selection-confirmed-v1') : undefined
@@ -59,6 +68,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     return () => {
       window.removeEventListener('dsh-relay-models-updated', refresh)
       window.removeEventListener(CODEX_MODEL_CATALOG_CHANGED, refresh)
+      clearTimeout(scheduled)
       channel?.close()
     }
   }, [])
@@ -70,7 +80,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        onClose()
+        callbacks.current.onClose()
       }
       if (event.key !== 'Tab') return
       const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex="0"]') ?? [])]
@@ -84,7 +94,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
       document.removeEventListener('keydown', onKeyDown, true)
       if (previous?.isConnected) previous.focus()
     }
-  }, [onClose])
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -92,10 +102,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     manualRetry.current = false
     setLoading(true)
     setError(null)
-    if (!retry) {
-      setGroups([])
-      setFailures([])
-    }
+    if (retry || deadline.current === null) deadline.current = Date.now() + 12_000
 
     if (!fetchModels) {
       setError(currentValueModeDictionary().catalogUnavailable)
@@ -109,7 +116,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
       active = false
       setError(currentValueModeDictionary().catalogTimeout)
       setLoading(false)
-    }, 12_000)
+    }, Math.max(0, deadline.current - Date.now()))
     void Promise.resolve().then(async () => {
       for (let refresh = 0; active; refresh += 1) {
         try {
@@ -121,22 +128,24 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     }).then((result) => {
       clearTimeout(timer)
       if (!active) return
-      if (!result) return
+      if (!result) throw new Error(currentValueModeDictionary().catalogUnavailable)
+      deadline.current = null
       const groups = (result.groups ?? []).map(group => group.id === BAI_PROVIDER_ID
         ? { ...group, models: group.models.filter(model => !isPendingBaiModel({ provider: group.id, model: model.id })) }
         : group).filter(group => group.models.length > 0)
       setGroups(sortValueModeProviderGroups(groups))
       setFailures(result.failures ?? [])
-      onCatalog?.(result)
+      callbacks.current.onCatalog?.(result)
       setLoading(false)
     }).catch((reason) => {
       clearTimeout(timer)
       if (!active) return
+      deadline.current = null
       setError(errorText(reason))
       setLoading(false)
     })
     return () => { active = false; clearTimeout(timer) }
-  }, [fetchModels, reloadToken, onCatalog])
+  }, [fetchModels, reloadToken])
 
   // At most one automatic refresh per open picker. Keep reachable providers selectable.
   const retryCatalog = () => {
@@ -179,7 +188,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
 
         {document.querySelector('[data-dsh-relay-access-root]') && <button type="button" className={styles.button} data-dsh-relay-connect="true">{currentValueModeDictionary().baiAccess}</button>}
 
-        {loading && <div className={styles.desc} role="status">加载已配置模型列表中...</div>}
+        {loading && !choiceCount && <div className={styles.desc} role="status">加载已配置模型列表中...</div>}
 
         {error && (
           <div className={picker.errorPanel} role="alert">
@@ -236,6 +245,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
                     type="button"
                     key={`${group.id}:${model.id}`}
                     className={`${styles.modelOption} ${picker.optionButton} ${selected ? styles.modelOptionSelected : ''}`}
+                    disabled={loading || error !== null}
                     aria-pressed={selected}
                     data-model-provider={group.id}
                     data-dsh-relay-model-entry="true"
