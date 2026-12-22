@@ -2,6 +2,7 @@
 export function createRuntimePresentationGuard() {
   let active = true
   let generation = 0
+  let load = 0
   const setActive = value => {
     if (active === value) return
     active = value
@@ -11,6 +12,11 @@ export function createRuntimePresentationGuard() {
     get active() { return active },
     suspend: () => setActive(false),
     resume: () => setActive(true),
+    beginLoad() {
+      const live = this.capture()
+      const id = ++load
+      return () => id === load && live()
+    },
     capture() {
       const allowed = active
       const captured = generation
@@ -48,7 +54,7 @@ export async function waitForRuntimeRoot(webContents, timeoutMs = 4_500) {
   let timer
   try {
     return await Promise.race([
-      webContents.executeJavaScript(`(${observeRoot})(${JSON.stringify(timeoutMs)})`).catch(() => true),
+      webContents.executeJavaScript(`(${observeRoot})(${JSON.stringify(timeoutMs)})`).catch(() => false),
       new Promise(resolve => { timer = setTimeout(() => resolve(false), timeoutMs) }),
     ])
   } finally {

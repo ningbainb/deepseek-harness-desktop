@@ -553,6 +553,22 @@ it('stops an absent or ambiguous goal even when the native driver could execute 
   }
 })
 
+it('rejects disabled native buttons until a fresh enabled read for either CUA provider', async () => {
+  for (const prefix of ['cua_driver_native__', 'mcp__cua-driver-mcp__']) {
+    const f = fixture()
+    f.user('Click the Save button')
+    const click = () => f.check(f.action(prefix + 'click', { ...snapshot, element_index: 18 }))
+    for (const enabled of [true, false, true]) {
+      const read = f.invocation(prefix + 'get_window_state')
+      await f.run(read)
+      const value = { structuredContent: { ...snapshot, elements: [{ element_index: 18, enabled }] } }
+      await f.post(read, { isError: false, value, content: [{ type: 'text', text: windowText }] })
+      if (enabled) expect(click()).toBeUndefined()
+      else expect(click()).toBeTruthy()
+    }
+  }
+})
+
 it('requires the observed Windows process, window and snapshot for indexed native input', async () => {
   const f = fixture()
   f.user('Click the Save button')

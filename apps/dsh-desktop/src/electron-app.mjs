@@ -2867,12 +2867,12 @@ export async function startElectronApp(metadata) {
   const startupSurfaceReady = new Promise((resolve) => { releaseStartupSurface = resolve })
   let runtimeStartedAt
   let startupRuntimePromise
+  let rendererRestartPending = false
   const showRuntime = async (status, runtimeReadyAt) => {
-    const isCurrent = runtimePresentation.capture()
+    const ownsLoad = runtimePresentation.beginLoad()
+    const isCurrent = () => ownsLoad() && runtimeProvider.status.state === 'ready' && runtimeProvider.status.url === status.url
     await startupSurfaceReady
-    if (!isCurrent()) return
-    if (!mainWindow || mainWindow.isDestroyed()) return
-    if (runtimeProvider.status.state !== 'ready' || runtimeProvider.status.url !== status.url) return
+    if (!isCurrent() || !mainWindow || mainWindow.isDestroyed()) return
     activeOrigin = desktopRuntimeOrigin(status.url)
     if (activeOrigin === undefined) throw new Error('Runtime returned an unsupported Desktop origin')
 
@@ -2889,21 +2889,17 @@ export async function startElectronApp(metadata) {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (!isCurrent()) return
       if (!mainWindow || mainWindow.isDestroyed()) return
-      if (runtimeProvider.status.state !== 'ready' || runtimeProvider.status.url !== status.url) return
       try {
         await mainWindow.loadURL(decorateDesktopRuntimeUrl(status.url))
         if (!isCurrent()) return
         // Guard against the transient SDK renderer boot-order race where
         // renderSlot('root') fires before any 'root' shell plugin registers,
         // leaving the window blank except for top chrome.
-        if (attempt < maxAttempts && !mainWindow.isDestroyed()) {
-          const rootMounted = await waitForRuntimeRoot(mainWindow.webContents)
-          if (!isCurrent() || !mainWindow || mainWindow.isDestroyed()) return
-          if (!rootMounted) {
-            throw new Error('renderer root slot did not mount after load (boot order race)')
-          }
-        }
-        if (!isCurrent()) return
+        if (!mainWindow || mainWindow.isDestroyed()) return
+        const rootMounted = await waitForRuntimeRoot(mainWindow.webContents)
+        if (!isCurrent() || !mainWindow || mainWindow.isDestroyed()) return
+        if (!rootMounted) throw new Error('renderer root slot did not mount after load (boot order race)')
+        rendererRestartPending = false
         // Keep the community package scan and lock write off the initial
         // renderer load path. This diagnostic does not gate activation.
         void inspectCompatibilityAfterReady()
@@ -2941,13 +2937,19 @@ export async function startElectronApp(metadata) {
     }
 
     if (!isCurrent()) return
+    if (rendererRestartPending) {
+      void logStore.append(`[renderer] workbench unavailable after restart: ${lastError?.message}`)
+      await showDirectStartupState('system-startup-failed').catch(() => {})
+      return
+    }
+    rendererRestartPending = true
     void logStore.append(`[renderer] all ${maxAttempts} load attempts failed: ${lastError?.message}; restarting runtime`)
     try {
       await runtimeProvider.stop()
-      if (!isCurrent()) return
+      if (!ownsLoad()) return
       await runtimeProvider.start()
     } catch (restartError) {
-      if (!isCurrent()) return
+      if (!ownsLoad()) return
       void logStore.append(`[renderer] fallback restart failed: ${restartError.message}`)
       void loadStartup().catch(() => {})
     }

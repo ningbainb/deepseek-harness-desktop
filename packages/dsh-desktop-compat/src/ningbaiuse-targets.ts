@@ -76,25 +76,25 @@ export function targetEvidence() {
     const args = record(exec.arguments)
     let checked = view.checked
     let refs = view.refs
-    if (window && view.plannedGoal) {
+    if (window) {
       const elements = record(record(resultValue).structuredContent).elements
       if (Array.isArray(elements)) {
         let disabled: Set<string> | undefined
         for (const item of elements) {
           if (item?.enabled === false) (disabled ??= new Set()).add(String(item.element_index))
         }
-        if (disabled) refs = refs.filter(ref => !disabled.has(ref))
+        if (disabled) {
+          refs = refs.filter(ref => !disabled.has(ref))
+          if (!refs.length) {
+            scope.set(exec.agent, { kind: 'none', epoch: cursor.epoch, expires })
+            return
+          }
+        }
+        if (view.field) {
+          const control = elements.find(item => String(item?.element_index) === refs[0])
+          if (typeof control?.selected === 'boolean' && /^(?:checkbox|radiobutton)$/iu.test(control.role)) checked = control.selected
+        }
       }
-    }
-    if (window && view.field) {
-      const elements = record(record(resultValue).structuredContent).elements
-      const id = view.refs[0]
-      const control = Array.isArray(elements) && elements.find(item => String(item?.element_index) === id)
-      if (control?.enabled === false) {
-        scope.set(exec.agent, { kind: 'none', epoch: cursor.epoch, expires })
-        return
-      }
-      if (typeof control?.selected === 'boolean' && /^(?:checkbox|radiobutton)$/iu.test(control.role)) checked = control.selected
     }
     // Each driver accepts one locator family. End the read here so duplicate completions
     // cannot re-arm a spent cursor, and release the invocation token immediately.

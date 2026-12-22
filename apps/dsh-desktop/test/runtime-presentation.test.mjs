@@ -90,3 +90,21 @@ test('root detection uses one renderer call and releases the observer on mount',
 test('main process can retry a stalled renderer', async () => {
   assert.equal(await waitForRuntimeRoot({ executeJavaScript: () => new Promise(() => {}) }, 10), false)
 })
+
+test('a rejected renderer probe never reports a mounted workbench', async () => {
+  const contents = { executeJavaScript: async () => { throw new Error('execution context destroyed') } }
+  assert.equal(await waitForRuntimeRoot(contents), false)
+})
+
+test('a new workbench load supersedes pending work even at the same URL', () => {
+  const guard = createRuntimePresentationGuard()
+  const lifecycle = guard.capture()
+  const first = guard.beginLoad()
+  const second = guard.beginLoad()
+  assert.equal(first(), false)
+  assert.equal(second(), true)
+  assert.equal(lifecycle(), true)
+  guard.suspend()
+  guard.resume()
+  assert.equal(second(), false)
+})
