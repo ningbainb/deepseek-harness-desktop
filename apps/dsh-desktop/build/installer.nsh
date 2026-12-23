@@ -13,6 +13,7 @@ Var DshInstallerCode
 Var DshInstallerDetail
 Var DshInstallerTiming
 Var DshInstallerLogAvailable
+Var DshCommitHelp
 Var DshLegacyInstallDetected
 Var DshLegacyInstallDirectory
 Var DshCurrentInstallDirectory
@@ -533,12 +534,16 @@ runtime_restore_done:
   Pop $1
   !insertmacro DshLog "commit-rollback" "$0" "$1"
   DetailPrint "Upgrade transaction rollback finished with code $0: $1"
+  SetErrorLevel 2
+  StrCpy $DshCommitHelp "安装日志写入失败，请截图保留错误码。 / Could not save the log. Keep a screenshot of the error codes."
+  StrCmp $DshInstallerLogAvailable "1" 0 +2
+  StrCpy $DshCommitHelp "安装日志可能含个人路径，反馈前请打码。 / Redact personal paths before sharing the log.$\r$\n$DshInstallerLogPath"
   StrCmp $0 "0" upgrade_commit_rolled_back
-  MessageBox MB_ICONSTOP|MB_OK "升级事务提交失败（错误码 $2），自动恢复也失败（错误码 $0）。旧版备份已保留，请不要卸载或删除安装目录，并联系维护者处理。$\r$\n$\r$\nThe upgrade commit failed (code $2), and automatic recovery also failed (code $0). The previous-version backup was retained. Do not uninstall or delete the installation directory; contact the maintainer." /SD IDOK
+  MessageBox MB_ICONSTOP|MB_OK "升级提交失败（错误码 $2），自动恢复未完成（错误码 $0）。请保留安装目录、旧版备份和临时文件，不要卸载。关闭占用程序后，在原安装目录重试。如仍失败，请联系维护者。$\r$\n$\r$\nUpgrade failed (code $2). Recovery is incomplete (code $0). Keep the installation, backups and temporary files. Do not uninstall. Close other apps and retry in the original directory. Contact the maintainer if the error persists.$\r$\n$\r$\n$DshCommitHelp" /SD IDOK
   Abort
 upgrade_commit_rolled_back:
   Call RemoveUpgradeTransactionScript
-  MessageBox MB_ICONSTOP|MB_OK "升级事务提交失败（错误码 $2），上一版本已恢复。请将错误码反馈给开发者，确认原因后再重试。$\r$\n$\r$\nThe upgrade commit failed (code $2), and the previous version was restored. Report this code to the maintainer before retrying." /SD IDOK
+  MessageBox MB_ICONSTOP|MB_OK "升级提交失败（错误码 $2），上一版本已恢复。请将错误码反馈给开发者，确认原因后再重试。$\r$\n$\r$\nUpgrade failed (code $2). The previous version was restored. Report this code to the maintainer before retrying.$\r$\n$\r$\n$DshCommitHelp" /SD IDOK
   Abort
 upgrade_commit_done:
   StrCmp $DshLegacyInstallDetected "1" 0 legacy_identity_retired

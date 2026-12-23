@@ -1145,7 +1145,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/installer-external-runtime-native.test.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/installer-finish-paths.test.mjs | 3 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/installer-hardening-native.test.mjs | 1 | DSH_HOME |
-| profile-home | apps/dsh-desktop/test/installer-target-payload.test.mjs | 9 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/installer-target-payload.test.mjs | 17 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/isolated-linker-fixtures.test.mjs | 7 | profileDir |
 | profile-home | apps/dsh-desktop/test/legacy-credential-compat.test.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/market-team-runtime.test.mjs | 2 | ensureDesktopProfile |

@@ -9329,7 +9329,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/installer-target-payload.test.mjs",
       "operation": "DSH_HOME",
-      "count": 9
+      "count": 17
     },
     {
       "category": "profile-home",

@@ -514,6 +514,33 @@ function Resolve-LegacyTransaction {
   }
 }
 
+function Invoke-UpgradeLockRetry([string] $phase, [scriptblock] $operation) {
+  # A scanner can open the promoted exe or app.asar between the staging
+  # verification and Commit. Its handle can also block moving the file back.
+  # Never retry a hash mismatch, a permissions error or a registry mutation.
+  $wait = $null
+  while ($true) {
+    try {
+      & $operation
+      return
+    } catch {
+      $cause = $_.Exception
+      while ($null -ne $cause.InnerException) { $cause = $cause.InnerException }
+      $code = $cause.HResult -band 0xffff
+      if ($cause -isnot [IO.IOException] -or $code -notin @(32, 33)) { throw }
+      if ($null -eq $wait) {
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        [Console]::WriteLine("upgrade-transaction-lock-retry mode=$phase win32=$code")
+      }
+      if ($wait.ElapsedMilliseconds -ge 5000) {
+        [Console]::WriteLine("upgrade-transaction-lock-timeout mode=$phase win32=$code")
+        throw
+      }
+      Start-Sleep -Milliseconds 200
+    }
+  }
+}
+
 function Invoke-Rollback([object] $journal) {
   if ($journal.state -eq 'committed') {
     Retire-CommittedTransaction $journal
@@ -531,7 +558,9 @@ function Invoke-Rollback([object] $journal) {
     }
   }
 
-  Restore-TargetPayload $journal
+  # The journal and receipt remain active across retries. Already returned
+  # entries are in the stage and Restore-TargetPayload will leave them there.
+  Invoke-UpgradeLockRetry 'Rollback' { Restore-TargetPayload $journal }
   if ($null -ne $journal.payload -and $journal.payload.promotion) {
     # Persist the completed reversal before restoring the previous app or
     # deleting staged files. A later retry must not treat old files as payload.
@@ -570,7 +599,7 @@ function Invoke-Rollback([object] $journal) {
         Remove-Item -LiteralPath $install.Root -Recurse -Force -ErrorAction Stop
       }
     }
-    [System.IO.Directory]::Move($install.Backup, $install.Root)
+    Invoke-UpgradeLockRetry 'Rollback' { [System.IO.Directory]::Move($install.Backup, $install.Root) }
     Write-Output "upgrade-install-restored root=$($install.Root)"
   }
 
@@ -959,6 +988,26 @@ function Restore-TargetPayload([object] $journal) {
   if ($promotion -cnotin @('', 'directory', 'entries')) { throw 'invalid installer payload promotion mode' }
   if ($promotion -ceq 'entries' -or ($promotion -ceq 'directory' -and $receiptValid)) {
     Assert-PlainPayloadPath $files
+    # An open child of resources can make the directory rename return access
+    # denied (5). Probe the fixed files read during Commit to distinguish a
+    # sharing violation before moving any entry. Never use paths from an
+    # unverified manifest or revisit entries moved by a previous rollback.
+    foreach ($relative in @(
+      $mainExecutableName, $appArchiveRelativePath, $upgradeMarkerRelativePath,
+      'resources\runtime-reconstruction\manifest.json',
+      'resources\app.asar.unpacked\package.json',
+      'resources\app.asar.unpacked\runtime-support\browser-component.json'
+    )) {
+      $entry = $relative.Split('\')[0]
+      if ($journal.payload.entries -notcontains $entry -or
+          (Test-Path -LiteralPath (Join-Path $files $entry))) { continue }
+      $target = Join-Path $normalizedInstallDirectory $relative
+      Assert-PlainPayloadPath $target
+      if ([IO.File]::Exists($target)) {
+        $handle = [IO.File]::Open($target, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        $handle.Dispose()
+      }
+    }
     [IO.Directory]::CreateDirectory($files) | Out-Null
     foreach ($name in @($journal.payload.entries)) {
       if ($name -isnot [string] -or $name -in @('', '.', '..') -or $name -match '[\\/:]') {
@@ -1116,7 +1165,9 @@ switch ($Mode) {
   'PreparePayload' { Prepare-TargetPayload }
   'PromotePayload' { Promote-TargetPayload }
   'Commit' {
-    Commit-Transaction
+    # Commit revalidates the installed bytes before writing the commit marker.
+    # Optional cache writes stay outside this retry boundary.
+    Invoke-UpgradeLockRetry 'Commit' { Commit-Transaction }
     if ($InstallerExecutable -or $InstallerStoreFile) {
       # The transaction is durable. A failed optional cache cannot trigger rollback.
       $cacheTiming = [Diagnostics.Stopwatch]::StartNew()
@@ -1129,7 +1180,7 @@ switch ($Mode) {
     }
   }
   'Rollback' {
-    $journal = Read-Journal
+    $journal = Invoke-UpgradeLockRetry 'Rollback' { Read-Journal }
     if ($null -eq $journal) {
       Write-Output 'upgrade-transaction-not-required'
     } else {

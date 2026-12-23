@@ -40,6 +40,14 @@ Section
   !insertmacro customRestoreRuntime
   WriteRegStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_REGISTRY_KEY}" DisplayVersion "new"
+  !ifdef TEST_HOLD_COMMIT_LOCK
+    WriteRegStr HKCU "${UNINSTALL_REGISTRY_KEY}" InstallLocation "$INSTDIR"
+    ; Keep this fixture process's handle until it exits, including .onInstFailed.
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\DeepSeek Harness Desktop.exe", i 0x80000000, i 0, p 0, i 3, i 0x80, p 0) p .r7'
+    StrCmp $7 -1 0 +3
+      SetErrorLevel 71
+      Quit
+  !endif
   !insertmacro customInstall
   FileOpen $4 "$INSTDIR\completed.txt" w
   FileWrite $4 "committed"
