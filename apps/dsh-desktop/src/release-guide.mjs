@@ -752,6 +752,12 @@ const PREVIOUS_RELEASE_GUIDES = Object.freeze({
 
 export const RELEASE_GUIDES = Object.freeze({
   ...PREVIOUS_RELEASE_GUIDES,
+  '8.0.3': Object.freeze({
+    zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.3',
+      subtitle: 'Windows 更新遇到短暂文件占用时会自动重试。升级中断后，可在原安装目录继续恢复旧版。' }),
+    en: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en, title: 'DeepSeek Harness Desktop 8.0.3',
+      subtitle: 'Windows Setup retries temporary file locks and can resume recovery in the original installation folder after an interrupted upgrade.' }),
+  }),
   '8.0.2': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.2',
       subtitle: '改善 SSH 主机读取、模型切换和记忆加载。优化电脑操控、启动恢复和 nbfast 工具选择。' }),

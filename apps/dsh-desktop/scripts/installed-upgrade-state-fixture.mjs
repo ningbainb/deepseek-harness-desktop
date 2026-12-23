@@ -273,7 +273,7 @@ export async function createInstalledUpgradeFixture() {
         await page.waitForURL(/^(?:dsh-runtime:\/\/app\/|http:\/\/127\.0\.0\.1:\d+\/)/u, { timeout: 600_000 })
         await page.locator('[data-dsh-frame]').waitFor({ state: 'visible', timeout: 600_000 })
         await dismissRuntimeOnboarding(page)
-        const ssh = (previousWitness?.version ?? actualVersion) === '8.0.1'
+        const ssh = ['8.0.1', '8.0.2'].includes(previousWitness?.version ?? actualVersion)
           ? await verifyUpgradeSshHost(page, dshHome, 'upgrade-' + nonce.slice(0, 12), creating)
           : undefined
         const sessions = []

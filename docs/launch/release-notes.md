@@ -1,8 +1,14 @@
-# DeepSeek Harness Desktop 8.0.2
+# DeepSeek Harness Desktop 8.0.3
 
 ## 中文
 
 ### 本次亮点
+
+- **Windows 在线更新** 修复安装最后一步因文件短暂占用而导致升级和恢复都失败的问题。安装器会等待占用解除并重新校验文件。
+- **中断后恢复** 如果旧版安装器只撤回了部分文件，8.0.3 会在下次安装前尝试完成恢复。请使用原 Windows 账号并选择原安装目录。遇到持续占用时，保留旧版备份、安装目录和临时文件，不要卸载。
+- **安装日志** 如果提交失败，弹窗会显示日志位置或提示保存截图。等安装器退出后再检查最后一次恢复结果，分享日志前请遮住个人路径。
+
+#### 8.0.2 修复回顾
 
 - **SSH 主机** 改善系统凭据读取较慢时的启动交接，兼容带 UTF-8 文件头或缺少空列表的旧配置。主机页区分读取失败、搜索无匹配和当前目录为空。使用「导入旧版 SSH 主机」只补充缺少的别名。加密配置仍需原系统账号和配套密钥，请保留原文件。
 - **模型选择** 后台刷新期间减少列表闪动。目录长时间无响应时提供重试，并保留切换模型后停止旧请求重试的修复。
@@ -156,26 +162,32 @@
 
 ### 验证
 
-在隔离的 Windows 环境中验证 SSH 旧配置迁移、重启后读取、模型目录刷新与超时重试。Windows 升级验收包含从已安装的 8.0.1 客户端读取候选更新信息并下载真实安装包。
+Windows 升级验收覆盖从已安装的 8.0.2 客户端下载候选版本、安装、重启和读取原有会话与 SSH 主机。隔离测试还覆盖文件短暂占用、持续占用和上次回滚中断后的恢复。
 
 正式发布须通过 Windows x64、macOS arm64 和 Linux x64 的原生构建、启动检查与发布资产校验。可在[三端发布工作流](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml)查看各平台记录。
 
 ### 下载与校验
 
-- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。若未检测到更新，可下载 8.0.2 安装包覆盖安装，无需先卸载或清空数据。
+- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 8.0.3 安装包。无需先卸载。
 - **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。本次 Linux 提供 x64 deb 包。
-- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.2 或下载中断，请使用 [GitHub 8.0.2 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.2)。
+- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.3 或下载中断，请使用 [GitHub 8.0.3 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.3)。
 - **文件校验** 将安装包的 SHA-256 与 GitHub 同版的 `SHA256SUMS.txt` 中对应文件名的记录比对。Windows 可用 PowerShell 的 `Get-FileHash` 计算。实际签名状态见 `release-manifest.json`。校验不符时请勿运行。
 
 ### 说明
 
-桌面版 8.0.2 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+桌面版 8.0.3 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
 
 启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
 ## English
 
 ### Highlights
+
+- **Windows updates** Setup now waits for temporary file locks and checks the files again. This addresses a failure that could interrupt both installation and recovery in the final step.
+- **Recovery after interruption** If an earlier installer stopped partway through a rollback, 8.0.3 tries to finish restoring the previous version before installing. Use the original Windows account and installation folder. If files remain locked, keep the backup, installation folder and temporary files. Do not uninstall.
+- **Installation logs** If the upgrade cannot finish committing, the dialog gives the log location or asks for a screenshot. Wait for Setup to exit before checking the final recovery result. Redact personal paths before sharing logs.
+
+#### Fixes in 8.0.2
 
 - **SSH hosts** Allow more time for the operating system to unlock credentials and read older settings with a UTF-8 byte order mark or missing empty lists. The panel distinguishes a failed read from an empty directory or search result. Import older SSH hosts adds only missing aliases. Keep the original files, matching key and OS account for encrypted settings.
 - **Model selection** Background refreshes keep the list in place. A stalled catalog offers a retry. Switching models still stops automatic retries on the previous route.
@@ -329,19 +341,19 @@ The following sections recap the 8.0 feature set.
 
 ### Verification
 
-Isolated Windows tests cover SSH migration and relaunch, model catalog refresh and timeout recovery. Windows acceptance includes an installed 8.0.1 client reading candidate update metadata and downloading the actual installer.
+Windows acceptance covers the installed 8.0.2 client downloading and installing the candidate, then opening the existing sessions and SSH host after restart. Isolated tests also cover temporary and persistent locks and recovery after an interrupted rollback.
 
 Publication requires native builds, launch checks and release asset verification for Windows x64, macOS arm64 and Linux x64. See the [three-platform release workflow](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for each platform's results.
 
 ### Download and verification
 
-- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the update does not appear, run the 8.0.2 installer over your existing installation. You can leave your data in place.
+- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 8.0.3 installer in the original folder without uninstalling first.
 - **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. The Linux download is an x64 deb package.
-- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.2 is missing or a download stops, use the [GitHub 8.0.2 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.2).
+- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.3 is missing or a download stops, use the [GitHub 8.0.3 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.3).
 - **File verification** Compare the installer's SHA-256 with the matching filename in `SHA256SUMS.txt` from the same GitHub release. On Windows, use PowerShell's `Get-FileHash`. See `release-manifest.json` for signature status. Do not run a file whose checksum differs.
 
 ### Notice
 
-Desktop 8.0.2 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+Desktop 8.0.3 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
 
 With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.
