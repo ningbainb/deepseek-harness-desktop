@@ -92,10 +92,17 @@ try {
   if (await continueButton.isVisible()) await continueButton.click()
   const nudge = page.locator('#dsh-extension-dock-nudge button')
   if (await nudge.isVisible()) await nudge.click()
+  // The runtime URL can be ready before the default blank session exists.
+  // Take the archive fixture's baseline only after that session is selected.
+  const initialRow = page.locator('[role="treeitem"][data-row-key^="session:"][aria-selected="true"]')
+  await initialRow.waitFor({ state: 'visible', timeout })
+  const initialKey = await initialRow.getAttribute('data-row-key')
+  assert.match(initialKey ?? '', /^session:.+/u)
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const sessionId = await createIsolatedFreshSessionInWorkspace({
     page, workspaceId, workspacePath: workspace, rpc, readWorkspace: () => readWorkspaceStateProbe(page),
   })
+  assert.notEqual('session:' + sessionId, initialKey, 'Sync must run in its own workspace session')
   const conversation = page.locator('[data-conversation-session="' + sessionId + '"]')
   const editor = conversation.locator('[data-composer-card] [role="textbox"][contenteditable]:not([contenteditable="false"])')
   await editor.fill('/dshsync')
