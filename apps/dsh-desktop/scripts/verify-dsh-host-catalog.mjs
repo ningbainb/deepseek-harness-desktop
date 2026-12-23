@@ -33,10 +33,17 @@ try {
     return page
   }
   const first = await launch()
+  // Let the initial blank session select its workspace before creating the
+  // test project. Otherwise startup can claim it before the new-session click.
+  const startupRow = first.locator('[role="treeitem"][data-row-key^="session:"][aria-selected="true"]')
+  await startupRow.waitFor({ state: 'visible', timeout: 30_000 })
+  const startupKey = await startupRow.getAttribute('data-row-key')
+  assert.match(startupKey ?? '', /^session:.+/u)
   const project = join(temporary, 'project')
   await mkdir(project)
   const workspaceId = await createFixtureWorkspace(first, project)
   const sessionId = await createSessionInWorkspace(first, workspaceId)
+  assert.notEqual('session:' + sessionId, startupKey, 'Host catalog must use its own project session')
   await rpc(first, 'session.rename', { sessionId, title: '工作台界面检查' })
   await waitForSessionLog(join(dshHome, 'sessions'), sessionId)
   await app.close()
