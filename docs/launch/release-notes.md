@@ -1,8 +1,14 @@
-# DeepSeek Harness Desktop 8.0.3
+# DeepSeek Harness Desktop 8.0.4
 
 ## 中文
 
 ### 本次亮点
+
+- **bai 中转站 Windows 系统代理支持** 修复开启 Windows 系统代理（未开 TUN、未设置代理环境变量）时浏览器验证通过但桌面端直连超时的登录失败。运行时动态遵循系统 HTTP/HTTPS 代理并保留回环与绕过规则，开关代理无需重启。
+- **一键登录错误原因透出** 浏览器回调失败时不再统一显示「连接未完成」。回调页、设置卡片和登录弹窗按安全错误码提示网络/代理不可达、Key 被拒、限流、无可用模型或本地写入失败，并仅记录不含 Key 的诊断元数据。
+- **严格离线模式前置识别** 隐私护盾开启严格离线模式且未放行 `api.1521003.xyz` 时，明确提示关闭严格离线模式或添加允许域名，避免合成 204 响应导致模糊报错。
+
+#### 8.0.3 修复回顾
 
 - **Windows 在线更新** 修复安装最后一步因文件短暂占用而导致升级和恢复都失败的问题。安装器会等待占用解除并重新校验文件。
 - **中断后恢复** 如果旧版安装器只撤回了部分文件，8.0.3 会在下次安装前尝试完成恢复。请使用原 Windows 账号并选择原安装目录。遇到持续占用时，保留旧版备份、安装目录和临时文件，不要卸载。
@@ -162,26 +168,32 @@
 
 ### 验证
 
-Windows 升级验收覆盖从已安装的 8.0.2 客户端下载候选版本、安装、重启和读取原有会话与 SSH 主机。隔离测试还覆盖文件短暂占用、持续占用和上次回滚中断后的恢复。
+Windows 升级验收覆盖从已安装的 8.0.3 客户端下载候选版本、安装、重启和读取原有会话与 SSH 主机。新增单元测试覆盖 Windows 注册表系统代理解析、旁路规则、TTL 热刷新、隐私护盾组合以及一键登录安全错误码透出，并通过隔离环境下的 bai 端到端登录验收。
 
 正式发布须通过 Windows x64、macOS arm64 和 Linux x64 的原生构建、启动检查与发布资产校验。可在[三端发布工作流](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml)查看各平台记录。
 
 ### 下载与校验
 
-- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 8.0.3 安装包。无需先卸载。
+- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 8.0.4 安装包。无需先卸载。
 - **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。本次 Linux 提供 x64 deb 包。
-- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.3 或下载中断，请使用 [GitHub 8.0.3 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.3)。
+- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.4 或下载中断，请使用 [GitHub 8.0.4 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4)。
 - **文件校验** 将安装包的 SHA-256 与 GitHub 同版的 `SHA256SUMS.txt` 中对应文件名的记录比对。Windows 可用 PowerShell 的 `Get-FileHash` 计算。实际签名状态见 `release-manifest.json`。校验不符时请勿运行。
 
 ### 说明
 
-桌面版 8.0.3 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+桌面版 8.0.4 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
 
 启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
 ## English
 
 ### Highlights
+
+- **Windows system proxy support for bai relay** Fixed one-click sign-in failures on Windows when using a system HTTP/HTTPS proxy without TUN mode or proxy environment variables. The Runtime dynamically follows the active system proxy while respecting loopback and bypass rules, without needing a restart when toggled.
+- **Actionable sign-in error codes** Browser callback failures now surface closed-set, secret-free error codes on the callback page, Settings card, and sign-in dialog (network/proxy unreachable, rejected key, rate limit, no models, local storage errors) and log only sanitized diagnostic metadata.
+- **Strict offline mode detection** When Privacy Shield strict offline mode is enabled without allowing `api.1521003.xyz`, bai onboarding reports `offline-mode` directly instead of failing with a vague parse error on a synthetic HTTP 204 response.
+
+#### Fixes in 8.0.3
 
 - **Windows updates** Setup now waits for temporary file locks and checks the files again. This addresses a failure that could interrupt both installation and recovery in the final step.
 - **Recovery after interruption** If an earlier installer stopped partway through a rollback, 8.0.3 tries to finish restoring the previous version before installing. Use the original Windows account and installation folder. If files remain locked, keep the backup, installation folder and temporary files. Do not uninstall.
@@ -341,19 +353,19 @@ The following sections recap the 8.0 feature set.
 
 ### Verification
 
-Windows acceptance covers the installed 8.0.2 client downloading and installing the candidate, then opening the existing sessions and SSH host after restart. Isolated tests also cover temporary and persistent locks and recovery after an interrupted rollback.
+Windows acceptance covers the installed 8.0.3 client downloading and installing the candidate, then opening the existing sessions and SSH host after restart. Unit tests cover Windows registry proxy parsing, bypass rules, TTL hot refresh, Privacy Shield composition, and secret-free sign-in error codes, alongside isolated bai end-to-end onboarding verification.
 
 Publication requires native builds, launch checks and release asset verification for Windows x64, macOS arm64 and Linux x64. See the [three-platform release workflow](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for each platform's results.
 
 ### Download and verification
 
-- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 8.0.3 installer in the original folder without uninstalling first.
+- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 8.0.4 installer in the original folder without uninstalling first.
 - **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. The Linux download is an x64 deb package.
-- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.3 is missing or a download stops, use the [GitHub 8.0.3 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.3).
+- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.4 is missing or a download stops, use the [GitHub 8.0.4 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4).
 - **File verification** Compare the installer's SHA-256 with the matching filename in `SHA256SUMS.txt` from the same GitHub release. On Windows, use PowerShell's `Get-FileHash`. See `release-manifest.json` for signature status. Do not run a file whose checksum differs.
 
 ### Notice
 
-Desktop 8.0.3 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+Desktop 8.0.4 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
 
 With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

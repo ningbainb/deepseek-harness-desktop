@@ -805,4 +805,99 @@ describe('relay automatic model updates and first default', () => {
     await vi.advanceTimersByTimeAsync(RELAY_REFRESH_INTERVAL_MS * 2)
     expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
   })
+
+  it('records relay-unreachable and safe cause metadata when browser connect fetch fails', async () => {
+    const settings = fakeSettings()
+    const credentials = fakeCredentials()
+    const onConnectError = vi.fn()
+    const networkFailure = new TypeError('fetch failed for secret-key-material')
+    ;(networkFailure as { cause?: unknown }).cause = Object.assign(new Error('connect ETIMEDOUT'), { name: 'Error', code: 'ETIMEDOUT' })
+    const fetchImpl: typeof fetch = async () => { throw networkFailure }
+    const routes = makeRelayRoutes({
+      settings: settings.seam,
+      credentials: credentials.seam,
+      fetchImpl,
+      onConnectError,
+    })
+    try {
+      const started = await invoke(routes, RELAY_CONNECT_PATH, relayRequest(RELAY_CONNECT_PATH, {}))
+      const flow = (started.body as RelayConnectResponse).connection
+      const parameters = new URLSearchParams(new URL(flow.url!).hash.slice(1))
+      const result = await fetch('http://127.0.0.1:' + parameters.get('port') + '/complete', {
+        method: 'POST',
+        headers: { origin: 'https://api.1521003.xyz', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ state: parameters.get('state')!, apiKey: 'browser-secret-key' }),
+      })
+      expect(result.status).toBe(400)
+      const html = await result.text()
+      expect(html).toContain('代理设置')
+      expect(html).not.toContain('browser-secret-key')
+      expect(html).not.toContain('secret-key-material')
+      const state = await invoke(routes, RELAY_CONNECT_STATUS_PATH, relayRequest(RELAY_CONNECT_STATUS_PATH, {}))
+      expect(state.body).toEqual({ ok: true, connection: { phase: 'failed', errorCode: 'relay-unreachable' } })
+      expect(onConnectError).toHaveBeenCalledExactlyOnceWith({
+        code: 'relay-unreachable',
+        causeName: 'Error',
+        causeCode: 'ETIMEDOUT',
+      })
+    } finally { routes.dispose() }
+  })
+
+  it('blocks relay onboarding with offline-mode under strict offline unless allowedHosts permits the relay host', async () => {
+    const settings = fakeSettings()
+    const credentials = fakeCredentials()
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'model-one' }] })))
+    let strictOfflineMode = true
+    let allowedHosts: string[] = []
+    const onConnectError = vi.fn()
+    const routes = makeRelayRoutes({
+      settings: settings.seam,
+      credentials: credentials.seam,
+      fetchImpl,
+      get privacyPolicy() { return { network: { strictOfflineMode, allowedHosts } } },
+      onConnectError,
+    })
+    try {
+      const manual = await invoke(routes, RELAY_CONFIGURE_PATH, relayRequest(RELAY_CONFIGURE_PATH, { apiKey: 'offline-key' }))
+      expect(manual).toEqual({ status: 403, body: { ok: false, code: 'offline-mode' } })
+      expect(fetchImpl).not.toHaveBeenCalled()
+
+      const started = await invoke(routes, RELAY_CONNECT_PATH, relayRequest(RELAY_CONNECT_PATH, {}))
+      const flow = (started.body as RelayConnectResponse).connection
+      const parameters = new URLSearchParams(new URL(flow.url!).hash.slice(1))
+      const callback = await fetch('http://127.0.0.1:' + parameters.get('port') + '/complete', {
+        method: 'POST',
+        headers: { origin: 'https://api.1521003.xyz', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ state: parameters.get('state')!, apiKey: 'offline-key' }),
+      })
+      expect(callback.status).toBe(400)
+      expect(await callback.text()).toContain('严格离线模式')
+      const state = await invoke(routes, RELAY_CONNECT_STATUS_PATH, relayRequest(RELAY_CONNECT_STATUS_PATH, {}))
+      expect(state.body).toEqual({ ok: true, connection: { phase: 'failed', errorCode: 'offline-mode' } })
+      expect(onConnectError).toHaveBeenCalledExactlyOnceWith({ code: 'offline-mode' })
+
+      allowedHosts = ['api.1521003.xyz']
+      const permitted = await invoke(routes, RELAY_CONFIGURE_PATH, relayRequest(RELAY_CONFIGURE_PATH, { apiKey: 'allowed-key' }))
+      expect(permitted.status).toBe(200)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+      strictOfflineMode = false
+    } finally { routes.dispose() }
+  })
+
+  it('maps a synthetic 204 response under strict offline mode to offline-mode', async () => {
+    const settings = fakeSettings()
+    const credentials = fakeCredentials()
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }))
+    const routes = makeRelayRoutes({
+      settings: settings.seam,
+      credentials: credentials.seam,
+      fetchImpl,
+      privacyPolicy: { network: { strictOfflineMode: true, allowedHosts: ['api.1521003.xyz'] } },
+    })
+    try {
+      const result = await invoke(routes, RELAY_CONFIGURE_PATH, relayRequest(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' }))
+      expect(result).toEqual({ status: 403, body: { ok: false, code: 'offline-mode' } })
+    } finally { routes.dispose() }
+  })
 })

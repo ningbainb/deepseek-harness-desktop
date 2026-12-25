@@ -91,3 +91,63 @@ it('reports only stable failure state when configuration fails', async () => {
   expect(receipt).toContain('切回刚才打开的 DSH 窗口')
   expect(f.controller.status()).toEqual({ phase: 'failed' })
 })
+
+it('surfaces safe error codes and actionable bilingual feedback for network and offline failures', async () => {
+  const onError = vi.fn()
+  const unreachable = new RelayConnectionController(
+    vi.fn(async () => { throw Object.assign(new Error('secret-token-leak'), { code: 'relay-unreachable' }) }),
+    300_000,
+    {
+      codeOf: error => (error as { code?: string })?.code,
+      onError,
+    },
+  )
+  controllers.push(unreachable)
+  const uConn = await unreachable.start()
+  const uParams = new URLSearchParams(new URL(uConn.url!).hash.slice(1))
+  const uRes = await fetch(`http://127.0.0.1:${uParams.get('port')}/complete`, {
+    method: 'POST',
+    headers: { origin: 'https://api.1521003.xyz', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ state: uParams.get('state')!, apiKey: 'test-only-key' }),
+  })
+  expect(uRes.status).toBe(400)
+  const uHtml = await uRes.text()
+  expect(uHtml).toContain('代理设置')
+  expect(uHtml).not.toContain('secret-token-leak')
+  expect(uHtml).not.toContain('test-only-key')
+  expect(unreachable.status()).toEqual({ phase: 'failed', errorCode: 'relay-unreachable' })
+  expect(onError).toHaveBeenCalledTimes(1)
+  expect(onError.mock.calls[0]?.[0]).toBe('relay-unreachable')
+
+  const offline = new RelayConnectionController(
+    vi.fn(async () => { throw Object.assign(new Error('offline'), { code: 'offline-mode' }) }),
+    300_000,
+    { codeOf: error => (error as { code?: string })?.code },
+  )
+  controllers.push(offline)
+  const oConn = await offline.start()
+  const oParams = new URLSearchParams(new URL(oConn.url!).hash.slice(1))
+  const oRes = await fetch(`http://127.0.0.1:${oParams.get('port')}/complete`, {
+    method: 'POST',
+    headers: { origin: 'https://api.1521003.xyz', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ state: oParams.get('state')!, apiKey: 'test-only-key' }),
+  })
+  expect(oRes.status).toBe(400)
+  expect(await oRes.text()).toContain('严格离线模式')
+  expect(offline.status()).toEqual({ phase: 'failed', errorCode: 'offline-mode' })
+
+  const unsafe = new RelayConnectionController(
+    vi.fn(async () => { throw new Error('boom') }),
+    300_000,
+    { codeOf: () => 'sk-should-not-leak with spaces!' },
+  )
+  controllers.push(unsafe)
+  const sConn = await unsafe.start()
+  const sParams = new URLSearchParams(new URL(sConn.url!).hash.slice(1))
+  await fetch(`http://127.0.0.1:${sParams.get('port')}/complete`, {
+    method: 'POST',
+    headers: { origin: 'https://api.1521003.xyz', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ state: sParams.get('state')!, apiKey: 'test-only-key' }),
+  })
+  expect(unsafe.status()).toEqual({ phase: 'failed' })
+})

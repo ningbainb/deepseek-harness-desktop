@@ -12,7 +12,7 @@
       "status": "supported",
       "upstreamVersion": "0.3.0-rc.2",
       "providerId": "dsh-cli-provider-v1",
-      "desktopRange": "=8.0.3",
+      "desktopRange": "=8.0.4",
       "capabilities": [
         {
           "id": "host-service.register",

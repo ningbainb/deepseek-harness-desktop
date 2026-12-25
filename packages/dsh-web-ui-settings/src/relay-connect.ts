@@ -2,6 +2,45 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { RELAY_HOME_URL, type RelayConnection } from './relay-protocol.ts'
 
+export interface RelayConnectionOptions {
+  codeOf?: (error: unknown) => string | undefined
+  onError?: (code: string | undefined, error: unknown) => void
+}
+
+function safeErrorCode(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-z][a-z0-9-]{0,63}$/u.test(value) ? value : undefined
+}
+
+function failurePageMessage(code: string | undefined): string {
+  switch (code) {
+    case 'offline-mode':
+      return '隐私护盾当前处于严格离线模式，已拦截中转站连接。请关闭严格离线模式或放行中转域名后重试。 / Privacy Shield strict offline mode blocked the relay connection. Disable strict offline mode or allow the relay host and retry.'
+    case 'relay-unreachable':
+    case 'relay-server':
+    case 'relay-http':
+    case 'relay-malformed-response':
+    case 'relay-response-too-large':
+      return '本机软件暂时无法访问中转站接口（请检查代理设置或开启 TUN 模式后重试，或使用手动接入）。 / Desktop could not reach the relay API. Check proxy settings or retry with an API Key.'
+    case 'relay-auth':
+      return '中转站拒绝了所选 Key，请重新选择或新建 Key 后重试。 / The relay rejected this Key. Select or create another Key and retry.'
+    case 'relay-rate-limit':
+      return '中转站暂时限流，请稍后返回软件重试。 / The relay is temporarily rate-limiting requests. Retry in Desktop shortly.'
+    case 'no-models':
+      return '该 Key 当前没有可用模型，请检查令牌分组和模型权限后重试。 / No usable models were returned for this Key. Check token permissions and retry.'
+    case 'credential-save-failed':
+    case 'credential-unavailable':
+    case 'credential-rollback-failed':
+      return '本机凭据写入失败，请检查软件数据目录权限后重试。 / Local credential storage failed. Check Desktop permissions and retry.'
+    case 'settings-save-failed':
+    case 'default-save-failed':
+      return '本机模型配置写入失败，请重启软件后重试。 / Local model settings could not be saved. Restart Desktop and retry.'
+    case 'busy':
+      return '软件正在执行另一项配置，请稍后返回重试。 / Desktop is busy with another configuration. Retry shortly.'
+    default:
+      return '连接未完成，请返回软件重试或手动接入。 / Connection failed. Retry in Desktop or use an API Key.'
+  }
+}
+
 /** Short-lived, single-use browser handoff. Secrets travel only in the POST body. */
 export class RelayConnectionController {
   private server?: Server
@@ -9,7 +48,11 @@ export class RelayConnectionController {
   private timer?: ReturnType<typeof setTimeout>
   private state = ''
   private current: RelayConnection = { phase: 'idle' }
-  constructor(private readonly configure: (key: unknown) => Promise<unknown>, private readonly lifetimeMs = 300_000) {}
+  constructor(
+    private readonly configure: (key: unknown) => Promise<unknown>,
+    private readonly lifetimeMs = 300_000,
+    private readonly options?: RelayConnectionOptions,
+  ) {}
 
   status(): RelayConnection { return { ...this.current } }
 
@@ -113,9 +156,11 @@ export class RelayConnectionController {
       await this.configure(body.get('apiKey'))
       this.current = { phase: 'connected', returnReceipt: createHash('sha256').update(state).digest('hex') }
       this.respond(response, 200, '已连接，请返回桌面软件选择模型。 / Connected. Return to Desktop to choose a model.')
-    } catch {
-      this.current = { phase: 'failed' }
-      this.respond(response, 400, '连接未完成，请返回软件重试或手动接入。 / Connection failed. Retry in Desktop or use an API Key.')
+    } catch (error) {
+      const code = safeErrorCode(this.options?.codeOf?.(error))
+      try { this.options?.onError?.(code, error) } catch {}
+      this.current = code ? { phase: 'failed', errorCode: code } : { phase: 'failed' }
+      this.respond(response, 400, failurePageMessage(code))
     } finally { this.close() }
   }
 }

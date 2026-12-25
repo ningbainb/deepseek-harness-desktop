@@ -752,6 +752,12 @@ const PREVIOUS_RELEASE_GUIDES = Object.freeze({
 
 export const RELEASE_GUIDES = Object.freeze({
   ...PREVIOUS_RELEASE_GUIDES,
+  '8.0.4': Object.freeze({
+    zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.4',
+      subtitle: '修复聚合模型中转（bai）一键登录在 Windows 系统代理下的连接失败，透出具体错误原因并识别隐私护盾严格离线模式。' }),
+    en: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en, title: 'DeepSeek Harness Desktop 8.0.4',
+      subtitle: 'Supports Windows system proxies during bai relay sign-in and runtime requests, surfaces actionable sign-in error feedback, and detects Privacy Shield strict offline mode.' }),
+  }),
   '8.0.3': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.3',
       subtitle: 'Windows 更新遇到短暂文件占用时会自动重试。升级中断后，可在原安装目录继续恢复旧版。' }),

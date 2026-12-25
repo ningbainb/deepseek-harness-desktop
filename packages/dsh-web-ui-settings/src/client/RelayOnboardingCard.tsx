@@ -22,6 +22,7 @@ import type { RelayLocaleKey } from './locales.ts'
 import { reportFeatureEvent } from './feature-telemetry.ts'
 import { useRelayBrowser } from './use-relay-browser.ts'
 import { announceRelayModels, postRelay as postJson, RelayClientError } from './relay-client.ts'
+import { relayErrorText } from './relay-error-text.ts'
 import { chatGptAuthClient } from './chatgpt-auth-client.ts'
 import { RelayModelChoice, type DefaultModelScope } from './RelayModelChoice.tsx'
 import { Button } from './settings-sdk-adapter.ts'
@@ -96,28 +97,7 @@ function countText(template: string, count: number): string {
 }
 
 function errorText(code: string, t: (key: RelayLocaleKey) => string): string {
-  switch (code) {
-    case 'invalid-key': return t('errorInvalidKey')
-    case 'relay-auth': return t('errorRelayAuth')
-    case 'relay-rate-limit': return t('errorRelayRateLimit')
-    case 'relay-unreachable':
-    case 'relay-server':
-    case 'relay-http':
-    case 'relay-malformed-response':
-    case 'relay-response-too-large':
-    case 'unreachable': return t('errorRelayUnavailable')
-    case 'no-models': return t('errorNoModels')
-    case 'credential-save-failed':
-    case 'credential-rollback-failed':
-    case 'credential-delete-failed': return t('errorCredential')
-    case 'credential-unavailable': return t('errorCredentialUnavailable')
-    case 'not-configured': return t('errorNotConfigured')
-    case 'settings-save-failed': return t('errorSettings')
-    case 'default-save-failed': return t('errorSettings')
-    case 'busy': return t('errorBusy')
-    case 'forbidden': return t('errorForbidden')
-    default: return t('errorGeneric')
-  }
+  return relayErrorText(code, t)
 }
 
 function statusText(status: RelayStatusResponse | null, loading: boolean, t: (key: RelayLocaleKey) => string): string {
@@ -433,7 +413,7 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
         {showClear && authorized && <Button type="button" size={buttonSize} variant="outline" className={css.subtleDanger} disabled={!canWrite || saving || clearing || connecting} onClick={clear}>{clearing ? t('clearing') : t('clear')}</Button>}
       </div>
       {connection.phase === 'expired' && <p role="status" className={css.statusWarn}>{t('expiredConnect')}</p>}
-      {connection.phase === 'failed' && <p role="alert" className={css.error}>{t('errorConnect')}</p>}
+      {connection.phase === 'failed' && <p role="alert" className={css.error}>{relayErrorText(connection.errorCode, t, 'errorConnect')}</p>}
 
       {status !== null && status.modelCount > 0 && (
         <div className={css.syncedCatalog}>

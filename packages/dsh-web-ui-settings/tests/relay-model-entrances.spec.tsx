@@ -272,3 +272,20 @@ it('drops a queued return and delayed login URL when the dialog closes', async (
   expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
   expect(open).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['relay-unreachable', 'errorRelayUnavailable'],
+  ['offline-mode', 'errorOfflineMode'],
+  [undefined, 'errorConnect'],
+] as const)('displays localized failure message for %s in RelayAccessDialog', async (errorCode, expectedKey) => {
+  const { requests } = fixture()
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json(status)
+    if (path === RELAY_CONNECT_PATH) return Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })
+    return Response.json({ ok: true, connection: errorCode ? { phase: 'failed', errorCode } : { phase: 'failed' } })
+  })
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />)
+  await screen.findByText(translate('waitingBrowser'))
+  fireEvent.focus(window)
+  expect(await screen.findByText(translate(expectedKey))).toBeTruthy()
+})

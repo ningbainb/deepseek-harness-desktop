@@ -14,8 +14,9 @@ const workflowPath = join(repoRoot, '.github', 'workflows', 'desktop-three-platf
 
 test('Desktop 8.0 uses the stable updater tag and keeps the previous compatibility release for Setup QA', async () => {
   const desktop = YAML.parse(await readFile(workflowPath, 'utf8'))
-  const stable = stableDesktopTagForVersion('8.0.3')
-  assert.equal(stable, 'desktop-v8.0.3')
+  const stable = stableDesktopTagForVersion('8.0.4')
+  assert.equal(stable, 'desktop-v8.0.4')
+  assert.equal(stableDesktopTagForVersion('8.0.3'), 'desktop-v8.0.3')
   assert.equal(stableDesktopTagForVersion('8.0.2'), 'desktop-v8.0.2')
   assert.ok(!desktop.on.push.tags.includes('!' + stable))
   const tag = stableDesktopTagForVersion('8.0.0')
@@ -23,7 +24,7 @@ test('Desktop 8.0 uses the stable updater tag and keeps the previous compatibili
   assert.ok(desktop.on.push.tags.includes('desktop-v*'))
   assert.ok(!desktop.on.push.tags.includes('!' + tag))
   const setup = desktop.jobs['windows-setup-upgrade']
-  assert.deepEqual(installedUpdaterVersions, ['6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2', '7.0.0', '8.0.0', '8.0.1', '8.0.2'])
+  assert.deepEqual(installedUpdaterVersions, ['6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2', '7.0.0', '8.0.0', '8.0.1', '8.0.2', '8.0.3'])
   for (const version of installedUpdaterVersions) assert.ok(setup.strategy.matrix.previous.includes(version))
   assert.ok(desktop.jobs.windows.needs.includes('windows-setup-upgrade'))
   assert.ok(desktop.jobs['verify-artifacts'].needs.includes('windows'))
@@ -144,7 +145,7 @@ test('Windows release runs physical Setup acceptance and a checksum-pinned previ
   const setupJob = parsed.jobs['windows-setup-upgrade']
   assert.ok(setupJob.needs.includes('windows-build'), 'windows-setup-upgrade must run after windows-build')
   assert.ok(parsed.jobs['windows-build'].steps.some(step => step.run?.includes('pack:win')))
-  assert.deepEqual(setupJob.strategy.matrix.previous, ['5.3.5', '5.5.0', '5.6.0', '6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2', '7.0.0', '8.0.0', '8.0.1', '8.0.2'])
+  assert.deepEqual(setupJob.strategy.matrix.previous, ['5.3.5', '5.5.0', '5.6.0', '6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2', '7.0.0', '8.0.0', '8.0.1', '8.0.2', '8.0.3'])
   const previousAssets = setupJob.steps.find(step => step.id === 'previous-assets')
   const setup = setupJob.steps.find(step => step.name === 'Verify production Setup on the disposable Windows Runner')
   assert.ok(setupJob.steps.indexOf(previousAssets) < setupJob.steps.indexOf(setup))

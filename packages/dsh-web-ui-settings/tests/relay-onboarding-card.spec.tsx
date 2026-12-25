@@ -349,4 +349,19 @@ describe('RelayOnboardingCard external links', () => {
     act(invalidate)
     expect(await screen.findByText('Codex · saved-past-codex-model')).toBeTruthy()
   })
+
+  it.each([
+    ['relay-unreachable', 'errorRelayUnavailable'],
+    ['offline-mode', 'errorOfflineMode'],
+    [undefined, 'errorConnect'],
+  ] as const)('displays localized failure copy for %s on failed browser connection', async (errorCode, expectedKey) => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.endsWith('/connect/status')) {
+        return Response.json({ ok: true, connection: errorCode ? { phase: 'failed', errorCode } : { phase: 'failed' } })
+      }
+      return Response.json({ ok: true, configured: false, profileConfigured: false, credentialConfigured: false, writable: true, modelCount: 0, models: [] })
+    }))
+    render(<RelayOnboardingCard t={t} />)
+    expect(await screen.findByText(t(expectedKey))).toBeTruthy()
+  })
 })

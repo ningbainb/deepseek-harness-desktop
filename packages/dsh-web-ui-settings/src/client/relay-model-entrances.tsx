@@ -8,6 +8,7 @@ import {
 } from '../relay-protocol.ts'
 import type { RelayLocaleKey } from './locales.ts'
 import { announceRelayModels, postRelay } from './relay-client.ts'
+import { relayErrorText } from './relay-error-text.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
 import { useRelayBrowser } from './use-relay-browser.ts'
 import { Button } from './settings-sdk-adapter.ts'
@@ -222,7 +223,7 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
         </div>
       </details>
       {connection.phase === 'expired' && <p role="status" className={css.statusWarn}>{translate('expiredConnect')}</p>}
-      {connection.phase === 'failed' && <p role="alert" className={css.error}>{translate('errorConnect')}</p>}
+      {connection.phase === 'failed' && <p role="alert" className={css.error}>{relayErrorText(connection.errorCode, translate, 'errorConnect')}</p>}
       {error && <p role="alert" className={css.error}>{error}</p>}
     </div>
   </div>

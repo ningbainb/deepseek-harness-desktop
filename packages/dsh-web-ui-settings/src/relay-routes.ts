@@ -71,12 +71,53 @@ export interface RelayRouteDeps {
   fetchImpl?: typeof fetch
   defaultModel?: RelayDefaultModel
   officialAccount?: { getState(): Promise<{ status: 'signed-out' | 'credential-stored' }> }
+  privacyPolicy?: { network?: { strictOfflineMode?: boolean; allowedHosts?: readonly string[] } }
+  onConnectError?: (info: { code: string; causeName?: string; causeCode?: string }) => void
 }
 
 class RelayRouteError extends Error {
-  constructor(readonly code: string) {
+  constructor(readonly code: string, readonly causeError?: unknown) {
     super(code)
     this.name = 'RelayRouteError'
+  }
+}
+
+function normalizePrivacyHost(host: string): string {
+  return host.toLowerCase()
+    .replace(/^(\[[a-f\d:.]+\]|[a-z\d_.-]+):\d+$/u, '$1')
+    .replace(/\.$/u, '')
+}
+
+function matchesPrivacyHost(host: string, patterns: readonly string[] | undefined): boolean {
+  const normalized = normalizePrivacyHost(host)
+  return patterns?.some(pattern => {
+    const rule = normalizePrivacyHost(pattern)
+    return rule.startsWith('*.')
+      ? normalized === rule.slice(2) || normalized.endsWith(rule.slice(1))
+      : normalized === rule
+  }) ?? false
+}
+
+function isRelayBlockedByStrictOffline(deps: RelayRouteDeps): boolean {
+  const network = deps.privacyPolicy?.network
+  if (network?.strictOfflineMode !== true) return false
+  if (managedProfile(profileFromSettings(deps.settings))) return false
+  return !matchesPrivacyHost(new URL(RELAY_MODELS_URL).hostname, network.allowedHosts)
+}
+
+function safeCauseMeta(error: unknown): { causeName?: string; causeCode?: string } {
+  const raw = error instanceof RelayRouteError ? error.causeError : error
+  const candidate = raw && typeof raw === 'object' ? raw as { name?: unknown; code?: unknown; cause?: unknown } : undefined
+  const nested = candidate?.cause && typeof candidate.cause === 'object'
+    ? candidate.cause as { name?: unknown; code?: unknown }
+    : undefined
+  const rawName = typeof nested?.name === 'string' ? nested.name : typeof candidate?.name === 'string' ? candidate.name : undefined
+  const rawCode = typeof nested?.code === 'string' ? nested.code : typeof candidate?.code === 'string' ? candidate.code : undefined
+  const causeName = rawName && /^[A-Za-z][A-Za-z0-9]{0,63}$/u.test(rawName) ? rawName : undefined
+  const causeCode = rawCode && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(rawCode) ? rawCode : undefined
+  return {
+    ...(causeName ? { causeName } : {}),
+    ...(causeCode ? { causeCode } : {}),
   }
 }
 
@@ -197,22 +238,28 @@ async function responseText(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-async function relayModels(apiKey: string, fetchImpl: typeof fetch): Promise<RelayModelView[]> {
+async function relayModels(
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  options?: { strictOfflineBlocked?: boolean; strictOfflineMode?: boolean },
+): Promise<RelayModelView[]> {
+  if (options?.strictOfflineBlocked) throw new RelayRouteError('offline-mode')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), RELAY_REQUEST_TIMEOUT_MS)
   let response: Response
   try {
     response = await fetchImpl(RELAY_MODELS_URL, {
       method: 'GET',
-      headers: { authorization: 'Bearer ' + apiKey },
+      headers: { authorization: 'Bearer ' + apiKey, accept: 'application/json' },
       redirect: 'error',
       signal: controller.signal,
     })
-  } catch {
+  } catch (error) {
     clearTimeout(timer)
-    throw new RelayRouteError('relay-unreachable')
+    throw new RelayRouteError('relay-unreachable', error)
   }
   try {
+    if (response.status === 204 && options?.strictOfflineMode) throw new RelayRouteError('offline-mode')
     if (response.status === 401 || response.status === 403) throw new RelayRouteError('relay-auth')
     if (response.status === 429) throw new RelayRouteError('relay-rate-limit')
     if (response.status >= 500) throw new RelayRouteError('relay-server')
@@ -296,6 +343,7 @@ function codeOf(error: unknown): string {
 }
 
 function statusFor(code: string): number {
+  if (code === 'offline-mode') return 403
   if (code === 'relay-auth' || code === 'relay-rate-limit' || code === 'relay-http' || code === 'relay-server' || code === 'relay-unreachable' || code === 'relay-malformed-response' || code === 'relay-response-too-large') return 502
   if (['credential-save-failed', 'credential-rollback-failed', 'credential-delete-failed', 'credential-unavailable', 'settings-save-failed', 'default-save-failed'].includes(code)) return 503
   if (code === 'busy') return 409
@@ -394,7 +442,10 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     let committed = false
     try {
       candidate = normalizedApiKey(key)
-      const models = await relayModels(candidate, fetchImpl)
+      const models = await relayModels(candidate, fetchImpl, {
+        strictOfflineBlocked: isRelayBlockedByStrictOffline(deps),
+        strictOfflineMode: deps.privacyPolicy?.network?.strictOfflineMode === true,
+      })
       const profile = profileFromSettings(deps.settings)
       const previousCredential = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => {
         throw new RelayRouteError('credential-unavailable')
@@ -440,7 +491,12 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       throw error
     } finally { configuring = false }
   }
-  const connection = new RelayConnectionController(configure)
+  const connection = new RelayConnectionController(configure, undefined, {
+    codeOf: error => (error instanceof RelayRouteError ? error.code : undefined),
+    onError: (code, error) => {
+      deps.onConnectError?.({ code: code ?? 'request-failed', ...safeCauseMeta(error) })
+    },
+  })
 
   const refresh = (): Promise<RelayConfigureResponse> => {
     if (pendingRefresh) return pendingRefresh
@@ -454,7 +510,10 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         if (!managedProfile(before)) throw new RelayRouteError('not-configured')
         const credential = await deps.credentials.resolve(RELAY_CREDENTIAL)
         if (!credential?.value) throw new RelayRouteError('relay-auth')
-        const models = await relayModels(normalizedApiKey(credential.value), fetchImpl)
+        const models = await relayModels(normalizedApiKey(credential.value), fetchImpl, {
+          strictOfflineBlocked: isRelayBlockedByStrictOffline(deps),
+          strictOfflineMode: deps.privacyPolicy?.network?.strictOfflineMode === true,
+        })
         const current = await deps.credentials.resolve(RELAY_CREDENTIAL)
         const profile = profileFromSettings(deps.settings)
         if (disposed || current?.value !== credential.value || !managedProfile(profile)) throw new RelayRouteError('configuration-changed')

@@ -1602,6 +1602,7 @@ export async function startElectronApp(metadata) {
     credentialEnvironment: legacyCredentialEnvironment,
     proxyEnvironment: {
       ...runtimeProxyProjection.environment,
+      DSH_DESKTOP_API_PROXY_DIRECT: networkPlan.api?.mode === 'direct' ? '1' : '',
       DSH_DESKTOP_DOC_PROXY_UNAVAILABLE: runtimeProxyProjection.status === 'unsupported' || networkPlan.api?.mode === 'system' ? '1' : '',
       DSH_DESKTOP_ACP_GESTURE_PUBLIC_KEY: acpInteraction.publicKeyBase64,
       DSH_DESKTOP_COMMUNITY_TELEMETRY_AVAILABLE: productAnalyticsIdentity ? '1' : '0',

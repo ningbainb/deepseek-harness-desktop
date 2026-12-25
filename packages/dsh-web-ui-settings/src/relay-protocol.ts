@@ -128,6 +128,8 @@ export interface RelayConnection {
   expiresAt?: number
   /** Correlates a completed handoff with its originating desktop window. */
   returnReceipt?: string
+  /** Closed-set, secret-free failure code populated only when `phase === 'failed'`. */
+  errorCode?: string
 }
 export type RelayConnectResponse = { ok: true; connection: RelayConnection }
 

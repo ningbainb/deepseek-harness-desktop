@@ -143,6 +143,14 @@ function applyImpl(ctx: Context, config: WebUiSettingsConfig = {}): void {
         credentials: relayCtx.credentials,
         get defaultModel() { return relayCtx.get('agentDefaultModel') as RelayDefaultModel | undefined },
         get officialAccount() { return relayCtx.get('deepseekAccount') as { getState(): Promise<{ status: 'signed-out' | 'credential-stored' }> } | undefined },
+        get privacyPolicy() {
+          return (relayCtx.get('desktopPrivacyShield' as never, false) as {
+            getConfig?: () => { network?: { strictOfflineMode?: boolean; allowedHosts?: readonly string[] } }
+          } | undefined)?.getConfig?.()
+        },
+        onConnectError: (info) => {
+          relayCtx.logger.warn('web-ui-settings: bai relay connect failed', info)
+        },
       }, access)
       const disposers = routes.map(route => relayCtx.webServer.register(route))
       const unsubscribeCredential = relayCtx.on('credentials/reference-updated', ref => {

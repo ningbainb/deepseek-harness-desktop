@@ -57,6 +57,7 @@ import { adaptComputerUseEntries, installComputerUseHandoff } from './runtime-co
 import { adaptRuntimeOptionalContextSafety } from './runtime-optional-context-safety.mjs'
 import { adaptDesktopPrivacyPatches, initializeRuntimePrivacyPolicy, loadPrivacyLaunchEnvironment, readProjectedPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { createDesktopPrivacyService } from './runtime-privacy-service.mjs'
+import { installRuntimeSystemProxy } from './runtime-system-proxy.mjs'
 import { activeModelProviderHosts, desktopProviderSnapshotResponse } from './runtime-privacy-provider-hosts.mjs'
 import { installChildPrivacyBoundaries } from './runtime-privacy-environment.mjs'
 import { adaptDesktopCommunityIndexPatches, installDesktopWorkshopIndexFetch, installDesktopWorkshopInventory } from './runtime-community-index.mjs'
@@ -262,14 +263,28 @@ async function run() {
   const releaseProxy = await installProxyFromEnvironment(environment, message => {
     process.stderr.write(`${NAME}: ${message}\n`)
   })
+  const hasExplicitProxy = proxyRouteFor('https://example.invalid').proxied
+    || proxyRouteFor('http://example.invalid').proxied
+    || Boolean(
+      environment.get('HTTP_PROXY')?.value?.trim()
+      || environment.get('http_proxy')?.value?.trim()
+      || environment.get('HTTPS_PROXY')?.value?.trim()
+      || environment.get('https_proxy')?.value?.trim()
+      || environment.get('ALL_PROXY')?.value?.trim()
+      || environment.get('all_proxy')?.value?.trim(),
+    )
+  const systemProxy = invocation.dumpConfig ? undefined : await installRuntimeSystemProxy({
+    disabled: process.env.DSH_DESKTOP_API_PROXY_DIRECT === '1',
+    hasExplicitProxy,
+  })
   const releaseWorkshop = invocation.profile === DESKTOP_PROFILE_NAME ? installDesktopWorkshopIndexFetch() : undefined
   const releaseContextPrices = invocation.profile === DESKTOP_PROFILE_NAME ? installDesktopContextPriceCatalogFetch() : undefined
   const privacy = invocation.dumpConfig ? undefined : await createDesktopPrivacyService(dshHome, initialPrivacy, communityAvailable, launchBaseline, url => {
     const route = proxyRouteFor(url)
-    return route.proxied ? route.proxy : undefined
+    return route.proxied ? route.proxy : systemProxy?.proxyForUrl(url)
   })
   const adaptPrivacy = patches => adaptDesktopPrivacyPatches(patches, privacy?.getConfig() ?? initialPrivacy.config, composeEntries, launchBaseline)
-  const disposeProxy = async () => { await privacy?.close(); releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
+  const disposeProxy = async () => { await privacy?.close(); await systemProxy?.close(); releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
   markStartup('environment')
   const packagedWindows = process.platform === 'win32' && basename(appRoot) === 'app.asar.unpacked'
   // The SDK walks the installation closure while creating the profile resolution.
