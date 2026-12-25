@@ -6,19 +6,19 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-**ningbainb 8.0.3 stable release** · Windows Setup retries temporary file locks and can resume an interrupted rollback in the original installation folder. [Read the release notes](docs/launch/release-notes.md)
+**ningbainb 8.0.4 stable release** · Adds live Windows system proxy support for bai relay sign-in and runtime requests, surfaces actionable sign-in error codes, and detects Privacy Shield strict offline mode. [Read the release notes](docs/launch/release-notes.md)
 
-The [desktop manifest](apps/dsh-desktop/package.json) pins the 8.0.3 stable release to official DSH `0.3.0-rc.2`. Both npm distribution tags (latest and next) pointed to this release candidate when pinned.
+The [desktop manifest](apps/dsh-desktop/package.json) pins the 8.0.4 stable release to official DSH `0.3.0-rc.2`. Both npm distribution tags (latest and next) pointed to this release candidate when pinned.
 
-[Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 8.0.3 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.3/DeepSeek-Harness-Desktop-Setup-8.0.3-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.3/DeepSeek-Harness-Desktop-8.0.3-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.3/DeepSeek-Harness-Desktop-8.0.3-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.3/DeepSeek-Harness-Desktop-8.0.3-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 8.0.4 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-Setup-8.0.4-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
 Windows x64 (398.3 MiB) supports in-app updates from Help > Check for updates. Once the update is ready, save your work and select Restart and install. If the download stops, switch download sources and check again. If recovery was interrupted, keep the backup and temporary files. Close programs using those files, then run Setup with the same Windows account in the original folder without uninstalling first. Update macOS and Linux previews manually.
 
-[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.3#english) · [Native checks](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/51366944727) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.3/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.3/release-manifest.json)
+[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4#english) · [Native checks](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/51802259063) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/release-manifest.json)
 
-![Work home in Desktop 8.0.3 for Windows with a sample quarterly review task](website/assets/desktop-8.0.3-work-home.webp)
+![Work home in Desktop 8.0.4 for Windows with a sample quarterly review task](website/assets/desktop-8.0.4-work-home.webp)
 
-[Windows 8.0.3 screenshot details](website/assets/desktop-8.0.3-preview-provenance.json)
+[Windows 8.0.4 screenshot details](website/assets/desktop-8.0.4-preview-provenance.json)
 
 ## 7.0.0 Stable Release (archive)
 
