@@ -98,6 +98,18 @@ describe('council orchestration', () => {
     expect(calls.at(-1)?.route).toBe(routes[1])
   })
 
+  it('does not dispatch queued members once a concurrent cancellation has won', async () => {
+    const controller = new AbortController()
+    const calls: CouncilRequest[] = []
+    const pending = conductCouncil({ mode: 'deep', question: 'Compare' }, routes, async request => {
+      calls.push(request)
+      controller.abort()
+      return 'Too late'
+    }, controller.signal)
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls.map(request => request.route)).toEqual([routes[0]])
+  })
+
   it('falls back to an available response if the chair fails and propagates cancellation', async () => {
     const result = await run('quick', async request => {
       if (request.phase === 'verdict') throw new Error('provider down')

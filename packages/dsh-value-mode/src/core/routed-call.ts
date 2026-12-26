@@ -1,9 +1,15 @@
-import type { LlmCallConfig, LlmModelReasoningInfo, LlmRuntime } from '@deepseek-ai/dsh-llm'
+import type { LlmCallConfig, LlmModelReasoningInfo, LlmRuntime, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection } from './config.ts'
 import { selectAdaptiveReasoningEffort, type AdaptiveReasoningInput } from './adaptive-effort.ts'
 
 export type AgentModelSelection = Pick<LlmCallConfig, 'provider' | 'model' | 'reasoningEffort'>
 export type ConfiguredRoute = ModelRouteSelection & { provider: string; model: string }
+
+export function hasReportedUsage(usage: TokenUsage): boolean {
+  // A zero-initialized trailer must not replace an earlier provider receipt.
+  return [usage.inputTokens, usage.outputTokens, usage.totalTokens, usage.cacheReadTokens,
+    usage.cacheWriteTokens, usage.reasoningTokens].some(counter => typeof counter === 'number' && counter > 0)
+}
 
 export function sameModel(left: ModelRouteSelection | undefined, right: ConfiguredRoute): boolean {
   return left?.provider === right.provider && left.model === right.model
@@ -42,30 +48,46 @@ const REASONING_LOOKUP_TIMEOUT_MS = 3_000
 
 /** Prime exact capability reads for the synchronous SDK events that precede step preparation. */
 export function createRouteReasoningCache(llm: LlmRuntime) {
-  const entries = new Map<string, { task: Promise<void>; reasoning?: LlmModelReasoningInfo }>()
+  const entries = new Map<string, { task: Promise<void>; cancel?: () => void; reasoning?: LlmModelReasoningInfo }>()
   const keyFor = (route: ConfiguredRoute) => JSON.stringify([route.provider, route.model])
 
   return {
-    clear: () => entries.clear(),
+    clear() {
+      for (const entry of entries.values()) entry.cancel?.()
+      entries.clear()
+    },
     read: (route: ConfiguredRoute) => entries.get(keyFor(route))?.reasoning,
     warm(route: ConfiguredRoute): Promise<void> {
       const key = keyFor(route)
       const existing = entries.get(key)
       if (existing) return existing.task
 
-      const task = Promise.resolve()
-        .then(() => llm.resolveModelInfo(route.provider, route.model, AbortSignal.timeout(REASONING_LOOKUP_TIMEOUT_MS)))
-        .then(info => {
-          const current = entries.get(key)
-          if (current?.task === task) current.reasoning = info.reasoning
-        }, () => {
-          // A transient lookup failure uses the adapter's default. Retry on the next input.
-          if (entries.get(key)?.task === task) entries.delete(key)
-        })
-      entries.set(key, { task })
+      // The adapter may ignore cancellation. Release all readers at the same deadline.
+      const controller = new AbortController()
+      const deadline = Promise.withResolvers<undefined>()
+      const cancel = () => {
+        deadline.resolve(undefined)
+        controller.abort()
+      }
+      const timer = setTimeout(cancel, REASONING_LOOKUP_TIMEOUT_MS)
+      const lookup = Promise.resolve().then(() => controller.signal.aborted
+        ? undefined : llm.resolveModelInfo(route.provider, route.model, controller.signal)).catch(() => undefined)
+      const task = Promise.race([lookup, deadline.promise]).then(info => {
+        clearTimeout(timer)
+        const current = entries.get(key)
+        if (current?.task !== task) return
+        current.cancel = undefined
+        if (info) current.reasoning = info.reasoning
+        // A transient lookup failure uses the adapter's default. Retry on the next input.
+        else entries.delete(key)
+      })
+      entries.set(key, { task, cancel })
       if (entries.size > MAX_CACHED_ROUTES) {
         const oldest = entries.keys().next().value
-        if (oldest !== undefined) entries.delete(oldest)
+        if (oldest !== undefined) {
+          entries.get(oldest)?.cancel?.()
+          entries.delete(oldest)
+        }
       }
       return task
     },

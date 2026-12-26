@@ -4,7 +4,7 @@ Authoritative Desktop version: 8.0.4.
 
 Stable DSH package version: 0.4.0-alpha.1.
 
-Lockfile SHA-256: `1ca7133727bea9202db90b1262ad6ca8b5d7353c60f97083891d8eb5a11ee33f`.
+Lockfile SHA-256: `8c1429f15af6e5b9af6562408d4309f869bc8d39e5cb71b45b88e30e72cdefaa`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -15,8 +15,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | Classification | Count |
 | --- | ---: |
 | public-stable | 498 |
-| public-experimental | 232 |
-| compatibility-patch | 145 |
+| public-experimental | 234 |
+| compatibility-patch | 146 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -261,6 +261,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/mcp-sync/tool.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/model-capabilities.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/model-retry-guard.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/model-retry-guard.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
@@ -309,7 +310,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-skill | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/watch-rule-store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workflow-compat/context.mjs | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
@@ -816,12 +817,14 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-web-ui-settings/src/client/relay-send-guard.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/remote-access-plugin-row.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/remote-access-plugin-row.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-store | yes | public-stable | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | yes |
+| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-directory-picker-browse/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | yes |
@@ -1308,6 +1311,10 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | scripts/dsh-skin.test.mjs | 7 | DSH_HOME |
 | profile-home | scripts/ningbainbdsh.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | scripts/verify-builtin-plugin-adaptation.mjs | 3 | resolveRuntimePackages |
+| profile-home | scripts/verify-relay-stream-stability.mjs | 1 | DSH_HOME |
+| profile-home | scripts/verify-relay-stream-stability.mjs | 2 | ensureDesktopProfile |
+| profile-home | scripts/verify-relay-stream-stability.mjs | 2 | resolveDshCliPath |
+| profile-home | scripts/verify-relay-stream-stability.mjs | 2 | resolveRuntimePackages |
 | profile-home | shared/host/dsh-home.ts | 3 | DSH_HOME |
 | profile-home | shared/host/private-settings-file.ts | 2 | DSH_HOME |
 | profile-home | shared/tests/dsh-home.spec.ts | 4 | DSH_HOME |
@@ -1363,6 +1370,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | runtime-lifecycle | scripts/benchmark-evolution-network-faults.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-skill-invocation.mjs | 1 | start |
 | runtime-lifecycle | scripts/benchmark-evolution-task-settlement.mjs | 1 | start |
+| runtime-lifecycle | scripts/verify-relay-stream-stability.mjs | 1 | start |
+| runtime-lifecycle | scripts/verify-relay-stream-stability.mjs | 1 | stop |
 | session | apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs | 1 | create |
 | session | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 1 | create |
 | session | apps/dsh-desktop/scripts/verify-release-installer.mjs | 1 | get |
@@ -1488,11 +1497,13 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 3 | settings.section |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 2 | settings.section.icon |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts | 1 | conversation.input.right |
+| slot | packages/dsh-web-ui-settings/src/client/index.ts | 1 | conversation.chat.turnTail |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 1 | plugins.row.config |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 1 | root |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | settings.models.footer |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | settings.section |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | sidebar.footer.action |
+| slot | packages/dsh-web-ui-settings/src/client/index.ts | 1 | sidebar.workspaces.header.action |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 2 | web-ui.plugin.item |
 | slot | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | conversation.input.left |
 | slot | packages/dsh-web-ui-settings/src/client/work-mode/StarterPromptDock.tsx | 1 | conversation.input.dock |

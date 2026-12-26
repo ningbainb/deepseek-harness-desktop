@@ -44,6 +44,7 @@ declare class ValueModeStateManager {
         outputTokens?: number;
     }): void;
     discardUndispatchedSubagentCall(sessionId: string): void;
+    discardUndispatchedCall(sessionId: string, role: 'main' | 'subagent'): void;
     recordExpertCall(sessionId?: string, turn?: number, usage?: {
         inputTokens?: number;
         outputTokens?: number;

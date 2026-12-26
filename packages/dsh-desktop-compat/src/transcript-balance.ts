@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ContentBlock, GenerateOptions, Message, RequestMessage } from '@deepseek-ai/dsh-llm'
+import { isAgentLoopRequest, markAgentLoopRequest, type ContentBlock, type Message, type RequestMessage } from '@deepseek-ai/dsh-llm'
 
 export interface TranscriptBalanceDiagnostic {
   readonly outcome: 'balanced' | 'stripped-trailing-assistant'
@@ -48,36 +48,46 @@ export function balanceTranscriptMessages(
     return { messages: messages ?? [] }
   }
 
-  const lastMessage = messages.at(-1)
-  if (lastMessage?.role === 'assistant') {
-    const trailingCalls = extractToolCallsFromAssistantMessage(lastMessage)
-    if (trailingCalls.length > 0) {
-      const repaired = messages.slice(0, -1)
-      return {
-        messages: repaired,
-        diagnostic: {
-          outcome: 'stripped-trailing-assistant',
-          droppedCallIds: trailingCalls.map((c) => c.id),
-          droppedMessagesCount: 1,
-        },
-      }
-    }
+  // Remove the whole incomplete suffix at once so the repaired input is stable
+  // on re-entry, even for a history with multiple unfinished calls.
+  let end = messages.length
+  const droppedCallIds: string[] = []
+  while (end > 0 && messages[end - 1]?.role === 'assistant') {
+    const calls = extractToolCallsFromAssistantMessage(messages[end - 1]!)
+    if (calls.length === 0) break
+    for (let i = calls.length - 1; i >= 0; i--) droppedCallIds.push(calls[i]!.id)
+    end--
   }
-
-  return { messages }
+  if (end === messages.length) return { messages }
+  return {
+    messages: messages.slice(0, end),
+    diagnostic: {
+      outcome: 'stripped-trailing-assistant',
+      droppedCallIds: droppedCallIds.reverse(),
+      droppedMessagesCount: messages.length - end,
+    },
+  }
 }
 
 export function installTranscriptBalanceGuard(ctx: Context): void {
-  ctx.on('llm/stream', (options, next) => {
-    if (options && Array.isArray(options.messages)) {
-      const balanced = balanceTranscriptMessages(options.messages)
-      if (balanced.diagnostic) {
-        ctx.logger?.warn?.(
-          `[dsh-desktop-compat] transcript balance: dropped trailing assistant message with ${balanced.diagnostic.droppedCallIds.length} incomplete tool call(s)`,
-        )
-        options.messages = balanced.messages as RequestMessage[]
-      }
+  ctx.on('llm/stream', function (options, next) {
+    const balanced = balanceTranscriptMessages(options?.messages)
+    if (!balanced.diagnostic) return next()
+    ctx.logger?.warn?.(
+      `[dsh-desktop-compat] transcript balance: dropped ${balanced.diagnostic.droppedMessagesCount} trailing message(s) with ${balanced.diagnostic.droppedCallIds.length} incomplete tool call(s)`,
+    )
+    const messages = balanced.messages as RequestMessage[]
+    if (!Object.isFrozen(options)) {
+      options.messages = messages
+      return next()
     }
-    return next()
-  }, { global: true })
+
+    // The SDK freezes loop requests and next() accepts no replacement input.
+    // Short-circuit before admission and metering. Only the detached request
+    // may reach those listeners, with its original session, signal and marker.
+    Object.freeze(messages)
+    const repaired = Object.freeze({ ...options, messages })
+    if (isAgentLoopRequest(options)) markAgentLoopRequest(repaired)
+    return this.stream(repaired)
+  }, { global: true, prepend: true })
 }

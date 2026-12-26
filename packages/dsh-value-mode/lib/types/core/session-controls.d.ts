@@ -18,6 +18,8 @@ export declare function createSessionUsage(): {
     record(session: Session, usage?: TokenUsage): void;
     read(session: Session): Usage;
 };
+/** An ID can be reused when a host closes and reopens the same conversation. */
+export declare function isLiveSession(ctx: Context, session: Session): boolean;
 interface ControlSource {
     config(): ValueModeConfig;
     defaultExpert(): DefaultModelSelection | undefined;

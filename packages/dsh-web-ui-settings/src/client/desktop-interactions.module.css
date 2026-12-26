@@ -26,11 +26,42 @@
 :global(body:has([data-dsh-panel-host]) [data-sidebar-right-panel="fullscreen"] [data-sidebar-right-toggle]) { margin-right: 76px; }
 @media (max-width: 600px) { .dialog { padding: 20px; } }
 
-.existing { display: grid; gap: 4px; max-height: 160px; overflow: auto; margin-bottom: 12px; }
-.existing button { display: grid; min-width: 0; text-align: left; gap: 4px; }
+.projectFilter { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -10px 0 4px; font-size: 13px; color: var(--dsw-alias-label-secondary, #657080); }
+.projectFilter button { padding: 5px 8px; color: var(--dsw-alias-brand-primary, #416bd4); }
+.existing { display: grid; gap: 2px; max-height: min(32dvh, 260px); overflow: auto; margin-bottom: 12px; }
+.existing button { display: grid; min-width: 0; text-align: left; gap: 2px; padding: 6px 10px; }
 .existing button:focus-visible { outline-offset: -2px; }
 .existing strong, .folder strong, .dialog p { overflow-wrap: anywhere; }
 .dialog, .field input { min-width: 0; }
 .dialog footer { flex-wrap: wrap; }
 .existing small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .existing button[aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); }
+.dialog[data-has-projects] { padding: 20px 24px; }
+.dialog[data-has-projects] header { margin-bottom: 14px; }
+.dialog[data-has-projects] .field { margin-bottom: 6px; gap: 6px; }
+.dialog[data-has-projects] .field input { margin-bottom: 6px; padding: 9px 12px; }
+.dialog[data-has-projects] .field input:focus-visible { outline-offset: 0; }
+.dialog[data-has-projects] .folder { min-height: 0; padding: 10px; gap: 4px; }
+.dialog[data-has-projects] .folder svg { width: 19px; height: 19px; }
+.dialog[data-has-projects] footer { margin-top: 16px; }
+.dialog[data-has-projects] .existing { max-height: min(40dvh, 274px); }
+.dialog[data-has-projects] .projectFilter { margin-top: 0; height: 32px; }
+.projectFilter + .existing { height: min(40dvh, 258px); align-content: start; }
+@media (min-width: 560px) {
+  .dialog[data-has-projects] form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); column-gap: 14px; border-top: 1px solid var(--dsw-alias-border-l2, #dce1e8); padding-top: 16px; }
+  .dialog[data-has-projects] form > label { grid-area: 1 / 1 / 3 / 2; align-content: start; }
+  .dialog[data-has-projects] form > label.field, .dialog[data-has-projects] form .field input { margin: 0; }
+  .dialog[data-has-projects] form input, .dialog[data-has-projects] .folder { height: 40px; box-sizing: border-box; }
+  .dialog[data-has-projects] .folder { flex-direction: row; gap: 8px; padding: 8px 12px; border-style: dashed; min-width: 0; }
+  .dialog[data-has-projects] .folder svg { flex-shrink: 0; }
+  .dialog[data-has-projects] .folder strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dialog[data-has-projects] .folder:not([data-picked]) span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .dialog[data-has-projects] .folder[data-picked] { height: auto; flex-wrap: wrap; }
+  .dialog[data-has-projects] .folder[data-picked] span { flex-basis: 100%; }
+  .dialog[data-has-projects] .folderActions, .dialog[data-has-projects] form > p, .dialog[data-has-projects] footer { grid-column: 1 / -1; }
+}
+
+.projectScope { width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--dsw-radius-md, 6px); font: inherit; font-size: 12px; white-space: nowrap; background: transparent; color: var(--dsw-alias-brand-primary, #416bd4); cursor: pointer; }
+.projectScope:hover { background: var(--dsw-alias-bg-layer-2, #eee); }
+.projectScope:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+:global([data-sidebar-list-area] [data-dsh-project-folded]:not(:focus-within):not(:has([aria-selected="true"]))) { display: none; }

@@ -10,6 +10,7 @@ import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permissio
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { baiRequestShape } from './bai-request-shape.mjs'
+import { composerInputSelector } from './native-session-navigation-fixture.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-bai-onboarding-'))
@@ -164,7 +165,7 @@ try {
   await cancelConnection.click()
   await cancelConnection.waitFor({ state: 'hidden' })
   await dialog.getByRole('button', { name: /关闭|Close/u }).click()
-  const editor = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])').first()
+  const editor = page.locator(composerInputSelector).first()
   await editor.fill('bai-default-without-session-selection')
   await editor.press('Enter')
   await dialog.waitFor({ state: 'visible', timeout: 30_000 })
@@ -393,6 +394,39 @@ try {
   assertBaiHandoff(intentional[0])
   await restoredCancel.click()
   evidence.historyRestart = { oldAuthVisible: true, automaticBrowserLaunches: 0, deliberateHandoffs: 1 }
+
+  await restoredCancel.waitFor({ state: 'hidden' })
+  await restoredAccess.getByRole('button', { name: /关闭|Close/u }).click()
+  assert.equal((await probe('configure', { apiKey: 'synthetic-bai-interruption' })).status, 200)
+  const composer = page.locator(composerInputSelector).first()
+  await composer.fill('bai-interrupted-response-fixture')
+  await composer.press('Enter')
+  const interrupted = page.locator('[data-dsh-relay-interruption]')
+  for (const stage of ['live', 'reloaded']) {
+    if (stage === 'reloaded') {
+      await page.reload()
+      await dismissRuntimeOnboarding(page)
+      await historyRow.waitFor({ state: 'visible', timeout: 30_000 })
+      if (await historyRow.getAttribute('aria-selected') !== 'true') await historyRow.click()
+    }
+    await interrupted.waitFor({ state: 'visible', timeout: 30_000 })
+    assert.equal(await interrupted.locator('details').getAttribute('open'), null)
+    await interrupted.getByText(/^(?:查看中断前的回复|View partial reply)$/u).click()
+    await interrupted.locator('pre').waitFor({ state: 'visible' })
+    assert.equal(await interrupted.locator('pre').textContent(), 'Partial reply before disconnect')
+    assert.equal((await probe('metrics')).body.interruptionRequests, 1, stage + ' inspection never replays the prompt')
+  }
+  await interrupted.screenshot({ path: join(temporary, 'relay-interrupted-reply.png') })
+  const retry = page.getByRole('button', { name: /^(?:重试|Retry)$/u }).last()
+  await retry.evaluate(button => { for (let i = 0; i < 10; i++) button.click() })
+  await page.getByText('Explicit retry completed', { exact: true }).first().waitFor({ state: 'visible', timeout: 30_000 })
+  assert.equal((await probe('metrics')).body.interruptionRequests, 2, 'a burst of retry clicks produces one manual retry')
+  assert.equal(await historyRow.getAttribute('aria-selected') === 'true', false, 'retry opens a separate conversation')
+  await historyRow.click()
+  await interrupted.waitFor({ state: 'visible', timeout: 30_000 })
+  assert.equal((await probe('metrics')).body.interruptionRequests, 2)
+  assert.equal(await application.evaluate(() => globalThis.baiBrowserLinks.length), 1, 'a transport interruption never opens sign-in')
+  evidence.interruptedReply = { recoveredAfterReload: true, automaticReplays: 0, manualRetries: 1, originalRetained: true }
 
   await writeFile(join(temporary, 'evidence.json'), JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence, null, 2))

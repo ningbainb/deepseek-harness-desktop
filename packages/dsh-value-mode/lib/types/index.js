@@ -13,14 +13,14 @@ import { VALUE_MODE_RESTRICTED_PROVIDERS, isEffectivelyActive, isCompleteModelRo
 import { buildSystemPromptGuidance, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, } from "./core/policy.js";
 import { createConsultExpertTool } from "./core/expert.js";
 import { valueModeState } from "./core/state.js";
-import { installSubagentRequestBudget } from "./subagent-budget.js";
+import { installSubagentRequestBudget, VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE, VALUE_MODE_SUBAGENT_REQUEST_LIMIT, } from "./subagent-budget.js";
 import { openSubagentBudgetLedger } from "./subagent-budget-ledger.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { resolveRequestTariff } from "./core/request-tariff.js";
 import { DELEGATED_COST_SERVICE, DELEGATED_TASK_COST_SERVICE } from "./core/delegated-cost.js";
 import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from "./owner-delegated-cost.js";
 import { readValueModeHealth } from "./core/model-selection.js";
-import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
+import { createRouteReasoningCache, hasReportedUsage, sameModel, sameSelection, selectRoutedModel } from "./core/routed-call.js";
 import { classifyTaskComplexity } from "./core/adaptive-effort.js";
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters } from "./core/runtime-telemetry.js";
 import { dshHome } from "./dsh-home.js";
@@ -120,6 +120,7 @@ export function apply(ctx, initialConfig = {}) {
     };
     ctx.provide('configuredModelRequestTariff', configuredTariff);
     const routedRequestAttempts = new Map();
+    const lastSettlement = new WeakMap();
     const streams = new Map();
     const presetBySessionId = new Map();
     const complexityBySessionId = new Map();
@@ -175,14 +176,21 @@ export function apply(ctx, initialConfig = {}) {
             presetBySessionId.delete(oldest);
         }
     });
-    const requestKey = (payload) => {
-        const value = payload;
-        if (typeof value?.agent?.id !== 'string'
-            || !Number.isSafeInteger(value.turn)
-            || !Number.isSafeInteger(value.step))
+    const requestKey = (id, { turn, step }) => {
+        if (typeof id !== 'string' || !Number.isSafeInteger(turn) || !Number.isSafeInteger(step))
             return undefined;
-        return `${value.agent.id}:${value.turn}:${value.step}`;
+        return `${id}:${turn}:${step}`;
     };
+    function pendingAttempt(key, session, attemptId) {
+        const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
+        if (!attempt || attempt.owner.deref() !== session)
+            return;
+        // The previous finish may arrive again before its retry opens a stream.
+        if (attemptId !== undefined && (lastSettlement.get(session) === attemptId
+            || (attempt.attemptId !== undefined && attempt.attemptId !== attemptId)))
+            return;
+        return attempt;
+    }
     const pruneRoutedRequestAttempts = (now) => {
         for (const [key, { timestamp }] of routedRequestAttempts) {
             if (now - timestamp > 10 * 60_000)
@@ -209,6 +217,14 @@ export function apply(ctx, initialConfig = {}) {
     ctx.on('session/event', (session, event) => {
         if (event.type === 'turn/start')
             liveExpertTurns.set(session, event.data.turn);
+        else if (event.type === 'step/end') {
+            // Preparation can fail after admission but before the SDK opens a
+            // stream. A handled finish has already removed its attempt.
+            const key = requestKey(session.id, event.data);
+            const attempt = pendingAttempt(key, session);
+            if (key !== undefined && attempt && attempt.attemptId === undefined)
+                settleRoute(key, attempt, 'undispatched');
+        }
         else if (event.type === 'turn/end') {
             if (liveExpertTurns.get(session) === event.data.turn)
                 liveExpertTurns.delete(session);
@@ -257,6 +273,7 @@ export function apply(ctx, initialConfig = {}) {
         },
     });
     const standalone = createRouteReasoningCache(ctx.llm);
+    ctx.effect(() => standalone.clear, 'value-mode model capability lookups');
     // Optional Desktop service coalesces exact lookups with context budgeting and vision.
     const capabilities = () => ctx.get?.('contextBudget', false);
     const reasoningCache = {
@@ -328,14 +345,10 @@ export function apply(ctx, initialConfig = {}) {
             const config = effectiveConfigFor(agent);
             return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
         }, resolveLedger, payload => {
-            const key = requestKey(payload);
-            const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
-            if (key === undefined || attempt?.params.role !== 'subagent')
-                return;
-            routedRequestAttempts.delete(key);
-            valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
-            emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-                params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } });
+            const key = requestKey(payload.agent.id, payload);
+            const attempt = pendingAttempt(key, payload.agent.session);
+            if (key !== undefined && attempt?.params.role === 'subagent')
+                settleRoute(key, attempt, 'undispatched');
         }, async (session) => { await budgetCtx.sessions.flush(session); }, configuredTariff);
     });
     function selectModelForStep(agent, effortOnlyFor) {
@@ -454,59 +467,95 @@ export function apply(ctx, initialConfig = {}) {
             valueModeState.recordSubagentCall(agent.id);
         else
             valueModeState.recordControllerCall(agent.id);
-        const key = requestKey(payload);
+        const key = requestKey(agent.id, payload);
         const params = routeParameters(isSubagent ? 'subagent' : 'main', config.strategy ?? 'balanced', resolved.model);
         if (key !== undefined) {
             const now = Date.now();
             pruneRoutedRequestAttempts(now);
-            routedRequestAttempts.set(key, { timestamp: now, params, sessionId: agent.id });
+            routedRequestAttempts.set(key, { timestamp: now, params, sessionId: agent.id, owner: new WeakRef(agent.session), signal });
         }
         emitValueModeRuntimeTelemetry({
             event: 'cost_mode_route', params, timestamp: new Date().toISOString(),
         });
         return resolved;
     });
+    function settleRoute(key, attempt, errorType) {
+        if (routedRequestAttempts.get(key) !== attempt)
+            return;
+        routedRequestAttempts.delete(key);
+        const session = attempt.owner.deref();
+        if (session && attempt.attemptId !== undefined)
+            lastSettlement.set(session, attempt.attemptId);
+        if (errorType === 'undispatched') {
+            valueModeState.discardUndispatchedCall(attempt.sessionId, attempt.params.role);
+            errorType = 'cancelled';
+        }
+        else if (attempt.usage)
+            valueModeState.recordRouteUsage(attempt.sessionId, attempt.params.role, attempt.usage);
+        const result = errorType === 'none' ? 'success' : errorType === 'cancelled' ? 'cancelled' : 'failure';
+        emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
+            params: { ...attempt.params, result, error_type: errorType } });
+    }
     ctx.on('agent/request-finish', async (payload, next) => {
-        // A normal finish precedes the committed stream frame that owns usage.
-        if (payload.reason.kind !== 'error' && payload.reason.kind !== 'aborted')
-            return next();
-        const key = requestKey(payload);
-        const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
+        const key = requestKey(payload.agent.id, payload);
+        const attempt = pendingAttempt(key, payload.agent.session, payload.attemptId);
         if (attempt && key !== undefined) {
-            routedRequestAttempts.delete(key);
-            emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-                params: { ...attempt.params, result: 'failure', error_type: routeErrorType(payload.reason.failure) } });
+            // A successful open stream owns its eventual settlement. A finish
+            // without frames is itself evidence that the request was dispatched.
+            if (attempt.attemptId !== undefined && payload.reason.kind !== 'error' && payload.reason.kind !== 'aborted')
+                return next();
+            attempt.attemptId ??= payload.attemptId;
+            if (payload.usage && hasReportedUsage(payload.usage))
+                attempt.usage = payload.usage;
+            const cancelled = payload.reason.kind === 'aborted' || attempt.signal.aborted;
+            settleRoute(key, attempt, cancelled ? 'cancelled' : payload.reason.kind === 'error' ? routeErrorType(payload.reason.failure) : 'none');
         }
         return next();
     });
     ctx.on('agent/assistant-stream', ({ agent, frame }) => {
         const stream = `${agent.id}:${frame.attemptId}`;
         if (frame.type === 'start') {
-            const key = requestKey({ agent, turn: frame.turn, step: frame.step });
-            const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
-            if (key !== undefined && attempt)
+            const key = requestKey(agent.id, frame);
+            const attempt = pendingAttempt(key, agent.session, frame.attemptId);
+            if (key !== undefined && attempt && attempt.attemptId === undefined) {
+                attempt.attemptId = frame.attemptId;
+                attempt.timestamp = Date.now();
                 streams.set(stream, { key, attempt });
+            }
             return;
         }
         const active = streams.get(stream);
-        if (!active)
+        if (!active || active.attempt.owner.deref() !== agent.session)
             return;
         if (frame.type === 'chunk') {
-            if (frame.chunk.type === 'usage')
-                active.usage = frame.chunk.usage;
+            // Scope the stale-entry limit to idle time, including long reasoning streams.
+            if (frame.time > active.attempt.timestamp)
+                active.attempt.timestamp = frame.time;
+            if (frame.chunk.type === 'usage' && hasReportedUsage(frame.chunk.usage))
+                active.attempt.usage = { ...frame.chunk.usage };
+            if (frame.chunk.type === 'finish') {
+                const { reason } = frame.chunk;
+                if (reason.kind === 'error' || reason.kind === 'aborted') {
+                    // The budget listener removes undispatched requests from call totals.
+                    if (reason.failure.code === VALUE_MODE_SUBAGENT_REQUEST_LIMIT
+                        || reason.failure.code === VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE)
+                        return;
+                    active.terminal = reason.kind === 'aborted' ? 'cancelled' : routeErrorType(reason.failure);
+                }
+                else
+                    active.terminal = 'none';
+            }
             return;
         }
         streams.delete(stream);
-        const { key, attempt, usage } = active;
-        if (routedRequestAttempts.get(key) !== attempt)
-            return;
-        if (frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/attempt')
-            return;
-        routedRequestAttempts.delete(key);
-        const success = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message';
-        if (success && usage)
-            valueModeState.recordRouteUsage(agent.id, attempt.params.role, usage);
-        emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-            params: { ...attempt.params, result: success ? 'success' : 'cancelled', error_type: success ? 'none' : 'cancelled' } });
+        const { key, attempt, terminal } = active;
+        // An interrupted response can be committed as a partial message. A failed
+        // attempt ends before request-finish, which a retry guard may short-circuit.
+        if (attempt.signal.aborted || frame.outcome.kind === 'abandoned')
+            return settleRoute(key, attempt, 'cancelled');
+        if (frame.outcome.eventType === 'assistant/message')
+            return settleRoute(key, attempt, terminal ?? 'none');
+        if (terminal !== undefined)
+            settleRoute(key, attempt, terminal === 'none' ? 'cancelled' : terminal);
     });
 }

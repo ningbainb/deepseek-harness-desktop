@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { dismissStartupContinuationDialogs } from './dismiss-onboarding-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { composerInputSelector } from './native-session-navigation-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { execFile } from 'node:child_process'
 import { randomFillSync } from 'node:crypto'
@@ -417,10 +418,7 @@ try {
   assert.equal(typeof session?.sessionId, 'string', JSON.stringify(session))
   await openCreatedSession(page, session.sessionId)
   await page.waitForSelector('[data-testid="aionui-drag-inlay"]', { state: 'attached', timeout: 30_000 })
-  await page.waitForSelector(
-    '[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])',
-    { state: 'visible', timeout: 30_000 },
-  )
+  await page.waitForSelector(composerInputSelector, { state: 'visible', timeout: 30_000 })
 
   let payload = await fixturePayload()
   const fixtureEvidence = { sizes: payload.sizes, dimensions: payload.dimensions }

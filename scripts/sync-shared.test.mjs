@@ -30,7 +30,15 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 161)
+  assert.equal(entries.length, 165)
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/relay-delivery.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-web-ui-settings/src/core/relay-delivery.ts'),
+    join(REPO_ROOT, 'packages/dsh-desktop-compat/src/relay-delivery.ts'),
+  ])
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/relay-response.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-web-ui-settings/src/core/relay-response.ts'),
+    join(REPO_ROOT, 'packages/dsh-live-stats/src/relay-response.ts'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/workspace-directory.ts').map(entry => entry.target), [
     join(REPO_ROOT, 'packages/dsh-agent-inbox/src/host/workspace-directory.ts'),
     join(REPO_ROOT, 'packages/dsh-aionui-panel/src/host/workspace-directory.ts'),

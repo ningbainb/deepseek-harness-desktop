@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   RELAY_CONFIGURE_PATH,
-  RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
+  RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH,
   RELAY_DESKTOP_OVERVIEW_PATH,
   RELAY_FEATURED_MODELS,
   isPendingBaiModel,
@@ -20,7 +20,7 @@ import {
 } from '../relay-protocol.ts'
 import type { RelayLocaleKey } from './locales.ts'
 import { reportFeatureEvent } from './feature-telemetry.ts'
-import { useRelayBrowser } from './use-relay-browser.ts'
+import { useRelayBrowser, useRelayCancellation } from './use-relay-browser.ts'
 import { announceRelayModels, postRelay as postJson, RelayClientError } from './relay-client.ts'
 import { relayErrorText } from './relay-error-text.ts'
 import { RelayLastSync } from './RelayLastSync.tsx'
@@ -133,7 +133,6 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const initialStatus = useRef(true)
   const connectionRevision = useRef(0)
   const starting = useRef(false)
-  const cancelling = useRef<number | undefined>(undefined)
   const statusRevision = useRef(0)
   const connecting = ['starting', 'pending', 'connecting'].includes(connection.phase)
   const defaultModel = useSyncExternalStore(
@@ -264,19 +263,10 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       reportBaiAcquisition('failed', 'browser'); setConnection({ phase: 'failed' }); setError(t('errorConnect'))
     } finally { starting.current = false }
   }
-  const cancel = async () => {
-    const revision = connectionRevision.current
-    if (cancelling.current === revision) return
-    cancelling.current = revision
-    try {
-      const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH, {})
-      if (revision !== connectionRevision.current) return
-      connectionRevision.current++
-      updateConnection(result.connection)
-    }
-    catch { if (revision === connectionRevision.current) setError(t('errorConnect')) }
-    finally { if (cancelling.current === revision) cancelling.current = undefined }
-  }
+  const cancel = useRelayCancellation(connection.phase === 'pending', next => {
+    connectionRevision.current++
+    updateConnection(next)
+  }, () => setError(t('errorConnect')))
 
   const configure = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault()

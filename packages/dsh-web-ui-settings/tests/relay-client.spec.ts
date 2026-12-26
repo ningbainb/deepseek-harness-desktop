@@ -1,8 +1,45 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { announceRelayModels, postRelay } from '../src/client/relay-client.ts'
-import { RELAY_CONNECT_CANCEL_PATH, RELAY_STATUS_PATH } from '../src/relay-protocol.ts'
+import { RELAY_CONNECT_CANCEL_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_STATUS_PATH, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
+import { deferred } from './deferred.ts'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it.each(['fetch', 'body'])('settles a timed out %s even when the transport ignores the abort signal', async stage => {
+  vi.useFakeTimers()
+  const pending = deferred<Response>()
+  const settleRelayBrowser = vi.fn(async () => true)
+  vi.stubGlobal('dshDesktop', { settleRelayBrowser })
+  vi.stubGlobal('fetch', vi.fn(async () => stage === 'fetch' ? pending.promise : {
+    ok: true, json: async () => (await pending.promise).json(),
+  }))
+  const failed = vi.fn()
+  const result = postRelay(RELAY_CONNECT_CANCEL_PATH).catch(failed)
+  await vi.advanceTimersByTimeAsync(60_000)
+  pending.resolve(Response.json({ ok: true, connection: { phase: 'cancelled' } }))
+  expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'unreachable' }))
+  await result
+  expect(settleRelayBrowser).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not start a previously aborted request', async () => {
+  const fetch = vi.fn(async () => Response.json({ ok: true, configured: true }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(postRelay(RELAY_STATUS_PATH, {}, AbortSignal.abort())).rejects.toMatchObject({ code: 'unreachable' })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  [RELAY_STATUS_PATH, { ok: true, writable: true }],
+  [RELAY_CONNECT_STATUS_PATH, { ok: true }],
+  [RELAY_CONNECT_STATUS_PATH, { ok: true, connection: { phase: 'invalid' } }],
+  [RELAY_CONNECT_STATUS_PATH, { ok: true, connection: { phase: 'pending', url: RELAY_WALLET_URL } }],
+  [RELAY_CONNECT_STATUS_PATH, { ok: true, connection: { phase: 'pending', url: 'https://example.invalid/dsh-desktop-connect.html' } }],
+] as const)('rejects malformed success replies before a browser handoff for %s', async (path, body) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(body)))
+  await expect(postRelay(path)).rejects.toMatchObject({ code: 'malformed-response' })
+})
 
 it('bounds stalled response bodies and cleans up the timeout', async () => {
   vi.useFakeTimers()

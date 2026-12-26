@@ -9,6 +9,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { discardRelayBody, fetchRelayResponse, readRelayJson } from './relay-response.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef, isCredentialKeySegment, isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
@@ -40,26 +41,6 @@ const amount = (value: unknown): boolean => (typeof value === 'number' || (typeo
 const TTL = 30_000
 const TIMEOUT = 8_000
 const MAX_RESPONSE = 64 * 1024
-
-/** Bound decoded bytes and duration; never forward raw upstream errors. */
-async function readJson(response: Response): Promise<RecordLike> {
-  if (!response.ok) throw new Error('HTTP ' + response.status)
-  if (!response.body) return {}
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > MAX_RESPONSE) { await reader.cancel(); throw new Error('invalid-response') }
-      chunks.push(value)
-    }
-    try { return record(JSON.parse(Buffer.concat(chunks).toString('utf8'))) }
-    catch { return {} }
-  } finally { reader.releaseLock() }
-}
 
 /** Queries only the selected route; credentials and URLs stay on the host. */
 export class BalanceService {
@@ -117,10 +98,13 @@ export class BalanceService {
     } catch { return fail('无法读取当前服务商凭据，请检查模型设置') }
     if (!key) return fail('未检测到当前服务商的 API Key，请在模型设置中配置')
     const identity = createHash('sha256').update(JSON.stringify([provider, endpoint, key])).digest('hex')
-    const cached = this.cache.get(identity)
-    if (!forceRefresh && cached && Date.now() - cached.fetchedAt < TTL) return { ...cached, modelName: model }
     let request = this.pending.get(identity)
     if (!request) {
+      const cached = this.cache.get(identity)
+      if (!forceRefresh && cached && Date.now() - cached.fetchedAt < TTL) return { ...cached, modelName: model }
+      // A refresh supersedes the previous balance even if this query fails.
+      // Keep its source only as the preferred endpoint for this request.
+      this.cache.delete(identity)
       request = this.query(endpoint, key, official, empty, cached?.source).then(result => {
         if (result.ok || result.error?.includes('未开放')) {
           if (this.cache.size >= 32) this.cache.delete(this.cache.keys().next().value!)
@@ -136,10 +120,22 @@ export class BalanceService {
   private async query(endpoint: string, key: string, official: boolean, empty: ModelBalanceResponse, preferred?: ModelBalanceResponse['source']): Promise<ModelBalanceResponse> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), TIMEOUT)
-    const request = async (path: string) => readJson(await fetch(endpoint + path, {
-      method: 'GET', redirect: 'error', signal: controller.signal,
-      headers: { Accept: 'application/json', Authorization: 'Bearer ' + key },
-    }))
+    const request = async (path: string) => {
+      const response = await fetchRelayResponse(fetch, endpoint + path, {
+        method: 'GET', redirect: 'error', signal: controller.signal,
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + key },
+      })
+      if (!response.ok) {
+        discardRelayBody(response)
+        throw new Error('HTTP ' + response.status)
+      }
+      try { return record(await readRelayJson(response, MAX_RESPONSE, controller.signal)) }
+      catch (error) {
+        // A compatible relay may expose an empty or non-JSON route here.
+        if (error instanceof SyntaxError) return {}
+        throw error
+      }
+    }
     const parseBalance = (json: RecordLike): ModelBalanceResponse | undefined => {
       const primary = record(Array.isArray(json.balance_infos) ? json.balance_infos[0] : undefined)
       if (typeof primary.currency !== 'string' || !['CNY', 'USD'].includes(primary.currency)
@@ -157,8 +153,8 @@ export class BalanceService {
       return { ...empty, ok: true, currency: String(json.unit), totalBalance: String(remaining),
         is_available: Number(remaining) > 0 && json.status !== 'expired', source: wallet ? 'relay-wallet' : 'relay-allowance', fetchedAt: Date.now() }
     }
-    const optional = async (path: string, parse: (data: RecordLike) => ModelBalanceResponse | undefined) => {
-      try { return parse(await request(path)) }
+    const optional = async (path: string) => {
+      try { return await request(path) }
       catch (error) {
         if (!(error instanceof Error) || !/^HTTP (404|405|501)$/.test(error.message)) throw error
         return undefined
@@ -168,21 +164,21 @@ export class BalanceService {
       if (official) return parseBalance(await request('/user/balance')) ?? { ...empty, error: '官方余额接口未返回完整的余额明细' }
       // Only capability misses fall through; auth failures, rate limits and outages stop here.
       if (preferred !== 'relay-quota' && preferred !== 'relay-wallet' && preferred !== 'relay-allowance') {
-        const balance = await optional('/user/balance', parseBalance)
+        const balance = parseBalance(await optional('/user/balance') ?? {})
         if (balance) return balance
       }
       if (preferred !== 'relay-quota') {
-        const usage = await optional('/v1/usage', parseUsage)
+        const usage = parseUsage(await optional('/v1/usage') ?? {})
         if (usage) return usage
       }
       for (const prefix of ['', '/v1']) {
-        let subscription: RecordLike, usage: RecordLike
-        try { [subscription, usage] = await Promise.all([request(prefix + '/dashboard/billing/subscription'), request(prefix + '/dashboard/billing/usage')]) }
-        catch (error) {
-          if (error instanceof Error && /^HTTP (404|405|501)$/.test(error.message)) continue
-          throw error
-        }
-        if (subscription.object !== 'billing_subscription' || usage.object !== 'list'
+        // A fast capability miss must not mask a slower auth, rate-limit or server error.
+        // A hard failure still rejects immediately and finally aborts its sibling.
+        const [subscription, usage] = await Promise.all([
+          optional(prefix + '/dashboard/billing/subscription'),
+          optional(prefix + '/dashboard/billing/usage'),
+        ])
+        if (subscription?.object !== 'billing_subscription' || usage?.object !== 'list'
           || !amount(subscription.hard_limit_usd) || !amount(usage.total_usage)
           || Number(subscription.hard_limit_usd) < 0 || Number(usage.total_usage) < 0) continue
         // New API returns account OR token quota in site-defined units despite *_usd.

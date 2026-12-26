@@ -11,7 +11,7 @@ export { titleProjectionDefinition } from '@deepseek-ai/dsh-session-title'
 export type { ReadonlySessionData, SessionData }
 export type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 export {
-  LlmAdapter, LlmRuntime, ToolCallId, createUserMessage, markAgentLoopRequest,
+  LlmAdapter, LlmRuntime, ToolCallId, createUserMessage, isAgentLoopRequest, markAgentLoopRequest,
   type GenerateOptions, type StreamChunk, type TokenUsage, type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 export { renderSkillContent } from '@deepseek-ai/dsh-skill'

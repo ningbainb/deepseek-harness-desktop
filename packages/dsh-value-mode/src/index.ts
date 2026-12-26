@@ -37,14 +37,16 @@ import {
 } from './core/policy.ts'
 import { createConsultExpertTool } from './core/expert.ts'
 import { valueModeState } from './core/state.ts'
-import { installSubagentRequestBudget } from './subagent-budget.ts'
+import {
+  installSubagentRequestBudget, VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE, VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
+} from './subagent-budget.ts'
 import { openSubagentBudgetLedger, type SubagentBudgetCostSummary, type SubagentBudgetLedger } from './subagent-budget-ledger.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { resolveRequestTariff } from './core/request-tariff.ts'
 import { DELEGATED_COST_SERVICE, DELEGATED_TASK_COST_SERVICE, type DelegatedCostSource, type DelegatedTaskCostSource } from './core/delegated-cost.ts'
 import { readOwnerDelegatedCost, readOwnerDelegatedTaskCost } from './owner-delegated-cost.ts'
 import { readValueModeHealth } from './core/model-selection.ts'
-import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
+import { createRouteReasoningCache, hasReportedUsage, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
 import { classifyTaskComplexity, type AdaptiveComplexity } from './core/adaptive-effort.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters, type RouteParameters } from './core/runtime-telemetry.ts'
 import { dshHome } from './dsh-home.ts'
@@ -172,9 +174,18 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   }
   ctx.provide('configuredModelRequestTariff', configuredTariff)
 
-  type RoutedAttempt = { timestamp: number; params: RouteParameters; sessionId: string }
+  type RoutedAttempt = {
+    timestamp: number
+    params: RouteParameters
+    sessionId: string
+    owner: WeakRef<Agent['session']>
+    signal: AbortSignal
+    attemptId?: string
+    usage?: TokenUsage
+  }
   const routedRequestAttempts = new Map<string, RoutedAttempt>()
-  const streams = new Map<string, { key: string; attempt: RoutedAttempt; usage?: TokenUsage }>()
+  const lastSettlement = new WeakMap<Agent['session'], string>()
+  const streams = new Map<string, { key: string; attempt: RoutedAttempt; terminal?: RouteParameters['error_type'] }>()
   const presetBySessionId = new Map<string, string | null>()
   const complexityBySessionId = new Map<string, AdaptiveComplexity>()
   let readDelegatedCost: ((sessionId: string) => SubagentBudgetCostSummary | undefined) | undefined
@@ -230,18 +241,18 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     }
   })
 
-  const requestKey = (payload: unknown): string | undefined => {
-    const value = payload as {
-      agent?: { id?: unknown }
-      turn?: unknown
-      step?: unknown
-    }
-    if (
-      typeof value?.agent?.id !== 'string'
-      || !Number.isSafeInteger(value.turn)
-      || !Number.isSafeInteger(value.step)
-    ) return undefined
-    return `${value.agent.id}:${value.turn}:${value.step}`
+  const requestKey = (id: string, { turn, step }: { turn: number; step: number }): string | undefined => {
+    if (typeof id !== 'string' || !Number.isSafeInteger(turn) || !Number.isSafeInteger(step)) return undefined
+    return `${id}:${turn}:${step}`
+  }
+
+  function pendingAttempt(key: string | undefined, session: Agent['session'], attemptId?: string) {
+    const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
+    if (!attempt || attempt.owner.deref() !== session) return
+    // The previous finish may arrive again before its retry opens a stream.
+    if (attemptId !== undefined && (lastSettlement.get(session) === attemptId
+      || (attempt.attemptId !== undefined && attempt.attemptId !== attemptId))) return
+    return attempt
   }
 
   const pruneRoutedRequestAttempts = (now: number): void => {
@@ -268,7 +279,13 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   const failureSessions = new WeakSet<Agent['session']>()
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') liveExpertTurns.set(session, event.data.turn)
-    else if (event.type === 'turn/end') {
+    else if (event.type === 'step/end') {
+      // Preparation can fail after admission but before the SDK opens a
+      // stream. A handled finish has already removed its attempt.
+      const key = requestKey(session.id, event.data)
+      const attempt = pendingAttempt(key, session)
+      if (key !== undefined && attempt && attempt.attemptId === undefined) settleRoute(key, attempt, 'undispatched')
+    } else if (event.type === 'turn/end') {
       if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session)
       complexityBySessionId.delete(String(session.id))
       if (failureSessions.delete(session)) valueModeState.resetExecutorFailure(String(session.id))
@@ -313,6 +330,7 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   })
 
   const standalone = createRouteReasoningCache(ctx.llm)
+  ctx.effect(() => standalone.clear, 'value-mode model capability lookups')
   type Route = { provider: string; model: string }
   // Optional Desktop service coalesces exact lookups with context budgeting and vision.
   const capabilities = () => ctx.get?.('contextBudget', false) as {
@@ -383,13 +401,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       const config = effectiveConfigFor(agent)
       return routeFor(agent, config) === undefined ? undefined : resolveResolvedConfig(config).maxSubagentRequestsPerTurn
     }, resolveLedger, payload => {
-      const key = requestKey(payload)
-      const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
-      if (key === undefined || attempt?.params.role !== 'subagent') return
-      routedRequestAttempts.delete(key)
-      valueModeState.discardUndispatchedSubagentCall(attempt.sessionId)
-      emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-        params: { ...attempt.params, result: 'cancelled', error_type: 'cancelled' } })
+      const key = requestKey(payload.agent.id, payload)
+      const attempt = pendingAttempt(key, payload.agent.session)
+      if (key !== undefined && attempt?.params.role === 'subagent') settleRoute(key, attempt, 'undispatched')
     }, async session => { await budgetCtx.sessions.flush(session) }, configuredTariff)
   })
 
@@ -501,12 +515,12 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     const isSubagent = agent.session.header.origin === 'subagent'
     if (isSubagent) valueModeState.recordSubagentCall(agent.id)
     else valueModeState.recordControllerCall(agent.id)
-    const key = requestKey(payload)
+    const key = requestKey(agent.id, payload)
     const params = routeParameters(isSubagent ? 'subagent' : 'main', config.strategy ?? 'balanced', resolved.model)
     if (key !== undefined) {
       const now = Date.now()
       pruneRoutedRequestAttempts(now)
-      routedRequestAttempts.set(key, { timestamp: now, params, sessionId: agent.id })
+      routedRequestAttempts.set(key, { timestamp: now, params, sessionId: agent.id, owner: new WeakRef(agent.session), signal })
     }
     emitValueModeRuntimeTelemetry({
       event: 'cost_mode_route', params, timestamp: new Date().toISOString(),
@@ -514,15 +528,31 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     return resolved
   })
 
+  function settleRoute(key: string, attempt: RoutedAttempt, errorType: RouteParameters['error_type'] | 'undispatched') {
+    if (routedRequestAttempts.get(key) !== attempt) return
+    routedRequestAttempts.delete(key)
+    const session = attempt.owner.deref()
+    if (session && attempt.attemptId !== undefined) lastSettlement.set(session, attempt.attemptId)
+    if (errorType === 'undispatched') {
+      valueModeState.discardUndispatchedCall(attempt.sessionId, attempt.params.role)
+      errorType = 'cancelled'
+    } else if (attempt.usage) valueModeState.recordRouteUsage(attempt.sessionId, attempt.params.role, attempt.usage)
+    const result = errorType === 'none' ? 'success' : errorType === 'cancelled' ? 'cancelled' : 'failure'
+    emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
+      params: { ...attempt.params, result, error_type: errorType } })
+  }
+
   ctx.on('agent/request-finish', async (payload, next) => {
-    // A normal finish precedes the committed stream frame that owns usage.
-    if (payload.reason.kind !== 'error' && payload.reason.kind !== 'aborted') return next()
-    const key = requestKey(payload)
-    const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
+    const key = requestKey(payload.agent.id, payload)
+    const attempt = pendingAttempt(key, payload.agent.session, payload.attemptId)
     if (attempt && key !== undefined) {
-      routedRequestAttempts.delete(key)
-      emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-        params: { ...attempt.params, result: 'failure', error_type: routeErrorType(payload.reason.failure) } })
+      // A successful open stream owns its eventual settlement. A finish
+      // without frames is itself evidence that the request was dispatched.
+      if (attempt.attemptId !== undefined && payload.reason.kind !== 'error' && payload.reason.kind !== 'aborted') return next()
+      attempt.attemptId ??= payload.attemptId
+      if (payload.usage && hasReportedUsage(payload.usage)) attempt.usage = payload.usage
+      const cancelled = payload.reason.kind === 'aborted' || attempt.signal.aborted
+      settleRoute(key, attempt, cancelled ? 'cancelled' : payload.reason.kind === 'error' ? routeErrorType(payload.reason.failure) : 'none')
     }
     return next()
   })
@@ -530,25 +560,38 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     const stream = `${agent.id}:${frame.attemptId}`
     if (frame.type === 'start') {
-      const key = requestKey({ agent, turn: frame.turn, step: frame.step })
-      const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
-      if (key !== undefined && attempt) streams.set(stream, { key, attempt })
+      const key = requestKey(agent.id, frame)
+      const attempt = pendingAttempt(key, agent.session, frame.attemptId)
+      if (key !== undefined && attempt && attempt.attemptId === undefined) {
+        attempt.attemptId = frame.attemptId
+        attempt.timestamp = Date.now()
+        streams.set(stream, { key, attempt })
+      }
       return
     }
     const active = streams.get(stream)
-    if (!active) return
+    if (!active || active.attempt.owner.deref() !== agent.session) return
     if (frame.type === 'chunk') {
-      if (frame.chunk.type === 'usage') active.usage = frame.chunk.usage
+      // Scope the stale-entry limit to idle time, including long reasoning streams.
+      if (frame.time > active.attempt.timestamp) active.attempt.timestamp = frame.time
+      if (frame.chunk.type === 'usage' && hasReportedUsage(frame.chunk.usage)) active.attempt.usage = { ...frame.chunk.usage }
+      if (frame.chunk.type === 'finish') {
+        const { reason } = frame.chunk
+        if (reason.kind === 'error' || reason.kind === 'aborted') {
+          // The budget listener removes undispatched requests from call totals.
+          if (reason.failure.code === VALUE_MODE_SUBAGENT_REQUEST_LIMIT
+            || reason.failure.code === VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE) return
+          active.terminal = reason.kind === 'aborted' ? 'cancelled' : routeErrorType(reason.failure)
+        } else active.terminal = 'none'
+      }
       return
     }
     streams.delete(stream)
-    const { key, attempt, usage } = active
-    if (routedRequestAttempts.get(key) !== attempt) return
-    if (frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/attempt') return
-    routedRequestAttempts.delete(key)
-    const success = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message'
-    if (success && usage) valueModeState.recordRouteUsage(agent.id, attempt.params.role, usage)
-    emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-      params: { ...attempt.params, result: success ? 'success' : 'cancelled', error_type: success ? 'none' : 'cancelled' } })
+    const { key, attempt, terminal } = active
+    // An interrupted response can be committed as a partial message. A failed
+    // attempt ends before request-finish, which a retry guard may short-circuit.
+    if (attempt.signal.aborted || frame.outcome.kind === 'abandoned') return settleRoute(key, attempt, 'cancelled')
+    if (frame.outcome.eventType === 'assistant/message') return settleRoute(key, attempt, terminal ?? 'none')
+    if (terminal !== undefined) settleRoute(key, attempt, terminal === 'none' ? 'cancelled' : terminal)
   })
 }

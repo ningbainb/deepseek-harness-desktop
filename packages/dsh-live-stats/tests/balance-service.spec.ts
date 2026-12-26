@@ -7,6 +7,90 @@ afterEach(() => {
 })
 
 describe('official balance capability boundary', () => {
+  it('shares an in-flight refresh with ordinary readers and drops the old balance after a timeout', async () => {
+    vi.useFakeTimers()
+    const balance = (amount: string) => Response.json({ is_available: true, balance_infos: [{
+      currency: 'CNY', total_balance: amount, granted_balance: '0', topped_up_balance: amount,
+    }] })
+    const stalled = Promise.withResolvers<Response>()
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(balance('12'))
+      .mockReturnValueOnce(stalled.promise).mockResolvedValueOnce(balance('3'))
+    vi.stubGlobal('fetch', fetcher)
+    const service = new BalanceService('synthetic-key')
+    await expect(service.getBalance()).resolves.toMatchObject({ ok: true, totalBalance: '12' })
+    const received = vi.fn()
+    const refresh = service.getBalance(true)
+    const regular = service.getBalance().then(received)
+    try {
+      await vi.advanceTimersByTimeAsync(7_999)
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(received).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      const failure = await refresh
+      expect(failure).toMatchObject({ ok: false, totalBalance: '--', error: expect.stringContaining('超时') })
+      await regular
+      expect(received).toHaveBeenCalledWith(failure)
+      await expect(service.getBalance()).resolves.toMatchObject({ ok: true, totalBalance: '3' })
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { stalled.resolve(balance('12')) }
+  })
+
+  it('rejects an oversized declared response without waiting for a stalled body or accepting partial JSON', async () => {
+    vi.useFakeTimers()
+    const cancel = vi.fn()
+    const stalled = new Response(new ReadableStream({ cancel }), { headers: { 'content-length': '65537' } })
+    const request = vi.fn(async () => stalled)
+    vi.stubGlobal('fetch', request)
+    const settled = vi.fn()
+    const result = new BalanceService('synthetic-key').getBalance().then(settled)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(stalled.body?.locked).toBe(false)
+    expect(request).toHaveBeenCalledOnce()
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: expect.stringContaining('响应格式无效') }))
+    expect(vi.getTimerCount()).toBe(0)
+    await result
+  })
+
+  it.each(['headers', 'body'])('evicts a stalled %s read even if a network adapter ignores abort', async phase => {
+    vi.useFakeTimers()
+    const upstream = Promise.withResolvers<Response>()
+    const cancel = vi.fn()
+    const partial = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{"is_available":')) },
+      cancel,
+    }))
+    const fetchMock = vi.fn<typeof fetch>().mockReturnValueOnce(upstream.promise)
+      .mockResolvedValueOnce(Response.json({ is_available: true, balance_infos: [{
+        currency: 'CNY', total_balance: '9', granted_balance: '0', topped_up_balance: '9',
+      }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const service = new BalanceService('synthetic-key')
+    const result = vi.fn()
+    const attempts = [service.getBalance().then(result), service.getBalance(true).then(result)]
+    if (phase === 'body') upstream.resolve(partial)
+    try {
+      await vi.advanceTimersByTimeAsync(7_999)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(result).not.toHaveBeenCalled()
+      expect(partial.body?.locked).toBe(phase === 'body')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toHaveBeenCalledTimes(2)
+      for (const [reply] of result.mock.calls) expect(reply).toMatchObject({ ok: false, error: expect.stringContaining('超时') })
+      expect(fetchMock).toHaveBeenCalledOnce()
+      await expect(service.getBalance()).resolves.toMatchObject({ ok: true, totalBalance: '9' })
+      upstream.resolve(partial)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(partial.body?.locked).toBe(false)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await expect(service.getBalance()).resolves.toMatchObject({ ok: true, totalBalance: '9' })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await Promise.all(attempts)
+    } finally { upstream.resolve(Response.json({})) }
+  })
+
   it('settles a stalled request with a bounded timeout and permits retry', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn((_url: unknown, options?: RequestInit) => new Promise<Response>((_resolve, reject) => {

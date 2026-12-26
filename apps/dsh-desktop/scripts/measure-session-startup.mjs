@@ -12,7 +12,7 @@ import { rpc as runtimeRpc } from './runtime-rpc-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { waitForSessionLog } from './session-log-fixture.mjs'
 import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
-import { reopenNativeSession as reopenRetainedNativeSession } from './native-session-navigation-fixture.mjs'
+import { composerInputSelector, reopenNativeSession as reopenRetainedNativeSession } from './native-session-navigation-fixture.mjs'
 import { parseRuntimeChildTimings } from './startup-metrics.mjs'
 
 const options = {}
@@ -259,7 +259,7 @@ async function measure(paths, mode, session, executable = options.executable) {
     }
     sample.sessionNavigationMs = performance.now() - navigationStarted
     sample.sessionId = session.id
-    const composer = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])').first()
+    const composer = page.locator(composerInputSelector).first()
     await composer.waitFor({ state: 'visible', timeout: modelTimeout })
     assert.equal(await composer.isEditable(), true, 'Session input must actually accept text')
     const marker = `DSH_SESSION_STARTUP_${paths.identity}_${mode}`

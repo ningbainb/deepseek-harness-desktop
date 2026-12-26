@@ -15,6 +15,7 @@ export async function apply(ctx, config) {
   assert.equal(await realpath(process.env.DSH_HOME), await realpath(config.expectedHome))
   let modelRequests = 0
   let inferenceRequests = 0
+  let interruptionRequests = 0
   const requestPaths = {}
   const inferenceCalls = []
   const logicalCalls = []
@@ -68,6 +69,22 @@ export async function apply(ctx, config) {
         inferenceRequests++
         const body = typeof options?.body === 'string' ? JSON.parse(options.body) : {}
         inferenceCalls.push({ model: body.model, maxTokens: body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens })
+        if (body.messages?.some(message => message.role === 'user'
+          && JSON.stringify(message.content)?.includes('bai-interrupted-response-fixture'))) {
+          const conversation = !!body.tools?.length
+          if (conversation) interruptionRequests++
+          const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({
+            id: 'synthetic-stream', object: 'chat.completion.chunk', model: body.model, created: 0,
+            choices: [{ index: 0, delta, finish_reason }],
+          }) + '\n\n'
+          // Close the first stream without a final choice. Only an explicit
+          // retry should issue the second request and finish successfully.
+          const interrupted = conversation && interruptionRequests === 1
+          const output = interrupted
+            ? frame({ role: 'assistant', content: 'Partial reply before disconnect' })
+            : frame({ role: 'assistant', content: conversation ? 'Explicit retry completed' : 'Fixture title' }) + frame({}, 'stop')
+          return new Response(output + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+        }
       }
       return new Response(JSON.stringify({ error: { message: 'Invalid API key', type: 'invalid_api_key', code: 'invalid_api_key' } }),
         { status: 401, headers: { 'content-type': 'application/json' } })
@@ -81,7 +98,7 @@ export async function apply(ctx, config) {
       handler: async (request, response) => {
         if (request.url === '/api/isolated-bai/metrics') {
           response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-          response.end(JSON.stringify({ modelRequests, inferenceRequests, inferenceCalls, logicalCalls, requestPaths, default: probeCtx.agentDefaultModel.currentSelection() }))
+          response.end(JSON.stringify({ modelRequests, inferenceRequests, interruptionRequests, inferenceCalls, logicalCalls, requestPaths, default: probeCtx.agentDefaultModel.currentSelection() }))
           return
         }
         if (request.url === '/api/isolated-bai/revoke') {

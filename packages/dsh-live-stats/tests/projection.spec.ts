@@ -2,12 +2,16 @@ import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import {
-  createMessage, createSystemMessage, createToolResultMessage, createUserMessage,
+  AssistantStreamAccumulator, createAssistantMessage, createMessage, createSystemMessage,
+  createToolResultMessage, createUserMessage, ToolCallId,
 } from '@deepseek-ai/dsh-llm'
-import type { StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { FixtureSessionData, SessionStore, enterFixtureSession } from '../../../shared/tests/session-fixture.ts'
+import type { StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import {
+  FixtureSessionData, SessionId, SessionLogOffset, SessionStore, buildSessionHeader, enterFixtureSession,
+} from '../../../shared/tests/session-fixture.ts'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { apply, inject, resolveEstimatorConfig } from '../src/index.ts'
@@ -40,12 +44,72 @@ function projected(ctx: Context, session: Session): LiveTokenUsageProjection {
   return value
 }
 
-function usageChunk(session: Session, usage: TokenUsage): number {
-  return session.append('assistant/chunk', {
-    turn: 1,
-    step: 1,
-    chunk: { type: 'usage', usage },
-  }).seq
+type Projection = ReturnType<typeof createLiveTokenUsageProjectionDefinition>
+type State = ReturnType<Projection['init']>
+type Position = { turn: number; step: number }
+type ArchivedSurfaceOp = 'append' | { op: 'replace'; startSeq: number; endSeq: number }
+type ArchivedRecord = { seq: number; time: number } & (
+  | { type: 'assistant/chunk'; data: Position & { chunk: StreamChunk } }
+  | { type: 'step/start'; data: Position }
+  | { type: 'user/message'; data: ReturnType<typeof createUserMessage>; surfaceOp: ArchivedSurfaceOp }
+  | { type: 'compaction/summary'; data: { shadowedRange: { start: number; end: number }; shadowedTokenCount: number } }
+)
+
+// The plugin still reads old journal rows. Keep those rows at its replay
+// boundary. Only current SDK events go through Session.append.
+interface ArchiveReader extends Omit<Projection, 'apply'> {
+  apply(state: State, record: SessionEvent | ArchivedRecord): State
+}
+
+function initialState(definition: Projection) {
+  return definition.init(buildSessionHeader(SessionId('live-stats-fixture')), SessionLogOffset(0))
+}
+
+const firstStep = { turn: 1, step: 1 }
+
+function commitResponse(session: Session, position: Position, stream: AssistantStreamAccumulator, text: string, usage?: TokenUsage) {
+  const route = session.requestContext() ?? session.requestHeader()?.config ?? { provider: 'mock', model: 'mock' }
+  return session.append('assistant/message', {
+    ...position,
+    message: createAssistantMessage({
+      source: { provider: route.provider, model: route.model },
+      content: text ? [{ type: 'text', text }] : [],
+    }),
+    stream: [...stream.snapshot()],
+    ...(usage === undefined ? {} : { usage }),
+  }, { surfaceOp: 'append' })
+}
+
+function commitUsage(session: Session, position: Position, usage: TokenUsage) {
+  const stream = new AssistantStreamAccumulator()
+  stream.push({ time: Date.now(), chunk: { type: 'usage', usage } })
+  commitResponse(session, position, stream, '', usage)
+}
+
+function commitAttempt(session: Session, position: Position, text: string) {
+  const stream = new AssistantStreamAccumulator()
+  stream.push({ time: Date.now(), chunk: { type: 'text-delta', index: 0, text } })
+  session.append('assistant/attempt', { ...position, stream: [...stream.snapshot()] })
+}
+
+// Replay each historical delta for the intermediate assertions and independently
+// compact the same timed chunks with the SDK for a single durable settlement.
+async function replayStream(session: Session) {
+  const definition: ArchiveReader = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
+  const events = await session.readEvents()
+  let state = definition.init(session.header, session.inheritedEventCount)
+  for (const event of events) state = definition.apply(state, event)
+  let seq = events.length
+  const stream = new AssistantStreamAccumulator()
+  return {
+    stream,
+    push(chunk: StreamChunk) {
+      const time = Date.now()
+      stream.push({ time, chunk })
+      state = definition.apply(state, { type: 'assistant/chunk', seq: seq++, time, data: { ...firstStep, chunk } })
+    },
+    view: () => definition.wire.view(state),
+  }
 }
 
 describe('liveTokenUsage projection', () => {
@@ -61,7 +125,58 @@ describe('liveTokenUsage projection', () => {
     })
     expect(() => resolveEstimatorConfig({ charsPerToken: 0 })).toThrow('charsPerToken')
     expect(() => resolveEstimatorConfig({ blockOverhead: 0.5 })).toThrow('blockOverhead')
-    expect(() => resolveEstimatorConfig({ unknown: 1 } as never)).toThrow('unknown config key')
+    const unexpected = { roleOverhead: 4, unknown: 1 }
+    expect(() => resolveEstimatorConfig(unexpected)).toThrow('unknown config key')
+  })
+
+  it('agrees on archived JSON lines and one compact SDK message, including a zero usage trailer', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(999)
+    const rows = [
+      '{"seq":1,"time":1000,"type":"assistant/chunk","data":{"turn":1,"step":1,"chunk":{"type":"text-delta","index":0,"text":"abcd"}}}',
+      '{"seq":2,"time":1500,"type":"assistant/chunk","data":{"turn":1,"step":1,"chunk":{"type":"text-delta","index":0,"text":"efgh"}}}',
+      '{"seq":3,"time":1600,"type":"assistant/chunk","data":{"turn":1,"step":1,"chunk":{"type":"usage","usage":{"inputTokens":19,"outputTokens":7}}}}',
+      '{"seq":4,"time":1700,"type":"assistant/chunk","data":{"turn":1,"step":1,"chunk":{"type":"usage","usage":{"inputTokens":0,"outputTokens":0}}}}',
+    ]
+    const count = z.number().int().nonnegative()
+    const archived = z.strictObject({
+      seq: count, time: count, type: z.literal('assistant/chunk'),
+      data: z.strictObject({
+        turn: count, step: count,
+        chunk: z.discriminatedUnion('type', [
+          z.strictObject({ type: z.literal('text-delta'), index: count, text: z.string() }),
+          z.strictObject({ type: z.literal('usage'), usage: z.strictObject({ inputTokens: count, outputTokens: count }) }),
+        ]),
+      }),
+    })
+    const { ctx, session, ledgerFilePath } = await harness()
+    try {
+      const definition: ArchiveReader = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
+      const start = session.append('step/start', firstStep)
+      let state = definition.apply(definition.init(session.header, session.inheritedEventCount), start)
+      const stream = new AssistantStreamAccumulator()
+      for (const line of rows) {
+        const raw: unknown = JSON.parse(line)
+        const row = archived.parse(raw)
+        state = definition.apply(state, row)
+        stream.push({ time: row.time, chunk: row.data.chunk })
+      }
+      stream.push({ time: 1701, chunk: { type: 'finish', reason: { kind: 'stop' } } })
+      vi.setSystemTime(1702)
+      const message = commitResponse(session, firstStep, stream, 'abcdefgh', { inputTokens: 0, outputTokens: 0 })
+      expect(message.data.stream[0]).toEqual({
+        type: 'text-chunks', index: 0, time0: 1000, dt: [500], texts: ['abcd', 'efgh'],
+      })
+      expect(projected(ctx, session)).toEqual(definition.wire.view(state))
+      expect(projected(ctx, session)).toMatchObject({
+        uncachedInputTokens: 19, outputTokens: 7, estimated: false, tokensPerSecond: 10,
+      })
+      session.append('step/end', firstStep)
+      const { LedgerStore } = await import('../src/ledger-store.ts')
+      expect(new LedgerStore({ filePath: ledgerFilePath }).getSummary()).toMatchObject({
+        totalTokens: 26, totalTurns: 1, usageCoverage: { providerTokens: 26, estimatedTokens: 0 },
+      })
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('updates input, output, and TPS per chunk, then accepts provider correction', async () => {
@@ -76,7 +191,7 @@ describe('liveTokenUsage projection', () => {
     session.append('system/message', {
       turn: 1,
       step: 1,
-      message: createSystemMessage('abcd', 'live-stats-test'),
+      message: createSystemMessage('abcd'),
     }, { surfaceOp: 'append' })
     session.append('request/header', {
       header: { config: { provider: 'mock', model: 'mock' } },
@@ -89,25 +204,21 @@ describe('liveTokenUsage projection', () => {
     })
 
     vi.setSystemTime(2_000)
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'abcd' },
-    })
+    const replay = await replayStream(session)
+    replay.push({ type: 'text-delta', index: 0, text: 'abcd' })
     vi.setSystemTime(3_000)
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'efgh' },
-    })
-    expect(projected(ctx, session)).toMatchObject({
+    replay.push({ type: 'text-delta', index: 0, text: 'efgh' })
+    expect(replay.view()).toMatchObject({
       outputTokens: 10,
       estimated: true,
       tokensPerSecond: 10,
     })
 
     vi.setSystemTime(4_000)
-    usageChunk(session, { inputTokens: 20, outputTokens: 30, cacheReadTokens: 80 })
+    const usage = { inputTokens: 20, outputTokens: 30, cacheReadTokens: 80 }
+    replay.push({ type: 'usage', usage })
+    commitResponse(session, firstStep, replay.stream, 'abcdefgh', usage)
+    expect(projected(ctx, session)).toEqual(replay.view())
     expect(projected(ctx, session)).toEqual({
       uncachedInputTokens: 20,
       outputTokens: 30,
@@ -128,8 +239,8 @@ describe('liveTokenUsage projection', () => {
   })
 
   it('coalesces same-millisecond deltas and excludes samples outside the one-second window', () => {
-    const definition = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
-    let state = definition.init()
+    const definition: ArchiveReader = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
+    let state = initialState(definition)
     let seq = 0
     const applyChunk = (time: number, chunk: StreamChunk): void => {
       state = definition.apply(state, {
@@ -137,7 +248,7 @@ describe('liveTokenUsage projection', () => {
         seq: ++seq,
         time,
         data: { turn: 1, step: 1, chunk },
-      } as unknown as SessionEvent)
+      })
     }
 
     state = definition.apply(state, {
@@ -145,7 +256,7 @@ describe('liveTokenUsage projection', () => {
       seq: ++seq,
       time: 1_000,
       data: { turn: 1, step: 1 },
-    } as unknown as SessionEvent)
+    })
     applyChunk(1_000, { type: 'text-delta', index: 0, text: 'abcd' })
     applyChunk(1_000, { type: 'text-delta', index: 0, text: 'efgh' })
 
@@ -167,22 +278,22 @@ describe('liveTokenUsage projection', () => {
   })
 
   it('keeps usage corrections out of the streaming rate and leaves usage-only steps without TPS', () => {
-    const definition = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
-    let state = definition.init()
+    const definition: ArchiveReader = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
+    let state = initialState(definition)
     let seq = 0
-    const event = (time: number, chunk: StreamChunk): SessionEvent => ({
+    const event = (time: number, chunk: StreamChunk): ArchivedRecord => ({
       type: 'assistant/chunk',
       seq: ++seq,
       time,
       data: { turn: 1, step: 1, chunk },
-    } as unknown as SessionEvent)
+    })
 
     state = definition.apply(state, {
       type: 'step/start',
       seq: ++seq,
       time: 1,
       data: { turn: 1, step: 1 },
-    } as unknown as SessionEvent)
+    })
     state = definition.apply(state, event(100, { type: 'text-delta', index: 0, text: 'abcd' }))
     const streamed = definition.wire.view(state)
     expect(streamed.tokensPerSecond).toBeGreaterThan(0)
@@ -197,13 +308,13 @@ describe('liveTokenUsage projection', () => {
     expect(corrected.tokensPerSecond).toBe(streamed.tokensPerSecond)
     expect(corrected.peakTokensPerSecond).toBe(streamed.peakTokensPerSecond)
 
-    let usageOnly = definition.init()
+    let usageOnly = initialState(definition)
     usageOnly = definition.apply(usageOnly, {
       type: 'step/start',
       seq: ++seq,
       time: 1,
       data: { turn: 1, step: 1 },
-    } as unknown as SessionEvent)
+    })
     usageOnly = definition.apply(usageOnly, {
       type: 'assistant/chunk',
       seq: ++seq,
@@ -213,7 +324,7 @@ describe('liveTokenUsage projection', () => {
         step: 1,
         chunk: { type: 'usage', usage: { inputTokens: 1, outputTokens: 12_625 } },
       },
-    } as unknown as SessionEvent)
+    })
     const usageOnlyView = definition.wire.view(usageOnly)
     expect(usageOnlyView.tokensPerSecond).toBeUndefined()
     expect(usageOnlyView.peakTokensPerSecond).toBeUndefined()
@@ -225,7 +336,7 @@ describe('liveTokenUsage projection', () => {
       undefined,
       false,
     )
-    const view = definition.wire.view(definition.init())
+    const view = definition.wire.view(initialState(definition))
     expect(view.estimatedCost).toBeUndefined()
     expect(view.costCurrency).toBeUndefined()
     expect(view.pricePeriod).toBeUndefined()
@@ -234,22 +345,18 @@ describe('liveTokenUsage projection', () => {
   it('keeps a usage-exact output exact against later output deltas', async () => {
     const { ctx, session } = await harness()
     session.append('step/start', { turn: 1, step: 1 })
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'abcd' },
-    })
-    expect(projected(ctx, session)).toMatchObject({ estimated: true })
+    const replay = await replayStream(session)
+    replay.push({ type: 'text-delta', index: 0, text: 'abcd' })
+    expect(replay.view()).toMatchObject({ estimated: true })
 
-    usageChunk(session, { inputTokens: 5, outputTokens: 30 })
-    expect(projected(ctx, session)).toMatchObject({ outputTokens: 30, estimated: false })
+    const usage = { inputTokens: 5, outputTokens: 30 }
+    replay.push({ type: 'usage', usage })
+    expect(replay.view()).toMatchObject({ outputTokens: 30, estimated: false })
 
     // A trailing output delta after the exact usage must not re-estimate it.
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'extra' },
-    })
+    replay.push({ type: 'text-delta', index: 0, text: 'extra' })
+    commitResponse(session, firstStep, replay.stream, 'abcdextra')
+    expect(projected(ctx, session)).toEqual(replay.view())
     expect(projected(ctx, session)).toMatchObject({ outputTokens: 30, estimated: false })
   })
 
@@ -259,15 +366,11 @@ describe('liveTokenUsage projection', () => {
     const { ctx, session } = await harness()
     session.append('step/start', { turn: 1, step: 1 })
     vi.setSystemTime(2_000)
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'abcd' },
-    })
+    const stream = new AssistantStreamAccumulator()
+    stream.push({ time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'abcd' } })
     vi.setSystemTime(3_000)
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'efgh' },
-    })
+    stream.push({ time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'efgh' } })
+    commitResponse(session, firstStep, stream, 'abcdefgh')
     // 10 estimated tokens over the 1s window.
     session.append('step/end', { turn: 1, step: 1 })
     expect(projected(ctx, session).tokensPerSecond).toBe(10)
@@ -285,26 +388,14 @@ describe('liveTokenUsage projection', () => {
     const { ctx, session, ledgerFilePath } = await harness()
     const { LedgerStore } = await import('../src/ledger-store.ts')
     session.append('step/start', { turn: 1, step: 1 })
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'discarded' },
-    })
+    commitAttempt(session, firstStep, 'discarded')
     session.append('step/end', { turn: 1, step: 1 })
 
     session.append('step/start', { turn: 1, step: 1 })
-    usageChunk(session, { inputTokens: 20, outputTokens: 5, cacheReadTokens: 80 })
-    session.append('assistant/message', {
-      turn: 1,
-      step: 1,
-      message: createMessage({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'done' }],
-        source: { kind: 'model', provider: 'mock', model: 'mock' },
-      }),
-      stream: [],
-      usage: { inputTokens: 20, outputTokens: 5, cacheReadTokens: 80 },
-    }, { surfaceOp: 'append' })
+    const usage = { inputTokens: 20, outputTokens: 5, cacheReadTokens: 80 }
+    const stream = new AssistantStreamAccumulator()
+    stream.push({ time: Date.now(), chunk: { type: 'usage', usage } })
+    commitResponse(session, firstStep, stream, 'done', usage)
     session.append('step/end', { turn: 1, step: 1 })
     expect(projected(ctx, session)).toMatchObject({
       uncachedInputTokens: 20,
@@ -314,11 +405,7 @@ describe('liveTokenUsage projection', () => {
     })
 
     session.append('step/start', { turn: 2, step: 1 })
-    session.append('assistant/chunk', {
-      turn: 2,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'partial' },
-    })
+    commitAttempt(session, { turn: 2, step: 1 }, 'partial')
     session.append('step/end', { turn: 2, step: 1 })
     session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
     expect(projected(ctx, session)).toMatchObject({
@@ -347,76 +434,41 @@ describe('liveTokenUsage projection', () => {
     session.append('system/message', {
       turn: 1,
       step: 1,
-      message: createSystemMessage('abcd', 'live-stats-test'),
+      message: createSystemMessage('abcd'),
     }, { surfaceOp: 'append' })
     // A header arriving mid-step refreshes the input estimate.
     session.append('request/header', {
       header: { config: { provider: 'mock', model: 'mock' } },
       reason: 'change',
     })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'reasoning-delta', index: 0, text: 'th' },
-    })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'reasoning-delta', index: 0, text: 'ink' },
-    })
+    const replay = await replayStream(session)
+    replay.push({ type: 'reasoning-delta', index: 0, text: 'th' })
+    replay.push({ type: 'reasoning-delta', index: 0, text: 'ink' })
     // Empty deltas never create or extend blocks.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'text-delta', index: 0, text: '' },
-    })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'reasoning-delta', index: 0, text: '' },
-    })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'tool-call-delta', index: 1, id: 'call_1' as ToolCallId, argumentsDelta: '' },
-    })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'tool-call-delta', index: 1, id: 'call_1' as ToolCallId, name: 'bash', argumentsDelta: '{}' },
-    })
+    replay.push({ type: 'text-delta', index: 0, text: '' })
+    replay.push({ type: 'reasoning-delta', index: 0, text: '' })
+    replay.push({ type: 'tool-call-delta', index: 1, id: ToolCallId('call_1'), argumentsDelta: '' })
+    replay.push({ type: 'tool-call-delta', index: 1, id: ToolCallId('call_1'), name: 'bash', argumentsDelta: '{}' })
     // A nameless continuation extends the existing tool-call block.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'tool-call-delta', index: 1, id: 'call_1' as ToolCallId, argumentsDelta: ' more' },
-    })
+    replay.push({ type: 'tool-call-delta', index: 1, id: ToolCallId('call_1'), argumentsDelta: ' more' })
     // A nameless delta on a fresh index prices with zero name characters.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'tool-call-delta', index: 4, id: 'call_2' as ToolCallId, argumentsDelta: 'x' },
-    })
+    replay.push({ type: 'tool-call-delta', index: 4, id: ToolCallId('call_2'), argumentsDelta: 'x' })
     // Block-start chunks are inert for estimation.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'block-start', index: 0, blockType: 'text' },
-    })
+    replay.push({ type: 'block-start', index: 0, blockType: 'text' })
     // A settled block pins its exact estimate.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'block-end', index: 0, block: { type: 'text', text: 'fixed' } },
-    })
+    replay.push({ type: 'block-end', index: 0, block: { type: 'text', text: 'fixed' } })
     // A chunk landing past a gap leaves the gap blocks unpriced.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'text-delta', index: 3, text: 'tail' },
-    })
-    expect(projected(ctx, session)).toMatchObject({
+    replay.push({ type: 'text-delta', index: 3, text: 'tail' })
+    expect(replay.view()).toMatchObject({
       uncachedInputTokens: 5,
       estimated: true,
     })
-    const outputTokens = projected(ctx, session).outputTokens
+    const outputTokens = replay.view().outputTokens
     expect(outputTokens).toBeGreaterThan(0)
 
     // Provider usage without cache-read reporting fills the buckets from scratch.
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'usage', usage: { inputTokens: 7, outputTokens: 2 } },
-    })
-    expect(projected(ctx, session)).toMatchObject({
+    replay.push({ type: 'usage', usage: { inputTokens: 7, outputTokens: 2 } })
+    expect(replay.view()).toMatchObject({
       uncachedInputTokens: 7,
       outputTokens: 2,
       cacheReadTokens: 0,
@@ -433,8 +485,9 @@ describe('liveTokenUsage projection', () => {
         content: [{ type: 'text', text: 'settled' }],
         source: { kind: 'model', provider: 'mock', model: 'mock' },
       }),
-      stream: [],
+      stream: [...replay.stream.snapshot()],
     }, { surfaceOp: 'append' })
+    expect(projected(ctx, session)).toEqual(replay.view())
     expect(projected(ctx, session).tokensPerSecond).toBeGreaterThan(0)
   })
 
@@ -450,7 +503,7 @@ describe('liveTokenUsage projection', () => {
     expect(projected(ctx, session).tokensPerSecond).toBeUndefined()
 
     session.append('step/start', { turn: 2, step: 1 })
-    usageChunk(session, { inputTokens: 5, outputTokens: 0, cacheReadTokens: 0 })
+    commitUsage(session, { turn: 2, step: 1 }, { inputTokens: 5, outputTokens: 0, cacheReadTokens: 0 })
     session.append('step/end', { turn: 2, step: 1 })
     expect(projected(ctx, session)).toMatchObject({
       uncachedInputTokens: 5,
@@ -462,20 +515,14 @@ describe('liveTokenUsage projection', () => {
   it('views during an active step, replacing same-step and keeping other-step estimates', async () => {
     const { ctx, session } = await harness()
     session.append('step/start', { turn: 1, step: 1 })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'first' },
-    })
+    commitAttempt(session, firstStep, 'first')
     session.append('step/end', { turn: 1, step: 1 })
     expect(projected(ctx, session).estimated).toBe(true)
 
     // A retry of the same step: the view replaces the settled estimate.
     session.append('step/start', { turn: 1, step: 1 })
     expect(projected(ctx, session)).toMatchObject({ estimated: true })
-    session.append('assistant/chunk', {
-      turn: 1, step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'retry' },
-    })
+    commitAttempt(session, firstStep, 'retry')
     expect(projected(ctx, session)).toMatchObject({
       uncachedInputTokens: 0,
       estimated: true,
@@ -512,7 +559,7 @@ describe('liveTokenUsage projection', () => {
       turn: 1,
       step: 1,
       message: createToolResultMessage({
-        callId: 'call_1' as ToolCallId,
+        callId: ToolCallId('call_1'),
         content: [{ type: 'text', text: 'abcd' }],
         isError: false,
       }),
@@ -548,9 +595,9 @@ describe('liveTokenUsage projection', () => {
     // One message (5 chars → 2 + 4 + 4): the replaced pair is gone.
     expect(projected(ctx, session).uncachedInputTokens).toBe(10)
 
-    const definition = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
-    let state = definition.init()
-    const append = (text: string, surfaceOp: unknown): void => {
+    const definition: ArchiveReader = createLiveTokenUsageProjectionDefinition(resolveEstimatorConfig({}))
+    let state = initialState(definition)
+    const append = (text: string, surfaceOp: ArchivedSurfaceOp): void => {
       state = definition.apply(state, {
         type: 'user/message',
         seq: 1,
@@ -560,7 +607,7 @@ describe('liveTokenUsage projection', () => {
           source: { kind: 'user' },
         }),
         surfaceOp,
-      } as unknown as SessionEvent)
+      })
     }
     append('one', 'append')
     expect(() => { append('bad', { op: 'replace', startSeq: 5, endSeq: 2 }) }).not.toThrow()
@@ -573,6 +620,7 @@ describe('liveTokenUsage projection', () => {
     // The defaults the harness fold resolves from resolveEstimatorConfig({}).
     const spec = { charsPerToken: 4, blockOverhead: 4, roleOverhead: 4 }
     session.append('step/start', { turn: 1, step: 1 })
+    const replay = await replayStream(session)
 
     // Reference reimplementation of the previous algorithm: a sparse array of
     // blocks rescaned at every checkpoint with the same estimator formulas.
@@ -670,7 +718,7 @@ describe('liveTokenUsage projection', () => {
         chunk = {
           type: 'tool-call-delta',
           index,
-          id: `call_${callId++}` as ToolCallId,
+          id: ToolCallId(`call_${callId++}`),
           ...(kind < 0.4 ? { name: NAMES[Math.floor(random() * NAMES.length)] } : {}),
           argumentsDelta: kind >= 0.2 && kind < 0.9 ? textOf(Math.floor(random() * 50)) : '',
         }
@@ -682,30 +730,34 @@ describe('liveTokenUsage projection', () => {
         chunk = { type: 'finish', reason: { kind: 'stop' } }
       }
       refApply(chunk)
-      session.append('assistant/chunk', { turn: 1, step: 1, chunk })
+      replay.push(chunk)
       if ((eventIndex + 1) % 500 === 0) {
-        expect(projected(ctx, session).outputTokens).toBe(refOutputTokens())
+        expect(replay.view().outputTokens).toBe(refOutputTokens())
       }
     }
+    session.append('assistant/attempt', { ...firstStep, stream: [...replay.stream.snapshot()] })
+    expect(projected(ctx, session)).toEqual(replay.view())
     expect(projected(ctx, session).outputTokens).toBe(refOutputTokens())
     expect(projected(ctx, session).outputTokens).toBeGreaterThan(0)
   })
 
   it('keeps a stable blocks reference across in-place deltas and drops replaced surface seqs', () => {
     const spec = resolveEstimatorConfig({})
-    const definition = createLiveTokenUsageProjectionDefinition(spec)
-    const chunkEvent = (chunk: unknown, time: number): SessionEvent => ({
+    const definition: ArchiveReader = createLiveTokenUsageProjectionDefinition(spec)
+    const chunkEvent = (chunk: StreamChunk, time: number): ArchivedRecord => ({
+      seq: time,
       type: 'assistant/chunk',
       time,
       data: { turn: 1, step: 1, chunk },
-    } as unknown as SessionEvent)
+    })
 
-    let state = definition.init()
+    let state = initialState(definition)
     state = definition.apply(state, {
       type: 'step/start',
+      seq: 1,
       time: 1,
       data: { turn: 1, step: 1 },
-    } as unknown as SessionEvent)
+    })
     const active = state.active
     if (active === null) throw new Error('active step is absent')
     expect(active.pricedTokens).toBe(0)
@@ -732,7 +784,7 @@ describe('liveTokenUsage projection', () => {
     state = definition.apply(state, chunkEvent({ type: 'reasoning-delta', index: 7, text: 'think' }, 5))
     expect(state.active?.blocks).toBe(blocks)
     state = definition.apply(state, chunkEvent({
-      type: 'tool-call-delta', index: 7, id: 'call_1' as ToolCallId, name: 'bash', argumentsDelta: '{}',
+      type: 'tool-call-delta', index: 7, id: ToolCallId('call_1'), name: 'bash', argumentsDelta: '{}',
     }, 6))
     expect(state.active?.blocks).toBe(blocks)
     state = definition.apply(state, chunkEvent({
@@ -741,7 +793,7 @@ describe('liveTokenUsage projection', () => {
     expect(state.active?.blocks).toBe(blocks)
     // A kind switch on an occupied slot re-prices without recounting blocks.
     state = definition.apply(state, chunkEvent({
-      type: 'tool-call-delta', index: 7, id: 'call_2' as ToolCallId, argumentsDelta: 'x',
+      type: 'tool-call-delta', index: 7, id: ToolCallId('call_2'), argumentsDelta: 'x',
     }, 8))
     expect(state.active?.blocks).toBe(blocks)
     expect(state.active?.pricedBlocks).toBe(2)
@@ -764,7 +816,7 @@ describe('liveTokenUsage projection', () => {
     expect(final.pricedTokens + spec.roleOverhead).toBe(rescan())
 
     // Surface replaces drop the replaced seqs and keep only the new entry.
-    const surfaceEvent = (seq: number, text: string, surfaceOp: unknown): SessionEvent => ({
+    const surfaceEvent = (seq: number, text: string, surfaceOp: ArchivedSurfaceOp): ArchivedRecord => ({
       type: 'user/message',
       seq,
       time: 1,
@@ -773,8 +825,8 @@ describe('liveTokenUsage projection', () => {
         source: { kind: 'user' },
       }),
       surfaceOp,
-    } as unknown as SessionEvent)
-    state = definition.init()
+    })
+    state = initialState(definition)
     state = definition.apply(state, surfaceEvent(1, 'one', 'append'))
     state = definition.apply(state, surfaceEvent(2, 'two', 'append'))
     state = definition.apply(state, surfaceEvent(3, 'three', { op: 'replace', startSeq: 1, endSeq: 2 }))
@@ -796,7 +848,7 @@ describe('liveTokenUsage projection', () => {
       seq: 5732,
       time: 2,
       data: { shadowedRange: { start: 906, end: 910 }, shadowedTokenCount: 3 },
-    } as unknown as SessionEvent)
+    })
     const beforePricedReplace = state.surfaceTokens
     state = definition.apply(state, surfaceEvent(5733, 'summary', { op: 'replace', startSeq: 906, endSeq: 910 }))
     expect(state.surfaceTokens).toBeGreaterThanOrEqual(0)
@@ -937,7 +989,7 @@ describe('ledger bridge', () => {
     const { LedgerStore } = await import('../src/ledger-store.ts')
     try {
       session.append('step/start', { turn: 1, step: 1 })
-      usageChunk(session, { inputTokens: 12, outputTokens: 8, cacheReadTokens: 5, cacheWriteTokens: 2, reasoningTokens: 3 })
+      commitUsage(session, firstStep, { inputTokens: 12, outputTokens: 8, cacheReadTokens: 5, cacheWriteTokens: 2, reasoningTokens: 3 })
       session.append('step/end', { turn: 1, step: 1 })
       const recorded = () => new LedgerStore({ filePath: ledgerFilePath }).getSummary()
       expect(recorded()).toMatchObject({
@@ -945,8 +997,12 @@ describe('ledger bridge', () => {
         usageCoverage: { providerTokens: 27, estimatedTokens: 0, unclassifiedTokens: 0, reasoningTokens: 3 },
       })
       session.append('step/start', { turn: 1, step: 2 })
-      session.append('assistant/chunk', { turn: 1, step: 2, chunk: { type: 'text-delta', index: 0, text: 'estimated without usage' } })
-      session.append('assistant/chunk', { turn: 1, step: 2, chunk: { type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } } })
+      const stream = new AssistantStreamAccumulator()
+      const text = 'estimated without usage'
+      const empty = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+      stream.push({ time: Date.now(), chunk: { type: 'text-delta', index: 0, text } })
+      stream.push({ time: Date.now(), chunk: { type: 'usage', usage: empty } })
+      commitResponse(session, { turn: 1, step: 2 }, stream, text, empty)
       session.append('step/end', { turn: 1, step: 2 })
       const summary = recorded()
       expect(summary.totalTokens).toBeGreaterThan(27)
@@ -963,7 +1019,7 @@ describe('ledger bridge', () => {
     const { ctx, session, ledgerFilePath } = await harness(config)
     const settle = (step: number) => {
       session.append('step/start', { turn: 1, step })
-      session.append('assistant/chunk', { turn: 1, step, chunk: { type: 'usage', usage: { inputTokens: 3, outputTokens: 5 } } })
+      commitUsage(session, { turn: 1, step }, { inputTokens: 3, outputTokens: 5 })
       session.append('step/end', { turn: 1, step })
     }
     try {
@@ -980,7 +1036,7 @@ describe('ledger bridge', () => {
       await new Promise(resolve => setImmediate(resolve))
       session.append('step/start', { turn: 1, step: 3 })
       expect(existsSync(ledgerFilePath)).toBe(false)
-      session.append('assistant/chunk', { turn: 1, step: 3, chunk: { type: 'usage', usage: { inputTokens: 3, outputTokens: 5 } } })
+      commitUsage(session, { turn: 1, step: 3 }, { inputTokens: 3, outputTokens: 5 })
       session.append('step/end', { turn: 1, step: 3 })
       const persisted = readFileSync(ledgerFilePath, 'utf8')
       expect(persisted).not.toContain(`${session.id}:1:1`)
@@ -1006,7 +1062,7 @@ describe('ledger bridge', () => {
       })
       for (const step of [1, 2]) {
         session.append('step/start', { turn: 1, step })
-        session.append('assistant/chunk', { turn: 1, step, chunk: { type: 'usage', usage: { inputTokens: 3, outputTokens: 5 } } })
+        commitUsage(session, { turn: 1, step }, { inputTokens: 3, outputTokens: 5 })
         session.append('step/end', { turn: 1, step })
       }
       const persisted = readFileSync(ledgerFilePath, 'utf8')
@@ -1021,7 +1077,7 @@ describe('ledger bridge', () => {
       // The replacement fold also catches up without recording either step twice.
       expect(projected(ctx, session)).toMatchObject({ uncachedInputTokens: 6, outputTokens: 10 })
       session.append('step/start', { turn: 1, step: 3 })
-      session.append('assistant/chunk', { turn: 1, step: 3, chunk: { type: 'text-delta', index: 0, text: 'abcdefgh' } })
+      commitAttempt(session, { turn: 1, step: 3 }, 'abcdefgh')
       expect(projected(ctx, session).outputTokens).toBe(changed ? 22 : 20)
       expect(new LedgerStore({ filePath: ledgerFilePath }).getSummary().todayTurns).toBe(2)
     } finally {
@@ -1039,10 +1095,7 @@ describe('ledger bridge', () => {
       })
       for (const step of [1, 2]) {
         session.append('step/start', { turn: 1, step })
-        session.append('assistant/chunk', {
-          turn: 1, step,
-          chunk: { type: 'usage', usage: { inputTokens: 3, outputTokens: 5 } },
-        })
+        commitUsage(session, { turn: 1, step }, { inputTokens: 3, outputTokens: 5 })
         session.append('step/end', { turn: 1, step })
       }
       // No yield between plugin readiness and settlement; both must already
@@ -1072,32 +1125,23 @@ describe('ledger bridge', () => {
     session.append('system/message', {
       turn: 1,
       step: 1,
-      message: createSystemMessage('abcd', 'live-stats-test'),
+      message: createSystemMessage('abcd'),
     }, { surfaceOp: 'append' })
     session.append('request/header', {
       header: { config: { provider: 'deepseek', model: 'deepseek-chat' } },
       reason: 'initial',
     })
     vi.setSystemTime(2_000)
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'text-delta', index: 0, text: 'abcd' },
-    })
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 1,
-      chunk: { type: 'usage', usage: { inputTokens: 20, outputTokens: 30, cacheReadTokens: 80 } },
-    })
+    const stream = new AssistantStreamAccumulator()
+    const usage = { inputTokens: 20, outputTokens: 30, cacheReadTokens: 80 }
+    stream.push({ time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'abcd' } })
+    stream.push({ time: Date.now(), chunk: { type: 'usage', usage } })
+    commitResponse(session, firstStep, stream, 'abcd', usage)
     vi.setSystemTime(3_000)
     session.append('step/end', { turn: 1, step: 1 })
     // Streaming noise for the next step must not re-record the settled one.
     session.append('step/start', { turn: 1, step: 2 })
-    session.append('assistant/chunk', {
-      turn: 1,
-      step: 2,
-      chunk: { type: 'text-delta', index: 0, text: 'xy' },
-    })
+    commitAttempt(session, { turn: 1, step: 2 }, 'xy')
 
     const { LedgerStore } = await import('../src/ledger-store.ts')
     const summary = new LedgerStore({ filePath: ledgerFilePath }).getSummary()

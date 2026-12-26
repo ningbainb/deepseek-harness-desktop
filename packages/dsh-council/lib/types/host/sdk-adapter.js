@@ -27,10 +27,29 @@ export function makeCouncilModel(ctx, invocation) {
     const selected = invocation.agent.model.current();
     let ordinal = 0;
     return async (request) => {
+        request.signal.throwIfAborted();
         const current = ordinal++;
         let usage;
+        let recorded = false;
+        function recordUsage() {
+            if (recorded || !usage)
+                return;
+            try {
+                const meter = ctx.get(councilUsageService, false);
+                if (!meter)
+                    return;
+                recorded = true;
+                meter.record({
+                    ...usage, model: request.route.model,
+                    dedupeKey: sessionId + ':council:' + invocation.commandId + ':' + current,
+                });
+            }
+            catch { /* A usage-store error does not discard an answer. */ }
+        }
         let text = '';
         let finished = false;
+        // A stalled iterator may never reach finally after the round times out.
+        request.signal.addEventListener('abort', recordUsage, { once: true });
         try {
             for await (const chunk of llm.stream({
                 ...request.route,
@@ -44,8 +63,13 @@ export function makeCouncilModel(ctx, invocation) {
                 sessionId,
                 purpose: 'community-council',
             })) {
-                if (chunk.type === 'usage')
-                    usage = chunk.usage;
+                if (chunk.type === 'usage') {
+                    const sample = chunk.usage;
+                    // Some adapters emit a zero-filled trailer after an actual receipt.
+                    if (sample.inputTokens || sample.outputTokens || sample.cacheReadTokens || sample.cacheWriteTokens) {
+                        usage = { ...sample };
+                    }
+                }
                 request.signal.throwIfAborted();
                 if (chunk.type === 'text-delta') {
                     text += chunk.text;
@@ -66,15 +90,8 @@ export function makeCouncilModel(ctx, invocation) {
             return text;
         }
         finally {
-            try {
-                const meter = ctx.get(councilUsageService, false);
-                if (usage && meter)
-                    meter.record({
-                        ...usage, model: request.route.model,
-                        dedupeKey: sessionId + ':council:' + invocation.commandId + ':' + current,
-                    });
-            }
-            catch { /* A usage-store error does not discard an answer. */ }
+            request.signal.removeEventListener('abort', recordUsage);
+            recordUsage();
         }
     };
 }

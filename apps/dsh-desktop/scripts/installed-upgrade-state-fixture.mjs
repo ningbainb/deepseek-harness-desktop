@@ -8,6 +8,7 @@ import { parseDocument } from 'yaml'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
+import { composerInputSelector } from './native-session-navigation-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -334,7 +335,7 @@ export async function createInstalledUpgradeFixture() {
           const forbiddenTexts = sessions.filter(other => other.id !== session.id).flatMap(other => [other.userText, other.replyText])
           fixture.expectChat({ phase, prompt, replyText, originalUserText: session.userText, originalReplyText: session.replyText, forbiddenTexts })
           const before = calls.length
-          const composer = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])').first()
+          const composer = page.locator(composerInputSelector).first()
           await composer.waitFor({ state: 'visible', timeout: 60_000 })
           await composer.fill(prompt)
           await page.getByRole('button', { name: /^(?:发送消息|Send message)$/u }).click()

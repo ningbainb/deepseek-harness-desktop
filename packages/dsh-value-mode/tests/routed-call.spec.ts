@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createRouteReasoningCache, selectRoutedModel } from '../src/core/routed-call.ts'
 
 type LlmRuntime = Parameters<typeof createRouteReasoningCache>[0]
@@ -43,6 +43,31 @@ describe('Value Mode destination model selection', () => {
     const cache = createRouteReasoningCache(llm)
     await cache.warm(route)
     expect(selectRoutedModel(source, { ...route, reasoningEffort: 'max' }, cache.read(route))).toEqual(route)
+  })
+
+  it('bounds a shared lookup even if the resolver ignores abort and replies after a newer result', async () => {
+    vi.useFakeTimers()
+    const late = Promise.withResolvers<{ reasoning: Reasoning }>()
+    const resolveModelInfo = vi.fn().mockReturnValueOnce(late.promise).mockResolvedValue({ reasoning: reasoning('low') })
+    const cache = createRouteReasoningCache({ resolveModelInfo } as unknown as LlmRuntime)
+    try {
+      const done = vi.fn()
+      const first = cache.warm(route)
+      void first.then(done)
+      expect(cache.warm(route)).toBe(first)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(done).toHaveBeenCalledOnce()
+      expect(resolveModelInfo.mock.calls[0]![2].aborted).toBe(true)
+      expect(cache.read(route)).toBeUndefined()
+      await cache.warm(route)
+      expect(resolveModelInfo).toHaveBeenCalledTimes(2)
+      late.resolve({ reasoning: reasoning('high') })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(cache.read(route)).toEqual(reasoning('low'))
+    } finally {
+      late.resolve({ reasoning: reasoning('high') })
+      vi.useRealTimers()
+    }
   })
 
   it('does not reuse a capability result from before an adapter update', async () => {

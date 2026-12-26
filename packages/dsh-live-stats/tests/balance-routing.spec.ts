@@ -15,6 +15,26 @@ function fixture(providers = { relay: { baseURL: 'https://relay.example/v1', api
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers() })
 
 describe('selected provider routing and security', () => {
+  it.each([401, 429, 503])('evicts only the refreshed account after HTTP %i even with a fresh cache', async status => {
+    const { service, keys } = fixture()
+    const route = { provider: 'relay', model: 'flash' }
+    const reply = (amount: string) => json({ ...official, balance_infos: [{ ...official.balance_infos[0], total_balance: amount }] })
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(reply('12'))
+      .mockResolvedValueOnce(reply('7')).mockResolvedValueOnce(json({}, status)).mockResolvedValueOnce(reply('4'))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(service.getBalance(false, route)).resolves.toMatchObject({ totalBalance: '12' })
+    keys.RELAY_KEY = 'second-account'
+    await expect(service.getBalance(false, route)).resolves.toMatchObject({ totalBalance: '7' })
+    keys.RELAY_KEY = 'relay-secret'
+    await expect(service.getBalance(true, route)).resolves.toMatchObject({ ok: false, totalBalance: '--' })
+    keys.RELAY_KEY = 'second-account'
+    await expect(service.getBalance(false, route)).resolves.toMatchObject({ totalBalance: '7' })
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    keys.RELAY_KEY = 'relay-secret'
+    await expect(service.getBalance(false, { ...route, model: 'pro' })).resolves.toMatchObject({ totalBalance: '4', modelName: 'pro' })
+    expect(fetcher).toHaveBeenCalledTimes(4)
+  })
+
   it('uses the selected relay, its own key and a provider-isolated cache', async () => {
     const { service, keys } = fixture()
     const fetcher = vi.fn(async () => json(official))
@@ -105,6 +125,68 @@ describe('selected provider routing and security', () => {
     vi.stubGlobal('fetch', fetcher)
     await expect(service.getBalance(false, { provider: 'relay', model: 'flash' })).resolves.toMatchObject({ ok: true, totalBalance: '8', source: 'relay-quota' })
     expect(fetcher.mock.calls.every(call => call[0].startsWith('https://relay.example/'))).toBe(true)
+  })
+
+  it.each([401, 403, 429, 503])('does not probe v1 billing when a fast 404 races a slower HTTP %i', async status => {
+    for (const failure of ['usage', 'subscription']) {
+      const { service } = fixture()
+      const fetcher = vi.fn(async (url: string) => {
+        if (url.includes('/v1/dashboard/')) return url.endsWith('/subscription')
+          ? json({ object: 'billing_subscription', hard_limit_usd: 20 }) : json({ object: 'list', total_usage: 100 })
+        if (url.endsWith('/dashboard/billing/' + failure)) {
+          await new Promise<void>(resolve => setImmediate(resolve))
+          return json({}, status)
+        }
+        return json({}, 404)
+      })
+      vi.stubGlobal('fetch', fetcher)
+      const result = await service.getBalance(false, { provider: 'relay', model: 'flash' })
+      expect(result).toMatchObject({ ok: false, totalBalance: '--' })
+      expect(result.error).toContain(status === 429 ? '查询过于频繁' : status === 503 ? '服务商暂时不可用' : '拒绝余额查询')
+      expect(fetcher).toHaveBeenCalledTimes(4)
+      expect(fetcher.mock.calls.some(([url]) => url.includes('/v1/dashboard/'))).toBe(false)
+    }
+  })
+
+  it('aborts an unfinished sibling promptly when a hard billing error arrives first', async () => {
+    vi.useFakeTimers()
+    const { service } = fixture()
+    const cancelled = vi.fn()
+    const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith('/dashboard/billing/subscription')) return new Promise<Response>((_resolve, reject) => {
+        options.signal?.addEventListener('abort', () => {
+          cancelled()
+          reject(new Error('cancelled'))
+        }, { once: true })
+      })
+      return json({}, url.endsWith('/dashboard/billing/usage') ? 429 : 404)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const pending = service.getBalance(false, { provider: 'relay', model: 'flash' })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(cancelled).toHaveBeenCalledOnce()
+    expect(await pending).toMatchObject({ ok: false, error: expect.stringContaining('查询过于频繁') })
+    expect(fetcher).toHaveBeenCalledTimes(4)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['usage', 'subscription'])('falls back after a lone missing %s endpoint and releases its response body', async missing => {
+    const { service } = fixture()
+    const cancel = vi.fn()
+    const fetcher = vi.fn(async (url: string) => {
+      if (!url.includes('/dashboard/')) return json({}, 404)
+      if (url.endsWith('/' + missing) && !url.includes('/v1/dashboard/')) {
+        return new Response(new ReadableStream({ cancel }), { status: 404 })
+      }
+      return url.endsWith('/subscription') ? json({ object: 'billing_subscription', hard_limit_usd: 15 })
+        : json({ object: 'list', total_usage: 400 })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    await expect(service.getBalance(false, { provider: 'relay', model: 'flash' })).resolves.toMatchObject({
+      ok: true, totalBalance: '11', source: 'relay-quota',
+    })
+    expect(fetcher).toHaveBeenCalledTimes(6)
+    expect(cancel).toHaveBeenCalledOnce()
   })
 
   it('never presents an unlimited-key sentinel as a huge cash balance', async () => {

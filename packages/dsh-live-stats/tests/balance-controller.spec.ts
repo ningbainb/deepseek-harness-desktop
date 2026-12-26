@@ -62,7 +62,7 @@ describe('balance model selection lifecycle', () => {
   })
 
   it('does not request the default account while the native selected model is unresolved', async () => {
-    const fetcher = vi.fn(async () => json({})); vi.stubGlobal('fetch', fetcher)
+    const fetcher = vi.fn(async (_url: string) => json({})); vi.stubGlobal('fetch', fetcher)
     const controller = new BalanceController(); controller.setSelection(null)
     await controller.fetchBalance()
     expect(fetcher.mock.calls.map(call => call[0])).toEqual(['/api/live-stats/stats'])

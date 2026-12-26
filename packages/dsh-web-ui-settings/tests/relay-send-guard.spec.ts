@@ -3,13 +3,13 @@ import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client
 import type { ConversationController } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { deferred } from './deferred.ts'
-import { installRelaySendGuard, RELAY_SIGN_IN_REQUIRED_EVENT } from '../src/client/relay-send-guard.ts'
+import { installRelaySendGuard, readRelaySelection, RELAY_SIGN_IN_REQUIRED_EVENT } from '../src/client/relay-send-guard.ts'
 import type { RelayStatusResponse } from '../src/relay-protocol.ts'
 
 type Sender = Pick<ConversationController, 'sendSession'>
 const status: RelayStatusResponse = { ok: true, configured: false, profileConfigured: false, credentialConfigured: false, writable: true, modelCount: 0, models: [], firstRun: true }
 const disposers: Array<() => void> = []
-afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.restoreAllMocks() })
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function fixture(blank = true, provider?: string, defaultProvider?: string) {
   const state = { blank, next: provider ? { provider, model: 'fixture-model' } : null, default: defaultProvider ? { provider: defaultProvider, model: 'default-model' } : null }
@@ -88,6 +88,69 @@ it('preserves sends when the official directory is unavailable', async () => {
   expect(test.readStatus).not.toHaveBeenCalled()
 })
 
+it.each(['project-relay', 'official'])('uses the explicit %s selection immediately while the directory reconnects', async provider => {
+  const test = fixture(false, provider)
+  const pending = deferred<void>()
+  const load = vi.fn(() => pending.promise)
+  const directory = { store: { getSnapshot: () => ({ current: null }) }, load }
+  test.readSelection.mockImplementation(() => readRelaySelection(test.session, () => directory))
+  const accept = vi.fn()
+  try {
+    const result = await test.conversation.sendSession(test.session, 'draft', [], 'queue', undefined, accept)
+    expect(load).not.toHaveBeenCalled()
+    expect(result.kind).toBe(provider === 'project-relay' ? 'error' : 'success')
+    expect(test.original).toHaveBeenCalledTimes(provider === 'project-relay' ? 0 : 1)
+    expect(test.readStatus).toHaveBeenCalledTimes(provider === 'project-relay' ? 1 : 0)
+    expect(accept).not.toHaveBeenCalled()
+  } finally { pending.resolve() }
+})
+
+it('honors a newer explicit provider when a stale default finishes loading for the same session', async () => {
+  const test = fixture(true)
+  const pending = deferred<void>()
+  let current = test.state.default
+  const directory = { store: { getSnapshot: () => ({ current }) }, load: () => pending.promise }
+  test.readSelection.mockImplementation(() => readRelaySelection(test.session, () => directory))
+  const send = test.send()
+  test.state.next = { provider: 'official', model: 'chosen' }
+  current = { provider: 'project-relay', model: 'previous-default' }
+  pending.resolve()
+  expect(await send).toEqual({ kind: 'success' })
+  expect(test.readStatus).not.toHaveBeenCalled()
+  expect(test.required).not.toHaveBeenCalled()
+  expect(test.original).toHaveBeenCalledOnce()
+})
+
+it('keeps the rejected default draft when reconnect temporarily clears the directory selection', async () => {
+  const test = fixture(false, undefined, 'project-relay')
+  test.readSelection.mockResolvedValueOnce(test.state.default).mockResolvedValueOnce(null)
+  const accept = vi.fn()
+  const result = await test.conversation.sendSession(test.session, 'retain draft', [], 'queue', undefined, accept)
+  expect(result).toEqual({ kind: 'error', text: '暂未登录' })
+  expect(accept).not.toHaveBeenCalled()
+  expect(test.original).not.toHaveBeenCalled()
+  expect(test.required).toHaveBeenCalledOnce()
+})
+
+it('does not reuse access across sessions or dispatch a cancelled delayed selection', async () => {
+  const test = fixture(true)
+  const controller = new AbortController()
+  const pending = deferred<typeof test.state.next>()
+  test.readSelection.mockReturnValueOnce(pending.promise)
+  const cancelled = test.send(controller.signal)
+  controller.abort()
+  await expect(cancelled).rejects.toThrow()
+  test.state.next = { provider: 'project-relay', model: 'new' }
+  test.readStatus.mockResolvedValueOnce({ ...status, configured: true }).mockResolvedValueOnce(status)
+  const other = { ...test.session, sessionId: 'different-session' } as unknown as SessionFace
+  expect(await test.conversation.sendSession(other, 'separate request', [], 'queue')).toEqual({ kind: 'success' })
+  pending.resolve(test.state.next)
+  expect(await test.send()).toEqual({ kind: 'error', text: '暂未登录' })
+  expect(test.original).toHaveBeenCalledExactlyOnceWith(other, 'separate request', [], 'queue')
+  expect(test.readStatus).toHaveBeenCalledTimes(2)
+  expect(test.required).toHaveBeenCalledOnce()
+})
+
 it.each(['official', 'openai-codex', 'custom-provider'])('does not probe or block an explicit %s selection', async provider => {
   const test = fixture(true, provider)
   expect(await test.send()).toEqual({ kind: 'success' })
@@ -137,6 +200,26 @@ it('does not turn metadata failures into send failures', async () => {
   await test.send()
   expect(test.original).toHaveBeenCalledTimes(1)
   expect(test.required).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('keeps a draft during an account change unless the session explicitly left the relay (%s)', async switched => {
+  const test = fixture(false, 'project-relay')
+  test.dispose()
+  const post = vi.fn(async () => {
+    if (switched) test.state.next = { provider: 'official', model: 'chosen' }
+    return Response.json({ ok: false, code: 'configuration-changed' }, { status: 409 })
+  })
+  vi.stubGlobal('fetch', post)
+  disposers.push(installRelaySendGuard(test.conversation, document, (key?: string) => key ?? 'notSignedIn'))
+  const accept = vi.fn()
+  const attachments = ['keep-local'] as unknown as Parameters<Sender['sendSession']>[2]
+  const result = await test.conversation.sendSession(test.session, 'draft for account A', attachments, 'queue', undefined, accept)
+  expect(result).toEqual(switched ? { kind: 'success' } : { kind: 'error', text: 'errorRelayChanged' })
+  expect(post).toHaveBeenCalledOnce()
+  expect(test.original).toHaveBeenCalledTimes(switched ? 1 : 0)
+  expect(test.required).not.toHaveBeenCalled()
+  expect(accept).not.toHaveBeenCalled()
+  expect(attachments).toEqual(['keep-local'])
 })
 
 it('respects a model switch while checking access', async () => {

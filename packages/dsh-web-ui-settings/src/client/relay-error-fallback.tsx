@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { ISessions, SessionBinding, SessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
   RELAY_PREFERRED_MODEL_ID,
   RELAY_PROVIDER_ID,
@@ -8,7 +7,8 @@ import {
   type RelayStatusResponse,
 } from '../relay-protocol.ts'
 import type { RelayLocaleKey } from './locales.ts'
-import { postRelay } from './relay-client.ts'
+import { postRelay, relayConfigurationChanged } from './relay-client.ts'
+import { subscribeSessionTurnErrors } from './relay-auth-failures.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
 import { Button } from './settings-sdk-adapter.ts'
 import css from './relay-onboarding.module.css'
@@ -60,9 +60,10 @@ function messageKeyFor(kind: FallbackErrorKind): RelayLocaleKey {
 }
 
 interface BannerState {
-  sessionId: SessionBinding['sessionId']
+  binding: SessionBinding
   kind: FallbackErrorKind
   switched: boolean
+  error?: RelayLocaleKey
 }
 
 function RelayErrorFallbackBanner({
@@ -81,7 +82,7 @@ function RelayErrorFallbackBanner({
   return (
     <div className={css.fallbackBanner} data-dsh-relay-fallback="true" role="status" aria-live="polite">
       <p className={css.fallbackCopy}>
-        {banner.switched ? t('fallbackSwitched') : t(messageKeyFor(banner.kind))}
+        {t(banner.error ?? (banner.switched ? 'fallbackSwitched' : messageKeyFor(banner.kind)))}
       </p>
       <div className={css.fallbackActions}>
         {!banner.switched && (
@@ -103,29 +104,6 @@ function RelayErrorFallbackBanner({
   )
 }
 
-function watchSessionErrors(
-  source: SessionEventSource,
-  onMatch: (kind: FallbackErrorKind) => void,
-): () => void {
-  let watermark = -1
-  let provider: string | undefined
-  const read = (notify: boolean) => {
-    for (const entry of source.getSnapshot().entries) {
-      if (entry.type !== 'event' || entry.event.seq <= watermark) continue
-      const event = entry.event
-      watermark = event.seq
-      if (event.type === 'request/context') provider = event.data.provider
-      if (event.type === 'request/header') provider = event.data.header.config.provider
-      if (notify && provider && provider !== RELAY_PROVIDER_ID && event.type === 'turn/end' && event.data.reason.kind === 'error') {
-        const kind = classifyFallbackError(event.data.reason.error as FallbackErrorLike)
-        if (kind !== null) onMatch(kind)
-      }
-    }
-  }
-  read(false)
-  return source.subscribe(() => read(true))
-}
-
 export function installRelayErrorFallback(
   sessions: ISessions,
   modelDirectories: FallbackModelDirectories,
@@ -143,128 +121,81 @@ export function installRelayErrorFallback(
   let current: BannerState | null = null
   let busy = false
   let autoHideTimer: ReturnType<typeof setTimeout> | undefined
-  const dismissedSessions = new Set<string>()
-  const watching = new Map<string, { binding: SessionBinding; dispose(): void }>()
+  const dismissed = new WeakSet<SessionBinding>()
 
-  const clearTimer = () => {
-    if (autoHideTimer !== undefined) {
-      clearTimeout(autoHideTimer)
-      autoHideTimer = undefined
-    }
-  }
-
-  const renderBanner = () => {
+  const show = (banner: BannerState | null, pending = false) => {
     if (disposed) return
-    if (current === null) {
-      root.render(null)
-      return
-    }
-    root.render(
-      <FallbackController
-        banner={current}
-        t={translate}
-        busy={busy}
-        onSwitch={handleSwitch}
-        onDismiss={handleDismiss}
-      />,
-    )
+    clearTimeout(autoHideTimer)
+    current = banner
+    busy = pending
+    root.render(banner && (
+      <RelayErrorFallbackBanner banner={banner} t={translate} busy={busy}
+        onSwitch={handleSwitch} onDismiss={handleDismiss} />
+    ))
   }
 
   const handleDismiss = () => {
-    clearTimer()
-    if (current !== null) dismissedSessions.add(String(current.sessionId))
-    current = null
-    busy = false
-    renderBanner()
+    if (current !== null) dismissed.add(current.binding)
+    show(null)
   }
 
   const handleSwitch = () => {
     if (disposed || busy || current === null) return
-    const targetSessionId = current.sessionId
-    busy = true
-    renderBanner()
+    const target = current
+    const { binding } = target
+    // A replacement can be visible through binding() before list notification.
+    const active = () => {
+      if (disposed || current !== target) return false
+      if (sessions.binding(binding.sessionId) === binding) return true
+      show(null)
+      return false
+    }
+    if (!active()) return
+    show(target, true)
+    const fail = (error: RelayLocaleKey) => {
+      if (active()) show({ ...target, error })
+    }
     void readStatus().then(async status => {
-      if (disposed) return
-      if (status.configured && status.sync?.error !== 'relay-auth' && status.models.length > 0) {
-        const preferred = status.models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? status.models[0]
-        await modelDirectories.directoryFor(targetSessionId).select({
+      if (!active()) return
+      if (!status.configured || status.sync?.error === 'relay-auth') {
+        show(null)
+        doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'error-fallback' } }))
+        return
+      }
+      const preferred = status.models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? status.models[0]
+      if (!preferred) return fail('errorNoModels')
+      try {
+        const result = await modelDirectories.directoryFor(binding.sessionId).select({
           provider: RELAY_PROVIDER_ID,
           model: preferred.id,
         })
-        if (disposed) return
-        current = { sessionId: targetSessionId, kind: current?.kind ?? 'rate-limit', switched: true }
-        busy = false
-        renderBanner()
-        clearTimer()
-        autoHideTimer = setTimeout(() => {
-          if (!disposed) {
-            current = null
-            renderBanner()
-          }
-        }, 4000)
-        return
+        if (!active()) return
+        // The SDK resolves a refused RemoteResult instead of rejecting.
+        if (result && typeof result === 'object' && 'ok' in result && result.ok === false) return fail('errorGeneric')
+      } catch {
+        return fail('errorGeneric')
       }
-      current = null
-      busy = false
-      renderBanner()
-      doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'error-fallback' } }))
-    }).catch(() => {
-      if (disposed) return
-      current = null
-      busy = false
-      renderBanner()
-      doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'error-fallback' } }))
-    })
+      show({ binding, kind: target.kind, switched: true })
+      autoHideTimer = setTimeout(() => show(null), 4000)
+    }).catch(reason => fail(relayConfigurationChanged(reason) ? 'errorRelayChanged' : 'errorLoad'))
   }
 
-  const reconcile = () => {
-    const state = sessions.list.getSnapshot()
-    for (const [id, watch] of watching) {
-      if (!state.byId[id as SessionBinding['sessionId']] || sessions.binding(watch.binding.sessionId) !== watch.binding) {
-        watch.dispose()
-        watching.delete(id)
-      }
-    }
-    for (const summary of Object.values(state.byId)) {
-      const key = String(summary.id)
-      const binding = sessions.binding(summary.id)
-      if (binding && !watching.has(key)) {
-        watching.set(key, {
-          binding,
-          dispose: watchSessionErrors(binding.eventSource, kind => {
-            if (disposed || dismissedSessions.has(key)) return
-            clearTimer()
-            busy = false
-            current = { sessionId: summary.id, kind, switched: false }
-            renderBanner()
-          }),
-        })
-      }
-    }
-  }
-
-  reconcile()
-  const unsubscribe = sessions.list.subscribe(reconcile)
+  const unsubscribe = subscribeSessionTurnErrors(sessions, {
+    onError(provider, error, binding) {
+      if (disposed || provider === RELAY_PROVIDER_ID || dismissed.has(binding)) return
+      const kind = classifyFallbackError(error)
+      if (kind !== null) show({ binding, kind, switched: false })
+    },
+    onRelease(binding) {
+      if (current?.binding === binding) show(null)
+    },
+  })
 
   return () => {
     disposed = true
-    clearTimer()
+    clearTimeout(autoHideTimer)
     unsubscribe()
-    for (const watch of watching.values()) watch.dispose()
-    watching.clear()
     root.unmount()
     container.remove()
   }
-}
-
-function FallbackController(props: {
-  banner: BannerState
-  t: Translate
-  busy: boolean
-  onSwitch: () => void
-  onDismiss: () => void
-}) {
-  const [, setMounted] = useState(true)
-  useEffect(() => () => setMounted(false), [])
-  return <RelayErrorFallbackBanner {...props} />
 }

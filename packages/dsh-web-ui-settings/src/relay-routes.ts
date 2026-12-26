@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from './host/private-json-response.ts'
-import { discardRelayBody, readRelayJson, RelayBodyLimitError } from './core/relay-response.ts'
+import { discardRelayBody, fetchRelayResponse, readRelayJson, RelayBodyLimitError } from './core/relay-response.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { credentialKeyScope, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
@@ -256,7 +256,7 @@ async function relayModels(
       signal.throwIfAborted()
       if (isRelayBlockedByStrictOffline(deps)) throw new RelayRouteError('offline-mode')
       try {
-        const response = await fetchImpl(RELAY_MODELS_URL, {
+        const response = await fetchRelayResponse(fetchImpl, RELAY_MODELS_URL, {
           method: 'GET',
           headers: { authorization: 'Bearer ' + apiKey, accept: 'application/json' },
           redirect: 'error',
@@ -427,6 +427,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   let configuring = false
   let disposed = false
   let sync: NonNullable<RelayStatusResponse['sync']> = { phase: 'idle' }
+  const credentialError = () => sync.error === 'relay-auth' || sync.error === 'credential-rollback-failed' ? sync.error : undefined
   let pendingRefresh: Promise<RelayConfigureResponse> | undefined
   let lastAttempt = 0
   const desktopV1 = new RelayDesktopV1Client(fetchImpl)
@@ -552,7 +553,8 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       if (disposed || configuring || ['starting', 'pending', 'connecting'].includes(connection.status().phase)) throw new RelayRouteError('busy')
       configuring = true
       lastAttempt = Date.now()
-      sync = { ...sync, phase: 'refreshing', error: undefined }
+      // A new catalog read does not reauthorize a previously rejected key.
+      sync = { ...sync, phase: 'refreshing', error: credentialError() }
       const { signal } = credentialScope
       try {
         const before = profileFromSettings(deps.settings)
@@ -577,7 +579,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         return { ok: true, modelCount: models.length, models }
       } catch (error) {
         if (signal.aborted) throw new RelayRouteError('configuration-changed')
-        sync = { ...sync, phase: 'failed', error: codeOf(error) }
+        sync = { ...sync, phase: 'failed', error: credentialError() ?? codeOf(error) }
         throw error
       } finally { configuring = false }
     })()
@@ -716,10 +718,15 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     }
 
     if (pathname === RELAY_STATUS_PATH) {
+      const { signal } = credentialScope
       refreshIfDue()
       const status = await statusOf(deps)
-      const configured = status.configured && sync.error !== 'relay-auth' && sync.error !== 'credential-rollback-failed'
-      writeJson(response, 200, { ...status, configured, firstRun: await isFirstRun(deps), sync })
+      const firstRun = await isFirstRun(deps)
+      if (disposed || signal.aborted) {
+        writeJson(response, 409, { ok: false, code: 'configuration-changed' })
+        return
+      }
+      writeJson(response, 200, { ...status, configured: status.configured && !credentialError(), firstRun, sync })
       return
     }
 
@@ -738,7 +745,13 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       return
     }
 
+    // A delayed configure or remove must not overwrite a newer login.
+    const { signal } = credentialScope
     const body = await readJson(request)
+    if (disposed || signal.aborted) {
+      writeJson(response, 409, { ok: false, code: 'configuration-changed' })
+      return
+    }
     if (body === undefined) {
       writeJson(response, 400, { ok: false, code: 'invalid-json' })
       return

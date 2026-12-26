@@ -96,6 +96,12 @@ export function createSessionUsage() {
   }
 }
 
+/** An ID can be reused when a host closes and reopens the same conversation. */
+export function isLiveSession(ctx: Context, session: Session): boolean {
+  const sessions = ctx.get('sessions' as never, false) as { get?(id: Session['id']): Session | undefined } | undefined
+  return sessions?.get?.(session.id) === session
+}
+
 function requireOwner(ctx: Context, exec: ToolRunContext): Agent {
   exec.signal.throwIfAborted()
   const registry = ctx.get('userScope' as never, false) as DesktopScopeService | undefined
@@ -103,9 +109,8 @@ function requireOwner(ctx: Context, exec: ToolRunContext): Agent {
   const scope = registry?.currentScope() ?? desktop
   const agent = exec.agent
   const session = agent?.session
-  const sessions = ctx.get('sessions' as never, false) as { get?(id: Session['id']): Session | undefined } | undefined
   if (!registry || !agent || !session || session.header.origin === 'subagent'
-    || sessions?.get?.(session.id) !== session
+    || !isLiveSession(ctx, session)
     || scope?.source !== 'desktop' || desktop?.principalId !== scope.principalId
     || !registry.canAccess(scope, { kind: 'session', sessionId: session.id }).allowed
     || !registry.visibleSessions(scope).some(entry => entry.sessionId === session.id && entry.createdByPrincipalId === scope.principalId)) {

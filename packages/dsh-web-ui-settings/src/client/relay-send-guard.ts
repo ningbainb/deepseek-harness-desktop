@@ -2,13 +2,15 @@ import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client
 import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ConversationController } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { RELAY_PROVIDER_ID, RELAY_STATUS_PATH, type RelayStatusResponse } from '../relay-protocol.ts'
-import { postRelay } from './relay-client.ts'
+import { postRelay, relayConfigurationChanged } from './relay-client.ts'
 
 export const RELAY_SIGN_IN_REQUIRED_EVENT = 'dsh-relay-sign-in-required'
 
 type ConversationSender = Pick<ConversationController, 'sendSession'>
+type DraftNotice = 'notSignedIn' | 'errorRelayChanged'
 
-// This check only offers sign-in guidance. The host enforces authorization.
+// The host enforces authorization. Retain drafts on a known rejection or
+// account change so a retry stays under the user's control.
 // Never hold a queued message for an unresponsive model directory or key vault.
 const PREFLIGHT_TIMEOUT_MS = 2_500
 
@@ -19,10 +21,26 @@ function selectionOf(session: SessionFace) {
   return (session.projections.faceOf('modelSelection').getSnapshot() as { readonly next: ModelSelection | null } | undefined)?.next
 }
 
+export async function readRelaySelection(
+  session: SessionFace,
+  directoryFor: () => { store: { getSnapshot(): { current: ModelSelection | null } }; load(): Promise<unknown> },
+): Promise<ModelSelection | null> {
+  // The SDK clears its catalog during reconnect. The session's own projection
+  // still determines the route and must outrank a stale or stalled default.
+  const explicit = selectionOf(session)
+  if (explicit) return explicit
+  const directory = directoryFor()
+  if (directory.store.getSnapshot().current === null) {
+    try { await directory.load() }
+    catch { return selectionOf(session) ?? null }
+  }
+  return selectionOf(session) ?? directory.store.getSnapshot().current
+}
+
 export function installRelaySendGuard(
   service: unknown,
   doc: Document,
-  notSignedIn: () => string,
+  translate: (notice: DraftNotice) => string,
   readStatus: (signal: AbortSignal) => Promise<RelayStatusResponse> = signal => postRelay<RelayStatusResponse>(RELAY_STATUS_PATH, {}, signal),
   readSelection: (session: SessionFace) => ModelSelection | null | undefined | Promise<ModelSelection | null | undefined> = selectionOf,
 ): () => void {
@@ -40,23 +58,24 @@ export function installRelaySendGuard(
       let stop!: () => void
       const stopped = new Promise<undefined>(resolve => { stop = () => resolve(undefined) })
       check.addEventListener('abort', stop, { once: true })
-      let needsSignIn = false
+      let notice: DraftNotice | undefined
       try {
         const selected = await Promise.race([readSelection(session), stopped])
         if (active && !check.aborted && selected?.provider === RELAY_PROVIDER_ID) {
-          const status = await Promise.race([readStatus(check), stopped])
-          if (status && (!status.configured || status.sync?.error === 'relay-auth') && !check.aborted) {
-            // A known authorization failure must keep the draft intact if
-            // the directory stalls. Honor a newer explicit session choice.
-            needsSignIn = true
+          try {
+            const status = await Promise.race([readStatus(check), stopped])
+            if (status && (!status.configured || status.sync?.error === 'relay-auth') && !check.aborted) notice = 'notSignedIn'
+          } catch (error) {
+            if (!check.aborted && relayConfigurationChanged(error)) notice = 'errorRelayChanged'
+          }
+          if (notice) {
+            // A missing or stalled directory is not evidence of a switch.
             try {
               const latest = await Promise.race([readSelection(session), stopped])
-              if (!check.aborted) needsSignIn = latest?.provider === RELAY_PROVIDER_ID
+              if (!check.aborted && latest && latest.provider !== RELAY_PROVIDER_ID) notice = undefined
             } finally {
-              if (needsSignIn) {
-                const explicit = selectionOf(session)
-                if (explicit) needsSignIn = explicit.provider === RELAY_PROVIDER_ID
-              }
+              const explicit = selectionOf(session)
+              if (explicit && explicit.provider !== RELAY_PROVIDER_ID) notice = undefined
             }
           }
         }
@@ -67,9 +86,9 @@ export function installRelaySendGuard(
         check.removeEventListener('abort', stop)
       }
       signal?.throwIfAborted()
-      if (active && needsSignIn) {
-        doc.dispatchEvent(new Event(RELAY_SIGN_IN_REQUIRED_EVENT))
-        return { kind: 'error', text: notSignedIn() }
+      if (active && notice) {
+        if (notice === 'notSignedIn') doc.dispatchEvent(new Event(RELAY_SIGN_IN_REQUIRED_EVENT))
+        return { kind: 'error', text: translate(notice) }
       }
     }
     return original.call(this, session, text, attachmentIds, mode, ...deliveryOptions)

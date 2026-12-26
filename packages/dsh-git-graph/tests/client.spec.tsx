@@ -92,13 +92,22 @@ function bench(options: BenchOptions = {}) {
   }
 
   const sessionsState = {
-    byId: { [sessionId]: { cwd, blank: options.blank === true } },
+    ids: [sessionId],
+    byId: {
+      [sessionId]: {
+        id: sessionId, displayTitle: 'Test session', cwd, blank: options.blank === true,
+        running: false, retainedBy: {}, updatedAt: 0,
+      },
+    },
+    phase: 'ready' as const,
+    projectionsBySession: {},
   }
   const unusedSelector = (): never => { throw new Error('Unexpected SDK selector') }
-  const props: BranchChipProps = {
+  const unusedAction = (): never => { throw new Error('Unexpected composer action') }
+  const props: Extract<BranchChipProps, { inputActions: unknown }> = {
     sessionId,
     useSession: unusedSelector,
-    useSessions: ((selector: (state: typeof sessionsState) => unknown) => selector(sessionsState)) as never,
+    useSessions: selector => selector(sessionsState),
     useWorkspaces: unusedSelector,
     useProjection: unusedSelector,
     useAccess: unusedSelector,
@@ -107,7 +116,19 @@ function bench(options: BenchOptions = {}) {
     useRemoteAccess: unusedSelector,
     useSessionRetainInfo: unusedSelector,
     useSessionAccess: unusedSelector,
-    inputActions: undefined,
+    useDocumentPortal: unusedSelector,
+    useDocumentViewport: unusedSelector,
+    inputActions: {
+      insertQuote: unusedAction,
+      captureInsertion: unusedAction,
+      insertText: unusedAction,
+      setDraft: unusedAction,
+      persistDraft: unusedAction,
+      addAttachments: unusedAction,
+      removeAttachment: unusedAction,
+      pruneAttachments: unusedAction,
+      submit: unusedAction,
+    },
     t: makeTranslate(),
     ...injected,
   }

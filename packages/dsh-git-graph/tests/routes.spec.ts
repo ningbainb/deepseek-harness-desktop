@@ -6,7 +6,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRouteRegistry, driveRoute } from '../../../shared/tests/host-route-fixture.ts'
+import { EventEmitter } from 'node:events'
 import type { IncomingMessage } from 'node:http'
+import { GitService, subprocessRunner, type WorkspaceGate } from '../src/host/git-service.ts'
 import { isLoopbackRequest, registerGitRoutes } from '../src/host/routes.ts'
 import type { RepoStatus } from '../src/core/types.ts'
 
@@ -219,6 +221,123 @@ function makeStatus(overrides: Partial<RepoStatus> = {}): RepoStatus {
 function changeEvents(writes: string[]): number {
   return writes.filter((write) => write.startsWith('event: change')).length
 }
+
+/** Run the real status path with one delayed child that can settle after cancellation. */
+function statusRoutes(blockAt = 0, gate: WorkspaceGate = async path => ({ ok: true, canonical: path })) {
+  const warn = vi.fn()
+  const { ctx, registrations } = createRouteRegistry(warn)
+  type StatusProbe = { argv: readonly string[]; signal?: AbortSignal }
+  const calls: StatusProbe[] = []
+  const blocked = Promise.withResolvers<{ exitCode: number }>()
+  const subprocess = {
+    spawn(spec: StatusProbe) {
+      const index = calls.push(spec) - 1
+      const text = spec.argv.includes('--show-toplevel') ? '/w\n' : ''
+      return {
+        done: index === blockAt ? blocked.promise : Promise.resolve({ exitCode: 0 }),
+        collected: { stdout: { readFrom: () => ({ text }) } },
+      }
+    },
+  }
+  const service = new GitService(subprocessRunner({ subprocess } as never, 'win32'), gate)
+  const dispose = registerGitRoutes(ctx as never, service)
+  const sse = registrations.find(row => row.path === '/git/events')!.handler
+  const post = registrations.find(row => row.path === '/git')!.handler
+  return { sse, post, dispose, calls, blocked, warn }
+}
+
+describe('status request lifetime', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+  it('cancels only the departing subscriber, even for two polls of the same workspace', async () => {
+    const env = statusRoutes()
+    const first = connect(env.sse)
+    const second = connect(env.sse)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(changeEvents(second.writes)).toBe(1)
+    first.close()
+    env.blocked.resolve({ exitCode: 0 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.calls).toHaveLength(6)
+    expect(env.calls[0].signal?.aborted).toBe(true)
+    expect(env.calls.slice(1).every(call => call.signal?.aborted === false)).toBe(true)
+    expect(changeEvents(first.writes)).toBe(0)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(env.calls).toHaveLength(11)
+    expect(env.warn).not.toHaveBeenCalled()
+    second.close()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([true, false])('keeps real IPC failures visible and only probes fallback markers while active (disposed=%s)', async disposed => {
+    const env = statusRoutes(4)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = Object.assign(new Error('write EPIPE'), { code: 'EPIPE', syscall: 'write' })
+    const conn = connect(env.sse)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(env.calls[4].argv.filter(arg => arg === '--git-path')).toHaveLength(7)
+    if (disposed) env.dispose()
+    env.blocked.reject(failure)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(log).toHaveBeenCalledWith('[dsh-git-graph] git run failed:', failure)
+    expect(env.calls.slice(5)).toHaveLength(disposed ? 0 : 7)
+    expect(changeEvents(conn.writes)).toBe(disposed ? 0 : 1)
+    if (!disposed) env.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancels a timed-out read, then polls with a fresh signal', async () => {
+    const env = statusRoutes()
+    const conn = connect(env.sse)
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(env.warn).toHaveBeenCalledWith(expect.stringContaining('git status timed out'))
+    env.blocked.resolve({ exitCode: 0 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.calls).toHaveLength(1)
+    expect(env.calls[0].signal?.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(changeEvents(conn.writes)).toBe(1)
+    expect(env.calls).toHaveLength(6)
+    expect(env.warn).toHaveBeenCalledTimes(1)
+    conn.close()
+  })
+
+  it.each(['response close', 'route disposal'])('stops a pending POST /git/status on %s', async reason => {
+    const env = statusRoutes()
+    const res = Object.assign(new EventEmitter(), { writeHead: vi.fn(), end: vi.fn() })
+    const task = env.post(fakeRequest('/git/status', { body: JSON.stringify({ path: '/w' }) }), res)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.calls).toHaveLength(1)
+    if (reason === 'response close') res.emit('close')
+    else env.dispose()
+    env.blocked.resolve({ exitCode: 0 })
+    await task
+    expect(env.calls).toHaveLength(1)
+    expect(env.calls[0].signal?.aborted).toBe(true)
+    expect(res.writeHead).not.toHaveBeenCalled()
+    expect(res.end).not.toHaveBeenCalled()
+    expect(res.listenerCount('close')).toBe(0)
+  })
+
+  it('does not launch git after the last subscriber leaves during workspace validation', async () => {
+    const gate = Promise.withResolvers<void>()
+    const env = statusRoutes(-1, async path => {
+      await gate.promise
+      return { ok: true, canonical: path }
+    })
+    const conn = connect(env.sse)
+    await vi.advanceTimersByTimeAsync(30_000)
+    conn.close()
+    await vi.advanceTimersByTimeAsync(0)
+    const remainingTimers = vi.getTimerCount()
+    gate.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.calls).toHaveLength(0)
+    expect(remainingTimers).toBe(0)
+    expect(env.warn).not.toHaveBeenCalled()
+  })
+})
 
 describe('SSE poll loop', () => {
   beforeEach(() => { vi.useFakeTimers() })

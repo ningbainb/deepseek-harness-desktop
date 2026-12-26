@@ -75,6 +75,11 @@ export function createSessionUsage() {
         },
     };
 }
+/** An ID can be reused when a host closes and reopens the same conversation. */
+export function isLiveSession(ctx, session) {
+    const sessions = ctx.get('sessions', false);
+    return sessions?.get?.(session.id) === session;
+}
 function requireOwner(ctx, exec) {
     exec.signal.throwIfAborted();
     const registry = ctx.get('userScope', false);
@@ -82,9 +87,8 @@ function requireOwner(ctx, exec) {
     const scope = registry?.currentScope() ?? desktop;
     const agent = exec.agent;
     const session = agent?.session;
-    const sessions = ctx.get('sessions', false);
     if (!registry || !agent || !session || session.header.origin === 'subagent'
-        || sessions?.get?.(session.id) !== session
+        || !isLiveSession(ctx, session)
         || scope?.source !== 'desktop' || desktop?.principalId !== scope.principalId
         || !registry.canAccess(scope, { kind: 'session', sessionId: session.id }).allowed
         || !registry.visibleSessions(scope).some(entry => entry.sessionId === session.id && entry.createdByPrincipalId === scope.principalId)) {

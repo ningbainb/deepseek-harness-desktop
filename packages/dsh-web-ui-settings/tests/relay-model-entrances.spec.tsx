@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { installRelayModelEntrances, RelayAccessDialog } from '../src/client/relay-model-entrances.tsx'
 import { relayZh, type RelayLocaleKey } from '../src/client/locales.ts'
-import { RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_STATUS_PATH, RELAY_REFRESH_PATH, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
+import { RELAY_CONNECT_CANCEL_PATH, RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_STATUS_PATH, RELAY_REFRESH_PATH, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
 
 const translate = (key: RelayLocaleKey) => relayZh[key]
 const status = { ok: true, configured: false, profileConfigured: false, credentialConfigured: false, writable: true, modelCount: 0, models: [], firstRun: true }
@@ -185,6 +185,23 @@ it('recovers a failed local status read from the dialog without triggering autho
   expect(open).not.toHaveBeenCalled()
 })
 
+it.each([false, true])('drops stale account details and allows explicit retry after a status conflict (refresh %s)', async refreshing => {
+  const { requests, open } = fixture(true)
+  const conflict = () => Response.json({ ok: false, code: 'configuration-changed' }, { status: 409 })
+  if (refreshing) requests.mockResolvedValueOnce(conflict())
+  requests.mockResolvedValueOnce(conflict())
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect
+    initialStatus={refreshing ? { ...status, ok: true, configured: true } : undefined} />)
+  if (refreshing) fireEvent.click(screen.getByRole('button', { name: translate('refreshModels') }))
+  await screen.findByText(translate('errorRelayChanged'))
+  expect(screen.queryByText(translate('statusReady'))).toBeNull()
+  expect(screen.queryByRole('button', { name: translate('refreshModels') })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: translate('retryStatus') }))
+  await screen.findByText(translate('statusReady'))
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_STATUS_PATH)).toHaveLength(2)
+  expect(open).not.toHaveBeenCalled()
+})
+
 it('retains a usable continue link after the system browser rejects the first open', async () => {
   const { open, requests } = fixture()
   open.mockResolvedValueOnce(false)
@@ -308,6 +325,71 @@ it('drops a queued return and delayed login URL when the dialog closes', async (
   view.unmount()
   await act(async () => { first.resolve(Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })) })
   expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('deduplicates cancellation and ignores a delayed response after a new browser login begins', async () => {
+  const { open, requests } = fixture()
+  const settleRelayBrowser = vi.fn(async () => true)
+  vi.stubGlobal('dshDesktop', { openExternalUrl: open, settleRelayBrowser })
+  const oldCancel = delayedResponse()
+  let starts = 0
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json(status)
+    if (path === RELAY_CONNECT_CANCEL_PATH) return oldCancel.promise
+    if (path === RELAY_CONNECT_STATUS_PATH) return Response.json({ ok: true, connection: { phase: 'cancelled' } })
+    return Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl + ++starts } })
+  })
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />)
+  const cancel = await screen.findByRole('button', { name: translate('cancelConnect') })
+  fireEvent.click(cancel)
+  fireEvent.click(cancel)
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_CANCEL_PATH)).toHaveLength(1)
+  fireEvent.focus(window)
+  fireEvent.click(await screen.findByRole('button', { name: translate('connect') }))
+  await screen.findByRole('button', { name: translate('cancelConnect') })
+  await act(async () => { oldCancel.resolve(Response.json({ ok: true, connection: { phase: 'cancelled' } })) })
+  expect(screen.getByRole('button', { name: translate('cancelConnect') })).toBeTruthy()
+  expect(settleRelayBrowser).not.toHaveBeenCalled()
+  expect(open.mock.calls).toEqual([[connectionUrl + '1'], [connectionUrl + '2']])
+})
+
+it('keeps accepted authorization if the host finishes before cancellation', async () => {
+  const { open, requests } = fixture()
+  const settleRelayBrowser = vi.fn(async () => true)
+  vi.stubGlobal('dshDesktop', { openExternalUrl: open, settleRelayBrowser })
+  const oldCancel = delayedResponse()
+  let configured = false
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json({ ...status, configured })
+    if (path === RELAY_CONNECT_CANCEL_PATH) return oldCancel.promise
+    if (path === RELAY_CONNECT_STATUS_PATH) {
+      configured = true
+      return Response.json({ ok: true, connection: { phase: 'connected', returnReceipt: 'new-receipt' } })
+    }
+    return Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })
+  })
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />)
+  fireEvent.click(await screen.findByRole('button', { name: translate('cancelConnect') }))
+  fireEvent.focus(window)
+  await screen.findByText(translate('connected'))
+  await act(async () => { oldCancel.resolve(Response.json({ ok: true, connection: { phase: 'connecting' } })) })
+  expect(screen.getByText(translate('connected'))).toBeTruthy()
+  expect(settleRelayBrowser).toHaveBeenCalledExactlyOnceWith('new-receipt')
+})
+
+it('does not reopen a closed dialog when an earlier model access probe arrives', async () => {
+  const { open, requests } = fixture(true)
+  const early = delayedResponse()
+  requests.mockReturnValueOnce(early.promise)
+  document.body.innerHTML = '<button data-dsh-relay-model-entry="true" data-dsh-relay-provider="project-relay">Model</button><button data-dsh-relay-connect="true">Access</button>'
+  act(() => { disposers.push(installRelayModelEntrances(document, translate)) })
+  fireEvent.click(screen.getByText('Model'))
+  fireEvent.click(screen.getByText('Access'))
+  await screen.findByText(translate('statusReady'))
+  fireEvent.click(screen.getByRole('button', { name: translate('closeAccess') }))
+  await act(async () => { early.resolve(Response.json(status)) })
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(open).not.toHaveBeenCalled()
 })
 

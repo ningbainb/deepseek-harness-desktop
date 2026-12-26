@@ -33,7 +33,7 @@ export interface GitRunResult {
 
 /** The spawn seam the service runs git through (subprocess service in production). */
 export interface GitRunner {
-  run(argv: readonly string[], cwd: string): Promise<GitRunResult>
+  run(argv: readonly string[], cwd: string, signal?: AbortSignal): Promise<GitRunResult>
 }
 
 /** Collected-output cap for one git command (branch lists and logs fit comfortably). */
@@ -74,10 +74,11 @@ export type WorkspaceGate = (path: string) => Promise<WorkspaceVerdict>
  */
 export function subprocessRunner(ctx: Context, platform: NodeJS.Platform = process.platform): GitRunner {
   return {
-    async run(argv, cwd) {
+    async run(argv, cwd, signal) {
       const spec: SubprocessSpawnSpec = {
         argv: gitSpawnArgv(platform, argv),
         cwd,
+        signal,
         env: workspaceGitEnv(),
         stdio: {
           stdin: 'ignore',
@@ -94,6 +95,7 @@ export function subprocessRunner(ctx: Context, platform: NodeJS.Platform = proce
       try {
         handle = ctx.subprocess.spawn(spec)
       } catch (error) {
+        if (signal?.aborted && error === signal.reason) throw error
         console.error('[dsh-git-graph] git spawn failed:', error)
         return {
           exitCode: 127,
@@ -107,6 +109,9 @@ export function subprocessRunner(ctx: Context, platform: NodeJS.Platform = proce
         const stderr = handle.collected.stderr?.readFrom(0).text ?? ''
         return { exitCode: outcome.exitCode, stdout, stderr }
       } catch (error) {
+        // Only the exact cancellation reason is expected. An IPC failure
+        // during teardown, including EPIPE, remains a real diagnostic.
+        if (signal?.aborted && error === signal.reason) throw error
         console.error('[dsh-git-graph] git run failed:', error)
         return {
           exitCode: 127,
@@ -143,15 +148,21 @@ export class GitService {
   ) {}
 
   /** The repository snapshot the branch chip renders; null when not a repository. */
-  async status(path: string): Promise<RepoStatus | null> {
+  status(path: string): Promise<RepoStatus | null> {
+    return this.statusWithSignal(path)
+  }
+
+  /** A request-scoped status read, including every follow-up git probe. */
+  async statusWithSignal(path: string, signal?: AbortSignal): Promise<RepoStatus | null> {
+    signal?.throwIfAborted()
     const gated = await this.gate(path)
     if (!gated.ok) return null
-    const root = await this.repoRoot(gated.canonical)
+    const root = await this.repoRoot(gated.canonical, signal)
     if (root === null) return null
     const [branchResult, headResult, porcelain] = await Promise.all([
-      this.runner.run(headBranchArgv(), root),
-      this.runner.run(headShortArgv(), root),
-      this.runner.run(statusPorcelainArgv(), root),
+      this.probe(headBranchArgv(), root, signal),
+      this.probe(headShortArgv(), root, signal),
+      this.probe(statusPorcelainArgv(), root, signal),
     ])
     const branch = branchResult.stdout.trim()
     const counts = parsePorcelain(porcelain.stdout)
@@ -162,7 +173,7 @@ export class GitService {
       dirtyFiles: counts.dirtyFiles,
       untrackedFiles: counts.untrackedFiles,
       conflicts: counts.conflicts,
-      operationInProgress: await this.operationInProgress(root),
+      operationInProgress: await this.operationInProgress(root, signal),
     }
   }
 
@@ -273,21 +284,29 @@ export class GitService {
     }
   }
 
+  /** Check between commands even when a child completes after cancellation. */
+  private async probe(argv: readonly string[], cwd: string, signal?: AbortSignal): Promise<GitRunResult> {
+    signal?.throwIfAborted()
+    const result = await this.runner.run(argv, cwd, signal)
+    signal?.throwIfAborted()
+    return result
+  }
+
   /** Repository root of a canonical path, or null when not inside a git repository. */
-  private async repoRoot(path: string): Promise<string | null> {
-    const result = await this.runner.run(topLevelArgv(), path)
+  private async repoRoot(path: string, signal?: AbortSignal): Promise<string | null> {
+    const result = await this.probe(topLevelArgv(), path, signal)
     if (result.exitCode !== 0) return null
     const root = result.stdout.trim()
     return root === '' ? null : root
   }
 
   /** Whether any git operation marker is present in the repository. */
-  private async operationInProgress(root: string): Promise<boolean> {
+  private async operationInProgress(root: string, signal?: AbortSignal): Promise<boolean> {
     // Preferred path: one spawn for all seven markers (Windows: 7 git.exe
     // cold starts -> 1). --git-path prints a repo-relative path for in-repo
     // markers (and an absolute one for worktree/linked stores); resolve
     // covers both.
-    const resolved = await this.runner.run(operationMarkersArgv(), root)
+    const resolved = await this.probe(operationMarkersArgv(), root, signal)
     if (resolved.exitCode === 0) {
       const markerPaths = resolved.stdout
         .split('\n')
@@ -301,7 +320,7 @@ export class GitService {
     // and the verdict is true when any path exists; all-missing returns false.
     let inProgress = false
     for (const marker of OPERATION_MARKERS) {
-      const single = await this.runner.run(gitPathArgv(marker), root)
+      const single = await this.probe(gitPathArgv(marker), root, signal)
       const markerPath = single.stdout.trim()
       if (markerPath !== '' && existsSync(resolve(root, markerPath))) inProgress = true
     }

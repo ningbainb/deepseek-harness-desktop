@@ -5,7 +5,7 @@
  * `unavailable` without disrupting standard `/v1/models` operation.
  */
 import { createHash } from 'node:crypto'
-import { discardRelayBody, readRelayJson } from './core/relay-response.ts'
+import { discardRelayBody, fetchRelayResponse, readRelayJson } from './core/relay-response.ts'
 import {
   RELAY_BASE_URL,
   RELAY_PROVIDER_ID,
@@ -56,12 +56,44 @@ export function formatMinorUnits(minor: string, decimals: number, currency: stri
   return `${sign}${prefix}${whole}${frac}`
 }
 
-type ServiceReply = { state: RelayCapabilityAvailability; data?: unknown }
+type ServiceReply =
+  | { state: 'available'; data: Record<string, unknown> }
+  | { state: 'unavailable' | 'unconfirmed' }
 type ServiceRequest = { method?: 'GET' | 'POST'; body?: Record<string, unknown>; idempotencyKey?: string }
+
+// A gateway can return a JSON failure with HTTP 200. Do not cache its fields,
+// pass through its error text, or treat a rejected write as acknowledged.
+function failedReply(data: Record<string, unknown>): boolean {
+  if ((data.ok !== undefined && data.ok !== true) || (data.success !== undefined && data.success !== true)) return true
+  if (data.error || (Array.isArray(data.errors) && data.errors.length)) return true
+  return [data.status, data.state].some(value => typeof value === 'string'
+    && /^(error|failed|failure|denied|declined|rejected|expired|unconfirmed|unavailable)$/i.test(value.trim()))
+}
+
+function isCancelled(value: unknown): boolean {
+  return typeof value === 'string' && /^cancell?ed$/i.test(value.trim())
+}
+
+function confirmsCancellation(data: Record<string, unknown>, ref: string): boolean {
+  if (data.reservationRef !== undefined && data.reservationRef !== ref) return false
+  let confirmed = false
+  for (const flag of [data.cancelled, data.canceled]) {
+    if (flag === undefined) continue
+    if (flag !== true) return false
+    confirmed = true
+  }
+  for (const value of [data.status, data.state]) {
+    if (value === undefined) continue
+    if (isCancelled(value)) confirmed = true
+    else if (typeof value !== 'string' || !/^(ok|success|available)$/i.test(value.trim())) return false
+  }
+  return confirmed
+}
 
 function parseBalances(payload: unknown): { accountRef?: string; asOf?: string; balances: RelayDesktopBalanceEntry[] } | undefined {
   if (!isRecord(payload)) return undefined
-  const rawList = Array.isArray(payload.balances) ? payload.balances : Array.isArray(payload.currencies) ? payload.currencies : []
+  const rawList = Array.isArray(payload.balances) ? payload.balances : payload.currencies
+  if (!Array.isArray(rawList)) return undefined
   const balances: RelayDesktopBalanceEntry[] = []
   for (const item of rawList) {
     if (!isRecord(item)) continue
@@ -89,10 +121,9 @@ function parseBalances(payload: unknown): { accountRef?: string; asOf?: string; 
 }
 
 function parseRoutes(payload: unknown): { asOf?: string; routes: RelayDesktopServiceRoute[] } | undefined {
-  if (!isRecord(payload)) return undefined
-  const rawRoutes = Array.isArray(payload.routes) ? payload.routes : []
+  if (!isRecord(payload) || !Array.isArray(payload.routes)) return undefined
   const routes: RelayDesktopServiceRoute[] = []
-  for (const item of rawRoutes) {
+  for (const item of payload.routes) {
     if (!isRecord(item)) continue
     const provider = safeString(item.provider, 64)
     const model = safeString(item.model, 160)
@@ -251,7 +282,7 @@ export class RelayDesktopV1Client {
       }
       if (init.body !== undefined) headers['content-type'] = 'application/json'
       if (init.idempotencyKey) headers['idempotency-key'] = init.idempotencyKey
-      const response = await this.fetchImpl(`${DESKTOP_API_BASE}${path}`, {
+      const response = await fetchRelayResponse(this.fetchImpl, `${DESKTOP_API_BASE}${path}`, {
         method: init.method ?? 'GET',
         redirect: 'error',
         cache: 'no-store',
@@ -265,7 +296,7 @@ export class RelayDesktopV1Client {
           ? 'unavailable' : 'unconfirmed' }
       }
       const data = await readRelayJson(response, MAX_RESPONSE_BYTES, controller.signal)
-      return controller.signal.aborted || revision !== this.revision || !isRecord(data)
+      return controller.signal.aborted || revision !== this.revision || !isRecord(data) || failedReply(data)
         ? { state: 'unconfirmed' } : { state: 'available', data }
     } catch {
       return { state: 'unconfirmed' }
@@ -287,16 +318,11 @@ export class RelayDesktopV1Client {
     if (cap.state === 'unavailable') {
       return { ok: true, state: 'unavailable' }
     }
-    if (cap.state !== 'available' || !isRecord(cap.data)) {
-      if (this.lastOverview) {
-        return { ...this.lastOverview.value, stale: true }
-      }
-      return { ok: true, state: 'unconfirmed' }
-    }
+    const unconfirmed = (): RelayDesktopOverviewResponse => this.lastOverview
+      ? { ...this.lastOverview.value, stale: true } : { ok: true, state: 'unconfirmed' }
+    if (cap.state !== 'available' || !Array.isArray(cap.data.capabilities)) return unconfirmed()
 
-    const capabilities = Array.isArray(cap.data.capabilities)
-      ? cap.data.capabilities.filter((item): item is string => typeof item === 'string' && item.length <= 64)
-      : []
+    const capabilities = cap.data.capabilities.filter((item): item is string => typeof item === 'string' && item.length <= 64)
     const asOf = safeString(cap.data.asOf, 64)
 
     const [balRes, statusRes] = await Promise.all([
@@ -311,6 +337,7 @@ export class RelayDesktopV1Client {
     if (revision !== this.revision) return { ok: true, state: 'unconfirmed' }
     const parsedBal = balRes.state === 'available' ? parseBalances(balRes.data) : undefined
     const parsedStatus = statusRes.state === 'available' ? parseRoutes(statusRes.data) : undefined
+    if (!parsedBal && !parsedStatus && (balRes.state !== 'unavailable' || statusRes.state !== 'unavailable')) return unconfirmed()
     const result: RelayDesktopOverviewResponse = {
       ok: true,
       state: 'available',
@@ -334,7 +361,7 @@ export class RelayDesktopV1Client {
     const res = await this.request(apiKey, '/prices')
     if (revision !== this.revision) return { ok: true, state: 'unconfirmed', prices: [] }
     if (res.state === 'unavailable') return { ok: true, state: 'unavailable', prices: [] }
-    if (res.state !== 'available') {
+    if (res.state !== 'available' || !Array.isArray(res.data.prices)) {
       if (this.lastPrices) return { ok: true, state: 'available', asOf: this.lastPrices.asOf, stale: true, prices: this.lastPrices.prices }
       return { ok: true, state: 'unconfirmed', prices: [] }
     }
@@ -349,6 +376,7 @@ export class RelayDesktopV1Client {
     const res = await this.request(apiKey, `/usage${query}`)
     if (revision !== this.revision) return { ok: true, state: 'unconfirmed', entries: [] }
     if (res.state !== 'available') return { ok: true, state: res.state, entries: [] }
+    if (!Array.isArray(res.data.entries)) return { ok: true, state: 'unconfirmed', entries: [] }
     const parsed = parseUsage(res.data)
     return { ok: true, state: 'available', ...parsed }
   }
@@ -370,9 +398,12 @@ export class RelayDesktopV1Client {
       },
     })
     if (revision !== this.revision) return { ok: true, state: 'unconfirmed' }
-    if (res.state !== 'available' || !isRecord(res.data)) return { ok: true, state: res.state }
+    if (res.state !== 'available') return { ok: true, state: res.state }
     const reservationRef = safeString(res.data.reservationRef, 128)
-    if (!reservationRef) return { ok: true, state: 'unconfirmed' }
+    if (!reservationRef || res.data.cancelled === true || res.data.canceled === true
+      || isCancelled(res.data.status) || isCancelled(res.data.state)) {
+      return { ok: true, state: 'unconfirmed' }
+    }
     return {
       ok: true,
       state: 'available',
@@ -403,6 +434,7 @@ export class RelayDesktopV1Client {
     })
     if (revision !== this.revision) return { ok: true, state: 'unconfirmed', cancelled: false }
     if (res.state !== 'available') return { ok: true, state: res.state, cancelled: false }
+    if (!confirmsCancellation(res.data, safeRef)) return { ok: true, state: 'unconfirmed', cancelled: false }
     return { ok: true, state: 'available', cancelled: true }
   }
 }

@@ -1,9 +1,10 @@
 # dsh-web-ui — 仓库规则
 
-## 插件只能基于官方 NPM SDK 开发（禁止改 DSH 源码）
+日常开发先查 `git status`，优先复用当前工作树。查旧版用 `git show`。
 
-- 本仓库所有插件**禁止修改 DeepSeek Harness (DSH) 源码**（对官方源码 checkout 零写入），
-  挂载只走 `cordis.patch.yml` + profile 机制。
+## 插件开发边界
+
+- 官方 DeepSeek Harness (DSH) 源码 checkout 只读。插件仅通过 `cordis.patch.yml` 和 profile 挂载。
 - 开发**只能基于官方 NPM SDK**：`@deepseek-ai/*` 官方 NPM SDK 包（scope registry 为
   registry.npmjs.org，内测已结束），类型来源是各包 `devDependencies` 中的 SDK 包（node_modules 解析）。
 - **禁止** tsconfig `extends` / `paths` / `references` 指向任何 DSH 源码 checkout

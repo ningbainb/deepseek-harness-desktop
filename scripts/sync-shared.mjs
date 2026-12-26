@@ -93,6 +93,16 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'relay-delivery.ts',
+    source: 'shared/host/relay-delivery.ts',
+    targets: ['packages/dsh-web-ui-settings/src/core/relay-delivery.ts', 'packages/dsh-desktop-compat/src/relay-delivery.ts'],
+  },
+  {
+    file: 'relay-response.ts',
+    source: 'shared/host/relay-response.ts',
+    targets: ['packages/dsh-web-ui-settings/src/core/relay-response.ts', 'packages/dsh-live-stats/src/relay-response.ts'],
+  },
+  {
     file: 'request-tariff.ts',
     source: 'shared/host/request-tariff.ts',
     targets: [

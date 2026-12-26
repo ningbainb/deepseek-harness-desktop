@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "8.0.4",
   "upstreamVersion": "0.4.0-alpha.1",
-  "lockfileSha256": "1ca7133727bea9202db90b1262ad6ca8b5d7353c60f97083891d8eb5a11ee33f",
+  "lockfileSha256": "8c1429f15af6e5b9af6562408d4309f869bc8d39e5cb71b45b88e30e72cdefaa",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -2205,6 +2205,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/model-retry-guard.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
@@ -2640,7 +2649,7 @@
       "path": "packages/dsh-desktop-compat/src/transcript-balance.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "typeOnly": true,
+      "typeOnly": false,
       "count": 1,
       "classification": "compatibility-patch",
       "controlled": true
@@ -7202,6 +7211,15 @@
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/client",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-experimental",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-client-connection/client",
       "typeOnly": true,
       "count": 1,
@@ -7251,6 +7269,15 @@
       "typeOnly": true,
       "count": 1,
       "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-ui-chat/client",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-experimental",
       "controlled": true
     },
     {
@@ -10311,6 +10338,30 @@
     },
     {
       "category": "profile-home",
+      "path": "scripts/verify-relay-stream-stability.mjs",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
+      "path": "scripts/verify-relay-stream-stability.mjs",
+      "operation": "ensureDesktopProfile",
+      "count": 2
+    },
+    {
+      "category": "profile-home",
+      "path": "scripts/verify-relay-stream-stability.mjs",
+      "operation": "resolveDshCliPath",
+      "count": 2
+    },
+    {
+      "category": "profile-home",
+      "path": "scripts/verify-relay-stream-stability.mjs",
+      "operation": "resolveRuntimePackages",
+      "count": 2
+    },
+    {
+      "category": "profile-home",
       "path": "shared/host/dsh-home.ts",
       "operation": "DSH_HOME",
       "count": 3
@@ -10637,6 +10688,18 @@
       "category": "runtime-lifecycle",
       "path": "scripts/benchmark-evolution-task-settlement.mjs",
       "operation": "start",
+      "count": 1
+    },
+    {
+      "category": "runtime-lifecycle",
+      "path": "scripts/verify-relay-stream-stability.mjs",
+      "operation": "start",
+      "count": 1
+    },
+    {
+      "category": "runtime-lifecycle",
+      "path": "scripts/verify-relay-stream-stability.mjs",
+      "operation": "stop",
       "count": 1
     },
     {
@@ -11392,6 +11455,12 @@
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
+      "operation": "conversation.chat.turnTail",
+      "count": 1
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-web-ui-settings/src/client/index.ts",
       "operation": "plugins.row.config",
       "count": 1
     },
@@ -11418,6 +11487,12 @@
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
       "operation": "sidebar.footer.action",
       "count": 2
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-web-ui-settings/src/client/index.ts",
+      "operation": "sidebar.workspaces.header.action",
+      "count": 1
     },
     {
       "category": "slot",

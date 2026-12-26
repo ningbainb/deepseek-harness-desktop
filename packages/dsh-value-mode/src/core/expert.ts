@@ -4,6 +4,8 @@ import { createUserMessage, type FinishReason, type GenerateOptions, type Stream
 import type { ModelRouteSelection, ValueModeConfig } from './config.ts'
 import { isCompleteModelRoute, isEffectivelyActive, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig } from './config.ts'
 import { buildExpertSystemPrompt } from './policy.ts'
+import { hasReportedUsage } from './routed-call.ts'
+import { isLiveSession } from './session-controls.ts'
 import { valueModeState } from './state.ts'
 
 type DefaultModelService = {
@@ -184,7 +186,10 @@ export function createConsultExpertTool(
       const args = rawArgs as ConsultExpertArgs
       const globalConfig = getConfig()
       const legacySessionId = (exec as typeof exec & { sessionId?: string })?.sessionId
-      const sessionId = exec?.agent?.session.id ?? (legacySessionId || 'default')
+      const session = exec?.agent?.session
+      const sessionId = session?.id ?? (legacySessionId || 'default')
+      // The SDK restores exec.signal to the outer wrapper when this tool returns.
+      const signal = exec.signal
       const effectiveConfig = resolveEffectiveConfig(
         resolveSessionConfig(globalConfig, valueModeState.getSessionOverride(sessionId)),
         readDefaultExpert(ctx),
@@ -203,6 +208,16 @@ export function createConsultExpertTool(
         }
       }
 
+      const cancelledResult = () => ({
+        success: false,
+        purpose: args.purpose,
+        summary: '专家模型咨询已取消。',
+        recommendation: '',
+        model: resolved.expert.provider + '/' + resolved.expert.model,
+        fallbackNote: 'Expert call cancelled.',
+      })
+      if (signal?.aborted) return cancelledResult()
+
       // Guardrail 2: Hard recursion depth limit
       const currentDepth = valueModeState.getDepth(sessionId)
       if (currentDepth >= resolved.maxDepth) {
@@ -216,7 +231,7 @@ export function createConsultExpertTool(
         }
       }
 
-      const turn = exec?.agent === undefined ? undefined : getTurn(exec.agent.session)
+      const turn = session === undefined ? undefined : getTurn(session)
       if (turn !== undefined && !valueModeState.reserveTurnExpertCall(sessionId, turn, resolved.maxExpertCallsPerTurn)) {
         return {
           success: false,
@@ -258,7 +273,7 @@ export function createConsultExpertTool(
         system: systemPrompt,
         messages: [userMessage],
         maxTokens: resolved.maxOutputTokens,
-        signal: exec.signal,
+        signal,
       }
 
       valueModeState.enterExpertCall(sessionId)
@@ -266,22 +281,41 @@ export function createConsultExpertTool(
       let fullText = ''
       let usage: TokenUsage | undefined
       let terminalFailure: Extract<FinishReason, { kind: 'error' | 'aborted' }> | undefined
-      let streamCompleted = false
+      let started = false
+      let counted = false
+      const cancellation = Promise.withResolvers<void>()
+      const onAbort = () => cancellation.resolve()
+      signal?.addEventListener('abort', onAbort, { once: true })
 
       try {
         const stream = ctx.llm.stream(generateOptions)
-        for await (const chunk of stream as AsyncIterable<StreamChunk>) {
-          if (chunk.type === 'text-delta') {
-            fullText += chunk.text
-          } else if (chunk.type === 'usage') {
-            usage = chunk.usage
-          } else if (chunk.type === 'finish' && (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted')) {
-            terminalFailure = chunk.reason
+        started = true
+        const consume = async () => {
+          for await (const chunk of stream as AsyncIterable<StreamChunk>) {
+            if (signal?.aborted) {
+              // Only the pending read can supply a missing receipt. Never
+              // resume a cancelled stream or recreate a released session.
+              if (!usage && chunk.type === 'usage' && hasReportedUsage(chunk.usage)) {
+                if (!counted) usage = { ...chunk.usage }
+                else if (session && ctx.fiber.uid !== null && isLiveSession(ctx, session)) {
+                  valueModeState.recordRouteUsage(session.id, 'main', chunk.usage)
+                }
+              }
+              return
+            }
+            if (chunk.type === 'text-delta') {
+              fullText += chunk.text
+            } else if (chunk.type === 'usage' && hasReportedUsage(chunk.usage)) {
+              usage = { ...chunk.usage }
+            } else if (chunk.type === 'finish' && (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted')) {
+              terminalFailure = chunk.reason
+            }
           }
         }
-
-        streamCompleted = true
-        if (terminalFailure?.kind === 'aborted' || exec.signal?.aborted) throw new Error('Expert call cancelled.')
+        // An adapter can stay blocked in next() after abort. Only this caller
+        // publishes the result and releases the depth guard.
+        await Promise.race([consume(), cancellation.promise])
+        if (terminalFailure?.kind === 'aborted' || signal?.aborted) return cancelledResult()
         if (terminalFailure !== undefined) {
           const { code } = terminalFailure.failure
           const suffix = /^[A-Z0-9_]{1,64}$/u.test(code) ? ' (' + code + ')' : ''
@@ -311,16 +345,8 @@ export function createConsultExpertTool(
           model: `${expertProvider}/${expertModel}`,
         }
       } catch (err: unknown) {
-        const cancelled = terminalFailure?.kind === 'aborted' || exec.signal?.aborted
+        if (terminalFailure?.kind === 'aborted' || signal?.aborted) return cancelledResult()
         const errorMessage = err instanceof Error ? err.message : String(err)
-        if (cancelled) return {
-          success: false,
-          purpose: args.purpose,
-          summary: '专家模型咨询已取消。',
-          recommendation: '',
-          model: expertProvider + '/' + expertModel,
-          fallbackNote: 'Expert call cancelled.',
-        }
         return {
           success: false,
           purpose: args.purpose,
@@ -330,7 +356,11 @@ export function createConsultExpertTool(
           fallbackNote: `Expert call failed: ${errorMessage}. Falling back to primary executor.`,
         }
       } finally {
-        if (streamCompleted || usage !== undefined) valueModeState.recordExpertCall(sessionId, undefined, usage)
+        signal?.removeEventListener('abort', onAbort)
+        if (started) {
+          valueModeState.recordExpertCall(sessionId, undefined, usage)
+          counted = true
+        }
         valueModeState.exitExpertCall(sessionId)
       }
     },

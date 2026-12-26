@@ -1,17 +1,297 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ProjectDialog } from '../src/client/ProjectDialog.tsx'
+import { normalizeProjectPath, ProjectDialog } from '../src/client/ProjectDialog.tsx'
 import { installBrowserClose, installProjectDialog } from '../src/client/desktop-interactions.tsx'
+import { deferred } from './deferred.ts'
 
 afterEach(cleanup)
-function services(items: unknown[] = []) {
+function session(id: string, updatedAt: number, options: { active?: boolean; blank?: boolean; origin?: string; cwd?: string; workingDirectory?: string } = {}) {
+  return { id, updatedAt, blank: !!options.blank, retainedBy: { mainView: options.active ? 1 : 0 }, cwd: options.cwd, origin: options.origin,
+    projectionValues: { workingDirectory: options.workingDirectory } }
+}
+function services(items: unknown[] = [], rows: ReturnType<typeof session>[] = [], archivedSessionIds: string[] = []) {
+  const registry = { items, archivedSessionIds, phase: 'ready', state: 'idle' }
+  const catalog = { byId: Object.fromEntries(rows.map(row => [row.id, row])), ids: rows.map(row => row.id), phase: 'ready' }
+  const environments: { environmentId: string; resources: { path: string }[] }[] = []
   return {
-    workspaces: { list: { getSnapshot: () => ({ items }) }, create: vi.fn(async () => ({ workspaceId: 'w', path: 'D:\\example' })), rename: vi.fn(async () => ({})) },
+    workspaces: {
+      list: { getSnapshot: () => registry, subscribe: () => () => {} },
+      environments: { getSnapshot: () => environments },
+      create: vi.fn(async ({ path }: { path: string }) => {
+        const created = { workspaceId: 'w', path }
+        items.push(created)
+        return created
+      }),
+      rename: vi.fn(async () => ({})),
+    },
     uiWorkspace: { pickDirectory: vi.fn(async () => 'D:\\example'), connectWorkspace: vi.fn(async () => 'session'), openSession: vi.fn() },
-    sessions: {},
+    sessions: { list: { getSnapshot: () => catalog, subscribe: () => () => {} } },
   }
 }
+
+it('matches equivalent Windows folders without combining worktrees, drive-relative paths or case-sensitive roots', () => {
+  expect(normalizeProjectPath('D:\\Work\\\\.\\repo\\temp\\..\\')).toBe(normalizeProjectPath('d:/work/repo'))
+  expect(normalizeProjectPath('\\\\?\\D:\\Work\\repo')).toBe(normalizeProjectPath('D:/work/repo'))
+  expect(normalizeProjectPath('\\\\?\\UNC\\server\\SHARE\\repo')).toBe(normalizeProjectPath('//Server/share//repo/'))
+  expect(normalizeProjectPath('D:/')).not.toBe(normalizeProjectPath('D:'))
+  expect(normalizeProjectPath('/work/Repo')).not.toBe(normalizeProjectPath('/work/repo'))
+  expect(normalizeProjectPath('/work/a\\b')).not.toBe(normalizeProjectPath('/work/a/b'))
+  expect(normalizeProjectPath('D:/repo.worktrees/fix')).not.toBe(normalizeProjectPath('D:/repo.worktrees/main'))
+})
+
+it('shows five current and recent projects, restores host order on demand, and searches beyond the short list', async () => {
+  const items = Array.from({ length: 80 }, (_, i) => ({
+    workspaceId: 'w' + i, title: 'Project ' + i, path: 'D:/work/tree-' + i, sessionIds: ['s' + i],
+  }))
+  const api = services(items, items.map((_, i) => session('s' + i, i + 1, { active: i === 3 })), ['s79'])
+  const close = vi.fn()
+  render(<ProjectDialog services={api as never} chooseExisting onClose={close} />)
+  const list = within(screen.getByRole('region', { name: '已有项目' }))
+  const visible = () => list.getAllByText(/^Project \d+$/).map(row => row.textContent)
+  expect(visible()).toEqual(['Project 3', 'Project 78', 'Project 77', 'Project 76', 'Project 75'])
+  const showAll = list.getByRole('button', { name: /全部项目.*80/ })
+  expect(showAll.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(showAll)
+  expect(visible()).toEqual(items.map(item => item.title))
+  fireEvent.click(list.getByRole('button', { name: /只看最近/ }))
+  expect(visible()).toHaveLength(5)
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: 'project work\\tree-20' } })
+  expect(visible()).toEqual(['Project 20'])
+  fireEvent.keyDown(search, { key: 'Enter' })
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('s20')
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+})
+
+it('opens the unique search hit from the primary button without acting on an older hidden selection', async () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({ workspaceId: 'w' + i, title: 'Example ' + i, path: 'D:/ex-' + i }))
+  const api = services(items)
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Example 1 D:/ }))
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: 'different' } })
+  expect(screen.queryByRole('button', { name: '打开已有项目' })).toBeNull()
+  fireEvent.change(search, { target: { value: 'ex-7' } })
+  fireEvent.click(screen.getByRole('button', { name: '打开已有项目' }))
+  await waitFor(() => expect(api.uiWorkspace.connectWorkspace).toHaveBeenCalledExactlyOnceWith('w7'))
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('opens an active or recent conversation without manufacturing a blank (active %s)', async active => {
+  const item = { workspaceId: 'w1', title: 'Project', path: 'D:/example', sessionIds: ['first', 'second', 'archived', 'sub'] }
+  const api = services([item], [
+    session('first', 1, { active }), session('second', 2), session('archived', 3), session('sub', 4, { origin: 'subagent' }),
+  ], ['archived'])
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Project D:/ }))
+  fireEvent.click(screen.getByRole('button', { name: '打开已有项目' }))
+  await waitFor(() => expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith(active ? 'first' : 'second'))
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+})
+
+it('rechecks project membership before opening and delegates blank draft reuse to the SDK', async () => {
+  const item = { workspaceId: 'w1', title: 'Same name', path: 'D:/trees/main', sessionIds: ['first'] }
+  const items = [item, { workspaceId: 'w2', title: 'Same name', path: 'D:/trees/task', sessionIds: ['other'] }]
+  const api = services(items, [session('first', 1), session('draft', 2, { blank: true, cwd: item.path }), session('other', 3)])
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  expect(screen.getAllByText('Same name')).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: /trees\/main/ }))
+  items[0] = { ...item, sessionIds: ['first', 'draft'] }
+  fireEvent.click(screen.getByRole('button', { name: '打开已有项目' }))
+  await waitFor(() => expect(api.uiWorkspace.connectWorkspace).toHaveBeenCalledExactlyOnceWith('w1'))
+  expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('session')
+})
+
+it.each([false, true])('never reopens a previous worktree or lets its blank crowd out the current conversation (blank %s)', async blank => {
+  const item = { workspaceId: 'w1', title: 'Migrated', path: 'D:/trees/current', sessionIds: ['here', 'old'] }
+  const api = services([item], [
+    session('here', 1, { cwd: 'd:\\TREES\\current\\' }),
+    session('old', 2, { blank, cwd: 'D:/trees/previous' }),
+  ])
+  render(<ProjectDialog services={api as never} chooseExisting language="en" onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Migrated D:/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Open existing project' }))
+  await waitFor(() => expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('here'))
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+})
+
+function selectProject(rows: ReturnType<typeof session>[], initialFolder = 'D:/old') {
+  const item = { workspaceId: 'p', defaultEnvironmentId: 'env', title: 'Project', path: 'D:/old', sessionIds: rows.map(row => row.id) }
+  const api = services([item], rows)
+  const main = { path: initialFolder }
+  api.workspaces.environments.getSnapshot().push({ environmentId: 'env', resources: [main, { path: 'D:/other' }] })
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByText('Project'))
+  return { main, ui: api.uiWorkspace, submit: () => fireEvent.click(screen.getByRole('button', { name: '打开已有项目' })) }
+}
+
+it('uses the current main folder before the workspace row catches up', () => {
+  const { ui, submit } = selectProject([
+    session('old', 2, { cwd: 'D:/old', active: true }), session('here', 1, { cwd: 'D:/new' }),
+  ], 'D:/new')
+  submit()
+  expect(ui.openSession).toHaveBeenCalledExactlyOnceWith('here')
+  expect(ui.connectWorkspace).not.toHaveBeenCalled()
+})
+
+it.each(['before', 'during'])('rejects a main folder change %s connection without a workspace row update', async timing => {
+  const { main, ui, submit } = selectProject([])
+  const pending = deferred<string>()
+  ui.connectWorkspace.mockReturnValueOnce(pending.promise)
+  if (timing === 'before') main.path = 'D:/new'
+  submit()
+  main.path = 'D:/new'
+  pending.resolve('late')
+  expect((await screen.findByRole('alert')).textContent).toContain('项目已移动或移除')
+  expect(ui.openSession).not.toHaveBeenCalled()
+  expect(ui.connectWorkspace).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1)
+})
+
+it('skips a moved checkout and a blank the SDK cannot reuse instead of creating another blank', () => {
+  const { ui, submit } = selectProject([
+    session('here', 1, { cwd: 'D:/old' }),
+    session('moved', 2, { cwd: 'D:/old', workingDirectory: 'D:/other', active: true }),
+    session('draft', 3, { cwd: 'd:/OLD', blank: true }),
+  ])
+  submit()
+  expect(ui.openSession).toHaveBeenCalledExactlyOnceWith('here')
+  expect(ui.connectWorkspace).not.toHaveBeenCalled()
+})
+
+it('delegates an exact blank in the new environment to the SDK once', async () => {
+  const { ui, submit } = selectProject([
+    session('old', 2, { cwd: 'D:/old' }), session('draft', 1, { cwd: 'D:/new', blank: true }),
+  ], 'D:/new')
+  ui.connectWorkspace.mockResolvedValueOnce('draft')
+  submit()
+  await waitFor(() => expect(ui.openSession).toHaveBeenCalledExactlyOnceWith('draft'))
+  expect(ui.connectWorkspace).toHaveBeenCalledExactlyOnceWith('p')
+})
+
+it('does not create a second blank while the first one still lacks its directory', async () => {
+  const { ui, submit } = selectProject([session('placeholder', 1, { blank: true })])
+  submit()
+  expect((await screen.findByRole('alert')).textContent).toContain('项目列表暂不可用')
+  expect(ui.connectWorkspace).not.toHaveBeenCalled()
+  expect(ui.openSession).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('keeps the only or active draft when Windows relists the same folder with another spelling (active %s)', active => {
+  const { ui, submit } = selectProject([
+    ...(active ? [session('history', 3, { cwd: 'D:/old' })] : []),
+    session('draft', 1, { cwd: 'd:\\OLD', blank: true, active }),
+  ])
+  submit()
+  expect(ui.openSession).toHaveBeenCalledExactlyOnceWith('draft')
+  expect(ui.connectWorkspace).not.toHaveBeenCalled()
+})
+
+it('never opens a reconnected blank in a different projected working directory', async () => {
+  const draft = session('draft', 1, { cwd: 'D:/old', blank: true })
+  const { ui, submit } = selectProject([draft])
+  const pending = deferred<string>()
+  ui.connectWorkspace.mockReturnValueOnce(pending.promise)
+  submit()
+  draft.projectionValues.workingDirectory = 'D:/other'
+  pending.resolve('draft')
+  await screen.findByRole('alert')
+  expect(ui.openSession).not.toHaveBeenCalled()
+  expect(ui.connectWorkspace).toHaveBeenCalledExactlyOnceWith('p')
+})
+
+it('retains separate registrations of the same folder and obeys the selected workspace id', async () => {
+  const items = [
+    { workspaceId: 'w1', title: 'First', path: 'D:/shared', sessionIds: ['a'] },
+    { workspaceId: 'w2', title: 'Second', path: 'D:/shared', sessionIds: ['b'] },
+  ]
+  const api = services(items, [session('a', 99), session('b', 1)])
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  expect(screen.getAllByText('D:/shared')).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: /Second D:/ }))
+  fireEvent.click(screen.getByRole('button', { name: '打开已有项目' }))
+  await waitFor(() => expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('b'))
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+})
+
+it('does not navigate to another directory when the registered project moves during connection', async () => {
+  const items = [{ workspaceId: 'w', title: 'Main', path: 'D:/trees/main', sessionIds: [] }]
+  const api = services(items)
+  const pending = deferred<string>()
+  api.uiWorkspace.connectWorkspace.mockReturnValueOnce(pending.promise)
+  const close = vi.fn()
+  render(<ProjectDialog services={api as never} chooseExisting onClose={close} />)
+  fireEvent.click(screen.getByRole('button', { name: /Main D:/ }))
+  const submit = screen.getByRole('button', { name: '打开已有项目' })
+  fireEvent.click(submit)
+  fireEvent.click(submit)
+  items[0] = { ...items[0]!, path: 'D:/trees/feature' }
+  pending.resolve('late')
+  await screen.findByRole('alert')
+  expect(close).not.toHaveBeenCalled()
+  expect(api.uiWorkspace.openSession).not.toHaveBeenCalled()
+  expect(api.uiWorkspace.connectWorkspace).toHaveBeenCalledExactlyOnceWith('w')
+})
+
+it('never renames another directory on retry after a failed registration step', async () => {
+  const items: unknown[] = []
+  const api = services(items)
+  api.workspaces.rename.mockRejectedValueOnce(new Error('offline'))
+  render(<ProjectDialog services={api as never} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /点击选择/ }))
+  await waitFor(() => expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('example'))
+  fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
+  await screen.findByRole('alert')
+  items[0] = { workspaceId: 'w', path: 'D:/other-worktree', title: 'Other' }
+  fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
+  expect(api.workspaces.rename).toHaveBeenCalledOnce()
+  expect(api.workspaces.create).toHaveBeenCalledOnce()
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+})
+
+it('does not create a workspace or blank while the host is still loading the catalog', async () => {
+  const api = services()
+  api.workspaces.list.getSnapshot().phase = 'pending'
+  render(<ProjectDialog services={api as never} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /点击选择/ }))
+  await waitFor(() => expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('example'))
+  fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  expect(screen.getByRole('alert')).toBeTruthy()
+})
+
+it('does not rename an already registered workspace resolved by the host through an alias', async () => {
+  const known = { workspaceId: 'w', title: 'Keep my title', path: 'D:/real', sessionIds: ['first'] }
+  const api = services([known], [session('first', 1)])
+  api.workspaces.create.mockResolvedValueOnce(known)
+  render(<ProjectDialog services={api as never} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /点击选择/ }))
+  await waitFor(() => expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('example'))
+  fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
+  await waitFor(() => expect(api.uiWorkspace.openSession).toHaveBeenCalledOnce())
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  expect(api.uiWorkspace.openSession).toHaveBeenCalledWith('first')
+})
+
+it('keeps a different worktree separate and opens only an exact normalized match from the folder picker', async () => {
+  const api = services([
+    { workspaceId: 'one', title: 'Project', path: 'D:/trees/main', sessionIds: ['main'] },
+    { workspaceId: 'two', title: 'Project', path: 'D:/trees/task', sessionIds: ['task'] },
+  ], [session('main', 99), session('task', 1)])
+  api.uiWorkspace.pickDirectory.mockResolvedValueOnce('d:\\TREES\\.\\task\\')
+  render(<ProjectDialog services={api as never} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /点击选择/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '打开已有项目' }))
+  await waitFor(() => expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('task'))
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+})
 it('opens one named project dialog from the native Add button and leaves browser clicks with the host', async () => {
   const api = services()
   const add = document.createElement('button')

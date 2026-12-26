@@ -33,6 +33,7 @@ interface Subscriber {
   path: string
   last: string
   res: ServerResponse
+  pending?: AbortController
 }
 
 /** SSE keep-alive comment interval (proxies drop idle connections). */
@@ -126,6 +127,9 @@ function okView(res: ServerResponse, value: unknown, guard: (view: unknown) => b
   json(res, OK(value))
 }
 
+type RouteService = Pick<GitService, 'status' | 'branches' | 'graph' | 'switchBranch' | 'createBranch'>
+  & Partial<Pick<GitService, 'statusWithSignal'>>
+
 /**
  * Register the /git routes (prefix for the JSON operations, exact for the
  * SSE stream — longest-prefix-wins keeps them disjoint).
@@ -133,19 +137,48 @@ function okView(res: ServerResponse, value: unknown, guard: (view: unknown) => b
  * @param service - the workspace-gated git service.
  * @returns the route disposers.
  */
-export function registerGitRoutes(ctx: Context, service: GitService): () => void {
+export function registerGitRoutes(ctx: Context, service: RouteService): () => void {
   const subscribers = new Set<Subscriber>()
+  const reads = new Set<AbortController>()
+  let disposed = false
   // The poll loop's lifetime is bound to the subscriber set: created/started
   // when the first subscriber joins, stopped when the last one closes.
   let guard: PollGuard | undefined
   let heartbeatTimer: NodeJS.Timeout | undefined
+
+  // Release the route promptly even if an older service or a busy workspace
+  // gate cannot observe cancellation. The subprocess also receives the signal.
+  const readStatus = async (path: string, controller: AbortController) => {
+    const { signal } = controller
+    const cancelled = Promise.withResolvers<never>()
+    const cancel = (): void => { cancelled.reject(signal.reason) }
+    reads.add(controller)
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const read = service.statusWithSignal?.(path, signal) ?? service.status(path)
+      return await Promise.race([read, cancelled.promise])
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      reads.delete(controller)
+    }
+  }
+
+  const unsubscribe = (subscriber: Subscriber): void => {
+    if (!subscribers.delete(subscriber)) return
+    subscriber.pending?.abort()
+    if (subscribers.size > 0) return
+    guard?.stop()
+    guard = undefined
+    if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
+    heartbeatTimer = undefined
+  }
 
   const push = (subscriber: Subscriber, payload: unknown): void => {
     if (!subscribers.has(subscriber) || subscriber.res.writableEnded || subscriber.res.destroyed) return
     try {
       subscriber.res.write(`event: change\ndata: ${JSON.stringify(payload)}\n\n`)
     } catch {
-      subscribers.delete(subscriber)
+      unsubscribe(subscriber)
     }
   }
 
@@ -157,22 +190,25 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
   // wedge the loop forever.
   const runPoll = async (): Promise<void> => {
     await Promise.all([...subscribers].map(async (subscriber) => {
-      let timer: NodeJS.Timeout | undefined
+      if (subscriber.res.destroyed || subscriber.res.writableEnded) {
+        unsubscribe(subscriber)
+        return
+      }
+      const controller = new AbortController()
+      subscriber.pending = controller
+      const timer = setTimeout(() => controller.abort(new Error('git status timed out')), STATUS_TIMEOUT_MS)
       try {
-        const status = await Promise.race([
-          service.status(subscriber.path),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error('git status timed out')), STATUS_TIMEOUT_MS)
-          }),
-        ])
+        const status = await readStatus(subscriber.path, controller)
         const key = status === null ? 'no-repo' : `${status.root}|${status.branch}|${status.head}`
         if (key === subscriber.last) return
         subscriber.last = key
         push(subscriber, { path: subscriber.path, status })
       } catch (error: unknown) {
+        if (!subscribers.has(subscriber) && controller.signal.aborted && error === controller.signal.reason) return
         ctx.logger.warn(`dsh-git-graph: status poll failed for ${subscriber.path}: ${String(error)}`)
       } finally {
-        if (timer !== undefined) clearTimeout(timer)
+        clearTimeout(timer)
+        subscriber.pending = undefined
       }
     }))
   }
@@ -207,9 +243,23 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
       return
     }
     switch (pathname) {
-      case '/git/status':
-        okView(res, await service.status(path), isRepoStatus)
+      case '/git/status': {
+        if (disposed || res.destroyed || res.writableEnded) return
+        const controller = new AbortController()
+        const close = (): void => controller.abort()
+        // IncomingMessage can close as soon as the JSON body is consumed.
+        // The response owns this read until it finishes or the peer leaves.
+        res.once?.('close', close)
+        try {
+          const status = await readStatus(path, controller)
+          if (!controller.signal.aborted && !res.destroyed && !res.writableEnded) okView(res, status, isRepoStatus)
+        } catch (error) {
+          if (!controller.signal.aborted || error !== controller.signal.reason) throw error
+        } finally {
+          res.off?.('close', close)
+        }
         return
+      }
       case '/git/branches':
         okView(res, await service.branches(path), isBranchesView)
         return
@@ -252,6 +302,7 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
   }
 
   const sse = (req: IncomingMessage, res: ServerResponse): void => {
+    if (disposed || res.destroyed || res.writableEnded) return
     // Reject non-loopback clients before the stream opens: subscribing must
     // never work for a LAN-exposed deployment.
     if (!isLoopbackRequest(req)) {
@@ -286,26 +337,20 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
       heartbeatTimer = setInterval(() => {
         for (const current of [...subscribers]) {
           if (current.res.writableEnded || current.res.destroyed) {
-            subscribers.delete(current)
+            unsubscribe(current)
             continue
           }
           try {
             current.res.write(': ping\n\n')
           } catch {
-            subscribers.delete(current)
+            unsubscribe(current)
           }
         }
       }, HEARTBEAT_INTERVAL_MS)
     }
-    req.on('close', () => {
-      subscribers.delete(subscriber)
-      if (subscribers.size === 0) {
-        guard?.stop()
-        guard = undefined
-        if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
-        heartbeatTimer = undefined
-      }
-    })
+    const close = (): void => unsubscribe(subscriber)
+    req.on('close', close)
+    res.once?.('close', close)
   }
 
   const disposers = [
@@ -313,10 +358,12 @@ export function registerGitRoutes(ctx: Context, service: GitService): () => void
     ctx.webServer.register({ kind: 'exact', path: '/git/events', handler: sse }),
   ]
   return () => {
+    disposed = true
     for (const dispose of disposers) dispose()
-    guard?.stop()
-    if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
-    for (const subscriber of subscribers) subscriber.res.end()
-    subscribers.clear()
+    for (const controller of reads) controller.abort()
+    for (const subscriber of subscribers) {
+      unsubscribe(subscriber)
+      subscriber.res.end()
+    }
   }
 }

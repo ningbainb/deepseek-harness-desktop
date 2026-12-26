@@ -216,6 +216,117 @@ describe('consult_expert Tool', () => {
     expect(startedCount).toBe(1)
   })
 
+  it('does not spend an expert slot or dispatch a request when already cancelled', async () => {
+    config.maxExpertCallsPerTurn = 1
+    const stream = vi.fn(async function* () { yield { type: 'text-delta', text: 'Valid answer' } })
+    ctx.llm = { stream } as never
+    const tool = createConsultExpertTool(ctx, () => config, () => 1)
+    const args = { purpose: 'debug', question: 'Review this', context: '' }
+    const agent = { session: { id: 'already-aborted' } }
+    const cancelled = await tool.execute(args, { agent, signal: AbortSignal.abort() } as never)
+    expect(cancelled).toMatchObject({ success: false, fallbackNote: 'Expert call cancelled.' })
+    expect(stream).not.toHaveBeenCalled()
+    expect(valueModeState.getTurnExpertCalls(agent.session.id, 1)).toBe(0)
+    expect((await tool.execute(args, { agent, signal: new AbortController().signal } as never)).success).toBe(true)
+    expect(stream).toHaveBeenCalledOnce()
+  })
+
+  it('releases an aborted consultation even when the provider does not close its stream', async () => {
+    const controller = new AbortController()
+    const waiting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const closed = Promise.withResolvers<void>()
+    const usage = { inputTokens: 6, outputTokens: 2 }
+    const stream = vi.fn(async function* () {
+      try {
+        yield { type: 'usage', usage }
+        waiting.resolve()
+        await release.promise
+        yield { type: 'text-delta', text: 'Late result' }
+      } finally {
+        closed.resolve()
+      }
+    })
+    ctx.llm = { stream } as never
+    const id = 'midstream-cancel'
+    const pending = createConsultExpertTool(ctx, () => config, () => 1).execute(
+      { purpose: 'debug', question: 'Review this', context: '' },
+      { agent: { session: { id } }, signal: controller.signal } as never,
+    )
+    try {
+      await waiting.promise
+      controller.abort()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(valueModeState.getDepth(id)).toBe(0)
+      expect(valueModeState.getTurnExpertCalls(id, 1)).toBe(1)
+      expect(valueModeState.getSessionMetrics(id)).toMatchObject({ expertCalls: 1, expertTokens: usage })
+    } finally {
+      release.resolve()
+      await closed.promise
+    }
+    expect(await pending).toMatchObject({ success: false, fallbackNote: 'Expert call cancelled.' })
+    expect(valueModeState.getSessionMetrics(id)).toMatchObject({ expertCalls: 1, consultationsCount: 0 })
+    expect(stream).toHaveBeenCalledOnce()
+  })
+
+  it.each(['live', 'released', 'replaced', 'already-counted', 'zero'] as const)(
+    'settles a late expert receipt only for its original live session (%s)', async scenario => {
+      const session = { id: 'late-expert' }
+      let current: typeof session | undefined = session
+      const disposeSessions = ctx.provide('sessions', { get: (id: string) => id === session.id ? current : undefined } as never)
+      const controller = new AbortController()
+      const exec = { agent: { session }, signal: controller.signal }
+      const waiting = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const closed = Promise.withResolvers<void>()
+      const zero = { inputTokens: 0, outputTokens: 0 }
+      const usage = { inputTokens: 11, outputTokens: 4 }
+      const more = vi.fn()
+      const stream = vi.fn(async function* () {
+        try {
+          yield { type: 'usage', usage: scenario === 'already-counted' ? usage : zero }
+          waiting.resolve()
+          await release.promise
+          yield { type: 'usage', usage: scenario === 'zero' ? zero : usage }
+          more()
+          yield { type: 'text-delta', text: 'Late result' }
+        } finally { closed.resolve() }
+      })
+      ctx.llm = { stream } as never
+      const pending = createConsultExpertTool(ctx, () => config, () => 1).execute(
+        { purpose: 'debug', question: 'Inspect this', context: '' }, exec as never)
+      try {
+        await waiting.promise
+        controller.abort()
+        await expect(pending).resolves.toMatchObject({ success: false, fallbackNote: 'Expert call cancelled.' })
+        expect(valueModeState.getDepth(session.id)).toBe(0)
+        expect(valueModeState.getSessionMetrics(session.id)).toMatchObject({
+          expertCalls: 1, expertTokens: scenario === 'already-counted' ? usage : zero,
+        })
+        // The SDK restores the outer wrapper signal once execute has returned.
+        exec.signal = new AbortController().signal
+        if (scenario === 'released' || scenario === 'replaced') {
+          valueModeState.releaseSession(session.id)
+          current = scenario === 'released' ? undefined : { id: session.id }
+        }
+        release.resolve()
+        await closed.promise
+        expect(more).not.toHaveBeenCalled()
+        expect(stream).toHaveBeenCalledOnce()
+        expect(valueModeState.getGlobalMetrics()).toMatchObject({
+          expertCalls: 1, activeSessions: current === session ? 1 : 0,
+        })
+        if (current === session) {
+          expect(valueModeState.getSessionMetrics(session.id)).toMatchObject({
+            expertCalls: 1, consultationsCount: 0, expertTokens: scenario === 'zero' ? zero : usage,
+          })
+        }
+      } finally {
+        release.resolve()
+        await disposeSessions()
+      }
+    })
+
   it('gracefully handles LLM stream error without throwing', async () => {
     ctx.llm = {
       stream: vi.fn().mockImplementation(() => {

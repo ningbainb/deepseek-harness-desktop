@@ -88,7 +88,10 @@ async function settle(signal, timeout, run) {
 			aborted = () => reject(combined.reason);
 			combined.addEventListener("abort", aborted, { once: true });
 			timer = setTimeout(() => boundary.abort(), timeout);
-		}), Promise.resolve().then(() => run(combined)).then((value) => ({ value }))]);
+		}), Promise.resolve().then(() => {
+			combined.throwIfAborted();
+			return run(combined);
+		}).then((value) => ({ value }))]);
 	} catch {
 		signal.throwIfAborted();
 		return { timedOut: boundary.signal.aborted };
@@ -219,10 +222,26 @@ function makeCouncilModel(ctx, invocation) {
 	const selected = invocation.agent.model.current();
 	let ordinal = 0;
 	return async (request) => {
+		request.signal.throwIfAborted();
 		const current = ordinal++;
 		let usage;
+		let recorded = false;
+		function recordUsage() {
+			if (recorded || !usage) return;
+			try {
+				const meter = ctx.get(councilUsageService, false);
+				if (!meter) return;
+				recorded = true;
+				meter.record({
+					...usage,
+					model: request.route.model,
+					dedupeKey: sessionId + ":council:" + invocation.commandId + ":" + current
+				});
+			} catch {}
+		}
 		let text = "";
 		let finished = false;
+		request.signal.addEventListener("abort", recordUsage, { once: true });
 		try {
 			for await (const chunk of llm.stream({
 				...request.route,
@@ -241,7 +260,10 @@ function makeCouncilModel(ctx, invocation) {
 				sessionId,
 				purpose: "community-council"
 			})) {
-				if (chunk.type === "usage") usage = chunk.usage;
+				if (chunk.type === "usage") {
+					const sample = chunk.usage;
+					if (sample.inputTokens || sample.outputTokens || sample.cacheReadTokens || sample.cacheWriteTokens) usage = { ...sample };
+				}
 				request.signal.throwIfAborted();
 				if (chunk.type === "text-delta") {
 					text += chunk.text;
@@ -257,14 +279,8 @@ function makeCouncilModel(ctx, invocation) {
 			if (!finished || !text.trim()) throw new Error("council-model-unavailable");
 			return text;
 		} finally {
-			try {
-				const meter = ctx.get(councilUsageService, false);
-				if (usage && meter) meter.record({
-					...usage,
-					model: request.route.model,
-					dedupeKey: sessionId + ":council:" + invocation.commandId + ":" + current
-				});
-			} catch {}
+			request.signal.removeEventListener("abort", recordUsage);
+			recordUsage();
 		}
 	};
 }

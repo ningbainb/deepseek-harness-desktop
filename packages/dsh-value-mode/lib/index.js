@@ -136,6 +136,179 @@ function buildExpertSystemPrompt(purpose) {
 	return `You are a senior technical expert consultant in Value Mode (性价比模式). Your goal is to provide concise, authoritative analysis, root causes, architecture recommendations, risk mitigation, and code review findings. Do not output raw code dumps unless necessary for precision. Do not perform tool calls or attempt to execute commands. Structure your response clearly with: Summary, Root Cause / Key Tradeoffs, Concrete Recommendations, and Verification Steps. Current consultation purpose: ${purpose}.`;
 }
 //#endregion
+//#region src/core/adaptive-effort.ts
+const EFFORT_RANK = [
+	"minimal",
+	"none",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max"
+];
+function rankEffort(id) {
+	const lower = id.toLowerCase();
+	const idx = EFFORT_RANK.indexOf(lower);
+	return idx === -1 ? 3 : idx;
+}
+function pickNearest(efforts, preferred) {
+	if (!efforts.length) return void 0;
+	for (const candidate of preferred) {
+		const exact = efforts.find((item) => item.id.toLowerCase() === candidate);
+		if (exact) return exact.id;
+	}
+	if (efforts.every((item) => !EFFORT_RANK.some((name) => name === item.id.toLowerCase()))) {
+		const target = preferred[0];
+		return efforts[Math.round((target === "high" || target === "max" ? 1 : target === "medium" ? .5 : 0) * (efforts.length - 1))].id;
+	}
+	const sorted = [...efforts].sort((a, b) => rankEffort(a.id) - rankEffort(b.id));
+	const targetRank = rankEffort(preferred[0] ?? "medium");
+	let best = sorted[0];
+	let bestDiff = Math.abs(rankEffort(best.id) - targetRank);
+	for (const item of sorted.slice(1)) {
+		const diff = Math.abs(rankEffort(item.id) - targetRank);
+		if (diff < bestDiff) {
+			best = item;
+			bestDiff = diff;
+		}
+	}
+	return best.id;
+}
+const COMPLEX_KEYWORDS_RE = /(?:架构|重构|排查|根因|死锁|内存泄漏|并发|竞态|迁移|全量|设计方案|性能优化|安全审计|回归|深入分析|全面|逐个|architecture|refactor|root\s*cause|deadlock|memory\s*leak|race\s*condition|benchmark|migration|end[- ]to[- ]end|multi[- ]file|security\s*audit|debug|investigate|optimize)/iu;
+const SIMPLE_LEADING_RE = /^(?:hi|hello|hey|thanks|thank\s+you|ok|yes|no|你好|您好|谢谢|好的|帮我翻译|翻译一下|总结一下|解释一下|什么是|查看|列出|看看)\b/iu;
+/**
+* Lightweight deterministic prompt/turn complexity classifier so Value Mode
+* adapts reasoning effort dynamically without adding model latency.
+*/
+function classifyTaskComplexity(prompt, options) {
+	if (typeof options?.step === "number" && options.step >= 6) return "complex";
+	const text = typeof prompt === "string" ? prompt.trim() : "";
+	if (!text) return "standard";
+	if (text.length >= 600) return "complex";
+	const codeBlockCount = (text.match(/```/gu)?.length ?? 0) / 2;
+	const lineCount = text.split(/\r?\n/u).length;
+	if (codeBlockCount >= 2 || lineCount >= 18 || COMPLEX_KEYWORDS_RE.test(text)) return "complex";
+	if (text.length <= 140 && codeBlockCount === 0 && lineCount <= 2 && (SIMPLE_LEADING_RE.test(text) || text.length <= 48)) return "simple";
+	return "standard";
+}
+function selectAdaptiveReasoningEffort(input) {
+	const efforts = input.reasoning?.efforts;
+	if (!efforts || efforts.length === 0) return void 0;
+	const complexity = input.complexity ?? "standard";
+	if (input.role === "subagent") {
+		if (input.strategy === "saver") return pickNearest(efforts, [
+			"low",
+			"minimal",
+			"medium"
+		]);
+		if (input.strategy === "powerful") return pickNearest(efforts, complexity === "complex" ? ["high", "medium"] : ["medium", "high"]);
+		return pickNearest(efforts, complexity === "complex" ? ["medium", "low"] : ["low", "medium"]);
+	}
+	if (input.strategy === "saver") return pickNearest(efforts, complexity === "complex" ? ["medium", "low"] : ["low", "medium"]);
+	if (input.strategy === "powerful") return pickNearest(efforts, complexity === "simple" ? ["high", "medium"] : [
+		"max",
+		"xhigh",
+		"high"
+	]);
+	return pickNearest(efforts, complexity === "complex" ? ["high", "medium"] : complexity === "simple" ? ["low", "medium"] : ["medium", "high"]);
+}
+//#endregion
+//#region src/core/routed-call.ts
+function hasReportedUsage(usage) {
+	return [
+		usage.inputTokens,
+		usage.outputTokens,
+		usage.totalTokens,
+		usage.cacheReadTokens,
+		usage.cacheWriteTokens,
+		usage.reasoningTokens
+	].some((counter) => typeof counter === "number" && counter > 0);
+}
+function sameModel(left, right) {
+	return left?.provider === right.provider && left.model === right.model;
+}
+function sameSelection(left, right) {
+	return sameModel(left, right) && left?.reasoningEffort === right.reasoningEffort;
+}
+/** A selection on this model can override its saved default. Validate every candidate against the destination. */
+function selectRoutedModel(source, route, reasoning, adaptive) {
+	const candidates = [
+		sameModel(source, route) ? source?.reasoningEffort : void 0,
+		route.reasoningEffort?.trim(),
+		source?.reasoningEffort
+	];
+	for (const candidate of candidates) {
+		const effort = reasoning?.efforts.find((item) => item.id === candidate);
+		if (effort) return {
+			provider: route.provider,
+			model: route.model,
+			reasoningEffort: effort.id
+		};
+	}
+	if (!candidates.some((candidate) => typeof candidate === "string" && candidate.trim() !== "") && adaptive) {
+		const adaptiveEffort = selectAdaptiveReasoningEffort({
+			...adaptive,
+			reasoning
+		});
+		if (adaptiveEffort) return {
+			provider: route.provider,
+			model: route.model,
+			reasoningEffort: adaptiveEffort
+		};
+	}
+	return {
+		provider: route.provider,
+		model: route.model
+	};
+}
+const MAX_CACHED_ROUTES = 64;
+const REASONING_LOOKUP_TIMEOUT_MS = 3e3;
+/** Prime exact capability reads for the synchronous SDK events that precede step preparation. */
+function createRouteReasoningCache(llm) {
+	const entries = /* @__PURE__ */ new Map();
+	const keyFor = (route) => JSON.stringify([route.provider, route.model]);
+	return {
+		clear() {
+			for (const entry of entries.values()) entry.cancel?.();
+			entries.clear();
+		},
+		read: (route) => entries.get(keyFor(route))?.reasoning,
+		warm(route) {
+			const key = keyFor(route);
+			const existing = entries.get(key);
+			if (existing) return existing.task;
+			const controller = new AbortController();
+			const deadline = Promise.withResolvers();
+			const cancel = () => {
+				deadline.resolve(void 0);
+				controller.abort();
+			};
+			const timer = setTimeout(cancel, REASONING_LOOKUP_TIMEOUT_MS);
+			const lookup = Promise.resolve().then(() => controller.signal.aborted ? void 0 : llm.resolveModelInfo(route.provider, route.model, controller.signal)).catch(() => void 0);
+			const task = Promise.race([lookup, deadline.promise]).then((info) => {
+				clearTimeout(timer);
+				const current = entries.get(key);
+				if (current?.task !== task) return;
+				current.cancel = void 0;
+				if (info) current.reasoning = info.reasoning;
+				else entries.delete(key);
+			});
+			entries.set(key, {
+				task,
+				cancel
+			});
+			if (entries.size > MAX_CACHED_ROUTES) {
+				const oldest = entries.keys().next().value;
+				if (oldest !== void 0) {
+					entries.get(oldest)?.cancel?.();
+					entries.delete(oldest);
+				}
+			}
+			return task;
+		}
+	};
+}
+//#endregion
 //#region src/core/state.ts
 const MAX_TRACKED_SESSIONS = 4096;
 const MAX_TRACKED_TURNS = 64;
@@ -186,10 +359,17 @@ var ValueModeStateManager = class {
 		this.recordExecutorCall(sessionId, usage);
 	}
 	discardUndispatchedSubagentCall(sessionId) {
+		this.discardUndispatchedCall(sessionId, "subagent");
+	}
+	discardUndispatchedCall(sessionId, role) {
 		const state = this.sessions.get(sessionId);
-		if (state && state.executorCalls > 0) {
+		if (!state) return;
+		if (role === "subagent" && state.executorCalls > 0) {
 			state.executorCalls--;
 			this.globalExecutorCalls--;
+		} else if (role === "main" && state.expertCalls > 0) {
+			state.expertCalls--;
+			this.globalExpertCalls--;
 		}
 	}
 	recordExpertCall(sessionId, turn, usage) {
@@ -328,6 +508,270 @@ var ValueModeStateManager = class {
 	}
 };
 const valueModeState = new ValueModeStateManager();
+//#endregion
+//#region src/core/session-controls.ts
+const VALUE_MODE_STATUS_TOOL = "value_mode_status";
+const VALUE_MODE_SET_SESSION_TOOL = "value_mode_set_session";
+const strategies = [
+	"saver",
+	"balanced",
+	"powerful"
+];
+const count = {
+	type: "integer",
+	required: true
+};
+const statusSchema = {
+	type: "object",
+	additionalProperties: false,
+	properties: {
+		selected: {
+			type: "boolean",
+			required: true
+		},
+		enabled: {
+			type: "boolean",
+			required: true
+		},
+		configured: {
+			type: "boolean",
+			required: true
+		},
+		hasSessionOverride: {
+			type: "boolean",
+			required: true
+		},
+		strategy: {
+			type: "string",
+			enum: strategies,
+			required: true
+		},
+		usage: {
+			type: "object",
+			required: true,
+			additionalProperties: false,
+			properties: {
+				inputTokens: count,
+				outputTokens: count,
+				reportedMessages: count,
+				messagesWithoutUsage: count,
+				coverage: {
+					type: "string",
+					enum: ["committed-since-open"],
+					required: true
+				}
+			}
+		},
+		latestDelegatedCost: {
+			type: "object",
+			additionalProperties: false,
+			properties: {
+				coverage: {
+					type: "string",
+					enum: ["latest-delegated-task"],
+					required: true
+				},
+				source: {
+					type: "string",
+					enum: ["configured-route-estimate"],
+					required: true
+				},
+				requestCount: count,
+				pricedRequests: count,
+				unknownRequests: count,
+				estimates: {
+					type: "array",
+					required: true,
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							currency: {
+								type: "string",
+								required: true
+							},
+							amount: {
+								type: "string",
+								required: true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+};
+function isCount(value) {
+	return Number.isSafeInteger(value) && value >= 0;
+}
+function createSessionUsage() {
+	const totals = /* @__PURE__ */ new WeakMap();
+	const empty = {
+		inputTokens: 0,
+		outputTokens: 0,
+		reportedMessages: 0,
+		messagesWithoutUsage: 0,
+		coverage: "committed-since-open"
+	};
+	return {
+		record(session, usage) {
+			const total = totals.get(session) ?? { ...empty };
+			const input = usage === void 0 ? [] : [
+				usage.inputTokens,
+				usage.cacheReadTokens ?? 0,
+				usage.cacheWriteTokens ?? 0
+			];
+			const reportedInput = input.reduce((sum, value) => sum + value, 0);
+			if (usage && input.every(isCount) && isCount(usage.outputTokens) && isCount(total.inputTokens + reportedInput) && isCount(total.outputTokens + usage.outputTokens)) {
+				total.inputTokens += reportedInput;
+				total.outputTokens += usage.outputTokens;
+				total.reportedMessages++;
+			} else total.messagesWithoutUsage++;
+			totals.set(session, total);
+		},
+		read(session) {
+			return { ...totals.get(session) ?? empty };
+		}
+	};
+}
+/** An ID can be reused when a host closes and reopens the same conversation. */
+function isLiveSession(ctx, session) {
+	return ctx.get("sessions", false)?.get?.(session.id) === session;
+}
+function requireOwner(ctx, exec) {
+	exec.signal.throwIfAborted();
+	const registry = ctx.get("userScope", false);
+	const desktop = registry?.desktopScope();
+	const scope = registry?.currentScope() ?? desktop;
+	const agent = exec.agent;
+	const session = agent?.session;
+	if (!registry || !agent || !session || session.header.origin === "subagent" || !isLiveSession(ctx, session) || scope?.source !== "desktop" || desktop?.principalId !== scope.principalId || !registry.canAccess(scope, {
+		kind: "session",
+		sessionId: session.id
+	}).allowed || !registry.visibleSessions(scope).some((entry) => entry.sessionId === session.id && entry.createdByPrincipalId === scope.principalId)) throw new Error("Value Mode controls require the local owner of the current live conversation.");
+	return agent;
+}
+function createSessionControlTools(ctx, source) {
+	function status(agent) {
+		const override = valueModeState.getSessionOverride(agent.session.id);
+		const config = resolveSessionConfig(source.config(), override);
+		const defaultExpert = source.defaultExpert();
+		const { enabled, strategy } = resolveResolvedConfig(config, defaultExpert);
+		return {
+			selected: source.selected(agent),
+			enabled,
+			strategy,
+			configured: isConfigured(config, defaultExpert),
+			hasSessionOverride: override !== void 0,
+			usage: source.usage(agent.session)
+		};
+	}
+	return [defineTool({
+		name: VALUE_MODE_STATUS_TOOL,
+		description: "When asked, report Value Mode settings and provider-reported tokens on committed assistant messages in the local conversation since it opened in this host. Input includes reported cache reads and writes. When available, report the latest delegated task separately, with costs labeled as estimates using configured rates and unknown requests shown as unknown.",
+		parameters: {},
+		output: {
+			schema: statusSchema,
+			render: (_args, value) => [{
+				type: "text",
+				text: JSON.stringify(value)
+			}]
+		},
+		presentCall: () => ({
+			card: "generic",
+			title: "Read Value Mode session status",
+			kind: "read"
+		}),
+		async execute(_args, exec) {
+			const agent = requireOwner(ctx, exec);
+			const result = status(agent);
+			const delegated = source.latestDelegatedCost?.(agent.id);
+			if (!delegated) return result;
+			const { requestCount, pricedRequests, unknownRequests, estimates } = delegated;
+			return {
+				...result,
+				latestDelegatedCost: {
+					coverage: "latest-delegated-task",
+					source: "configured-route-estimate",
+					requestCount,
+					pricedRequests,
+					unknownRequests,
+					estimates: [...estimates]
+				}
+			};
+		}
+	}), defineTool({
+		name: VALUE_MODE_SET_SESSION_TOOL,
+		description: "Only when the user explicitly asks, request one-time approval to enable or disable Value Mode or change its routing strategy in the current local conversation. The Value Mode preset must already be selected. The setting expires when this live session closes and does not affect global settings.",
+		parameters: {
+			enabled: {
+				type: "boolean",
+				description: "Enable or disable Value Mode for this session."
+			},
+			strategy: {
+				type: "string",
+				enum: strategies,
+				description: "Routing strategy for this session."
+			}
+		},
+		output: {
+			schema: statusSchema,
+			render: (_args, value) => [{
+				type: "text",
+				text: JSON.stringify(value)
+			}]
+		},
+		presentCall: (args) => ({
+			card: "generic",
+			title: "Change Value Mode for this conversation",
+			rawInput: args
+		}),
+		async execute({ enabled, strategy }, exec) {
+			const agent = requireOwner(ctx, exec);
+			if (!source.selected(agent)) throw new Error("Select Value Mode for this conversation before changing its settings.");
+			if (enabled === void 0 && strategy === void 0) throw new Error("Provide a Value Mode enabled state or strategy.");
+			const sessionId = agent.session.id;
+			const previous = valueModeState.getSessionOverride(sessionId);
+			const current = status(agent);
+			if ((enabled === void 0 || enabled === current.enabled) && (strategy === void 0 || strategy === current.strategy)) return current;
+			const approval = ctx.get("approval", false);
+			const en = [
+				"Apply to this conversation until it closes",
+				enabled === void 0 ? void 0 : enabled ? "Enable Value Mode" : "Disable Value Mode",
+				strategy && "Strategy " + strategy
+			].filter(Boolean).join("\n");
+			const zh = [
+				"仅应用到当前会话，关闭会话后失效",
+				enabled === void 0 ? void 0 : enabled ? "开启性价比模式" : "关闭性价比模式",
+				strategy && "策略 " + {
+					saver: "更省",
+					balanced: "平衡",
+					powerful: "更强"
+				}[strategy]
+			].filter(Boolean).join("\n");
+			if (await approval?.request({
+				agent,
+				callId: exec.callId,
+				toolName: "value_mode_set_session",
+				reason: en,
+				displayReason: {
+					en,
+					zh,
+					"zh-CN": zh
+				},
+				signal: exec.signal
+			}) !== "allowed-once") throw new Error("The Value Mode change was not approved.");
+			requireOwner(ctx, exec);
+			if (!source.selected(agent) || valueModeState.getSessionOverride(sessionId) !== previous) throw new Error("Value Mode settings changed while approval was open. Review the current state before retrying.");
+			valueModeState.setSessionOverride(sessionId, {
+				...previous,
+				...enabled === void 0 ? {} : { enabled },
+				...strategy === void 0 ? {} : { strategy }
+			});
+			return status(agent);
+		}
+	})];
+}
 //#endregion
 //#region src/core/expert.ts
 function readDefaultExpert$1(ctx) {
@@ -479,7 +923,9 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 			const args = rawArgs;
 			const globalConfig = getConfig();
 			const legacySessionId = exec?.sessionId;
-			const sessionId = exec?.agent?.session.id ?? (legacySessionId || "default");
+			const session = exec?.agent?.session;
+			const sessionId = session?.id ?? (legacySessionId || "default");
+			const signal = exec.signal;
 			const effectiveConfig = resolveEffectiveConfig(resolveSessionConfig(globalConfig, valueModeState.getSessionOverride(sessionId)), readDefaultExpert$1(ctx));
 			const resolved = resolveResolvedConfig(effectiveConfig);
 			if (!isEffectivelyActive(effectiveConfig)) return {
@@ -490,6 +936,15 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 				model: "none",
 				fallbackNote: "Value Mode is not active or missing expert configuration."
 			};
+			const cancelledResult = () => ({
+				success: false,
+				purpose: args.purpose,
+				summary: "专家模型咨询已取消。",
+				recommendation: "",
+				model: resolved.expert.provider + "/" + resolved.expert.model,
+				fallbackNote: "Expert call cancelled."
+			});
+			if (signal?.aborted) return cancelledResult();
 			if (valueModeState.getDepth(sessionId) >= resolved.maxDepth) return {
 				success: false,
 				purpose: args.purpose,
@@ -498,7 +953,7 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 				model: resolved.expert.model || "expert",
 				fallbackNote: `Maximum consultation depth (${resolved.maxDepth}) reached.`
 			};
-			const turn = exec?.agent === void 0 ? void 0 : getTurn(exec.agent.session);
+			const turn = session === void 0 ? void 0 : getTurn(session);
 			if (turn !== void 0 && !valueModeState.reserveTurnExpertCall(sessionId, turn, resolved.maxExpertCallsPerTurn)) return {
 				success: false,
 				purpose: args.purpose,
@@ -523,21 +978,37 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 					source: { kind: "user" }
 				})],
 				maxTokens: resolved.maxOutputTokens,
-				signal: exec.signal
+				signal
 			};
 			valueModeState.enterExpertCall(sessionId);
 			const startTime = Date.now();
 			let fullText = "";
 			let usage;
 			let terminalFailure;
-			let streamCompleted = false;
+			let started = false;
+			let counted = false;
+			const cancellation = Promise.withResolvers();
+			const onAbort = () => cancellation.resolve();
+			signal?.addEventListener("abort", onAbort, { once: true });
 			try {
 				const stream = ctx.llm.stream(generateOptions);
-				for await (const chunk of stream) if (chunk.type === "text-delta") fullText += chunk.text;
-				else if (chunk.type === "usage") usage = chunk.usage;
-				else if (chunk.type === "finish" && (chunk.reason.kind === "error" || chunk.reason.kind === "aborted")) terminalFailure = chunk.reason;
-				streamCompleted = true;
-				if (terminalFailure?.kind === "aborted" || exec.signal?.aborted) throw new Error("Expert call cancelled.");
+				started = true;
+				const consume = async () => {
+					for await (const chunk of stream) {
+						if (signal?.aborted) {
+							if (!usage && chunk.type === "usage" && hasReportedUsage(chunk.usage)) {
+								if (!counted) usage = { ...chunk.usage };
+								else if (session && ctx.fiber.uid !== null && isLiveSession(ctx, session)) valueModeState.recordRouteUsage(session.id, "main", chunk.usage);
+							}
+							return;
+						}
+						if (chunk.type === "text-delta") fullText += chunk.text;
+						else if (chunk.type === "usage" && hasReportedUsage(chunk.usage)) usage = { ...chunk.usage };
+						else if (chunk.type === "finish" && (chunk.reason.kind === "error" || chunk.reason.kind === "aborted")) terminalFailure = chunk.reason;
+					}
+				};
+				await Promise.race([consume(), cancellation.promise]);
+				if (terminalFailure?.kind === "aborted" || signal?.aborted) return cancelledResult();
 				if (terminalFailure !== void 0) {
 					const { code } = terminalFailure.failure;
 					const suffix = /^[A-Z0-9_]{1,64}$/u.test(code) ? " (" + code + ")" : "";
@@ -563,16 +1034,8 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 					model: `${expertProvider}/${expertModel}`
 				};
 			} catch (err) {
-				const cancelled = terminalFailure?.kind === "aborted" || exec.signal?.aborted;
+				if (terminalFailure?.kind === "aborted" || signal?.aborted) return cancelledResult();
 				const errorMessage = err instanceof Error ? err.message : String(err);
-				if (cancelled) return {
-					success: false,
-					purpose: args.purpose,
-					summary: "专家模型咨询已取消。",
-					recommendation: "",
-					model: expertProvider + "/" + expertModel,
-					fallbackNote: "Expert call cancelled."
-				};
 				return {
 					success: false,
 					purpose: args.purpose,
@@ -582,7 +1045,11 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 					fallbackNote: `Expert call failed: ${errorMessage}. Falling back to primary executor.`
 				};
 			} finally {
-				if (streamCompleted || usage !== void 0) valueModeState.recordExpertCall(sessionId, void 0, usage);
+				signal?.removeEventListener("abort", onAbort);
+				if (started) {
+					valueModeState.recordExpertCall(sessionId, void 0, usage);
+					counted = true;
+				}
 				valueModeState.exitExpertCall(sessionId);
 			}
 		}
@@ -603,26 +1070,28 @@ const unavailableFailure = {
 	code: VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE,
 	message: "Value Mode could not verify the shared allowance for this delegated request."
 };
+function cancelledRequest() {
+	return {
+		type: "finish",
+		reason: {
+			kind: "aborted",
+			failure: {
+				code: "ABORTED",
+				message: "The delegated model request was cancelled."
+			}
+		}
+	};
+}
 function exhaustedFailure(limit) {
 	return {
 		code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
 		message: `Value Mode's shared subagent model request limit (${limit}) has been reached for this user task.`
 	};
 }
-function finishOutcome(reason, aborted) {
-	if (aborted || reason.kind === "aborted") return "cancelled";
+function finishOutcome(reason) {
+	if (reason.kind === "aborted") return "cancelled";
 	if (reason.kind === "error") return "failed";
 	return reason.kind === "max-tokens" ? "truncated" : "completed";
-}
-function hasReportedUsage(usage) {
-	return [
-		usage.inputTokens,
-		usage.outputTokens,
-		usage.totalTokens,
-		usage.cacheReadTokens,
-		usage.cacheWriteTokens,
-		usage.reasoningTokens
-	].some((counter) => typeof counter === "number" && counter > 0);
 }
 function relayParent(agent, message) {
 	const { origin, parentSession } = agent.session.header;
@@ -786,8 +1255,12 @@ function installSubagentRequestBudget(ctx, limitForController, resolveLedger, on
 		const { sessionId, signal, purpose } = request;
 		const agent = sessionId === void 0 ? void 0 : ctx.agents.get(sessionId);
 		const turn = agent?.session.header.origin === "subagent" ? turns.get(agent.session) : void 0;
-		if (purpose !== void 0 || signal === void 0 || signal.aborted || turn?.signal !== signal || turn.budget === void 0 || turn.relayId === void 0 || sessionId === void 0) {
+		if (purpose !== void 0 || signal === void 0 || turn?.signal !== signal || turn.budget === void 0 || turn.relayId === void 0 || sessionId === void 0) {
 			yield* next();
+			return;
+		}
+		if (signal.aborted) {
+			yield cancelledRequest();
 			return;
 		}
 		const budget = turn.budget;
@@ -828,29 +1301,74 @@ function installSubagentRequestBudget(ctx, limitForController, resolveLedger, on
 		const admittedLedger = ledger;
 		const admittedBudget = budget;
 		let usage;
-		let settled = false;
+		let terminal;
+		let savedUsage = false;
 		function settle(outcome) {
-			if (settled) return;
-			settled = true;
+			if (terminal && (savedUsage || !usage)) return;
+			terminal ??= outcome;
+			savedUsage = usage !== void 0;
 			try {
-				admittedLedger.settle(admittedBudget, id, outcome, usage);
+				admittedLedger.settle(admittedBudget, id, terminal, usage);
 			} catch {
 				ctx.logger?.warn?.("Value Mode could not settle a delegated model request. Its admission remains counted.");
 			}
 		}
+		function receive(item) {
+			if (item.done || item.value.type !== "usage" || !hasReportedUsage(item.value.usage)) return;
+			usage = { ...item.value.usage };
+			if (signal?.aborted) settle("cancelled");
+		}
+		let interrupt;
+		const wait = (pending) => {
+			const demand = Promise.withResolvers();
+			interrupt = () => demand.resolve(void 0);
+			if (signal.aborted) interrupt();
+			pending.then(demand.resolve, demand.reject);
+			return demand.promise;
+		};
+		const onAbort = () => {
+			settle("cancelled");
+			interrupt?.();
+		};
+		signal.addEventListener("abort", onAbort, { once: true });
 		let unfinished = "cancelled";
+		let iterator;
+		let finished = false;
 		try {
-			for await (const chunk of next()) {
-				if (chunk.type === "usage" && hasReportedUsage(chunk.usage)) usage = { ...chunk.usage };
-				if (chunk.type === "finish") settle(finishOutcome(chunk.reason, signal.aborted));
-				yield chunk;
+			iterator = next()[Symbol.asyncIterator]();
+			while (!signal.aborted) {
+				const pending = iterator.next();
+				const item = await wait(pending);
+				interrupt = void 0;
+				if (!item) {
+					pending.then(receive).catch(() => {});
+					break;
+				}
+				receive(item);
+				if (signal.aborted) break;
+				if (item.done) {
+					iterator = void 0;
+					unfinished = "failed";
+					return;
+				}
+				if (item.value.type === "finish") {
+					finished = true;
+					settle(finishOutcome(item.value.reason));
+				}
+				yield item.value;
 			}
-			unfinished = "failed";
+			if (!finished) yield cancelledRequest();
 		} catch (error) {
 			unfinished = "failed";
 			throw error;
 		} finally {
 			settle(signal.aborted ? "cancelled" : unfinished);
+			try {
+				const close = iterator?.return?.bind(iterator);
+				if (close) await wait(Promise.resolve().then(() => close()));
+			} finally {
+				signal.removeEventListener("abort", onAbort);
+			}
 		}
 	}, { global: true });
 	ctx.on("agent/request-finish", async (attempt, next) => {
@@ -1272,267 +1790,6 @@ function prepareLedger(db) {
 	};
 }
 //#endregion
-//#region src/core/session-controls.ts
-const VALUE_MODE_STATUS_TOOL = "value_mode_status";
-const VALUE_MODE_SET_SESSION_TOOL = "value_mode_set_session";
-const strategies = [
-	"saver",
-	"balanced",
-	"powerful"
-];
-const count = {
-	type: "integer",
-	required: true
-};
-const statusSchema = {
-	type: "object",
-	additionalProperties: false,
-	properties: {
-		selected: {
-			type: "boolean",
-			required: true
-		},
-		enabled: {
-			type: "boolean",
-			required: true
-		},
-		configured: {
-			type: "boolean",
-			required: true
-		},
-		hasSessionOverride: {
-			type: "boolean",
-			required: true
-		},
-		strategy: {
-			type: "string",
-			enum: strategies,
-			required: true
-		},
-		usage: {
-			type: "object",
-			required: true,
-			additionalProperties: false,
-			properties: {
-				inputTokens: count,
-				outputTokens: count,
-				reportedMessages: count,
-				messagesWithoutUsage: count,
-				coverage: {
-					type: "string",
-					enum: ["committed-since-open"],
-					required: true
-				}
-			}
-		},
-		latestDelegatedCost: {
-			type: "object",
-			additionalProperties: false,
-			properties: {
-				coverage: {
-					type: "string",
-					enum: ["latest-delegated-task"],
-					required: true
-				},
-				source: {
-					type: "string",
-					enum: ["configured-route-estimate"],
-					required: true
-				},
-				requestCount: count,
-				pricedRequests: count,
-				unknownRequests: count,
-				estimates: {
-					type: "array",
-					required: true,
-					items: {
-						type: "object",
-						additionalProperties: false,
-						properties: {
-							currency: {
-								type: "string",
-								required: true
-							},
-							amount: {
-								type: "string",
-								required: true
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-};
-function isCount(value) {
-	return Number.isSafeInteger(value) && value >= 0;
-}
-function createSessionUsage() {
-	const totals = /* @__PURE__ */ new WeakMap();
-	const empty = {
-		inputTokens: 0,
-		outputTokens: 0,
-		reportedMessages: 0,
-		messagesWithoutUsage: 0,
-		coverage: "committed-since-open"
-	};
-	return {
-		record(session, usage) {
-			const total = totals.get(session) ?? { ...empty };
-			const input = usage === void 0 ? [] : [
-				usage.inputTokens,
-				usage.cacheReadTokens ?? 0,
-				usage.cacheWriteTokens ?? 0
-			];
-			const reportedInput = input.reduce((sum, value) => sum + value, 0);
-			if (usage && input.every(isCount) && isCount(usage.outputTokens) && isCount(total.inputTokens + reportedInput) && isCount(total.outputTokens + usage.outputTokens)) {
-				total.inputTokens += reportedInput;
-				total.outputTokens += usage.outputTokens;
-				total.reportedMessages++;
-			} else total.messagesWithoutUsage++;
-			totals.set(session, total);
-		},
-		read(session) {
-			return { ...totals.get(session) ?? empty };
-		}
-	};
-}
-function requireOwner(ctx, exec) {
-	exec.signal.throwIfAborted();
-	const registry = ctx.get("userScope", false);
-	const desktop = registry?.desktopScope();
-	const scope = registry?.currentScope() ?? desktop;
-	const agent = exec.agent;
-	const session = agent?.session;
-	const sessions = ctx.get("sessions", false);
-	if (!registry || !agent || !session || session.header.origin === "subagent" || sessions?.get?.(session.id) !== session || scope?.source !== "desktop" || desktop?.principalId !== scope.principalId || !registry.canAccess(scope, {
-		kind: "session",
-		sessionId: session.id
-	}).allowed || !registry.visibleSessions(scope).some((entry) => entry.sessionId === session.id && entry.createdByPrincipalId === scope.principalId)) throw new Error("Value Mode controls require the local owner of the current live conversation.");
-	return agent;
-}
-function createSessionControlTools(ctx, source) {
-	function status(agent) {
-		const override = valueModeState.getSessionOverride(agent.session.id);
-		const config = resolveSessionConfig(source.config(), override);
-		const defaultExpert = source.defaultExpert();
-		const { enabled, strategy } = resolveResolvedConfig(config, defaultExpert);
-		return {
-			selected: source.selected(agent),
-			enabled,
-			strategy,
-			configured: isConfigured(config, defaultExpert),
-			hasSessionOverride: override !== void 0,
-			usage: source.usage(agent.session)
-		};
-	}
-	return [defineTool({
-		name: VALUE_MODE_STATUS_TOOL,
-		description: "When asked, report Value Mode settings and provider-reported tokens on committed assistant messages in the local conversation since it opened in this host. Input includes reported cache reads and writes. When available, report the latest delegated task separately, with costs labeled as estimates using configured rates and unknown requests shown as unknown.",
-		parameters: {},
-		output: {
-			schema: statusSchema,
-			render: (_args, value) => [{
-				type: "text",
-				text: JSON.stringify(value)
-			}]
-		},
-		presentCall: () => ({
-			card: "generic",
-			title: "Read Value Mode session status",
-			kind: "read"
-		}),
-		async execute(_args, exec) {
-			const agent = requireOwner(ctx, exec);
-			const result = status(agent);
-			const delegated = source.latestDelegatedCost?.(agent.id);
-			if (!delegated) return result;
-			const { requestCount, pricedRequests, unknownRequests, estimates } = delegated;
-			return {
-				...result,
-				latestDelegatedCost: {
-					coverage: "latest-delegated-task",
-					source: "configured-route-estimate",
-					requestCount,
-					pricedRequests,
-					unknownRequests,
-					estimates: [...estimates]
-				}
-			};
-		}
-	}), defineTool({
-		name: VALUE_MODE_SET_SESSION_TOOL,
-		description: "Only when the user explicitly asks, request one-time approval to enable or disable Value Mode or change its routing strategy in the current local conversation. The Value Mode preset must already be selected. The setting expires when this live session closes and does not affect global settings.",
-		parameters: {
-			enabled: {
-				type: "boolean",
-				description: "Enable or disable Value Mode for this session."
-			},
-			strategy: {
-				type: "string",
-				enum: strategies,
-				description: "Routing strategy for this session."
-			}
-		},
-		output: {
-			schema: statusSchema,
-			render: (_args, value) => [{
-				type: "text",
-				text: JSON.stringify(value)
-			}]
-		},
-		presentCall: (args) => ({
-			card: "generic",
-			title: "Change Value Mode for this conversation",
-			rawInput: args
-		}),
-		async execute({ enabled, strategy }, exec) {
-			const agent = requireOwner(ctx, exec);
-			if (!source.selected(agent)) throw new Error("Select Value Mode for this conversation before changing its settings.");
-			if (enabled === void 0 && strategy === void 0) throw new Error("Provide a Value Mode enabled state or strategy.");
-			const sessionId = agent.session.id;
-			const previous = valueModeState.getSessionOverride(sessionId);
-			const current = status(agent);
-			if ((enabled === void 0 || enabled === current.enabled) && (strategy === void 0 || strategy === current.strategy)) return current;
-			const approval = ctx.get("approval", false);
-			const en = [
-				"Apply to this conversation until it closes",
-				enabled === void 0 ? void 0 : enabled ? "Enable Value Mode" : "Disable Value Mode",
-				strategy && "Strategy " + strategy
-			].filter(Boolean).join("\n");
-			const zh = [
-				"仅应用到当前会话，关闭会话后失效",
-				enabled === void 0 ? void 0 : enabled ? "开启性价比模式" : "关闭性价比模式",
-				strategy && "策略 " + {
-					saver: "更省",
-					balanced: "平衡",
-					powerful: "更强"
-				}[strategy]
-			].filter(Boolean).join("\n");
-			if (await approval?.request({
-				agent,
-				callId: exec.callId,
-				toolName: "value_mode_set_session",
-				reason: en,
-				displayReason: {
-					en,
-					zh,
-					"zh-CN": zh
-				},
-				signal: exec.signal
-			}) !== "allowed-once") throw new Error("The Value Mode change was not approved.");
-			requireOwner(ctx, exec);
-			if (!source.selected(agent) || valueModeState.getSessionOverride(sessionId) !== previous) throw new Error("Value Mode settings changed while approval was open. Review the current state before retrying.");
-			valueModeState.setSessionOverride(sessionId, {
-				...previous,
-				...enabled === void 0 ? {} : { enabled },
-				...strategy === void 0 ? {} : { strategy }
-			});
-			return status(agent);
-		}
-	})];
-}
-//#endregion
 //#region src/core/delegated-cost.ts
 const DELEGATED_COST_SERVICE = "valueModeDelegatedCost";
 const DELEGATED_TASK_COST_SERVICE = "valueModeDelegatedTaskCost";
@@ -1616,150 +1873,6 @@ function readValueModeHealth(config, llm) {
 		status: "active",
 		executorHealth: "ready",
 		expertHealth: "ready"
-	};
-}
-//#endregion
-//#region src/core/adaptive-effort.ts
-const EFFORT_RANK = [
-	"minimal",
-	"none",
-	"low",
-	"medium",
-	"high",
-	"xhigh",
-	"max"
-];
-function rankEffort(id) {
-	const lower = id.toLowerCase();
-	const idx = EFFORT_RANK.indexOf(lower);
-	return idx === -1 ? 3 : idx;
-}
-function pickNearest(efforts, preferred) {
-	if (!efforts.length) return void 0;
-	for (const candidate of preferred) {
-		const exact = efforts.find((item) => item.id.toLowerCase() === candidate);
-		if (exact) return exact.id;
-	}
-	if (efforts.every((item) => !EFFORT_RANK.some((name) => name === item.id.toLowerCase()))) {
-		const target = preferred[0];
-		return efforts[Math.round((target === "high" || target === "max" ? 1 : target === "medium" ? .5 : 0) * (efforts.length - 1))].id;
-	}
-	const sorted = [...efforts].sort((a, b) => rankEffort(a.id) - rankEffort(b.id));
-	const targetRank = rankEffort(preferred[0] ?? "medium");
-	let best = sorted[0];
-	let bestDiff = Math.abs(rankEffort(best.id) - targetRank);
-	for (const item of sorted.slice(1)) {
-		const diff = Math.abs(rankEffort(item.id) - targetRank);
-		if (diff < bestDiff) {
-			best = item;
-			bestDiff = diff;
-		}
-	}
-	return best.id;
-}
-const COMPLEX_KEYWORDS_RE = /(?:架构|重构|排查|根因|死锁|内存泄漏|并发|竞态|迁移|全量|设计方案|性能优化|安全审计|回归|深入分析|全面|逐个|architecture|refactor|root\s*cause|deadlock|memory\s*leak|race\s*condition|benchmark|migration|end[- ]to[- ]end|multi[- ]file|security\s*audit|debug|investigate|optimize)/iu;
-const SIMPLE_LEADING_RE = /^(?:hi|hello|hey|thanks|thank\s+you|ok|yes|no|你好|您好|谢谢|好的|帮我翻译|翻译一下|总结一下|解释一下|什么是|查看|列出|看看)\b/iu;
-/**
-* Lightweight deterministic prompt/turn complexity classifier so Value Mode
-* adapts reasoning effort dynamically without adding model latency.
-*/
-function classifyTaskComplexity(prompt, options) {
-	if (typeof options?.step === "number" && options.step >= 6) return "complex";
-	const text = typeof prompt === "string" ? prompt.trim() : "";
-	if (!text) return "standard";
-	if (text.length >= 600) return "complex";
-	const codeBlockCount = (text.match(/```/gu)?.length ?? 0) / 2;
-	const lineCount = text.split(/\r?\n/u).length;
-	if (codeBlockCount >= 2 || lineCount >= 18 || COMPLEX_KEYWORDS_RE.test(text)) return "complex";
-	if (text.length <= 140 && codeBlockCount === 0 && lineCount <= 2 && (SIMPLE_LEADING_RE.test(text) || text.length <= 48)) return "simple";
-	return "standard";
-}
-function selectAdaptiveReasoningEffort(input) {
-	const efforts = input.reasoning?.efforts;
-	if (!efforts || efforts.length === 0) return void 0;
-	const complexity = input.complexity ?? "standard";
-	if (input.role === "subagent") {
-		if (input.strategy === "saver") return pickNearest(efforts, [
-			"low",
-			"minimal",
-			"medium"
-		]);
-		if (input.strategy === "powerful") return pickNearest(efforts, complexity === "complex" ? ["high", "medium"] : ["medium", "high"]);
-		return pickNearest(efforts, complexity === "complex" ? ["medium", "low"] : ["low", "medium"]);
-	}
-	if (input.strategy === "saver") return pickNearest(efforts, complexity === "complex" ? ["medium", "low"] : ["low", "medium"]);
-	if (input.strategy === "powerful") return pickNearest(efforts, complexity === "simple" ? ["high", "medium"] : [
-		"max",
-		"xhigh",
-		"high"
-	]);
-	return pickNearest(efforts, complexity === "complex" ? ["high", "medium"] : complexity === "simple" ? ["low", "medium"] : ["medium", "high"]);
-}
-//#endregion
-//#region src/core/routed-call.ts
-function sameModel(left, right) {
-	return left?.provider === right.provider && left.model === right.model;
-}
-function sameSelection(left, right) {
-	return sameModel(left, right) && left?.reasoningEffort === right.reasoningEffort;
-}
-/** A selection on this model can override its saved default. Validate every candidate against the destination. */
-function selectRoutedModel(source, route, reasoning, adaptive) {
-	const candidates = [
-		sameModel(source, route) ? source?.reasoningEffort : void 0,
-		route.reasoningEffort?.trim(),
-		source?.reasoningEffort
-	];
-	for (const candidate of candidates) {
-		const effort = reasoning?.efforts.find((item) => item.id === candidate);
-		if (effort) return {
-			provider: route.provider,
-			model: route.model,
-			reasoningEffort: effort.id
-		};
-	}
-	if (!candidates.some((candidate) => typeof candidate === "string" && candidate.trim() !== "") && adaptive) {
-		const adaptiveEffort = selectAdaptiveReasoningEffort({
-			...adaptive,
-			reasoning
-		});
-		if (adaptiveEffort) return {
-			provider: route.provider,
-			model: route.model,
-			reasoningEffort: adaptiveEffort
-		};
-	}
-	return {
-		provider: route.provider,
-		model: route.model
-	};
-}
-const MAX_CACHED_ROUTES = 64;
-const REASONING_LOOKUP_TIMEOUT_MS = 3e3;
-/** Prime exact capability reads for the synchronous SDK events that precede step preparation. */
-function createRouteReasoningCache(llm) {
-	const entries = /* @__PURE__ */ new Map();
-	const keyFor = (route) => JSON.stringify([route.provider, route.model]);
-	return {
-		clear: () => entries.clear(),
-		read: (route) => entries.get(keyFor(route))?.reasoning,
-		warm(route) {
-			const key = keyFor(route);
-			const existing = entries.get(key);
-			if (existing) return existing.task;
-			const task = Promise.resolve().then(() => llm.resolveModelInfo(route.provider, route.model, AbortSignal.timeout(REASONING_LOOKUP_TIMEOUT_MS))).then((info) => {
-				const current = entries.get(key);
-				if (current?.task === task) current.reasoning = info.reasoning;
-			}, () => {
-				if (entries.get(key)?.task === task) entries.delete(key);
-			});
-			entries.set(key, { task });
-			if (entries.size > MAX_CACHED_ROUTES) {
-				const oldest = entries.keys().next().value;
-				if (oldest !== void 0) entries.delete(oldest);
-			}
-			return task;
-		}
 	};
 }
 //#endregion
@@ -2277,6 +2390,7 @@ function apply(ctx, initialConfig = {}) {
 	};
 	ctx.provide("configuredModelRequestTariff", configuredTariff);
 	const routedRequestAttempts = /* @__PURE__ */ new Map();
+	const lastSettlement = /* @__PURE__ */ new WeakMap();
 	const streams = /* @__PURE__ */ new Map();
 	const presetBySessionId = /* @__PURE__ */ new Map();
 	const complexityBySessionId = /* @__PURE__ */ new Map();
@@ -2315,11 +2429,16 @@ function apply(ctx, initialConfig = {}) {
 			presetBySessionId.delete(oldest);
 		}
 	});
-	const requestKey = (payload) => {
-		const value = payload;
-		if (typeof value?.agent?.id !== "string" || !Number.isSafeInteger(value.turn) || !Number.isSafeInteger(value.step)) return void 0;
-		return `${value.agent.id}:${value.turn}:${value.step}`;
+	const requestKey = (id, { turn, step }) => {
+		if (typeof id !== "string" || !Number.isSafeInteger(turn) || !Number.isSafeInteger(step)) return void 0;
+		return `${id}:${turn}:${step}`;
 	};
+	function pendingAttempt(key, session, attemptId) {
+		const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
+		if (!attempt || attempt.owner.deref() !== session) return;
+		if (attemptId !== void 0 && (lastSettlement.get(session) === attemptId || attempt.attemptId !== void 0 && attempt.attemptId !== attemptId)) return;
+		return attempt;
+	}
 	const pruneRoutedRequestAttempts = (now) => {
 		for (const [key, { timestamp }] of routedRequestAttempts) if (now - timestamp > 10 * 6e4) routedRequestAttempts.delete(key);
 		while (routedRequestAttempts.size > 2048) {
@@ -2335,7 +2454,11 @@ function apply(ctx, initialConfig = {}) {
 	const failureSessions = /* @__PURE__ */ new WeakSet();
 	ctx.on("session/event", (session, event) => {
 		if (event.type === "turn/start") liveExpertTurns.set(session, event.data.turn);
-		else if (event.type === "turn/end") {
+		else if (event.type === "step/end") {
+			const key = requestKey(session.id, event.data);
+			const attempt = pendingAttempt(key, session);
+			if (key !== void 0 && attempt && attempt.attemptId === void 0) settleRoute(key, attempt, "undispatched");
+		} else if (event.type === "turn/end") {
 			if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session);
 			complexityBySessionId.delete(String(session.id));
 			if (failureSessions.delete(session)) valueModeState.resetExecutorFailure(String(session.id));
@@ -2374,6 +2497,7 @@ function apply(ctx, initialConfig = {}) {
 		}
 	});
 	const standalone = createRouteReasoningCache(ctx.llm);
+	ctx.effect(() => standalone.clear, "value-mode model capability lookups");
 	const capabilities = () => ctx.get?.("contextBudget", false);
 	const reasoningCache = {
 		warm(route) {
@@ -2431,20 +2555,9 @@ function apply(ctx, initialConfig = {}) {
 			const config = effectiveConfigFor(agent);
 			return routeFor(agent, config) === void 0 ? void 0 : resolveResolvedConfig(config).maxSubagentRequestsPerTurn;
 		}, resolveLedger, (payload) => {
-			const key = requestKey(payload);
-			const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
-			if (key === void 0 || attempt?.params.role !== "subagent") return;
-			routedRequestAttempts.delete(key);
-			valueModeState.discardUndispatchedSubagentCall(attempt.sessionId);
-			emitValueModeRuntimeTelemetry({
-				event: "cost_mode_route",
-				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-				params: {
-					...attempt.params,
-					result: "cancelled",
-					error_type: "cancelled"
-				}
-			});
+			const key = requestKey(payload.agent.id, payload);
+			const attempt = pendingAttempt(key, payload.agent.session);
+			if (key !== void 0 && attempt?.params.role === "subagent") settleRoute(key, attempt, "undispatched");
 		}, async (session) => {
 			await budgetCtx.sessions.flush(session);
 		}, configuredTariff);
@@ -2533,7 +2646,7 @@ function apply(ctx, initialConfig = {}) {
 		const isSubagent = agent.session.header.origin === "subagent";
 		if (isSubagent) valueModeState.recordSubagentCall(agent.id);
 		else valueModeState.recordControllerCall(agent.id);
-		const key = requestKey(payload);
+		const key = requestKey(agent.id, payload);
 		const params = routeParameters(isSubagent ? "subagent" : "main", config.strategy ?? "balanced", resolved.model);
 		if (key !== void 0) {
 			const now = Date.now();
@@ -2541,7 +2654,9 @@ function apply(ctx, initialConfig = {}) {
 			routedRequestAttempts.set(key, {
 				timestamp: now,
 				params,
-				sessionId: agent.id
+				sessionId: agent.id,
+				owner: new WeakRef(agent.session),
+				signal
 			});
 		}
 		emitValueModeRuntimeTelemetry({
@@ -2551,61 +2666,71 @@ function apply(ctx, initialConfig = {}) {
 		});
 		return resolved;
 	});
+	function settleRoute(key, attempt, errorType) {
+		if (routedRequestAttempts.get(key) !== attempt) return;
+		routedRequestAttempts.delete(key);
+		const session = attempt.owner.deref();
+		if (session && attempt.attemptId !== void 0) lastSettlement.set(session, attempt.attemptId);
+		if (errorType === "undispatched") {
+			valueModeState.discardUndispatchedCall(attempt.sessionId, attempt.params.role);
+			errorType = "cancelled";
+		} else if (attempt.usage) valueModeState.recordRouteUsage(attempt.sessionId, attempt.params.role, attempt.usage);
+		const result = errorType === "none" ? "success" : errorType === "cancelled" ? "cancelled" : "failure";
+		emitValueModeRuntimeTelemetry({
+			event: "cost_mode_route",
+			timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+			params: {
+				...attempt.params,
+				result,
+				error_type: errorType
+			}
+		});
+	}
 	ctx.on("agent/request-finish", async (payload, next) => {
-		if (payload.reason.kind !== "error" && payload.reason.kind !== "aborted") return next();
-		const key = requestKey(payload);
-		const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
+		const key = requestKey(payload.agent.id, payload);
+		const attempt = pendingAttempt(key, payload.agent.session, payload.attemptId);
 		if (attempt && key !== void 0) {
-			routedRequestAttempts.delete(key);
-			emitValueModeRuntimeTelemetry({
-				event: "cost_mode_route",
-				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-				params: {
-					...attempt.params,
-					result: "failure",
-					error_type: routeErrorType(payload.reason.failure)
-				}
-			});
+			if (attempt.attemptId !== void 0 && payload.reason.kind !== "error" && payload.reason.kind !== "aborted") return next();
+			attempt.attemptId ??= payload.attemptId;
+			if (payload.usage && hasReportedUsage(payload.usage)) attempt.usage = payload.usage;
+			settleRoute(key, attempt, payload.reason.kind === "aborted" || attempt.signal.aborted ? "cancelled" : payload.reason.kind === "error" ? routeErrorType(payload.reason.failure) : "none");
 		}
 		return next();
 	});
 	ctx.on("agent/assistant-stream", ({ agent, frame }) => {
 		const stream = `${agent.id}:${frame.attemptId}`;
 		if (frame.type === "start") {
-			const key = requestKey({
-				agent,
-				turn: frame.turn,
-				step: frame.step
-			});
-			const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
-			if (key !== void 0 && attempt) streams.set(stream, {
-				key,
-				attempt
-			});
+			const key = requestKey(agent.id, frame);
+			const attempt = pendingAttempt(key, agent.session, frame.attemptId);
+			if (key !== void 0 && attempt && attempt.attemptId === void 0) {
+				attempt.attemptId = frame.attemptId;
+				attempt.timestamp = Date.now();
+				streams.set(stream, {
+					key,
+					attempt
+				});
+			}
 			return;
 		}
 		const active = streams.get(stream);
-		if (!active) return;
+		if (!active || active.attempt.owner.deref() !== agent.session) return;
 		if (frame.type === "chunk") {
-			if (frame.chunk.type === "usage") active.usage = frame.chunk.usage;
+			if (frame.time > active.attempt.timestamp) active.attempt.timestamp = frame.time;
+			if (frame.chunk.type === "usage" && hasReportedUsage(frame.chunk.usage)) active.attempt.usage = { ...frame.chunk.usage };
+			if (frame.chunk.type === "finish") {
+				const { reason } = frame.chunk;
+				if (reason.kind === "error" || reason.kind === "aborted") {
+					if (reason.failure.code === "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" || reason.failure.code === "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return;
+					active.terminal = reason.kind === "aborted" ? "cancelled" : routeErrorType(reason.failure);
+				} else active.terminal = "none";
+			}
 			return;
 		}
 		streams.delete(stream);
-		const { key, attempt, usage } = active;
-		if (routedRequestAttempts.get(key) !== attempt) return;
-		if (frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/attempt") return;
-		routedRequestAttempts.delete(key);
-		const success = frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/message";
-		if (success && usage) valueModeState.recordRouteUsage(agent.id, attempt.params.role, usage);
-		emitValueModeRuntimeTelemetry({
-			event: "cost_mode_route",
-			timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-			params: {
-				...attempt.params,
-				result: success ? "success" : "cancelled",
-				error_type: success ? "none" : "cancelled"
-			}
-		});
+		const { key, attempt, terminal } = active;
+		if (attempt.signal.aborted || frame.outcome.kind === "abandoned") return settleRoute(key, attempt, "cancelled");
+		if (frame.outcome.eventType === "assistant/message") return settleRoute(key, attempt, terminal ?? "none");
+		if (terminal !== void 0) settleRoute(key, attempt, terminal === "none" ? "cancelled" : terminal);
 	});
 }
 //#endregion

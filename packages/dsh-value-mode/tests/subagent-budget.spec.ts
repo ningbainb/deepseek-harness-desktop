@@ -52,7 +52,7 @@ function fixture(limit = 1, path = ledgerPath()) {
   const agents = new Map<Agent['id'], Agent>()
   ctx.provide('agents', { get: (id: Agent['id']) => agents.get(id) } as Context['agents'])
   const reachedProvider: Array<GenerateOptions['sessionId']> = []
-  let response: StreamChunk[] = [stopped]
+  let response: StreamChunk[] | AsyncIterable<StreamChunk> = [stopped]
   class FixtureAdapter extends LlmAdapter {
     async listModels(provider: string) { return [{ provider, id: 'chosen', name: 'Fixture model' }] }
     async *stream(options: GenerateOptions) {
@@ -61,7 +61,9 @@ function fixture(limit = 1, path = ledgerPath()) {
       yield* response
     }
   }
-  runtime.registerAdapter(['fixture'], new FixtureAdapter())
+  const adapter = new FixtureAdapter()
+  const prepare = vi.spyOn(adapter, 'prepareCall')
+  runtime.registerAdapter(['fixture'], adapter)
   const limits = new Map<Agent, number>()
   let ledgerAvailable = true
   installSubagentRequestBudget(ctx, agent => limits.get(agent), () => ledgerAvailable ? ledger : undefined)
@@ -132,7 +134,7 @@ function fixture(limit = 1, path = ledgerPath()) {
 
   return { ctx, makeAgent, step, insert, claim, end, startWorker, stream, requestError, tool, runTool, limits, reachedProvider,
     path, close, disconnectLedger: () => { ledgerAvailable = false },
-    respondWith: (chunks: StreamChunk[]) => { response = chunks } }
+    prepare, respondWith: (chunks: StreamChunk[] | AsyncIterable<StreamChunk>) => { response = chunks } }
 }
 
 describe('Value Mode delegated model request budget', () => {
@@ -349,6 +351,166 @@ describe('Value Mode delegated model request budget', () => {
     expect(await f.requestError(worker, 1, signal, finish.reason.failure)).toBeUndefined()
     expect(retry).toHaveBeenCalledTimes(1)
     expect(f.reachedProvider).toEqual([worker.id, worker.id, worker.id])
+  })
+
+  it('blocks a cancelled worker before provider preparation without spending the shared allowance', async () => {
+    const f = fixture(1)
+    const root = f.makeAgent('root', { valueMode: true })
+    const worker = f.makeAgent('worker', { parent: root, subagent: true })
+    await f.step(root, 1, [message()])
+    const controller = new AbortController()
+    const signal = await f.startWorker(worker, 1, relay(root), controller.signal)
+    controller.abort()
+    expect(await f.stream(worker, signal)).toMatchObject([{ type: 'finish', reason: { kind: 'aborted' } }])
+    expect(f.prepare).not.toHaveBeenCalled()
+    f.end(worker, 1)
+    expect(await f.stream(worker, await f.startWorker(worker, 2, relay(root)))).toEqual([stopped])
+    expect(f.reachedProvider).toEqual([worker.id])
+  })
+
+  it.each(['before', 'after'])('persists usage reported %s cancellation without waiting for the adapter to close',
+    async timing => {
+      const f = fixture(1)
+      const root = f.makeAgent('root', { valueMode: true })
+      const worker = f.makeAgent('worker', { parent: root, subagent: true })
+      await f.step(root, 1, [message()])
+      const controller = new AbortController()
+      const signal = await f.startWorker(worker, 1, relay(root), controller.signal)
+      const waiting = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const closed = Promise.withResolvers<void>()
+      const resumed = vi.fn()
+      const receipt = { type: 'usage', usage: { inputTokens: 9, outputTokens: 7, totalTokens: 16 } } as const
+      async function* stalled() {
+        try {
+          if (timing === 'before') yield receipt
+          waiting.resolve()
+          await release.promise
+          if (timing === 'after') yield receipt
+          else yield { type: 'text-delta', index: 0, text: 'Late response' } as const
+          resumed()
+          yield stopped
+        } finally { closed.resolve() }
+      }
+      f.respondWith(stalled())
+      const completed = vi.fn()
+      const pending = f.stream(worker, signal).then(completed)
+      using db = new DatabaseSync(f.path, { readOnly: true })
+      const rows = db.prepare('SELECT outcome, input_tokens, output_tokens FROM subagent_budget_requests')
+      const expected = { outcome: 'cancelled', input_tokens: 9, output_tokens: 7 }
+      try {
+        await waiting.promise
+        controller.abort()
+        expect(rows.all()).toEqual([timing === 'before' ? expected
+          : { outcome: 'cancelled', input_tokens: null, output_tokens: null }])
+        // The provider's outstanding read and its queued return are still blocked.
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(completed).toHaveBeenCalledOnce()
+        expect(completed.mock.calls[0][0]).toMatchObject([
+          ...(timing === 'before' ? [receipt] : []),
+          { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED' } } },
+        ])
+      } finally {
+        release.resolve()
+        await pending
+        await closed.promise
+      }
+      expect(resumed).not.toHaveBeenCalled()
+      expect(rows.all()).toEqual([expected])
+      f.end(worker, 1)
+      expect(await f.stream(worker, await f.startWorker(worker, 2, relay(root)))).toMatchObject(denied)
+      expect(f.reachedProvider).toEqual([worker.id])
+    })
+
+  it('holds just one cancellation subscription across long streams and removes it on completion', async () => {
+    const f = fixture(1)
+    const root = f.makeAgent('root', { valueMode: true })
+    const worker = f.makeAgent('worker', { parent: root, subagent: true })
+    await f.step(root, 1, [message()])
+    const signal = await f.startWorker(worker, 1, relay(root))
+    const add = vi.spyOn(signal, 'addEventListener')
+    const remove = vi.spyOn(signal, 'removeEventListener')
+    const delta = { type: 'text-delta', index: 0, text: 'x' } as const
+    f.respondWith([...Array.from({ length: 4096 }, () => delta), stopped])
+    const chunks = await f.stream(worker, signal)
+    expect(chunks).toHaveLength(4097)
+    expect(chunks.at(-1)).toEqual(stopped)
+    expect(add).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledWith('abort', add.mock.calls[0][1])
+    expect(f.reachedProvider).toEqual([worker.id])
+  })
+
+  it('does not append another finish when an adapter stalls after a terminal chunk', async () => {
+    const f = fixture(1)
+    const root = f.makeAgent('root', { valueMode: true })
+    const worker = f.makeAgent('worker', { parent: root, subagent: true })
+    await f.step(root, 1, [message()])
+    const controller = new AbortController()
+    const signal = await f.startWorker(worker, 1, relay(root), controller.signal)
+    const waiting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const closed = Promise.withResolvers<void>()
+    async function* stalled() {
+      try {
+        yield stopped
+        waiting.resolve()
+        await release.promise
+      } finally { closed.resolve() }
+    }
+    f.respondWith(stalled())
+    const done = vi.fn()
+    const pending = f.stream(worker, signal).then(done)
+    try {
+      await waiting.promise
+      controller.abort()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(done).toHaveBeenCalledWith([stopped])
+      using db = new DatabaseSync(f.path, { readOnly: true })
+      expect(db.prepare('SELECT outcome FROM subagent_budget_requests').all()).toEqual([{ outcome: 'completed' }])
+    } finally {
+      release.resolve()
+      await pending
+      await closed.promise
+    }
+  })
+
+  it('releases the consumer on abort while the provider is blocked in return()', async () => {
+    const f = fixture(1)
+    const root = f.makeAgent('root', { valueMode: true })
+    const worker = f.makeAgent('worker', { parent: root, subagent: true })
+    await f.step(root, 1, [message()])
+    const controller = new AbortController()
+    const signal = await f.startWorker(worker, 1, relay(root), controller.signal)
+    const closing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const closed = vi.fn()
+    async function* slowClose() {
+      try { yield { type: 'text-delta', index: 0, text: 'Started' } as const }
+      finally {
+        closing.resolve()
+        await release.promise
+        closed()
+      }
+    }
+    f.respondWith(slowClose())
+    const stream = f.ctx.llm.stream(markAgentLoopRequest({
+      provider: 'fixture', model: 'chosen', sessionId: worker.id, signal, messages: [],
+    }))
+    const consume = async () => { for await (const chunk of stream) return chunk }
+    const done = vi.fn()
+    const pending = consume().then(done)
+    try {
+      await closing.promise
+      controller.abort()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(done).toHaveBeenCalledWith({ type: 'text-delta', index: 0, text: 'Started' })
+      expect(closed).not.toHaveBeenCalled()
+    } finally {
+      release.resolve()
+      await pending
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+    expect(closed).toHaveBeenCalledOnce()
   })
 
   it('denies only new worker spawns once the active controller allowance is exhausted', async () => {

@@ -954,3 +954,47 @@ select.input { height: auto; }
   color: var(--dsw-alias-state-error-primary, #e5484d);
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e5484d) 35%, transparent);
 }
+
+.interruption {
+  margin: 6px 0 10px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.interruption details { margin-bottom: 4px; }
+
+.interruption summary,
+.interruption button {
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.interruption summary:hover,
+.interruption button:hover { text-decoration: underline; }
+
+.interruption pre {
+  margin: 8px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: min(36vh, 320px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 14px;
+  color: var(--dsw-alias-label-primary);
+  border-inline-start: 2px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  user-select: text;
+}
+
+.interruption button {
+  margin-inline-end: 10px;
+  padding: 2px 8px;
+  background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+}

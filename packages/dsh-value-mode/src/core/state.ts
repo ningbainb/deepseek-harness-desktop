@@ -84,10 +84,18 @@ class ValueModeStateManager {
   }
 
   discardUndispatchedSubagentCall(sessionId: string): void {
+    this.discardUndispatchedCall(sessionId, 'subagent')
+  }
+
+  discardUndispatchedCall(sessionId: string, role: 'main' | 'subagent'): void {
     const state = this.sessions.get(sessionId)
-    if (state && state.executorCalls > 0) {
+    if (!state) return
+    if (role === 'subagent' && state.executorCalls > 0) {
       state.executorCalls--
       this.globalExecutorCalls--
+    } else if (role === 'main' && state.expertCalls > 0) {
+      state.expertCalls--
+      this.globalExpertCalls--
     }
   }
 

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
+import { hasReportedUsage } from "./core/routed-call.js";
 export const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT';
 export const VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE = 'VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE';
 const SPAWN_TOOLS = new Set(['subagent', 'subagent_fork', 'spawn_teammate', 'spawn_teammate_role']);
@@ -8,22 +9,20 @@ const unavailableFailure = {
     code: VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE,
     message: 'Value Mode could not verify the shared allowance for this delegated request.',
 };
+function cancelledRequest() {
+    return { type: 'finish', reason: { kind: 'aborted',
+            failure: { code: 'ABORTED', message: 'The delegated model request was cancelled.' } } };
+}
 function exhaustedFailure(limit) {
     return { code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
         message: `Value Mode's shared subagent model request limit (${limit}) has been reached for this user task.` };
 }
-function finishOutcome(reason, aborted) {
-    if (aborted || reason.kind === 'aborted')
+function finishOutcome(reason) {
+    if (reason.kind === 'aborted')
         return 'cancelled';
     if (reason.kind === 'error')
         return 'failed';
     return reason.kind === 'max-tokens' ? 'truncated' : 'completed';
-}
-function hasReportedUsage(usage) {
-    // Some adapters emit zero-initialized counters when no provider meter
-    // arrived. Preserve a prior receipt and keep an ambiguous zero total unknown.
-    return [usage.inputTokens, usage.outputTokens, usage.totalTokens, usage.cacheReadTokens,
-        usage.cacheWriteTokens, usage.reasoningTokens].some(counter => typeof counter === 'number' && counter > 0);
 }
 function relayParent(agent, message) {
     const { origin, parentSession } = agent.session.header;
@@ -221,9 +220,13 @@ export function installSubagentRequestBudget(ctx, limitForController, resolveLed
         const { sessionId, signal, purpose } = request;
         const agent = sessionId === undefined ? undefined : ctx.agents.get(sessionId);
         const turn = agent?.session.header.origin === 'subagent' ? turns.get(agent.session) : undefined;
-        if (purpose !== undefined || signal === undefined || signal.aborted || turn?.signal !== signal
+        if (purpose !== undefined || signal === undefined || turn?.signal !== signal
             || turn.budget === undefined || turn.relayId === undefined || sessionId === undefined) {
             yield* next();
+            return;
+        }
+        if (signal.aborted) {
+            yield cancelledRequest();
             return;
         }
         const budget = turn.budget;
@@ -256,28 +259,71 @@ export function installSubagentRequestBudget(ctx, limitForController, resolveLed
         const admittedLedger = ledger;
         const admittedBudget = budget;
         let usage;
-        let settled = false;
+        let terminal;
+        let savedUsage = false;
         function settle(outcome) {
-            if (settled)
+            // A late receipt may fill previously unknown usage for this exact admission.
+            if (terminal && (savedUsage || !usage))
                 return;
-            settled = true;
+            terminal ??= outcome;
+            savedUsage = usage !== undefined;
             try {
-                admittedLedger.settle(admittedBudget, id, outcome, usage);
+                admittedLedger.settle(admittedBudget, id, terminal, usage);
             }
             catch {
                 ctx.logger?.warn?.('Value Mode could not settle a delegated model request. Its admission remains counted.');
             }
         }
+        function receive(item) {
+            if (item.done || item.value.type !== 'usage' || !hasReportedUsage(item.value.usage))
+                return;
+            usage = { ...item.value.usage };
+            if (signal?.aborted)
+                settle('cancelled');
+        }
+        // Keep only one abort listener and one pending read. Racing every token
+        // against a single cancellation promise would retain past reads.
+        let interrupt;
+        const wait = (pending) => {
+            const demand = Promise.withResolvers();
+            interrupt = () => demand.resolve(undefined);
+            if (signal.aborted)
+                interrupt();
+            void pending.then(demand.resolve, demand.reject);
+            return demand.promise;
+        };
+        const onAbort = () => { settle('cancelled'); interrupt?.(); };
+        signal.addEventListener('abort', onAbort, { once: true });
         let unfinished = 'cancelled';
+        let iterator;
+        let finished = false;
         try {
-            for await (const chunk of next()) {
-                if (chunk.type === 'usage' && hasReportedUsage(chunk.usage))
-                    usage = { ...chunk.usage };
-                if (chunk.type === 'finish')
-                    settle(finishOutcome(chunk.reason, signal.aborted));
-                yield chunk;
+            iterator = next()[Symbol.asyncIterator]();
+            while (!signal.aborted) {
+                const pending = iterator.next();
+                const item = await wait(pending);
+                interrupt = undefined;
+                if (!item) {
+                    // The outstanding read may still supply one receipt for this admission.
+                    void pending.then(receive).catch(() => { });
+                    break;
+                }
+                receive(item);
+                if (signal.aborted)
+                    break;
+                if (item.done) {
+                    iterator = undefined;
+                    unfinished = 'failed';
+                    return;
+                }
+                if (item.value.type === 'finish') {
+                    finished = true;
+                    settle(finishOutcome(item.value.reason));
+                }
+                yield item.value;
             }
-            unfinished = 'failed';
+            if (!finished)
+                yield cancelledRequest();
         }
         catch (error) {
             unfinished = 'failed';
@@ -285,6 +331,15 @@ export function installSubagentRequestBudget(ctx, limitForController, resolveLed
         }
         finally {
             settle(signal.aborted ? 'cancelled' : unfinished);
+            try {
+                // Async generators can block inside return() or queue it behind next().
+                const close = iterator?.return?.bind(iterator);
+                if (close)
+                    await wait(Promise.resolve().then(() => close()));
+            }
+            finally {
+                signal.removeEventListener('abort', onAbort);
+            }
         }
     }, { global: true });
     ctx.on('agent/request-finish', async (attempt, next) => {

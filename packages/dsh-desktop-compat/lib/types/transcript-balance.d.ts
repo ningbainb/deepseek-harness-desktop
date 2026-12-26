@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
-import type { Message, RequestMessage } from '@deepseek-ai/dsh-llm';
+import { type Message, type RequestMessage } from '@deepseek-ai/dsh-llm';
 export interface TranscriptBalanceDiagnostic {
     readonly outcome: 'balanced' | 'stripped-trailing-assistant';
     readonly droppedCallIds: readonly string[];

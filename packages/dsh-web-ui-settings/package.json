@@ -57,6 +57,7 @@
     "@deepseek-ai/dsh-client-connection": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-locale": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-store": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-chat": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-conversation": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-directory-picker-browse": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-model-selection": "0.4.0-alpha.1",

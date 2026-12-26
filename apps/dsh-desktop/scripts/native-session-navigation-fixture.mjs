@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 
+// The native composer can switch from a textarea to a rich editor on mount.
+export const composerInputSelector = '[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])'
+
 // Shared with the cold-session startup benchmark: a deep link alone does not
 // expand the rc3 workspace tree or prove that the intended session is selected.
 export async function reopenNativeSession({ page, workspaceId, workspaceLabel, sessionId, sessionTitle, listSessions, timeoutMs = 30000 }) {

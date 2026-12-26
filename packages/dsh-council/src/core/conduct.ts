@@ -52,7 +52,11 @@ export async function settle<T>(
         combined.addEventListener('abort', aborted, { once: true })
         timer = setTimeout(() => boundary.abort(), timeout)
       }),
-      Promise.resolve().then(() => run(combined)).then(value => ({ value })),
+      Promise.resolve().then(() => {
+        // A sibling may have cancelled the council while this call was queued.
+        combined.throwIfAborted()
+        return run(combined)
+      }).then(value => ({ value })),
     ])
   } catch {
     signal.throwIfAborted()

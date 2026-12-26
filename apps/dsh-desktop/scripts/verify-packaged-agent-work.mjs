@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { rpc } from './runtime-rpc-fixture.mjs'
+import { composerInputSelector } from './native-session-navigation-fixture.mjs'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -547,9 +548,7 @@ try {
   assert.equal(await historyFailure.count(), 0, 'completed session must reopen after a full Desktop restart')
   assert.deepEqual(reopenedRendererErrors, [])
 
-  const reopenedComposer = reopenedPage.locator(
-    '[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])',
-  ).first()
+  const reopenedComposer = reopenedPage.locator(composerInputSelector).first()
   await reopenedComposer.waitFor({ state: 'visible', timeout: 30_000 })
   await reopenedComposer.fill(contextProbePrompt)
   await reopenedPage.getByRole('button', { name: '发送消息', exact: true }).click()

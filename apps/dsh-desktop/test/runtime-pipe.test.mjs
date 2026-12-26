@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { createConnection, createServer } from 'node:net'
 import { test } from 'node:test'
 
@@ -439,6 +440,56 @@ test('aborting an upload unblocks the request reader and rejects with the caller
   await assert.rejects(pending, error => error === reason)
   assert.equal(cancelled, reason)
   assert.equal(body.locked, false)
+})
+
+test('an early peer close during handshake, response or duplex flush does not masquerade as a host error', { timeout: 12_000 }, async t => {
+  const identity = createRuntimePipeIdentity()
+  const failures = []
+  const closed = Promise.withResolvers()
+  const server = await createRuntimePipeServer({
+    identity, profile: 'desktop', runtimeVersion: 'test', onFailure: value => failures.push(value),
+    fetch: async request => {
+      if (request.url.endsWith('/host-error')) throw Object.assign(new Error('upstream ended'), { code: 'EPIPE' })
+      return new Response('ready')
+    },
+    openStream: async function * () {},
+    openDuplex: async function * (_endpoint, _payload, input, signal) {
+      signal.addEventListener('abort', () => closed.resolve(), { once: true })
+      try {
+        for await (const value of input) yield value
+        yield 'final reply'
+      } finally { closed.resolve() }
+    },
+  })
+  t.after(() => server.close())
+  const leave = async stage => {
+    const socket = createConnection(identity.address)
+    t.after(() => socket.destroy())
+    const read = createFrameReader(socket)
+    await once(socket, 'connect')
+    await writeFrame(socket, {
+      type: 'hello', protocolVersion: RUNTIME_PIPE_PROTOCOL_VERSION, token: identity.token, generation: identity.generation,
+    })
+    if (stage === 'handshake') return socket.destroy()
+    assert.equal((await read()).type, 'hello')
+    if (stage === 'duplex') {
+      await writeFrame(socket, { type: 'duplex-open', endpoint: 'echo', payload: {} })
+      socket.end()
+      return
+    }
+    await writeFrame(socket, { type: 'request-start', url: 'http://dsh.internal/status', method: 'GET', headers: {} })
+    await writeFrame(socket, { type: 'request-end' })
+    socket.destroy()
+  }
+  await Promise.all(['handshake', 'response', 'duplex'].map(leave))
+  await closed.promise
+  const client = new RuntimePipeClient(identity)
+  assert.equal(await (await client.fetch('http://dsh.internal/status')).text(), 'ready')
+  assert.deepEqual(failures, [])
+  // An upstream or plugin failure on a healthy local connection is still real.
+  await assert.rejects(client.fetch('http://dsh.internal/host-error'), /transport\/host-failure/u)
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0].operation, 'request-start')
 })
 
 test('duplex disconnect and server close suppress disconnect noise while keeping host and frame errors visible', async t => {

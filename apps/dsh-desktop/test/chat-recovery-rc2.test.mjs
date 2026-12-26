@@ -352,6 +352,60 @@ test('Recovery confirms the newly selected model before replay and never sends o
   }
 })
 
+test('The idle manual supervisor never rebuilds the transcript on a stream update', () => {
+  const RetrySupervisor = runInNewContext(
+    `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; RetrySupervisor`, { console },
+  )
+  let reads = 0
+  const ports = {
+    currentId: () => 'source',
+    snapshot() { reads++; return { running: true } },
+  }
+  const supervisor = new RetrySupervisor(ports)
+  const enabled = new RetrySupervisor(ports, { autoRetry: true })
+  try {
+    for (let i = 0; i < 100; i++) supervisor.review()
+    assert.equal(reads, 0)
+    enabled.review()
+    assert.equal(reads, 1)
+  } finally { supervisor.dispose(); enabled.dispose() }
+})
+
+test('The edit and retry controls ignore streaming history until the turn settles', () => {
+  const jsx = (tag, props) => ({ tag, ...props })
+  const View = runInNewContext(`
+    ${section('function currentSessionId(snapshot)', '//#endregion')}
+    ${section('function userText(content)', '//#region src/core/retry-supervisor.ts')}
+    ${section('const TurnActionsView = ', '//#endregion')}
+    TurnActionsView
+  `, {
+    react: { memo: value => value, useState: value => [value, () => {}], useSyncExternalStore: (_, read) => read() },
+    react_jsx_runtime: { jsx, jsxs: jsx }, turn_actions_module_css_default: {},
+  })
+  let reads = 0
+  let running = true
+  const rows = Array.from({ length: 2_000 }, () => ({ kind: 'assistant-step', data: {} }))
+  rows.push({ kind: 'user', data: { kind: 'user', seq: 11, content: [{ type: 'text', text: 'check the stream' }] } })
+  const chat = {
+    timeline: { turns: new Map([[1, { end: { seq: 10 } }], [2, { end: { seq: 16 } }]]) },
+    nodes: { values: () => { reads++; return rows } },
+  }
+  const props = {
+    useChat: select => select(chat),
+    useSession: select => select({ running, removed: false, lastAgentError: null }),
+    sessionId: 'source', turn: { turn: 2 }, t: label => label,
+    supervisor: { getSnapshot: () => ({ phase: 'idle' }) },
+  }
+  for (let i = 0; i < 100; i++) assert.equal(View(props), null)
+  assert.equal(reads, 0)
+  running = false
+  rows.push({ kind: 'turn-error', data: { kind: 'turn-error', seq: 15, turn: 2, message: 'network error' } })
+  const result = View(props)
+  assert.equal(reads, 1)
+  assert.equal(result.children[0].children, 'edit.button')
+  assert.equal(result.children[1].children, 'retry.button')
+})
+
 test('The shipped supervisor only replays a manual retry once, in the newly selected child', async () => {
   const RetrySupervisor = runInNewContext(
     `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; RetrySupervisor`, { console },

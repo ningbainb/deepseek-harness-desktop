@@ -290,6 +290,8 @@ describe('RelayOnboardingCard external links', () => {
   })
 
   it('ignores a delayed cancel response after polling sees cancellation and the user retries', async () => {
+    const settleRelayBrowser = vi.fn(async () => true)
+    vi.stubGlobal('dshDesktop', { settleRelayBrowser })
     let finishCancel!: (response: Response) => void
     let phase = 'pending'
     const cancel = vi.fn(() => new Promise<Response>(resolve => { phase = 'cancelled'; finishCancel = resolve }))
@@ -309,6 +311,7 @@ describe('RelayOnboardingCard external links', () => {
     await screen.findByRole('button', { name: t('cancelConnect') })
     await act(async () => finishCancel(Response.json({ ok: true, connection: { phase: 'cancelled' } })))
     expect(screen.getByRole('button', { name: t('cancelConnect') })).toBeTruthy()
+    expect(settleRelayBrowser).not.toHaveBeenCalled()
   })
 
   it('offers direct bai login in the compact Models row before revealing connection details', async () => {

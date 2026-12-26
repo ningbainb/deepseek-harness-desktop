@@ -1,13 +1,16 @@
 import { createElement, type ComponentType } from 'react'
 import { openExternalUrl as openDesktopExternalUrl } from './open-external.ts'
 import type { Context } from '@deepseek-ai/cordis'
+// Optional chat turn-tail contract. The client bundle mounts only if the host declares the slot.
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+export type { ISessions, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 export type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 export type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 export type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
-export type { HostObservable, PropsRuntime, PropsRenderSlots, RenderFactorySlot, SlotEntryDef, SlotSpec, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+export type { HostObservable, PropsLocale, PropsRuntime, PropsRenderSlots, RenderFactorySlot, SlotEntryDef, SlotSpec, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 export type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 export type { Context }
 

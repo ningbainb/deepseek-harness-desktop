@@ -42,6 +42,32 @@ it('opens bai reauthorization for a newly returned AUTH and exposes no server me
   expect((test.required.mock.calls[0]![0] as CustomEvent).detail).toEqual({ reason: 'relay-auth' })
 })
 
+it('keeps live authentication failures attributable when pagination omits a reused header', () => {
+  const test = fixture()
+  test.feed.replace([{
+    type: 'event', event: { seq: 100, type: 'assistant/message', data: { message: { source: { kind: 'model', provider: 'project-relay' } } } },
+  } as SessionEventLikeEntry], true)
+  test.feed.append(test.failure(101) as SessionEventLikeEntry)
+  expect(test.required).toHaveBeenCalledOnce()
+  test.feed.append({ type: 'event', event: { seq: 102, type: 'request/context', data: { provider: 'other' } } } as SessionEventLikeEntry)
+  test.feed.append(test.failure(103) as SessionEventLikeEntry)
+  expect(test.required).toHaveBeenCalledOnce()
+})
+
+it('uses a settled model reply as route evidence without letting earlier settlements replace it', () => {
+  const test = fixture('deepseek-official')
+  const settle = (seq: number, provider: string) => test.feed.settleAssistant(String(seq) as never, {
+    type: 'event', event: { seq, type: 'assistant/message', data: { message: { source: { kind: 'model', provider } } } },
+  } as NonNullable<Parameters<typeof test.feed.settleAssistant>[1]>)
+  settle(8, 'project-relay')
+  settle(5, 'deepseek-official')
+  test.feed.append(test.failure(9) as SessionEventLikeEntry)
+  expect(test.required).toHaveBeenCalledOnce()
+  settle(10, 'deepseek-official')
+  test.feed.append(test.failure(11) as SessionEventLikeEntry)
+  expect(test.required).toHaveBeenCalledOnce()
+})
+
 it('does not replay historical authentication failures on startup or history replacement', () => {
   const test = fixture('project-relay', true)
   test.changed()
@@ -81,6 +107,25 @@ it('uses prepended request context when the restored tail had no provider, witho
   expect(test.required).not.toHaveBeenCalled()
   test.feed.append(test.failure(12) as SessionEventLikeEntry)
   expect(test.required).toHaveBeenCalledTimes(1)
+})
+
+it('uses the last request only when a page could have omitted its route', () => {
+  const feed = new MutableSessionEventSource()
+  const required = vi.fn()
+  const lastUsed = vi.fn(() => 'project-relay')
+  const failure = (seq: number) => ({ type: 'event', event: {
+    seq, type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'AUTH' } } },
+  } }) as SessionEventLikeEntry
+  document.addEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, required)
+  disposers.push(() => document.removeEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, required))
+  disposers.push(watchRelayAuthFailures(feed, document, lastUsed))
+  feed.replace([failure(20)], true)
+  feed.append(failure(21))
+  expect(required).toHaveBeenCalledOnce()
+  feed.replace([failure(22)], false)
+  feed.append(failure(23))
+  expect(lastUsed).toHaveBeenCalledOnce()
+  expect(required).toHaveBeenCalledOnce()
 })
 
 it.each(['deepseek-official', 'custom-provider'])('does not promote bai on %s authentication failure', provider => {
@@ -177,4 +222,31 @@ it('unsubscribes active session bindings when the client is unloaded', () => {
   installRelayAuthFailures(sessions, document)()
   expect(unsubscribeSource).toHaveBeenCalledOnce()
   expect(unsubscribeList).toHaveBeenCalledOnce()
+})
+
+it('ignores notifications already copied by the SDK when the last consumer unsubscribes', () => {
+  const feed = new MutableSessionEventSource()
+  let pendingList = () => {}
+  let pendingFeed = () => {}
+  const source = {
+    getSnapshot: vi.fn(() => feed.getSnapshot()),
+    subscribe: vi.fn((listener: () => void) => {
+      pendingFeed = listener
+      return () => {}
+    }),
+  }
+  const binding = { sessionId: 'session-a', eventSource: source }
+  const sessions = {
+    binding: () => binding,
+    list: {
+      getSnapshot: () => ({ byId: { 'session-a': { id: 'session-a' } } }),
+      subscribe: (listener: () => void) => { pendingList = listener; return () => {} },
+    },
+  } as unknown as ISessions
+  const stop = installRelayAuthFailures(sessions, document)
+  stop()
+  pendingList()
+  pendingFeed()
+  expect(source.subscribe).toHaveBeenCalledOnce()
+  expect(source.getSnapshot).toHaveBeenCalledOnce()
 })

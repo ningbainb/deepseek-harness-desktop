@@ -39,6 +39,7 @@ import { createSchemaOptions } from './plugin-schema-options.ts'
 import { projectCopy } from './ProjectDialog.tsx'
 import { installBrowserClose, installProjectDialog } from './desktop-interactions.tsx'
 import { installWorkspaceDirectoryFlow } from './WorkspaceDirectoryFlow.tsx'
+import { WorkspaceListScope } from './WorkspaceListScope.tsx'
 import { protectDirectoryEditorFocus } from './directory-editor-focus.ts'
 import { installDesktopAppearance } from './desktop-appearance.ts'
 import { installAccountRelayRecommendation } from './account-relay-recommendation.ts'
@@ -62,10 +63,11 @@ import {
 } from './locales.ts'
 import { relayEn, relayZh, type RelayLocaleKey } from './locales.ts'
 import { installRelayModelEntrances } from './relay-model-entrances.tsx'
-import { installRelaySendGuard } from './relay-send-guard.ts'
+import { installRelaySendGuard, readRelaySelection } from './relay-send-guard.ts'
 import { installRelayAuthFailures } from './relay-auth-failures.ts'
 import { installSuccessfulConversationTracking } from './successful-conversations.ts'
 import { installRelayErrorFallback } from './relay-error-fallback.tsx'
+import { RelayInterruptedReply } from './RelayInterruptedReply.tsx'
 import { installFirstRunChooser } from './FirstRunChooser.tsx'
 import { installRemoteAccessHintEnhancer } from './remote-access-hint.ts'
 import { registerRemoteAccessPluginRows } from './remote-access-plugin-row.ts'
@@ -157,6 +159,9 @@ export function apply(ctx: ClientContext): void {
     ctx.inject?.(['workspaces', 'sessions', 'uiWorkspace'], scope => {
       scope.effect(() => installProjectDialog(scope as ClientContext), 'web-ui-settings: project dialog')
       scope.effect(() => installWorkspaceDirectoryFlow(scope), 'web-ui-settings: workspace directory picker')
+      scope.slots.inject('sidebar.workspaces.header.action', () => scope.slots.register({
+        name: 'sidebar.workspaces.header.action', id: 'recent-projects', order: 10, locale: 'desktop-project',
+      }, WorkspaceListScope))
     })
     ctx.inject?.(['slots', 'locale', 'uiWorkspace', 'sessions', 'workspaces', 'conversation'], scope => {
       scope.effect(() => registerOfficeAppsIntegration(scope, {
@@ -201,14 +206,18 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register('relay-onboarding', { zh: relayZh, en: relayEn }), 'web-ui-settings: relay dictionaries')
   ctx.effect(() => installRelayModelEntrances(document, ctx.locale.bind('relay-onboarding')), 'web-ui-settings: relay model entrances')
   if (!dockSetting) ctx.inject(['conversation', 'modelDirectories'], scope => {
-    scope.effect(() => installRelaySendGuard(scope.conversation, document, () => scope.locale.bind('relay-onboarding')('notSignedIn'), undefined, async session => {
-      const directory = scope.modelDirectories.directoryFor(session.sessionId)
-      if (directory.store.getSnapshot().current === null) await directory.load()
-      return directory.store.getSnapshot().current
-    }), 'web-ui-settings: selected bai access')
+    scope.effect(() => installRelaySendGuard(scope.conversation, document, key => scope.locale.bind('relay-onboarding')(key), undefined,
+      session => readRelaySelection(session, () => scope.modelDirectories.directoryFor(session.sessionId)),
+    ), 'web-ui-settings: selected bai access')
   })
   if (!dockSetting) ctx.inject(['sessions'], scope => {
     scope.effect(() => installRelayAuthFailures(scope.sessions, document), 'web-ui-settings: bai runtime authorization failures')
+    scope.slots.inject('conversation.chat.turnTail', () => scope.slots.register({
+      name: 'conversation.chat.turnTail',
+      id: 'relay-interrupted-reply',
+      locale: 'relay-onboarding',
+      inject: () => ({ sessions: scope.sessions }),
+    }, RelayInterruptedReply))
     const desktop = (window as Window & { dshDesktop?: { recordStarPromptSuccess?(sessionId: string, turn: number): Promise<boolean> } }).dshDesktop
     const record = desktop?.recordStarPromptSuccess?.bind(desktop)
     if (record) scope.effect(() => installSuccessfulConversationTracking(scope.sessions, record), 'web-ui-settings: local successful conversation count')

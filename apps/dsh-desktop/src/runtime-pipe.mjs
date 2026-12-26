@@ -410,6 +410,14 @@ function isDisconnectError(error, reason) {
   return typeof error?.code === 'string' && DISCONNECT_ERROR_CODES.has(error.code)
 }
 
+// Windows can reject a queued write before the pipe's close event aborts
+// the operation. A provider's own EPIPE on a live pipe is a host failure.
+function isClosingPipe(socket, error) {
+  if (!socket.destroyed && !socket.writableEnded) return false
+  if (error instanceof RuntimePipeTransportError && error.code === 'transport/closed') return true
+  return socket.errored === error && DISCONNECT_ERROR_CODES.has(error?.code)
+}
+
 export async function createRuntimePipeServer({ identity, runtimeVersion, profile, fetch: fetchHandler, openStream, openDuplex, onFailure }) {
   const address = assertAddress(identity?.address)
   const token = assertToken(identity?.token, 'runtime pipe token')
@@ -528,7 +536,7 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
       } catch (error) {
         // A cooperative producer rejects with this exact reason when the
         // renderer leaves. Keep unrelated host errors and malformed frames visible.
-        if (abort.signal.aborted && isDisconnectError(error, abort.signal.reason)) return
+        if (isClosingPipe(socket, error) || (abort.signal.aborted && isDisconnectError(error, abort.signal.reason))) return
         const diagnostic = failureDiagnostic(error, operation, endpoint)
         try {
           if (typeof onFailure === 'function') onFailure(diagnostic)

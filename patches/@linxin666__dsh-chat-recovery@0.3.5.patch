@@ -293,6 +293,20 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			return snapshot.nodes.some((node) => node.kind === "model-retry" && node.turn === turn && (node.retryState === "scheduled" || node.retryState === "started"));
  		}
  		/** Whether the turn settled with a finalized (messageId-bearing) assistant message. */
+@@ -427,11 +562,11 @@
+ 				const current = this.ports.currentId();
+ 				switch (this.state.phase) {
+ 					case "idle": {
+-						if (current === void 0) return;
++						if (this.options.autoRetry !== true || current === void 0) return;
+ 						const snapshot = this.ports.snapshot(current);
+ 						if (snapshot === void 0) return;
+ 						const verdict = verdictFor(snapshot);
+-						if (verdict.action === "auto" && this.options.autoRetry === true) {
++						if (verdict.action === "auto") {
+ 							const suppressedEnd = this.suppressedFailureEnds.get(current) ?? -1;
+ 							if (verdict.failure.turnEndSeq <= suppressedEnd) return;
+ 							this.suppressedFailureEnds.delete(current);
 @@ -824,17 +959,20 @@ window.__ModuleLoader__.load({
  		* returns null wherever nothing applies.
  		*/
@@ -309,12 +323,12 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 -			const failure = useSession((s) => failureOfLastTurn(s), (a, b) => a?.turn === b?.turn && a?.kind === b?.kind && a?.message === b?.message && a?.code === b?.code);
 -			const isHostPending = useSession((s) => failure !== null && hostRetryPending(s, failure.turn));
 -			const running = useSession((s) => s.running);
-+			const transcript = recoveryTranscript(useChat(chat => chat));
 +			const lifecycle = useSession(session => ({ running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError);
-+			const snapshot = { ...transcript, ...lifecycle, sessionId };
-+			const target = lastCompletedUserTarget(snapshot);
-+			const failure = failureOfLastTurn(snapshot);
-+			const isHostPending = failure !== null && hostRetryPending(snapshot, failure.turn);
++			const chat = useChat(chat => lifecycle.running ? null : chat);
++			const snapshot = chat === null ? null : { ...recoveryTranscript(chat), ...lifecycle, sessionId };
++			const target = snapshot === null ? null : lastCompletedUserTarget(snapshot);
++			const failure = snapshot === null ? null : failureOfLastTurn(snapshot);
++			const isHostPending = snapshot !== null && failure !== null && hostRetryPending(snapshot, failure.turn);
 +			const running = lifecycle.running;
  			const retryState = (0, react.useSyncExternalStore)(supervisor.subscribe, supervisor.getSnapshot);
  			const canEdit = target !== null && target.turn === turn && !running;
@@ -870,12 +884,12 @@ index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11
 -    (s) => failure !== null && hostRetryPending(s, failure.turn),
 -  )
 -  const running = useSession((s) => s.running)
-+  const transcript = recoveryTranscript(useChat(chat => chat))
 +  const lifecycle = useSession(session => ({ running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError)
-+  const snapshot = { ...transcript, ...lifecycle, sessionId }
-+  const target = lastCompletedUserTarget(snapshot)
-+  const failure = failureOfLastTurn(snapshot)
-+  const isHostPending = failure !== null && hostRetryPending(snapshot, failure.turn)
++  const chat = useChat(chat => lifecycle.running ? null : chat)
++  const snapshot = chat === null ? null : { ...recoveryTranscript(chat), ...lifecycle, sessionId }
++  const target = snapshot === null ? null : lastCompletedUserTarget(snapshot)
++  const failure = snapshot === null ? null : failureOfLastTurn(snapshot)
++  const isHostPending = snapshot !== null && failure !== null && hostRetryPending(snapshot, failure.turn)
 +  const running = lifecycle.running
    const retryState = useSyncExternalStore(supervisor.subscribe, supervisor.getSnapshot)
  
@@ -1371,6 +1385,20 @@ index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..e714904c13267813983269bc9caba63e
    cwdOf(id: SessionId): string | undefined
    fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId>
    /** Connect (or create) a blank session in the same workspace as the source. */
+@@ -146,11 +147,11 @@
+     const current = this.ports.currentId()
+     switch (this.state.phase) {
+       case 'idle': {
+-        if (current === undefined) return
++        if (this.options.autoRetry !== true || current === undefined) return
+         const snapshot = this.ports.snapshot(current)
+         if (snapshot === undefined) return
+         const verdict = verdictFor(snapshot)
+-        if (verdict.action === 'auto' && this.options.autoRetry === true) {
++        if (verdict.action === 'auto') {
+           const suppressedEnd = this.suppressedFailureEnds.get(current) ?? -1
+           if (verdict.failure.turnEndSeq <= suppressedEnd) return
+           this.suppressedFailureEnds.delete(current)
 @@ -514,7 +515,7 @@ export class RetrySupervisor {
    }
  

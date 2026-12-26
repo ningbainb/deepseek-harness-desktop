@@ -416,6 +416,131 @@ describe('relay automatic model updates and first default', () => {
     },
   )
 
+  it.each([
+    [RELAY_CONFIGURE_PATH, 15_000, { ok: false, code: 'relay-unreachable' }],
+    [RELAY_DESKTOP_PRICES_PATH, 8_000, { ok: true, state: 'unconfirmed', prices: [] }],
+    [RELAY_DESKTOP_GROWTH_RESERVE_PATH, 8_000, { ok: true, state: 'unconfirmed' }],
+  ] as const)('releases %s before the headers arrive even if the transport ignores abort', async (path, deadline, expected) => {
+    const { routes, call, fetchImpl, settings, credentials } = setup({}, 'previous-key')
+    const upstream = deferred<Response>()
+    const cancel = vi.fn()
+    const onResult = vi.fn()
+    fetchImpl.mockReturnValueOnce(upstream.promise)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pending = call(path, { apiKey: 'candidate' }).then(onResult)
+    try {
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(deadline - 2)
+      expect(onResult).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2)
+      expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true)
+      expect(onResult).toHaveBeenCalledOnce()
+      expect(onResult.mock.calls[0][0].body).toMatchObject(expected)
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      expect(credentials.value()).toBeUndefined()
+      expect(settings.writes).toHaveLength(0)
+      if (path === RELAY_CONFIGURE_PATH) {
+        expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement' })).status).toBe(200)
+        expect(credentials.value()).toBe('replacement')
+      }
+      upstream.resolve(new Response(new ReadableStream({ cancel })))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(onResult).toHaveBeenCalledOnce()
+    } finally {
+      upstream.resolve(Response.json({ data: [] }))
+      await pending
+      routes.dispose()
+    }
+  })
+
+  it.each([RELAY_CONFIGURE_PATH, RELAY_REMOVE_PATH])('rejects an old %s body after a new account has been saved', async path => {
+    const { call, routes, credentials, settings, fetchImpl } = setup()
+    const started = deferred<void>()
+    const proceed = deferred<void>()
+    const request = relayRequest(path)
+    Object.defineProperty(request, Symbol.asyncIterator, {
+      value: async function * () {
+        started.resolve()
+        await proceed.promise
+        yield JSON.stringify({ apiKey: 'stale' })
+      },
+    })
+    try {
+      const old = invoke(routes, path, request)
+      await started.promise
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'replacement' })).status).toBe(200)
+      proceed.resolve()
+      expect(await old).toEqual({ status: 409, body: { ok: false, code: 'configuration-changed' } })
+      expect(credentials.value()).toBe('replacement')
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      expect(settings.writes).toHaveLength(1)
+    } finally { proceed.resolve(); routes.dispose() }
+  })
+
+  it('does not report a usable account if the catalog rejects it during first-run discovery', async () => {
+    const { routes, call, selection, officialAccount, fetchImpl } = setup()
+    const started = deferred<void>()
+    const proceed = deferred<void>()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'original' })
+      selection.model = RELAY_PENDING_MODEL_ID
+      officialAccount.getState = async () => {
+        started.resolve()
+        await proceed.promise
+        return { status: 'signed-out' }
+      }
+      const status = call(RELAY_STATUS_PATH)
+      await started.promise
+      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 401 }))
+      expect((await call(RELAY_REFRESH_PATH)).body).toMatchObject({ ok: false, code: 'relay-auth' })
+      proceed.resolve()
+      expect((await status).body).toMatchObject({ configured: false, sync: { phase: 'failed', error: 'relay-auth' } })
+    } finally { proceed.resolve(); routes.dispose() }
+  })
+
+  it('requires successful revalidation to clear a rejection for the current account', async () => {
+    const { routes, call, fetchImpl } = setup()
+    const upstream = deferred<Response>()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'expired' })
+      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 401 }))
+      expect((await call(RELAY_REFRESH_PATH)).body).toEqual({ ok: false, code: 'relay-auth' })
+      fetchImpl.mockReturnValueOnce(upstream.promise)
+      const retry = call(RELAY_REFRESH_PATH)
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(3))
+      expect((await call(RELAY_STATUS_PATH)).body).toMatchObject({ configured: false, sync: { phase: 'refreshing', error: 'relay-auth' } })
+      upstream.resolve(new Response(null, { status: 429 }))
+      expect((await retry).body).toEqual({ ok: false, code: 'relay-rate-limit' })
+      expect((await call(RELAY_STATUS_PATH)).body).toMatchObject({ configured: false, sync: { phase: 'failed', error: 'relay-auth' } })
+      expect((await call(RELAY_REFRESH_PATH)).status).toBe(200)
+      expect((await call(RELAY_STATUS_PATH)).body).toMatchObject({ configured: true, sync: { phase: 'ready' } })
+    } finally { upstream.resolve(new Response(null, { status: 401 })); routes.dispose() }
+  })
+
+  it('rejects a status read if the credential changed during the read', async () => {
+    const { routes, call, credentials } = setup()
+    const started = deferred<void>()
+    const proceed = deferred<void>()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'old' })
+      const describe = credentials.seam.describe
+      credentials.seam.describe = async ref => {
+        const snapshot = await describe(ref)
+        started.resolve()
+        await proceed.promise
+        return snapshot
+      }
+      const pending = call(RELAY_STATUS_PATH)
+      await started.promise
+      expect((await call(RELAY_REMOVE_PATH)).status).toBe(200)
+      proceed.resolve()
+      expect(await pending).toEqual({ status: 409, body: { ok: false, code: 'configuration-changed' } })
+      expect((await call(RELAY_STATUS_PATH)).body).toMatchObject({ configured: false, credentialConfigured: false })
+    } finally { proceed.resolve(); routes.dispose() }
+  })
+
   it('aborts pending discovery on disposal and rejects a late success without storing the key', async () => {
     const { routes, call, fetchImpl, settings, credentials } = setup()
     const pending = deferred<Response>()

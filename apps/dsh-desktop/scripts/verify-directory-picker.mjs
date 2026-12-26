@@ -12,6 +12,7 @@ import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { verifyLocalPanelControls, waitForNativeSidebarCollapsed } from './panel-layout-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packagedExecutable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -136,6 +137,35 @@ try {
   const chooseDialog = page.getByRole('dialog', { name: /^(选择工作区|Choose workspace)$/iu })
   await chooseDialog.waitFor()
   await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
+
+  const scope = page.locator('button[data-dsh-project-scope]')
+  assert.equal(await scope.count(), 0, 'a short project list needs no extra action')
+  const group = '[data-sidebar-list-area] [role="treeitem"][data-row-key^="workspace:"]'
+  const initial = await page.locator(group).count()
+  for (let index = 0; index < 7; index++) {
+    const path = resolve(temporary, 'recent-fixture-' + index)
+    await mkdir(path)
+    await rpc(page, 'workspace/create', { path })
+  }
+  await page.locator(group).nth(initial + 6).waitFor({ state: 'attached' })
+  await scope.waitFor({ state: 'visible' })
+  assert.equal(await page.locator(group + ':visible').count(), 5)
+  const older = await page.locator('[data-dsh-project-folded] [data-row-key^="workspace:"]')
+    .filter({ hasText: 'recent-fixture-' }).first().textContent()
+  assert.match(older, /recent-fixture-\d/u)
+  await scope.press('Enter')
+  assert.equal(await page.locator(group + ':visible').count(), initial + 7)
+  await scope.click()
+  assert.equal(await page.locator(group + ':visible').count(), 5)
+  await homeWorkspace.click()
+  const results = chooseDialog.locator('#dsh-project-results > button')
+  await results.first().waitFor()
+  assert.equal(await results.count(), 5)
+  await chooseDialog.getByRole('searchbox').fill(older.trim())
+  assert.equal(await results.count(), 1)
+  assert.ok((await results.first().textContent()).includes(older.trim()))
+  await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
+  console.log('verified recent projects, full list and search across older workspaces')
   await addWorkspace.dispatchEvent('click')
 
   const dialog = page.getByRole('dialog', { name: /创建项目|Create project/iu })
