@@ -178,7 +178,7 @@ try {
   assert.equal(reply.accepted, true)
   let streamed = false
   for (let i = 0; i < 60; i++) {
-    const history = await rpc(page, 'session.page', { address: { kind: 'session', sessionId }, maxMessages: 10 })
+    const history = await rpc(page, 'session.events', { address: { kind: 'session', sessionId }, maxMessages: 10 })
     if (JSON.stringify(history).includes(marker)) { streamed = true; break }
     await delay(500)
   }
@@ -196,7 +196,7 @@ try {
   assert.equal(privateRequest.accepted, true)
   let restored = false
   for (let i = 0; i < 60; i++) {
-    const history = await rpc(page, 'session.page', { address: { kind: 'session', sessionId }, maxMessages: 10 })
+    const history = await rpc(page, 'session.events', { address: { kind: 'session', sessionId }, maxMessages: 10 })
     if (JSON.stringify(history).includes(protectedReply + dlpFixture)) { restored = true; break }
     await delay(500)
   }

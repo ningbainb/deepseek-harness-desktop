@@ -72,7 +72,7 @@ async function rpc(method, request) {
 }
 
 async function readPage(beforeSeq) {
-  const result = await rpc('session.page', { address: { kind: 'session', sessionId: header.id }, throughSeq, maxMessages: 200,
+  const result = await rpc('session.events', { address: { kind: 'session', sessionId: header.id }, throughSeq, maxMessages: 200,
     ...(beforeSeq === undefined ? {} : { beforeSeq }) })
   assert.equal(result.timing.applicationOk, true, 'read-only page RPC failed')
   const records = result.value.records

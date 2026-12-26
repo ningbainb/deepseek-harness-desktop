@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { ApprovalService, type ApprovalRequest, type ApprovalOutcome } from '../src/host/sdk-adapter.ts'
 import { apply } from '../src/index.ts'
 import type { WorkbenchService } from '../src/workbench/types.ts'
@@ -32,16 +32,19 @@ function fixture() {
   } as unknown as Context)
   let answerNative!: (outcome: ApprovalOutcome) => void
   const native = new Promise<ApprovalOutcome>(resolve => { answerNative = resolve })
+  const dispatch = new Context()
+  const paused: string[] = []
+  const resumed: string[] = []
+  dispatch.on('agent/paused', ({ id }) => { paused.push(id) })
+  dispatch.on('agent/resumed', ({ id }) => { resumed.push(id) })
+  dispatch.on('approval/request', req => Promise.race([native, inbox(req, () => new Promise(() => {}))]))
   const sdk = Object.create(ApprovalService.prototype, {
     approvalProjectionHandle: { value: { stateOf: () => ({ turnOpen: true }) } },
     config: { value: { policy: 'ask' } },
-    ctx: { value: { waterfall: (_: unknown, kind: string, req: ApprovalRequest) => {
-      expect(kind).toBe('approval/request')
-      return Promise.race([native, inbox(req, () => new Promise(() => {}))])
-    } } },
+    ctx: { value: dispatch },
   }) as ApprovalService
   const request = { agent: { session }, toolName: 'read', callId: 'c' } as unknown as ApprovalRequest
-  return { sdk, request, native: answerNative, workbench, events }
+  return { sdk, request, native: answerNative, workbench, events, paused, resumed }
 }
 
 it.each(['IM', 'phone', 'native', 'concurrent'])('admits only one decision when %s answers and retires every other surface', async winner => {
@@ -73,6 +76,8 @@ it.each(['IM', 'phone', 'native', 'concurrent'])('admits only one decision when 
   const asked = f.events.filter(e => e.type === 'approval/asked')
   const decided = f.events.filter(e => e.type === 'approval/decided')
   expect(asked).toHaveLength(1)
+  expect(f.paused).toHaveLength(1)
+  expect(f.resumed).toEqual(f.paused)
   expect(decided.map(e => e.data)).toEqual([{ id: asked[0]!.data.id, outcome }])
   stop()
 })

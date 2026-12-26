@@ -57,7 +57,7 @@ const mock = createServer(async (request, response) => {
     const verdict = system.includes('independent final answer')
     const review = system.includes('Evaluate the anonymous proposals')
     const rebuttal = system.includes('Rebut the strongest')
-    requests.push({ verdict, review, rebuttal,
+    requests.push({ mode: phase, member: models.indexOf(body.model), verdict, review, rebuttal,
       redacted: /\{\{DSH-SECRET-[a-f0-9]{16}\.\d+\}\}/u.test(raw) && !raw.includes(privateText) })
     if (review) {
       for (const name of [...providers, ...models]) assert.equal(raw.includes(name), false)
@@ -131,6 +131,7 @@ try {
   const composer = conversation.locator('[data-composer-card]')
   for (const mode of ['quick', 'deep', 'debate']) {
     phase = mode
+    const before = requests.length
     const roster = providers.slice(0, mode === 'debate' ? 1 : 2).map((id, index) => id + '/' + models[index]).join(',')
     const input = composer.getByRole('textbox')
     await input.fill('')
@@ -148,6 +149,11 @@ try {
       await details.getByText('红方', { exact: true }).waitFor({ timeout })
       await details.getByText('蓝方', { exact: true }).waitFor({ timeout })
     }
+    const round = requests.slice(before)
+    assert.equal(round.length, mode === 'quick' ? 3 : 5, mode + ' must complete every council call')
+    assert.equal(round.filter(request => request.verdict).length, 1, mode + ' must synthesize exactly once')
+    assert.deepEqual(round.filter(request => !request.verdict && !request.review && !request.rebuttal)
+      .map(request => request.member).sort(), mode === 'debate' ? [0, 0] : [0, 1])
   }
   assert.deepEqual(failures, [])
   assert.equal(requests.length, 13)
@@ -171,7 +177,7 @@ try {
   await conversation.locator('[data-dsh-council-mode="debate"]').getByText(conclusion, { exact: true }).waitFor({ timeout })
   console.log('PASS council command, three modes, anonymous review, outbound DLP, persisted usage and command card replay')
 } catch (error) {
-  const feed = page && sessionId ? await rpc(page, 'session.page', {
+  const feed = page && sessionId ? await rpc(page, 'session.events', {
     address: { kind: 'session', sessionId }, maxMessages: 30,
   }).then(value => JSON.stringify(value)).catch(() => '') : ''
   const view = page ? await page.evaluate(() => ({
@@ -180,7 +186,7 @@ try {
     rawResult: document.body.innerText.includes('dsh-council:v1'),
   })).catch(() => undefined) : undefined
   console.error('Council fixture failed', JSON.stringify({
-    phase, requests: requests.length, modelFixtureErrors: failures, browserErrors, view,
+    phase, requests: requests.length, rounds: requests, modelFixtureErrors: failures, browserErrors, view,
     savedCommand: feed.includes('command/run'),
     savedResult: feed.includes('dsh-council:v1'),
     savedVerdict: feed.includes(conclusion),

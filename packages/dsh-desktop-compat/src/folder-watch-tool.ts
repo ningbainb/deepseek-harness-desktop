@@ -7,6 +7,7 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { nativeWorkspaceWatch, WorkspaceWatchRegistry } from './folder-watch-native.ts'
 import { FolderWatchRules } from './folder-watch-rules.ts'
+import { availableWorkspaceDirectory } from './available-workspace-directory.ts'
 import { desktopWorkspaceAllowed, routineScope } from './personal-routines.ts'
 
 const NAME = 'watcher_folder_rule'
@@ -30,7 +31,7 @@ export function registerFolderWatcher(ctx: Context): () => void {
     async (owner, workspaceId) => {
       if (!desktopWorkspaceAllowed(ctx, owner, workspaceId)) return undefined
       const workspace = ctx.workspaceRegistry.get(workspaceId as WorkspaceId)
-      return workspace !== undefined && await workspace.status() === 'ok' ? workspace.path : undefined
+      return availableWorkspaceDirectory(ctx.workspaceRegistry, workspace)
     },
     {
       subscribe: (root, change, fault) => nativeWorkspaceWatch.subscribe(root, change, fault),

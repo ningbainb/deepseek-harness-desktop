@@ -2,6 +2,7 @@
 import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ConversationController } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import { deferred } from './deferred.ts'
 import { installRelaySendGuard, RELAY_SIGN_IN_REQUIRED_EVENT } from '../src/client/relay-send-guard.ts'
 import type { RelayStatusResponse } from '../src/relay-protocol.ts'
 
@@ -163,6 +164,57 @@ it('does not open login if cancelled during the status request', async () => {
   await expect(test.send(controller.signal)).rejects.toThrow()
   expect(test.required).not.toHaveBeenCalled()
   expect(test.original).not.toHaveBeenCalled()
+})
+
+it('releases a cancelled send while authorization metadata is still pending', async () => {
+  const test = fixture(false, 'project-relay')
+  const controller = new AbortController()
+  const pending = deferred<RelayStatusResponse>()
+  test.readStatus.mockReturnValueOnce(pending.promise)
+  const send = test.send(controller.signal)
+  await vi.waitFor(() => expect(test.readStatus).toHaveBeenCalledOnce())
+  controller.abort()
+  try {
+    await expect(Promise.race([send, new Promise(resolve => setTimeout(resolve, 150))])).rejects.toThrow()
+  } finally { pending.resolve(status) }
+  expect(test.required).not.toHaveBeenCalled()
+  expect(test.original).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('keeps a known rejected draft during a stalled recheck unless the session switched provider (%s)', async switched => {
+  vi.useFakeTimers()
+  const test = fixture(false, 'project-relay')
+  const pending = deferred<typeof test.state.next>()
+  test.readSelection.mockResolvedValueOnce(test.state.next).mockImplementationOnce(() => {
+    if (switched) test.state.next = { provider: 'other', model: 'another' }
+    return pending.promise
+  })
+  try {
+    const send = test.send()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect((await send).kind).toBe(switched ? 'success' : 'error')
+    expect(test.original).toHaveBeenCalledTimes(switched ? 1 : 0)
+    expect(test.required).toHaveBeenCalledTimes(switched ? 0 : 1)
+  } finally {
+    pending.resolve(test.state.next)
+    vi.useRealTimers()
+  }
+})
+
+it('hands the request to the host exactly once if the advisory status read stalls', async () => {
+  vi.useFakeTimers()
+  const test = fixture(false, 'project-relay')
+  const pending = deferred<RelayStatusResponse>()
+  test.readStatus.mockReturnValueOnce(pending.promise)
+  try {
+    const send = test.send()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(test.original).toHaveBeenCalledOnce()
+    pending.resolve(status)
+    expect(await send).toEqual({ kind: 'success' })
+    expect(test.original).toHaveBeenCalledOnce()
+    expect(test.required).not.toHaveBeenCalled()
+  } finally { pending.resolve(status); vi.useRealTimers() }
 })
 
 it('unloads while awaiting metadata without capturing another plugin hook', async () => {

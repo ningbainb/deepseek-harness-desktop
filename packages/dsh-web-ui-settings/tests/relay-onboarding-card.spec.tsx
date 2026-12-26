@@ -16,6 +16,39 @@ afterEach(() => {
 const t = (key: string): string => relayEn[key as RelayLocaleKey] ?? key
 
 describe('RelayOnboardingCard external links', () => {
+  it('offers sign-in again when the host invalidates a stored key but keeps its previous models', async () => {
+    const status = { ok: true, configured: false, writable: true, credentialConfigured: true, profileConfigured: true,
+      sync: { phase: 'failed', error: 'relay-auth' }, modelCount: 1, models: [{ id: 'one', name: 'One' }] }
+    vi.stubGlobal('fetch', vi.fn(async path => Response.json(String(path).endsWith('connect/status')
+      ? { ok: true, connection: { phase: 'idle' } } : status)))
+    render(<RelayOnboardingCard t={t} compact />)
+    await screen.findByText(t('statusSignInAgain'))
+    expect(screen.queryByText(t('statusProfileOnly'))).toBeNull()
+    expect(screen.getByRole('button', { name: t('reconnect') })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: t('chooseModel') })).toBeNull()
+    expect(screen.queryByText(t('benefitSync'))).toBeNull()
+  })
+
+  it('keeps cached models accessible and presents a retry without expanding on a temporary sync failure', async () => {
+    const status = { ok: true, configured: true, writable: true, credentialConfigured: true, profileConfigured: true,
+      sync: { phase: 'failed', error: 'relay-server', updatedAt: Date.now() }, modelCount: 1, models: [{ id: 'one', name: 'One' }] }
+    vi.stubGlobal('fetch', vi.fn(async path => {
+      if (String(path).endsWith('/refresh')) {
+        status.sync = { phase: 'ready', error: '', updatedAt: Date.now() }
+        return Response.json({ ok: true, modelCount: 1, models: status.models })
+      }
+      return Response.json(path === RELAY_STATUS_PATH ? status : { ok: true, state: 'unavailable', connection: { phase: 'idle' } })
+    }))
+    render(<RelayOnboardingCard t={t} compact />)
+    await screen.findByText(t('statusCachedModels'))
+    expect(screen.getByRole('button', { name: t('chooseModel') })).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('expandRelay') }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: t('refreshModels') }))
+    await screen.findByText(t('statusReady'))
+    expect(screen.queryByText(t('statusCachedModels'))).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('collapses only relay content and preserves the connection form draft', () => {
     render(<RelayOnboardingCard t={t} />)
     const field = screen.getByLabelText(t('keyLabel')) as HTMLInputElement

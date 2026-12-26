@@ -11,6 +11,9 @@ export default defineConfig({
       'src/**/*.test.ts', 'src/**/*.test.tsx',
     ],
     pool: 'forks',
+    // Windows runs this suite alongside native codec and SQLite workers.
+    // Bound the browser SDK instances without changing any test deadline.
+    ...(process.platform === 'win32' ? { maxWorkers: 2 } : {}),
     setupFiles: ['./vitest.setup.ts'],
     // @deepseek-ai SDK packages ship browser bundles (CSS imports included);
     // keep them vite-transformed instead of node-externalized.

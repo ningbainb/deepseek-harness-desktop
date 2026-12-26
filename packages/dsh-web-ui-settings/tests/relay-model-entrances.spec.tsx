@@ -147,6 +147,44 @@ it('runtime AUTH prompts login even when a rejected Key is still stored locally'
   expect(screen.getByRole('button', { name: translate('openWallet') })).toBeTruthy()
 })
 
+it('distinguishes a stale catalog from rejected access without opening a browser on refresh', async () => {
+  const { requests, open } = fixture(true)
+  let failure = 'relay-server'
+  const account = { ...status, configured: true, profileConfigured: true, credentialConfigured: true,
+    sync: { phase: 'ready' as const, updatedAt: Date.UTC(2026, 11, 25, 16, 30) },
+    models: [{ id: 'one', name: 'One' }], modelCount: 1 }
+  requests.mockImplementation(async path => path === RELAY_REFRESH_PATH
+    ? Response.json({ ok: false, code: failure }, { status: 502 })
+    : Response.json({ ...account, configured: failure !== 'relay-auth', sync: { phase: 'failed', error: failure } }))
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect={false} initialStatus={{ ...account, ok: true }} />)
+  expect(screen.getByRole('status').querySelector('time')?.dateTime).toBe('2026-12-25T16:30:00.000Z')
+  expect(screen.getByText(translate('modelCount').replace('{count}', '1'))).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: translate('refreshModels') }))
+  await screen.findByText(translate('statusCachedModels'))
+  expect(screen.queryByText(translate('statusReady'))).toBeNull()
+  expect(screen.getByText(translate('errorRelayServer'))).toBeTruthy()
+  expect(screen.getByText(translate('modelCount').replace('{count}', '1'))).toBeTruthy()
+  expect(screen.getByRole('status').querySelector('time')?.dateTime).toBe('2026-12-25T16:30:00.000Z')
+  failure = 'relay-auth'
+  fireEvent.click(screen.getByRole('button', { name: translate('refreshModels') }))
+  await screen.findByText(translate('statusSignInAgain'))
+  expect(screen.getByRole('button', { name: translate('reconnect') })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: translate('refreshModels') })).toBeNull()
+  expect(screen.queryByText(translate('statusCachedModels'))).toBeNull()
+  expect(screen.getByRole('status').querySelector('time')).toBeNull()
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('recovers a failed local status read from the dialog without triggering authorization', async () => {
+  const { requests, open } = fixture(true)
+  requests.mockRejectedValueOnce(new Error('host is starting'))
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect={false} />)
+  fireEvent.click(await screen.findByRole('button', { name: translate('retryStatus') }))
+  await screen.findByText(translate('statusReady'))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(open).not.toHaveBeenCalled()
+})
+
 it('retains a usable continue link after the system browser rejects the first open', async () => {
   const { open, requests } = fixture()
   open.mockResolvedValueOnce(false)

@@ -166,6 +166,12 @@ async function checkCase(root, role, sample, requests) {
 
 async function checkRole(root, role, manifest) {
   await checkSource(root, role, manifest.sources[role])
+  return checkObservation(root, role, manifest)
+}
+
+export async function checkObservation(root, role, manifest) {
+  assert.deepEqual(manifest.ids, Object.keys(expected))
+  assert.ok(Number.isSafeInteger(manifest.repetitions) && manifest.repetitions > 0)
   const bytes = await readFile(join(root, role, 'observation.json'))
   const evidence = JSON.parse(bytes)
   assert.equal(evidence.role, role)
@@ -194,34 +200,38 @@ async function checkRole(root, role, manifest) {
     taskRequests: tasks.length, refusedExternalConnections: guard.filter(entry => entry.type === 'rejected'), samples }
 }
 
-const [mode, directory, extra] = process.argv.slice(2)
-assert.ok(directory && !extra && ['record', 'verify'].includes(mode), 'Usage: node scripts/verify-evolution-network-faults.mjs <record|verify> <archive>')
-const root = resolve(directory)
-const manifestText = await readFile(join(root, 'manifest.json'), 'utf8')
-const manifest = JSON.parse(manifestText)
-assert.deepEqual(manifest.ids, Object.keys(expected))
-assert.deepEqual(manifest.providerPolicy, { mode: 'normal', maxRetries: 2,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED'],
-  backoff: { initialDelayMs: 50, maxDelayMs: 100, jitterRatio: 0 },
-})
-assert.deepEqual(await readJson(join(root, 'execution.json')), roles.map(role => ({ role, ok: true })))
-assert.equal(manifest.paidRequests, 0)
-for (const [name, expectedHash] of Object.entries(manifest.methods)) {
-  assert.match(name, /^[a-z0-9.-]+\.mjs$/u)
-  assert.equal(sha((await readFile(join(repo, 'scripts', name), 'utf8')).replaceAll('\r\n', '\n')), expectedHash)
+async function verifyArchive() {
+  const [mode, directory, extra] = process.argv.slice(2)
+  assert.ok(directory && !extra && ['record', 'verify'].includes(mode), 'Usage: node scripts/verify-evolution-network-faults.mjs <record|verify> <archive>')
+  const root = resolve(directory)
+  const manifestText = await readFile(join(root, 'manifest.json'), 'utf8')
+  const manifest = JSON.parse(manifestText)
+  assert.deepEqual(manifest.ids, Object.keys(expected))
+  assert.deepEqual(manifest.providerPolicy, { mode: 'normal', maxRetries: 2,
+    retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED'],
+    backoff: { initialDelayMs: 50, maxDelayMs: 100, jitterRatio: 0 },
+  })
+  assert.deepEqual(await readJson(join(root, 'execution.json')), roles.map(role => ({ role, ok: true })))
+  assert.equal(manifest.paidRequests, 0)
+  for (const [name, expectedHash] of Object.entries(manifest.methods)) {
+    assert.match(name, /^[a-z0-9.-]+\.mjs$/u)
+    assert.equal(sha((await readFile(join(repo, 'scripts', name), 'utf8')).replaceAll('\r\n', '\n')), expectedHash)
+  }
+  const evidence = []
+  for (const role of roles) evidence.push(await checkRole(root, role, manifest))
+  const methods = {}
+  for (const path of ['scripts/verify-evolution-network-faults.mjs', 'apps/dsh-desktop/scripts/chat-completion-fixture.mjs']) {
+    methods[path] = sha((await readFile(join(repo, path), 'utf8')).replaceAll('\r\n', '\n'))
+  }
+  const receipt = { id: 'evolution-network-faults-v1', manifestSha256: sha(manifestText), methods, paidRequests: 0,
+    scope: 'headless-desktop-runtime-loopback-foreground-sdk-tool-fixture', reservationMeasurements: null,
+    usageScope: 'fixture-reported successful attempts only; failed and cancelled wire usage is unknown',
+    sources: manifest.sources, providerPolicy: manifest.providerPolicy, evidence }
+  const receiptPath = join(root, 'receipt.json')
+  if (mode === 'record') await writeFile(receiptPath, json(receipt), { flag: 'wx' })
+  else assert.deepEqual(receipt, await readJson(receiptPath), 'Recorded receipt differs from archived data')
+  console.log(json({ receiptSha256: sha(await readFile(receiptPath)), evidence: evidence.map(({ role, passedSamples, taskRequests, titleRequests,
+    refusedExternalConnections }) => ({ role, passedSamples, taskRequests, titleRequests, refusedExternalConnections })) }))
 }
-const evidence = []
-for (const role of roles) evidence.push(await checkRole(root, role, manifest))
-const methods = {}
-for (const path of ['scripts/verify-evolution-network-faults.mjs', 'apps/dsh-desktop/scripts/chat-completion-fixture.mjs']) {
-  methods[path] = sha((await readFile(join(repo, path), 'utf8')).replaceAll('\r\n', '\n'))
-}
-const receipt = { id: 'evolution-network-faults-v1', manifestSha256: sha(manifestText), methods, paidRequests: 0,
-  scope: 'headless-desktop-runtime-loopback-foreground-sdk-tool-fixture', reservationMeasurements: null,
-  usageScope: 'fixture-reported successful attempts only; failed and cancelled wire usage is unknown',
-  sources: manifest.sources, providerPolicy: manifest.providerPolicy, evidence }
-const receiptPath = join(root, 'receipt.json')
-if (mode === 'record') await writeFile(receiptPath, json(receipt), { flag: 'wx' })
-else assert.deepEqual(receipt, await readJson(receiptPath), 'Recorded receipt differs from archived data')
-console.log(json({ receiptSha256: sha(await readFile(receiptPath)), evidence: evidence.map(({ role, passedSamples, taskRequests, titleRequests,
-  refusedExternalConnections }) => ({ role, passedSamples, taskRequests, titleRequests, refusedExternalConnections })) }))
+
+if (import.meta.main) await verifyArchive()

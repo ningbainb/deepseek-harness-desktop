@@ -18,6 +18,41 @@ function section(start, end) {
 
 const wiring = runInNewContext(`${section('function currentSessionId(snapshot)', '//#endregion')}; ({ currentSessionId, recoverySnapshot, connectBlank, promptRetained, createRetryPorts, createSubmitEdit })`, { setTimeout, clearTimeout })
 
+const policy = runInNewContext(`${section('function userText(content)', '//#region src/core/retry-supervisor.ts')}; ({ verdictFor, lastCompletedUserTarget, hostRetryPending })`)
+
+test('0.4 chat nodes keep edit anchors and distinguish a failed read from a possible duplicate write', () => {
+  const { binding } = fixture()
+  const nodes = [
+    { kind: 'user', data: { kind: 'user', seq: 11, content: [{ type: 'text', text: 'recover this' }] } },
+    { kind: 'assistant-step', data: { finalNode: { kind: 'assistant', seq: 12, turn: 2, interrupted: true } } },
+    { kind: 'turn-error', data: { kind: 'turn-error', seq: 15, turn: 2, message: 'HTTP 503 service unavailable' } },
+  ]
+  const turns = new Map([[1, { end: { seq: 10 } }], [2, { end: { seq: 16 } }]])
+  const chat = { nodes: { values: () => nodes }, timeline: { turns, turnOrder: [1, 2] } }
+  const conversations = { binding: () => ({ target: () => ({ getSnapshot: () => chat }) }) }
+  const read = () => wiring.recoverySnapshot(binding, conversations)
+  const snapshot = read()
+  assert.deepEqual(structuredClone(Array.from(snapshot.turnEnds)), [[1, 10], [2, 16]])
+  assert.equal(snapshot.nodes[1], nodes[1].data.finalNode)
+  assert.equal(policy.lastCompletedUserTarget(snapshot).forkAtSeq, 10)
+  const retry = policy.verdictFor(snapshot)
+  assert.equal(retry.action, 'auto')
+  assert.equal(retry.plan.text, 'recover this')
+  assert.equal(retry.plan.forkAtSeq, 10)
+  nodes.splice(2, 0, { kind: 'tool-call', data: { root: { turn: 2, callId: 'write' } } })
+  assert.equal(policy.verdictFor(read()).action, 'manual')
+  nodes[2].data.root = { kind: 'tool-result', seq: 14, callId: 'write' }
+  assert.equal(policy.verdictFor(read()).action, 'manual')
+  nodes.splice(2, 1)
+  nodes[2].data.message = 'HTTP 401 invalid credential'
+  assert.equal(policy.verdictFor(read()).action, 'manual')
+  turns.set(2, { end: undefined })
+  nodes.push({ kind: 'model-retry', data: { current: { kind: 'model-retry', turn: 2, retryState: 'started' } } })
+  assert.equal(policy.hostRetryPending(read(), 2), true)
+  assert.equal(policy.lastCompletedUserTarget(read()), null)
+  assert.equal(policy.verdictFor(read()).action, 'none')
+})
+
 function fixture() {
   const actions = []
   const original = { id: 'source', cwd: 'C:/isolated-workspace', retainedBy: { mainView: 1 } }

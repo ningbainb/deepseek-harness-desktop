@@ -216,7 +216,7 @@ export function validateCompatPatchRegistry(
 export const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
   {
     id: 'live-session-title-checkpoint',
-    appliesTo: ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2'],
+    appliesTo: ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1'],
     upstreamReference: '@deepseek-ai/dsh-session session/event and SessionStore.flush with @deepseek-ai/dsh-session-projection-cache write',
     owner: 'desktop-platform',
     tests: ['packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts'],
@@ -226,7 +226,7 @@ export const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
   },
   {
     id: 'cold-blank-session-checkpoint',
-    appliesTo: ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2'],
+    appliesTo: ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1'],
     upstreamReference: '@deepseek-ai/dsh-session-projection getProjectionsFromCache and getProjections over a validated read-only log, then @deepseek-ai/dsh-session-projection-cache write',
     owner: 'desktop-platform',
     tests: ['packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts'],

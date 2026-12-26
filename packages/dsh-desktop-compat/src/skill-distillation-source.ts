@@ -6,6 +6,7 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type SessionHeader } fro
 import type { SessionEventWindow, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { isPlainRecord } from './plain-record.mjs'
+import { workspaceDirectory, type WorkspaceDirectories } from './workspace-directory.ts'
 
 export interface SkillDistillationStep {
   kind:
@@ -39,7 +40,7 @@ export interface DesktopSkillDistillationSource {
 type Services = {
   sessionQuery: Pick<SessionQueryEngine, 'readEvent'>
   sessions: Pick<Context['sessions'], 'get'>
-  workspaceRegistry: Pick<Context['workspaceRegistry'], 'list'>
+  workspaceRegistry: Pick<Context['workspaceRegistry'], 'list'> & WorkspaceDirectories
 }
 
 const WINDOW_AFTER = 50
@@ -379,7 +380,7 @@ export function createDesktopSkillDistillationSource({ sessionQuery, sessions, w
   const workspaceFor = (input: SkillDistillationInput): string | undefined => {
     const memberships = workspaceRegistry.list().filter(item => item.sessionIds.some(id => id === input.sessionId))
     const workspace = memberships[0]
-    if (memberships.length === 1 && workspace?.id === input.workspaceId && isAbsolute(workspace.path)) return workspace.path
+    if (memberships.length === 1 && workspace?.id === input.workspaceId) return workspaceDirectory(workspaceRegistry, workspace)
   }
 
   return {

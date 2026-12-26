@@ -239,7 +239,7 @@ async function launch() {
     if (match) {
       const operation = `${match[1]}/${match[2]}`
       let progress
-      if (operation === 'session/page' && navigationPages.length < 64) {
+      if (operation === 'session/events' && navigationPages.length < 64) {
         // Request metadata only: never record the addressed session or response body.
         try {
           const args = request.postDataJSON()?.payload?.args

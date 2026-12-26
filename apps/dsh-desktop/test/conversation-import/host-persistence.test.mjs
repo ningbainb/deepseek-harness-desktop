@@ -27,7 +27,7 @@ test('the registered route sees a late storage service and preserves an incomple
     await ctx.plugin(PersistedSessionDataService)
     let route
     ctx.provide('webServer', { register(entry) { route = entry; return () => {} } })
-    ctx.provide('workspaceRegistry', { create: async () => ({ id: 'ws', attachSession: async () => {} }) })
+    ctx.provide('workspaceRegistry', { create: async path => ({ id: 'ws', path, attachSession: async () => {} }) })
     await ctx.plugin({ name: 'document-import-fixture', inject: ['sessions', 'webServer', 'workspaceRegistry'],
       apply(scoped) { scoped.effect(() => registerDesktopConversationImportRoute(scoped)) } })
     const invoke = async sessionId => {
@@ -67,7 +67,7 @@ test('Host import survives a fresh JSONL backend and a retry preserves later mes
       data: createUserMessage({ content: [{ type: 'text', text: 'Original transcript' }], source: { kind: 'user' } }) }] }
   const authority = ctx => ({
     sessions: ctx.sessions, sessionData: ctx.sessionData, sessionPersistence: ctx.sessionPersistence,
-    workspaceRegistry: { create: async () => ({ id: 'workspace', attachSession: async () => {} }) },
+    workspaceRegistry: { create: async path => ({ id: 'workspace', path, attachSession: async () => {} }) },
     sessionTitle: { get: () => undefined, rename: (session, title) => {
       session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } })
       return { title }

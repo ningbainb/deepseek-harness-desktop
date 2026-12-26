@@ -190,7 +190,7 @@ try {
   })
   const openedExperimentalAt = performance.now()
   await dock.locator('#plugins-home [data-native-destination="experimental-plugins"]').click()
-  const officialExperiments = main.locator('[data-plugin-panel] [data-plugin-group="more"]')
+  const officialExperiments = main.locator('[data-plugin-panel] :is([data-mine-group="experimental"], [data-plugin-group="more"])')
   try {
     await officialExperiments.waitFor({ timeout: 45_000 })
   } catch (error) {
@@ -200,7 +200,7 @@ try {
         mounted: Boolean(panel),
         tabs: [...(panel?.querySelectorAll('[role="tab"]') ?? [])]
           .map(tab => ({ id: tab.id, selected: tab.getAttribute('aria-selected') })),
-        groups: [...(panel?.querySelectorAll('[data-plugin-group]') ?? [])].map(group => group.getAttribute('data-plugin-group')),
+        groups: [...(panel?.querySelectorAll('[data-plugin-group], [data-mine-group]') ?? [])].map(group => group.dataset.mineGroup ?? group.dataset.pluginGroup),
         status: [...(panel?.querySelectorAll('[role="status"], [role="alert"]') ?? [])]
           .map(element => element.textContent.trim().slice(0, 160)),
       }

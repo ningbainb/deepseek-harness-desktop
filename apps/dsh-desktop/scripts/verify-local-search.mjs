@@ -487,7 +487,7 @@ async function runGrowthTurn(sessionId, turn, { native = false, whileRunning } =
     .getByText(turn.reply, { exact: true }).waitFor({ timeout })
   const settled = await rpc(page, 'session/wait', { sessionId, afterSeq: cursor, timeoutMs: 15_000 })
   assert.equal(settled.reason, 'idle')
-  const { records } = await rpc(page, 'session/page', {
+  const { records } = await rpc(page, 'session/events', {
     address: { kind: 'session', sessionId }, throughSeq: settled.state.cursor, maxMessages: 40,
   })
   const events = records.map(({ event }) => event).filter(event => event.seq > cursor)
@@ -718,7 +718,7 @@ async function exercisePreviousDesktopRollback(roundTrip, sessionId, source, can
   assert.equal(before.work[0].candidate_id, candidateId)
   await openPreviousDesktop(roundTrip)
   await verifyRoundTripMemory(roundTrip.legacySessionId, roundTrip.legacyMemory)
-  const { records } = await rpc(page, 'session/page', {
+  const { records } = await rpc(page, 'session/events', {
     address: { kind: 'session', sessionId }, throughSeq: source.end.seq, maxMessages: 40,
   })
   const events = records.map(({ event }) => event)

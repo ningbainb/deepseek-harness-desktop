@@ -51,6 +51,11 @@ import {
 export { AGENT_TEAM_RUNTIME_PACKAGES, AGGREGATED_BUNDLES, BUILTIN_BUNDLES, BUILTIN_SKIN_IDS, DEPENDENCY_ONLY_BUNDLES }
 
 const DESKTOP_DEPENDENCIES = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).dependencies
+// DSH 0.4 retired these plugins. Preserve existing preset references and
+// historical workflow cards without pulling a second kernel into Desktop.
+const WORKFLOW_ALIASES = new Map(Object.entries(DESKTOP_DEPENDENCIES)
+  .filter(([key, value]) => key.startsWith('dsh-legacy-') && value.startsWith('npm:@deepseek-ai/dsh-'))
+  .map(([key, value]) => [value.slice(4, value.lastIndexOf('@')), key]))
 const IN_PROCESS_SUBAGENT_PACKAGE = Object.hasOwn(DESKTOP_DEPENDENCIES, '@deepseek-ai/dsh-subagent-spawn-in-process')
   ? '@deepseek-ai/dsh-subagent-spawn-in-process'
   : '@deepseek-ai/dsh-subagent-in-process-driver'
@@ -237,6 +242,7 @@ export const DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES = Object.freeze([
 // a 2.0 profile can already contain pnpm's ordinary materialized copy. Adopt
 // only the exact release known to have been left by that upgrade path.
 export const MANAGED_RUNTIME_PACKAGES = Object.freeze([
+  ...WORKFLOW_ALIASES.keys(),
   ...BUILTIN_RUNTIME_PACKAGES,
   ...DESKTOP_SUPPORT_PACKAGES,
   ...DESKTOP_PLUGIN_COMPAT_PACKAGES,
@@ -309,8 +315,9 @@ export const DSH_BOOT_RUNTIME_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-user-approval',
   '@deepseek-ai/dsh-util-time',
   '@deepseek-ai/dsh-util-workspace-path',
-  '@deepseek-ai/dsh-workflow',
-  '@deepseek-ai/dsh-workflow-ptc',
+  '@deepseek-ai/dsh-tool-registry-native',
+  '@deepseek-ai/dsh-tool-registry-ptc',
+  ...WORKFLOW_ALIASES.keys(),
   '@deepseek-ai/dsh-web',
   '@deepseek-ai/dsh-web-app',
 ].toSorted())
@@ -1374,6 +1381,13 @@ export function resolvePackageRoot(packageName, anchors) {
     const anchorPath = String(anchor).startsWith('file:') ? fileURLToPath(anchor) : String(anchor)
     const filesystemAnchor = materializeFilesystemPath(anchorPath)
     const require = createRequire(filesystemAnchor)
+    const legacy = WORKFLOW_ALIASES.get(packageName)
+    if (legacy) {
+      try {
+        const manifest = require.resolve(`${legacy}/package.json`)
+        if (readJsonSync(manifest)?.name === packageName) return materializeFilesystemPath(dirname(manifest))
+      } catch { /* A flattened package may already use the canonical name. */ }
+    }
     try {
       return materializeFilesystemPath(dirname(require.resolve(`${packageName}/package.json`)))
     } catch {

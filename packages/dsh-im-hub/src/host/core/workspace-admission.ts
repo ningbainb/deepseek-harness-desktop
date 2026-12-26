@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AccessScope, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { getHostService, type WorkspaceRegistryLike } from '../../core/host-types.ts'
+import { workspaceDirectory } from '../workspace-directory.ts'
 
 export class ImWorkspaceUnavailableError extends Error {
   constructor() {
@@ -47,8 +48,10 @@ export function admitWorkspace(ctx: Context, requested?: string): {
     // The official registry supplies the workspace identity across plugin scopes.
     const workspaceId = workspace.id as WorkspaceId
     if (!service.canAccess(scope, { kind: 'workspace', workspaceId }).allowed) continue
-    const path = canonicalDirectory(workspace.path)
-    if (path && relative(path, resolve(workspace.path)) === '' && (!requestedPath || relative(path, requestedPath) === '')) return { path, scope, service }
+    const root = workspaceDirectory(registry, workspace)
+    if (!root) continue
+    const path = canonicalDirectory(root)
+    if (path && relative(path, resolve(root)) === '' && (!requestedPath || relative(path, requestedPath) === '')) return { path, scope, service }
   }
   throw new ImWorkspaceUnavailableError()
 }

@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './host/workspace-directory.ts'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, posix, relative } from 'node:path'
 import type { Context, FileAttachmentRef, ToolDefinition, ToolRunContext } from './sdk-adapter.ts'
@@ -30,16 +31,17 @@ function scopeFor(ctx: Context, exec: ToolRunContext, writes: boolean) {
   }
   const workspaces = ctx.workspaceRegistry.list().filter(item => item.sessionIds.includes(session.id))
   const workspace = workspaces[0]
-  if (workspaces.length !== 1 || !workspace || !isAbsolute(workspace.path)
+  const root = workspaceDirectory(ctx.workspaceRegistry, workspace)
+  if (workspaces.length !== 1 || !workspace || !root
     || !ctx.userScope.canAccess(scope, { kind: 'workspace', workspaceId: workspace.id as unknown as WorkspaceId }).allowed) {
     throw new Error('Utility operations require one authorized workspace.')
   }
   const policy = ctx.sandboxPolicy.resolve({ session })
-  if (!isAbsolute(policy.workspaceRoot) || relative(workspace.path, policy.workspaceRoot) !== ''
+  if (!isAbsolute(policy.workspaceRoot) || relative(root, policy.workspaceRoot) !== ''
     || (writes && policy.mode !== 'workspace-write' && policy.mode !== 'danger-full-access')) {
     throw new Error('Utility operation is outside the current workspace permission.')
   }
-  return { session, principal: scope.principalId, workspaceId: workspace.id, root: workspace.path }
+  return { session, principal: scope.principalId, workspaceId: workspace.id, root }
 }
 
 function record(value: unknown): Record<string, unknown> {

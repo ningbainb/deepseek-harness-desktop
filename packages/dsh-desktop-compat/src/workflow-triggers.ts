@@ -7,6 +7,7 @@
  *    task-state transitions while enforcing budget caps, approval modes, and
  *    bounded retry/recovery rules.
  */
+import { workspaceDirectory } from './workspace-directory.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, realpathSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
@@ -529,8 +530,11 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
 
   const getWorkspaces = (): ReadonlyArray<{ path: string }> => {
     try {
-      const registry = ctx.get('workspaceRegistry' as never, false) as { list?: () => ReadonlyArray<{ path: string }> } | undefined
-      return typeof registry?.list === 'function' ? registry.list() : []
+      const registry = ctx.get('workspaceRegistry', false)
+      return registry?.list().flatMap(workspace => {
+        const path = workspaceDirectory(registry, workspace)
+        return path ? [{ path }] : []
+      }) ?? []
     } catch {
       return []
     }
@@ -670,8 +674,9 @@ export function registerPilotWorkflowRuntime(ctx: Context): () => void {
               return next()
             }, { prepend: true })
           }
-          agentCtx.on('agent/request-error', async ({ failure }, next) =>
-            failure.code === 'PILOT_WORKFLOW_REQUEST_CAP' ? undefined : next(), { prepend: true })
+          agentCtx.on('agent/request-finish', async ({ reason }, next) =>
+            (reason.kind === 'error' || reason.kind === 'aborted') && reason.failure.code === 'PILOT_WORKFLOW_REQUEST_CAP'
+              ? undefined : next(), { prepend: true })
         },
       })
       if (disposed || run.revoked) return

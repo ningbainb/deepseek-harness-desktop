@@ -29,7 +29,7 @@ describe('Desktop compat patch registry', () => {
     for (const entry of DESKTOP_COMPAT_PATCHES) {
       const checkpoint = ['cold-blank-session-checkpoint', 'live-session-title-checkpoint'].includes(entry.id)
       expect(entry.appliesTo).toEqual(checkpoint
-        ? ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2'] : ['0.1.1-rc.1', '0.1.5-alpha.1', '0.1.5-rc.1'])
+        ? ['0.2.0-rc.2', '0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1'] : ['0.1.1-rc.1', '0.1.5-alpha.1', '0.1.5-rc.1'])
       expect(entry.applicableVersions).toEqual(entry.appliesTo)
       expect(entry.owner).toBe('desktop-platform')
       expect(entry.tests).toEqual([entry.test])

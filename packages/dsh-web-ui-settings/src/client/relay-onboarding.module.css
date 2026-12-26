@@ -217,12 +217,44 @@
   background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 12%, transparent);
 }
 .badgeReady {
-  color: var(--relay-success);
+  color: color-mix(in srgb, var(--relay-success) 38%, var(--dsw-alias-label-primary));
   background: color-mix(in srgb, var(--relay-success) 13%, transparent);
 }
+.badgeReady::before { background: var(--relay-success); }
 .badgeWarn {
   color: var(--relay-warning);
   background: color-mix(in srgb, var(--relay-warning) 14%, transparent);
+}
+
+.syncFeedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  border-inline-start: 3px solid var(--relay-warning);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--relay-warning) 9%, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.syncTime { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.accessDialog .syncFeedback {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+}
+.accessDialog .syncFeedback strong { font-size: 14px; font-weight: 600; }
+.syncMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
 }
 
 .showcasePanel {

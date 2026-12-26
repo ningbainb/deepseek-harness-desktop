@@ -147,6 +147,49 @@ describe('Desktop experimental plugin navigation', () => {
     vi.useRealTimers()
   })
 
+  it.each([false, true])('opens the 0.4 experimental list without touching its switches (already expanded: %s)', async expanded => {
+    openPage('experimental-plugins')
+    const panel = mountPanel()
+    await Promise.resolve()
+    panel.innerHTML = `<div role="tabpanel" id="installed-installed-panel">
+      <div data-plugin-scroll-list>
+        <section data-mine-group="experimental">
+          <div id="entries"><button role="switch" aria-checked="false"></button></div>
+          <button aria-controls="entries" aria-expanded="${expanded}">Expand</button>
+        </section>
+      </div>
+    </div>`
+    const group = panel.querySelector<HTMLElement>('[data-mine-group]')!
+    const toggle = vi.fn()
+    const expand = vi.fn()
+    group.scrollIntoView = vi.fn()
+    group.querySelector('[role="switch"]')!.addEventListener('click', toggle)
+    group.querySelector('[aria-expanded]')!.addEventListener('click', expand)
+    panel.setAttribute('aria-busy', 'false')
+    await Promise.resolve()
+    expect(group.scrollIntoView).toHaveBeenCalledOnce()
+    expect(expand).toHaveBeenCalledTimes(expanded ? 0 : 1)
+    expect(toggle).not.toHaveBeenCalled()
+    expect(offConnection).toHaveBeenCalledOnce()
+  })
+
+  it('reveals all installed packages once, even when the initial 0.4 page shows the first ten only', async () => {
+    openPage('plugins')
+    const panel = mountPanel()
+    await Promise.resolve()
+    panel.innerHTML = '<div data-plugin-scroll-list><section data-mine-group="installed"><button aria-controls="inventory" aria-expanded="false">More</button></section></div>'
+    const group = panel.querySelector<HTMLElement>('[data-mine-group]')!
+    group.scrollIntoView = vi.fn()
+    const expand = vi.fn()
+    group.querySelector('button')!.addEventListener('click', expand)
+    panel.setAttribute('aria-busy', 'false')
+    await Promise.resolve()
+    expect(navigation.openPlugins).toHaveBeenCalledOnce()
+    expect(expand).toHaveBeenCalledOnce()
+    expect(group.scrollIntoView).toHaveBeenCalledOnce()
+    expect(offConnection).toHaveBeenCalledOnce()
+  })
+
   it('opens More on the first render after a slow inventory without another timer tick', async () => {
     openPage('experimental-plugins')
     await vi.advanceTimersByTimeAsync(46_000)

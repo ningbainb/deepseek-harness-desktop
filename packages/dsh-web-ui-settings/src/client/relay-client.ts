@@ -11,18 +11,19 @@ export class RelayClientError extends Error {
   constructor(readonly code: string) { super(code) }
 }
 
-export async function postRelay<T extends RelayResponse>(path: string, body: unknown = {}): Promise<T> {
+export async function postRelay<T extends RelayResponse>(path: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 60_000)
+  const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
   try {
     const response = await fetch(path, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      cache: 'no-store', redirect: 'error', body: JSON.stringify(body), signal: controller.signal,
+      cache: 'no-store', redirect: 'error', body: JSON.stringify(body), signal: requestSignal,
     })
     let value: unknown
     try { value = await response.json() }
     catch {
-      throw new RelayClientError(controller.signal.aborted ? 'unreachable' : 'malformed-response')
+      throw new RelayClientError(requestSignal.aborted ? 'unreachable' : 'malformed-response')
     }
     if (typeof value !== 'object' || value === null || !('ok' in value)) throw new RelayClientError('malformed-response')
     if (value.ok !== true || !response.ok) {

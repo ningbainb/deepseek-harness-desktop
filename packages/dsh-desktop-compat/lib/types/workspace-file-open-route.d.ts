@@ -1,11 +1,10 @@
 /** Desktop-owned, loopback-only authority for native workspace-file opening. */
 import type { Context } from '@deepseek-ai/cordis';
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver';
+import { type WorkspaceDirectories, type WorkspaceLocation } from './workspace-directory.ts';
 export declare const DESKTOP_WORKSPACE_FILE_OPEN_TARGET_PATH = "/desktop/workspace-file-open-target";
-type WorkspaceAuthority = {
-    resolveByPath(path: string): Promise<{
-        path: string;
-    } | undefined>;
+type WorkspaceAuthority = WorkspaceDirectories & {
+    resolveByPath(path: string): Promise<WorkspaceLocation | undefined>;
 };
 type OpenTargetFailure = {
     ok: false;

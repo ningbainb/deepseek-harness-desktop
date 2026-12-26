@@ -28,10 +28,10 @@ async function verifyInstalledWorkbench(main) {
   const listed = panel.locator('[data-plugin-package]')
   const inventory = new Map(members.map(member => [member.name, member]))
   const launcher = '@linxin666/dsh-desktop-launcher'
-  const openLauncher = panel.locator(`[data-plugin-package="${launcher}"] button[aria-describedby]`)
+  const openLauncher = panel.locator(`[data-plugin-package="${launcher}"] button[aria-describedby]:not([role="switch"])`)
   await openLauncher.waitFor({ state: 'visible', timeout: 90_000 })
   const rows = await listed.evaluateAll(items => items.map(item => {
-    const title = item.querySelector('button[aria-describedby]')
+    const title = item.querySelector('button[aria-describedby]:not([role="switch"])')
     const descriptionId = title?.getAttribute('aria-describedby')
     return {
       name: item.dataset.pluginPackage,

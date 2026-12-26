@@ -11,11 +11,12 @@ export function relayErrorText(
     case 'offline-mode': return t('errorOfflineMode')
     case 'relay-auth': return t('errorRelayAuth')
     case 'relay-rate-limit': return t('errorRelayRateLimit')
-    case 'relay-unreachable':
-    case 'relay-server':
-    case 'relay-http':
+    case 'configuration-changed': return t('errorRelayChanged')
     case 'relay-malformed-response':
-    case 'relay-response-too-large':
+    case 'relay-response-too-large': return t('errorRelayResponse')
+    case 'relay-server':
+    case 'relay-http': return t('errorRelayServer')
+    case 'relay-unreachable':
     case 'unreachable': return t('errorRelayUnavailable')
     case 'no-models': return t('errorNoModels')
     case 'credential-save-failed':

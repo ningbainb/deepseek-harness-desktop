@@ -8,8 +8,11 @@
  * Responses contain presence, model ids, and stable error codes only.
  */
 
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from './host/private-json-response.ts'
+import { discardRelayBody, readRelayJson, RelayBodyLimitError } from './core/relay-response.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { credentialKeyScope, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
@@ -132,18 +135,39 @@ function isRecord(value: unknown): value is RecordLike {
 async function readJson(request: IncomingMessage): Promise<RecordLike | undefined> {
   const chunks: Buffer[] = []
   let size = 0
-  for await (const chunk of request) {
-    const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
-    size += part.length
-    if (size > MAX_REQUEST_BODY_BYTES) return undefined
-    chunks.push(part)
-  }
   try {
+    for await (const chunk of request) {
+      const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+      size += part.length
+      if (size > MAX_REQUEST_BODY_BYTES) return undefined
+      chunks.push(part)
+    }
     const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     return isRecord(value) ? value : undefined
   } catch {
     return undefined
   }
+}
+
+function serviceText(value: unknown): value is string {
+  // Reject control characters and unpaired surrogates before encoding URLs.
+  return typeof value === 'string' && value.trim() !== '' && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
+}
+
+function validServiceRequest(path: string, body: RecordLike): boolean {
+  if (path === RELAY_DESKTOP_USAGE_PATH) {
+    return body.cursor === undefined || body.cursor === '' || (serviceText(body.cursor) && body.cursor.length <= 256)
+  }
+  if (body.idempotencyKey !== undefined && !serviceText(body.idempotencyKey)) return false
+  if (path === RELAY_DESKTOP_GROWTH_CANCEL_PATH) {
+    const ref = body.reservationRef
+    return serviceText(ref) && ref.trim().length <= 128 && !['.', '..'].includes(ref.trim())
+  }
+  // Preserve defaults for omitted fields only. An invalid explicit budget
+  // must never silently become a reservation for a different amount.
+  return (body.maxRequests === undefined || (typeof body.maxRequests === 'number' && Number.isSafeInteger(body.maxRequests) && body.maxRequests > 0))
+    && (body.maxCostMinor === undefined || (typeof body.maxCostMinor === 'string' && /^\d{1,24}$/u.test(body.maxCostMinor)))
+    && [body.provider, body.model, body.currency].every(field => field === undefined || serviceText(field))
 }
 
 function normalizedApiKey(value: unknown): string {
@@ -211,71 +235,58 @@ async function statusOf(deps: RelayRouteDeps): Promise<RelayStatusResponse> {
   }
 }
 
-async function responseText(response: Response): Promise<string> {
-  const contentLength = response.headers.get('content-length')
-  if (contentLength !== null && Number(contentLength) > MAX_RELAY_RESPONSE_BYTES) {
-    throw new RelayRouteError('relay-response-too-large')
-  }
-  if (response.body === null) return ''
-  const reader = response.body.getReader()
-  const chunks: Buffer[] = []
-  let size = 0
-  try {
-    while (true) {
-      const next = await reader.read()
-      if (next.done) break
-      const part = Buffer.from(next.value)
-      size += part.length
-      if (size > MAX_RELAY_RESPONSE_BYTES) {
-        await reader.cancel()
-        throw new RelayRouteError('relay-response-too-large')
-      }
-      chunks.push(part)
-    }
-  } finally {
-    reader.releaseLock()
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
+const TRANSIENT_TRANSPORT_ERRORS = new Set([
+  'ECONNRESET', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
+])
 
 async function relayModels(
   apiKey: string,
-  fetchImpl: typeof fetch,
-  options?: { strictOfflineBlocked?: boolean; strictOfflineMode?: boolean },
+  deps: RelayRouteDeps,
+  credentialSignal: AbortSignal,
 ): Promise<RelayModelView[]> {
-  if (options?.strictOfflineBlocked) throw new RelayRouteError('offline-mode')
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), RELAY_REQUEST_TIMEOUT_MS)
-  let response: Response
+  const timeout = new AbortController()
+  const timer = setTimeout(() => timeout.abort(), RELAY_REQUEST_TIMEOUT_MS)
+  const signal = AbortSignal.any([credentialSignal, timeout.signal])
+  const fetchImpl = deps.fetchImpl ?? fetch
   try {
-    response = await fetchImpl(RELAY_MODELS_URL, {
-      method: 'GET',
-      headers: { authorization: 'Bearer ' + apiKey, accept: 'application/json' },
-      redirect: 'error',
-      signal: controller.signal,
-    })
-  } catch (error) {
-    clearTimeout(timer)
-    throw new RelayRouteError('relay-unreachable', error)
-  }
-  try {
-    if (response.status === 204 && options?.strictOfflineMode) throw new RelayRouteError('offline-mode')
-    if (response.status === 401 || response.status === 403) throw new RelayRouteError('relay-auth')
-    if (response.status === 429) throw new RelayRouteError('relay-rate-limit')
-    if (response.status >= 500) throw new RelayRouteError('relay-server')
-    if (!response.ok) throw new RelayRouteError('relay-http')
-
-    let payload: unknown
-    try {
-      const text = await responseText(response)
-      payload = JSON.parse(text) as unknown
-    } catch (error) {
-      if (error instanceof RelayRouteError) throw error
-      throw new RelayRouteError(controller.signal.aborted ? 'relay-unreachable' : 'relay-malformed-response')
+    // Only this idempotent GET can be repeated, once, within the same deadline.
+    // A server-specified backoff is left to the next refresh.
+    for (let attempt = 0; ; attempt++) {
+      if (attempt) await delay(300, undefined, { signal })
+      signal.throwIfAborted()
+      if (isRelayBlockedByStrictOffline(deps)) throw new RelayRouteError('offline-mode')
+      try {
+        const response = await fetchImpl(RELAY_MODELS_URL, {
+          method: 'GET',
+          headers: { authorization: 'Bearer ' + apiKey, accept: 'application/json' },
+          redirect: 'error',
+          signal,
+        })
+        if (signal.aborted || !response.ok) {
+          discardRelayBody(response)
+          signal.throwIfAborted()
+          if (response.status === 401 || response.status === 403) throw new RelayRouteError('relay-auth')
+          if (response.status === 429) throw new RelayRouteError('relay-rate-limit')
+          if (!attempt && [502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) continue
+          throw new RelayRouteError(response.status >= 500 ? 'relay-server' : 'relay-http')
+        }
+        if (response.status === 204 && deps.privacyPolicy?.network?.strictOfflineMode) throw new RelayRouteError('offline-mode')
+        const payload = await readRelayJson(response, MAX_RELAY_RESPONSE_BYTES, signal)
+        signal.throwIfAborted()
+        const models = normalizeRelayModels(payload)
+        if (models.length === 0) throw new RelayRouteError('no-models')
+        return models
+      } catch (error) {
+        if (error instanceof RelayRouteError) throw error
+        if (error instanceof RelayBodyLimitError) throw new RelayRouteError('relay-response-too-large')
+        if (error instanceof SyntaxError) throw new RelayRouteError('relay-malformed-response')
+        if (attempt || signal.aborted || !TRANSIENT_TRANSPORT_ERRORS.has(safeCauseMeta(error).causeCode ?? '')) throw error
+      }
     }
-    const models = normalizeRelayModels(payload)
-    if (models.length === 0) throw new RelayRouteError('no-models')
-    return models
+  } catch (error) {
+    if (credentialSignal.aborted) throw new RelayRouteError('configuration-changed')
+    if (error instanceof RelayRouteError) throw error
+    throw new RelayRouteError('relay-unreachable', error)
   } finally {
     clearTimeout(timer)
   }
@@ -314,10 +325,15 @@ async function isFirstRun(deps: RelayRouteDeps): Promise<boolean> {
   } catch { return false }
 }
 
-async function setFirstDefault(deps: RelayRouteDeps, models: readonly RelayModelView[]): Promise<void> {
-  if (!deps.defaultModel || !models[0]) return
-  const before = deps.defaultModel.currentSelection()
-  if (!(await isFirstRun(deps))) return
+async function setFirstDefault(
+  deps: RelayRouteDeps, models: readonly RelayModelView[], confirmCredential: () => Promise<void>,
+): Promise<void> {
+  const before = deps.defaultModel?.currentSelection()
+  const firstRun = before && models[0] && await isFirstRun(deps)
+  // Both the catalog write and account discovery may outlive a credential.
+  // Validate even when a user-selected default prevents a selection change.
+  await confirmCredential()
+  if (!deps.defaultModel || !before || !firstRun) return
   const current = deps.defaultModel.currentSelection()
   if (before.provider !== current.provider || before.model !== current.model) return
   const preferred = models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? models[0]
@@ -346,7 +362,7 @@ function statusFor(code: string): number {
   if (code === 'offline-mode') return 403
   if (code === 'relay-auth' || code === 'relay-rate-limit' || code === 'relay-http' || code === 'relay-server' || code === 'relay-unreachable' || code === 'relay-malformed-response' || code === 'relay-response-too-large') return 502
   if (['credential-save-failed', 'credential-rollback-failed', 'credential-delete-failed', 'credential-unavailable', 'settings-save-failed', 'default-save-failed'].includes(code)) return 503
-  if (code === 'busy') return 409
+  if (code === 'busy' || code === 'configuration-changed') return 409
   return 400
 }
 
@@ -414,21 +430,36 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   let pendingRefresh: Promise<RelayConfigureResponse> | undefined
   let lastAttempt = 0
   const desktopV1 = new RelayDesktopV1Client(fetchImpl)
+  let credentialScope = new AbortController()
   let pendingPrices: Promise<void> | undefined
   let lastPriceAttempt: number | undefined
   const invalidateCredential = () => {
+    credentialScope.abort()
+    credentialScope = new AbortController()
+    sync = { phase: 'idle' }
+    lastAttempt = 0
     desktopV1.clearCache()
     pendingPrices = undefined
     lastPriceAttempt = undefined
   }
+  const checkCredential = (signal: AbortSignal, expected: string) => async () => {
+    if (signal.aborted) throw new RelayRouteError('configuration-changed')
+    const current = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => {
+      throw new RelayRouteError('credential-unavailable')
+    })
+    // An external writer can replace the stored value before notifying us.
+    if (!signal.aborted && current?.value !== expected) invalidateCredential()
+    if (signal.aborted) throw new RelayRouteError('configuration-changed')
+  }
   const initializeDefault = async () => {
     if (disposed || deps.settings.writable === false || !deps.defaultModel) return
+    const { signal } = credentialScope
     const before = deps.defaultModel.currentSelection()
-    if (!(await isFirstRun(deps)) || disposed) return
+    if (!(await isFirstRun(deps)) || signal.aborted) return
     const current = deps.defaultModel.currentSelection()
     if (before.provider !== current.provider || before.model !== current.model) return
     const status = await statusOf(deps)
-    if (!status.writable || disposed) return
+    if (!status.writable || signal.aborted) return
     const latest = deps.defaultModel.currentSelection()
     if (latest.provider !== before.provider || latest.model !== before.model) return
     const model = status.configured ? (status.models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? status.models[0])?.id : RELAY_PENDING_MODEL_ID
@@ -436,57 +467,74 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     await deps.defaultModel.saveSelection({ provider: RELAY_PROVIDER_ID, model })
   }
   const configure = async (key: unknown): Promise<RelayConfigureResponse> => {
-    if (configuring) throw new RelayRouteError('busy')
+    if (disposed || configuring) throw new RelayRouteError('busy')
     configuring = true
     let candidate: string | undefined
-    let committed = false
+    let committed: AbortSignal | undefined
     try {
       candidate = normalizedApiKey(key)
-      const models = await relayModels(candidate, fetchImpl, {
-        strictOfflineBlocked: isRelayBlockedByStrictOffline(deps),
-        strictOfflineMode: deps.privacyPolicy?.network?.strictOfflineMode === true,
-      })
-      const profile = profileFromSettings(deps.settings)
+      const { signal } = credentialScope
+      const models = await relayModels(candidate, deps, signal)
       const previousCredential = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => {
         throw new RelayRouteError('credential-unavailable')
       })
+      if (disposed || signal.aborted) throw new RelayRouteError('configuration-changed')
+      const previousSync = sync
+      const previousAttempt = lastAttempt
       try { await deps.credentials.set(RELAY_CREDENTIAL, candidate) }
       catch { throw new RelayRouteError('credential-save-failed') }
       invalidateCredential()
-      const previous = managedProfile(profile) && Array.isArray(profile?.models) ? profile.models.filter(isRecord) : []
-      const mutations: SettingsPathOp[] = managedProfile(profile)
-        ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: relayProfileModels(models, previous) }]
-        : providerMutation(models)
-      try { await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, mutations) }
-      catch {
+      const savedScope = credentialScope
+      const confirmCredential = checkCredential(savedScope.signal, candidate)
+      try {
+        if (disposed) throw new RelayRouteError('configuration-changed')
+        await confirmCredential()
+        const profile = profileFromSettings(deps.settings)
+        const previous = managedProfile(profile) && Array.isArray(profile?.models) ? profile.models.filter(isRecord) : []
+        const mutations: SettingsPathOp[] = managedProfile(profile)
+          ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: relayProfileModels(models, previous) }]
+          : providerMutation(models)
+        await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, mutations)
+      } catch (error) {
+        let restored = false
         try {
           const current = await deps.credentials.resolve(RELAY_CREDENTIAL)
           if (current?.value === candidate) {
             // Unset the saved reference to reveal any previous ambient layer.
             if (previousCredential?.source !== current.source) await deps.credentials.unset(RELAY_CREDENTIAL)
             else if (previousCredential.value !== candidate) await deps.credentials.set(RELAY_CREDENTIAL, previousCredential.value)
+            restored = true
           }
         } catch {
-          sync = { ...sync, phase: 'failed', error: 'credential-rollback-failed' }
           throw new RelayRouteError('credential-rollback-failed')
         } finally {
           invalidateCredential()
+          if (restored) {
+            sync = previousSync
+            lastAttempt = previousAttempt
+          }
         }
-        throw new RelayRouteError('settings-save-failed')
+        throw error instanceof RelayRouteError ? error : new RelayRouteError('settings-save-failed')
       }
-      committed = true
+      // Never change the default or publish success for a superseded account.
+      // A completed settings write belongs to the host and must not be undone
+      // over a newer writer. The next status read can refresh the new account.
+      committed = savedScope.signal
+      await setFirstDefault(deps, models, confirmCredential)
+      if (committed.aborted) throw new RelayRouteError('configuration-changed')
       sync = { phase: 'ready', updatedAt: Date.now() }
       lastAttempt = Date.now()
-      await setFirstDefault(deps, models)
       return { ok: true, modelCount: models.length, models }
     } catch (error) {
+      if (committed?.aborted) throw new RelayRouteError('configuration-changed')
       const code = codeOf(error)
       // Chat reads the status of the stored key. A rejected replacement has its own response.
       const storedCredential = code === 'relay-auth' && candidate !== undefined
         ? await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
         : undefined
-      if (committed || (candidate !== undefined && storedCredential?.value === candidate)) {
+      if (committed || code === 'credential-rollback-failed' || (candidate !== undefined && storedCredential?.value === candidate)) {
         sync = { ...sync, phase: 'failed', error: code }
+        lastAttempt = Date.now()
       }
       throw error
     } finally { configuring = false }
@@ -505,28 +553,30 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       configuring = true
       lastAttempt = Date.now()
       sync = { ...sync, phase: 'refreshing', error: undefined }
+      const { signal } = credentialScope
       try {
         const before = profileFromSettings(deps.settings)
         if (!managedProfile(before)) throw new RelayRouteError('not-configured')
         const credential = await deps.credentials.resolve(RELAY_CREDENTIAL)
         if (!credential?.value) throw new RelayRouteError('relay-auth')
-        const models = await relayModels(normalizedApiKey(credential.value), fetchImpl, {
-          strictOfflineBlocked: isRelayBlockedByStrictOffline(deps),
-          strictOfflineMode: deps.privacyPolicy?.network?.strictOfflineMode === true,
-        })
-        const current = await deps.credentials.resolve(RELAY_CREDENTIAL)
+        // A late failure (especially 401) has the same ownership requirements
+        // as a successful catalog. External key edits can precede the event.
+        const confirmCredential = checkCredential(signal, credential.value)
+        const models = await relayModels(normalizedApiKey(credential.value), deps, signal).finally(confirmCredential)
         const profile = profileFromSettings(deps.settings)
-        if (disposed || current?.value !== credential.value || !managedProfile(profile)) throw new RelayRouteError('configuration-changed')
+        if (disposed || signal.aborted || !managedProfile(profile)) throw new RelayRouteError('configuration-changed')
         const previous = Array.isArray(profile!.models) ? profile!.models.filter(isRecord) : []
         const next = relayProfileModels(models, previous)
         if (JSON.stringify(previous) !== JSON.stringify(next)) {
           try { await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: next }]) }
           catch { throw new RelayRouteError('settings-save-failed') }
         }
+        await setFirstDefault(deps, models, confirmCredential)
+        if (signal.aborted) throw new RelayRouteError('configuration-changed')
         sync = { phase: 'ready', updatedAt: Date.now() }
-        await setFirstDefault(deps, models)
         return { ok: true, modelCount: models.length, models }
       } catch (error) {
+        if (signal.aborted) throw new RelayRouteError('configuration-changed')
         sync = { ...sync, phase: 'failed', error: codeOf(error) }
         throw error
       } finally { configuring = false }
@@ -544,19 +594,20 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       || !managedProfile(profileFromSettings(deps.settings))) return Promise.resolve()
     lastPriceAttempt = now
     const revision = desktopV1.cacheRevision
-    pendingPrices = (async () => {
+    const operation = (async () => {
       try {
         const credential = await deps.credentials.resolve(RELAY_CREDENTIAL)
-        if (!disposed && revision === desktopV1.cacheRevision && credential?.value) {
+        if (!disposed && revision === desktopV1.cacheRevision && credential?.value && !isRelayBlockedByStrictOffline(deps)) {
           await desktopV1.fetchPrices(normalizedApiKey(credential.value))
         }
       } catch {
         // Optional bai desktop v1 price feed; standard /models remains unaffected.
       }
     })().finally(() => {
-      if (revision === desktopV1.cacheRevision) pendingPrices = undefined
+      if (pendingPrices === operation) pendingPrices = undefined
     })
-    return pendingPrices
+    pendingPrices = operation
+    return operation
   }
 
   const refreshIfDue = () => {
@@ -588,13 +639,22 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     }
 
     if (desktopV1Paths.includes(pathname)) {
+      if (isRelayBlockedByStrictOffline(deps)) {
+        writeJson(response, 403, { ok: false, code: 'offline-mode' })
+        return
+      }
       const revision = desktopV1.cacheRevision
       const credential = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
       if (disposed || revision !== desktopV1.cacheRevision || !credential?.value) {
         writeJson(response, 200, { ok: true, state: 'unavailable' })
         return
       }
-      const key = normalizedApiKey(credential.value)
+      let key: string
+      try { key = normalizedApiKey(credential.value) }
+      catch {
+        writeJson(response, 200, { ok: true, state: 'unavailable' })
+        return
+      }
       if (pathname === RELAY_DESKTOP_OVERVIEW_PATH) {
         writeJson(response, 200, await desktopV1.fetchOverview(key))
         return
@@ -603,7 +663,26 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         writeJson(response, 200, await desktopV1.fetchPrices(key))
         return
       }
-      const body = await readJson(request) ?? {}
+      const body = await readJson(request)
+      if (!body) {
+        writeJson(response, 400, { ok: false, code: 'invalid-json' })
+        return
+      }
+      if (!validServiceRequest(pathname, body)) {
+        writeJson(response, 400, { ok: false, code: 'invalid-request' })
+        return
+      }
+      // No operation begun on the previous account may cross an asynchronous
+      // body read into the next one, even if credential notifications are late.
+      const current = await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
+      if (disposed || revision !== desktopV1.cacheRevision || current?.value !== credential.value) {
+        writeJson(response, 409, { ok: false, code: 'configuration-changed' })
+        return
+      }
+      if (isRelayBlockedByStrictOffline(deps)) {
+        writeJson(response, 403, { ok: false, code: 'offline-mode' })
+        return
+      }
       if (pathname === RELAY_DESKTOP_USAGE_PATH) {
         const cursor = typeof body.cursor === 'string' ? body.cursor : undefined
         writeJson(response, 200, await desktopV1.fetchUsage(key, cursor))
@@ -612,12 +691,10 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       if (pathname === RELAY_DESKTOP_GROWTH_RESERVE_PATH) {
         const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
           ? body.idempotencyKey.trim()
-          : `res-${Date.now()}`
+          : `res-${randomUUID()}`
         const provider = typeof body.provider === 'string' ? body.provider : RELAY_PROVIDER_ID
         const model = typeof body.model === 'string' ? body.model : RELAY_PREFERRED_MODEL_ID
-        const maxRequests = typeof body.maxRequests === 'number' && Number.isSafeInteger(body.maxRequests) && body.maxRequests > 0
-          ? body.maxRequests
-          : 10
+        const maxRequests = typeof body.maxRequests === 'number' ? body.maxRequests : 10
         writeJson(response, 200, await desktopV1.reserveGrowthBudget(key, {
           idempotencyKey,
           provider,
@@ -632,7 +709,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         const ref = typeof body.reservationRef === 'string' ? body.reservationRef : ''
         const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
           ? body.idempotencyKey.trim()
-          : `cancel-${Date.now()}`
+          : `cancel-${randomUUID()}`
         writeJson(response, 200, await desktopV1.cancelGrowthReservation(key, ref, idempotencyKey))
         return
       }

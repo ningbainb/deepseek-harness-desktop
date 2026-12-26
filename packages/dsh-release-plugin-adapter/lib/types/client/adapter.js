@@ -236,6 +236,7 @@ export function apply(ctx) {
     }
     if (inventory) {
         ctx.effect(() => bindNativeFeatureSwitches(ctx.slots, inventory, {
+            document,
             onPackagesSnapshot: packages => notifyPackageSnapshot?.(packages),
         }), 'release plugins: native feature switches');
     }

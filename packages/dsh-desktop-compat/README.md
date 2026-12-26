@@ -12,6 +12,12 @@ The implementation is host-only and uses public `agent/status`, agent inbox, `fo
 
 Desktop 5.0 persists acknowledged session title changes through the official `session/event`, `sessions.flush` and projection-cache `write` APIs. Writes are serialized per live session and the authoritative log is flushed before taking a checkpoint. Detached sessions and shutdown do not schedule new writes; failures emit a fixed diagnostic without titles, paths or content. This does not rewrite historical logs or patch official packages.
 
+## DSH 0.4 preview
+
+Desktop uses the active environment's main directory for each workspace. A conversation import verifies the original session directory again before attaching the session. A missing or changed directory stops the import and preserves the original history.
+
+The LiangShen and Value Mode presets load the retired workflow and Ralph tools through Desktop adapters. Structured child replies must match the requested JSON schema. Interrupted or invalid replies fail the step. Personal text-only routines expose no tools, including programs registered after startup. This restriction applies only to the scheduled agent.
+
 ## Personal routines and folder watches
 
 Enable Desktop background automation to create a daily personal routine in chat. Give it a time and a prompt, for example “Every day at 09:00, draft a planning checklist.” Once approved, it runs with the configured model, uses model quota, and saves its text and run history in **Personal routines** and **Task Board**. The routine uses a dedicated local workspace and only generates text. Completion notifications follow Desktop settings, and results stay local.

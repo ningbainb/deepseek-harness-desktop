@@ -296,7 +296,7 @@ async function watch(action, label) {
 }
 
 async function sessionEvents(page, address, throughSeq) {
-  const { records } = await rpc(page, 'session/page', { address, throughSeq, maxMessages: 40 })
+  const { records } = await rpc(page, 'session/events', { address, throughSeq, maxMessages: 40 })
   return records.map(({ event }) => event)
 }
 

@@ -159,7 +159,7 @@ test('public command and atomic-write contracts support the planned seams', asyn
   assert.match(atomicTypes, /dirMode\?: number/u)
 })
 
-test('public Workspace contract keeps path and Session cwd immutable during relocation', async () => {
+test('public Workspace contract resolves paths through environments and retains the original Session cwd', async () => {
   const workspaceManifest = resolveManifest('@deepseek-ai/dsh-workspace')
   const sessionManifest = resolveManifest('@deepseek-ai/dsh-session')
   const workspaceControllerManifest = resolveManifest('@deepseek-ai/dsh-api-workspace-controller')
@@ -169,9 +169,12 @@ test('public Workspace contract keeps path and Session cwd immutable during relo
   const clientTypes = await readPackageFile(workspaceControllerManifest, 'lib/types/client/service.d.ts')
 
   assert.match(workspaceTypes, /readonly path: string/u)
+  assert.match(workspaceTypes, /readonly defaultEnvironmentId: EnvironmentId/u)
+  assert.match(registryTypes, /readonly environments: EnvironmentStore/u)
   assert.match(workspaceTypes, /readonly sessionIds: readonly SessionId\[\]/u)
   assert.match(workspaceTypes, /attachSession\(sessionId: SessionId\): Promise<void>/u)
-  assert.match(workspaceTypes, /status\(\): Promise<'ok' \| 'missing-dir'>/u)
+  assert.match(workspaceTypes, /mainDirectory\(id: EnvironmentId\): string/u)
+  assert.match(workspaceTypes, /unavailable\(resources: readonly EnvironmentResource\[\]\): Promise<EnvironmentResource\[\]>/u)
   assert.match(sessionTypes, /readonly cwd\?: string/u)
   assert.doesNotMatch(registryTypes, /(?:setPath|movePath|relocate)\(/u)
   assert.doesNotMatch(clientTypes, /(?:setPath|movePath|relocate)\(/u)
@@ -179,7 +182,8 @@ test('public Workspace contract keeps path and Session cwd immutable during relo
   assert.match(clientTypes, /create\(input: \{[\s\S]*path: string;[\s\S]*\}\): Promise<WorkspaceView>/u)
 })
 
-test('official Workspace rejects mismatched cwd and retains existing missing-directory membership without relocating Session headers', async () => {
+test('Desktop rejects mismatched cwd and the official Workspace retains missing-directory membership without relocating Session headers', async () => {
+  const { attachProjectSession } = await import('@ningbainb/dsh-desktop-compat/workspace-directory')
   const baseRequire = createRequire(appRequire.resolve('@deepseek-ai/dsh-base/package.json'))
   const load = name => import(pathToFileURL(baseRequire.resolve(name)))
   const { Context } = await load('@deepseek-ai/cordis')
@@ -207,8 +211,13 @@ test('official Workspace rejects mismatched cwd and retains existing missing-dir
     const cwd = `${directory}${sep}.`
     const workspace = await ctx.workspaceRegistry.create(cwd)
     const workspaceId = workspace.id
-    assert.equal(workspace.path, canonicalPath)
-    assert.equal(await workspace.status(), 'ok')
+    const directoryOf = item => ctx.workspaceRegistry.environments.mainDirectory(item.defaultEnvironmentId)
+    const unavailable = item => ctx.workspaceRegistry.environments.unavailable(
+      ctx.workspaceRegistry.environments.require(item.defaultEnvironmentId).resources,
+    )
+    const attach = (item, header) => attachProjectSession(ctx.workspaceRegistry, item, header.id, header.cwd)
+    assert.equal(directoryOf(workspace), canonicalPath)
+    assert.deepEqual(await unavailable(workspace), [])
     assert.equal((await ctx.workspaceRegistry.create(canonicalPath)).id, workspaceId)
     const headers = [
       { id: SessionId('matching'), cwd },
@@ -221,30 +230,33 @@ test('official Workspace rejects mismatched cwd and retains existing missing-dir
       try { await handle.flush() }
       finally { await handle.close() }
     }
-    await workspace.attachSession(headers[0].id)
+    await attach(workspace, headers[0])
     assert.deepEqual(workspace.sessionIds, [headers[0].id])
     const updatedAt = workspace.updatedAt
-    await assert.rejects(workspace.attachSession(headers[1].id), /cwd resolves to/u)
-    await assert.rejects(workspace.attachSession(headers[2].id), /no cwd/u)
+    await assert.rejects(attach(workspace, headers[1]), /cwd resolves to/u)
+    await assert.rejects(attach(workspace, headers[2]), /no cwd/u)
     await assert.rejects(workspace.attachSession(SessionId('unknown')))
     assert.deepEqual(workspace.sessionIds, [headers[0].id])
     assert.equal(workspace.updatedAt, updatedAt, 'refused attachments must not mutate the workspace')
+    const otherWorkspace = await ctx.workspaceRegistry.create(otherDirectory)
+    await assert.rejects(otherWorkspace.attachSession(headers[0].id), { name: 'WorkspaceSessionOwnedError' })
+    assert.deepEqual(otherWorkspace.sessionIds, [])
     const sessionPath = ctx.sessionPersistence.locate(headers[0]).path
     const sessionBytes = await readFile(sessionPath)
     await rename(directory, join(root, 'moved-workspace'))
-    assert.equal(await workspace.status(), 'missing-dir')
-    assert.equal(workspace.path, canonicalPath)
+    assert.deepEqual((await unavailable(workspace)).map(resource => resource.path), [canonicalPath])
+    assert.equal(directoryOf(workspace), canonicalPath)
     await registration.dispose()
     await ctx.plugin(WorkspaceRegistry)
     const reopened = ctx.workspaceRegistry.get(workspaceId)
     assert.ok(reopened)
-    assert.equal(reopened.path, canonicalPath)
-    assert.equal(await reopened.status(), 'missing-dir')
+    assert.equal(directoryOf(reopened), canonicalPath)
+    assert.deepEqual((await unavailable(reopened)).map(resource => resource.path), [canonicalPath])
     assert.deepEqual(reopened.sessionIds, [headers[0].id], 'an existing missing-directory candidate must survive reopening')
-    await assert.rejects(reopened.attachSession(headers[3].id), /does not resolve/u)
+    await assert.rejects(attach(reopened, headers[3]), /does not resolve/u)
     await reopened.setTitle('Missing directory retained')
     assert.deepEqual(reopened.sessionIds, [headers[0].id], 'a mutation must not prune an existing missing-directory candidate')
-    assert.equal(reopened.path, canonicalPath)
+    assert.equal(directoryOf(reopened), canonicalPath)
     const reader = await ctx.sessionPersistence.open(headers[0].id, 'read')
     try { assert.deepEqual(reader.header, headers[0], 'relocation must not rewrite the Session cwd') }
     finally { await reader.close() }

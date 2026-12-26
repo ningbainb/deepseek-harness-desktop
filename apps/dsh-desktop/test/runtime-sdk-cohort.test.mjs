@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { parse } from 'yaml'
 import { resolveSourceElectronPath } from '../scripts/source-electron-path.mjs'
+import { verifyRuntimePeerIdentity } from '../scripts/packaged-runtime-sdk-identity.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const readJson = path => JSON.parse(readFileSync(join(root, path), 'utf8'))
@@ -37,6 +38,34 @@ test('Desktop and workspace builds use one exact official DSH SDK cohort', () =>
     }
   }
   assert.equal(readJson('apps/dsh-desktop/runtime-support/builtin-plugin-adaptation.json').runtimeVersion, version)
+})
+
+test('only the five retired workflow leaves may remain outside the active SDK cohort', () => {
+  const retired = [
+    'client-ui-workflow-run', 'tool-ralph', 'tool-workflow', 'workflow', 'workflow-ptc',
+  ]
+  const aliases = Object.keys(desktop.dependencies).filter(name => name.startsWith('dsh-legacy-')).sort()
+  assert.deepEqual(aliases, retired.map(suffix => `dsh-legacy-${suffix}`))
+  const allowed = new Set()
+  for (const suffix of retired) {
+    const name = `@deepseek-ai/dsh-${suffix}`
+    const alias = `dsh-legacy-${suffix}`
+    const spec = `${name}@0.3.0-rc.2`
+    assert.equal(desktop.dependencies[alias], `npm:${spec}`)
+    const installed = readJson(`apps/dsh-desktop/node_modules/${alias}/package.json`)
+    assert.equal(`${installed.name}@${installed.version}`, spec)
+    allowed.add(spec)
+  }
+  const lock = parse(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'))
+  const official = Object.keys(lock.packages).filter(key => /^@deepseek-ai\/dsh(?:-|@)/u.test(key))
+  assert.ok(official.includes(`@deepseek-ai/dsh@${version}`))
+  assert.deepEqual(new Set(official.filter(key => !key.endsWith(`@${version}`))), allowed)
+})
+
+test('the 0.4 transport, computer control, native tools and agent each resolve the Desktop SDK peer', async () => {
+  const manifest = join(root, 'apps/dsh-desktop/package.json')
+  assert.equal(await verifyRuntimePeerIdentity(manifest, version), 4)
+  await assert.rejects(verifyRuntimePeerIdentity(manifest, '0.3.0-rc.2'), /SDK peer mismatch/u)
 })
 
 test('the pinned Electron carrier can install the official DSH package resolver', async t => {

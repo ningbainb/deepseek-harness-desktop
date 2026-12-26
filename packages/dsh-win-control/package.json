@@ -38,12 +38,12 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/cordis": "4.2.2-alpha.3",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/cordis": "4.2.2-alpha.3",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.0",

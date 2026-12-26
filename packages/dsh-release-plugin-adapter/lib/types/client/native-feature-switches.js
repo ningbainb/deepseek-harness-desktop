@@ -1,3 +1,4 @@
+import { createPluginListControls } from "./native-plugin-list.js";
 /** The package manager still owns configuration, operation feedback and persistence. Only
  * its native page presents Desktop's composed rows as the switches for shipped features. */
 export function featurePanelFace(face, inventory) {
@@ -66,6 +67,7 @@ export function bindNativeFeatureSwitches(slots, inventory, observer) {
         const inject = entry?.inject;
         if (!entry || typeof inject !== 'function')
             return;
+        const controls = observer?.document && createPluginListControls(observer.document);
         const decorated = function (...args) {
             const original = inject(...args);
             const face = original;
@@ -73,12 +75,13 @@ export function bindNativeFeatureSwitches(slots, inventory, observer) {
                 || typeof face.setRowEnabled !== 'function' || typeof face.setEnabled !== 'function')
                 return original;
             const projected = featurePanelFace(face, inventory);
-            if (observer?.onPackagesSnapshot) {
+            if (observer?.onPackagesSnapshot || controls) {
                 unsubObserver?.();
                 const notify = () => {
                     try {
                         const snap = projected.hooks.pluginManager.getSnapshot();
-                        observer.onPackagesSnapshot?.(snap.packages);
+                        controls?.update(projected);
+                        observer?.onPackagesSnapshot?.(snap.packages);
                     }
                     catch { }
                 };
@@ -89,6 +92,7 @@ export function bindNativeFeatureSwitches(slots, inventory, observer) {
         };
         entry.inject = decorated;
         restore = () => {
+            controls?.dispose();
             unsubObserver?.();
             unsubObserver = undefined;
             if (entry.inject === decorated)

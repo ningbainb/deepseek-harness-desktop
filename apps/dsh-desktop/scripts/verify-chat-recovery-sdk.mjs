@@ -22,6 +22,7 @@ for (const name of [...sdkPeers, 'react', 'react-dom']) {
     assert.equal(webVersion, runtimeVersion, `${name}: stale SDK cohort`)
     assert.ok(peer.split(' || ').includes('0.3.0-rc.1'), `${name}: explicitly support RC1`)
     assert.ok(peer.split(' || ').includes('0.3.0-rc.2'), `${name}: explicitly support RC2`)
+    assert.ok(peer.split(' || ').includes('0.4.0-alpha.1'), `${name}: explicitly support 0.4 alpha 1`)
     assert.ok(satisfies('0.2.0-rc.2', peer), `${name}: retain the previous SDK contract`)
   } else {
     assert.ok(satisfies('18.2.0', peer), `${name}: retain React 18 compatibility`)

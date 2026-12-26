@@ -1,7 +1,5 @@
-interface Store<T> {
-  getSnapshot(): T
-  subscribe(listener: () => void): () => void
-}
+import { createPluginListControls, type Store, type PanelFace, type PanelState } from './native-plugin-list.ts'
+
 interface FeatureRow {
   entryId: string
   rowId: string
@@ -10,18 +8,6 @@ interface FeatureRow {
   readOnlyReason?: string
 }
 export interface FeatureInventory extends Store<Readonly<Record<string, FeatureRow | null>>> { has(name: string): boolean }
-interface PackageCard {
-  name: string
-  enabled: boolean
-  readOnlyReason?: string
-  rows: readonly { entryId?: string; rowId: string; moduleName: string; readOnlyReason?: string }[]
-}
-interface PanelState { packages: readonly PackageCard[]; busy: readonly string[] }
-interface PanelFace {
-  hooks: { pluginManager: Store<PanelState> }
-  setEnabled(name: string, enabled: boolean): void
-  setRowEnabled(entryId: string, enabled: boolean): void
-}
 
 /** The package manager still owns configuration, operation feedback and persistence. Only
  * its native page presents Desktop's composed rows as the switches for shipped features. */
@@ -77,6 +63,7 @@ interface NativeSlotEntry {
 type SlotRegistry = { entriesOfSlot(key: string): readonly NativeSlotEntry[]; subscribe(key: string, listener: () => void): () => void }
 
 export interface PluginManagerObserver {
+  document?: Document
   onPackagesSnapshot?: (packages: readonly { name: string; enabled: boolean }[]) => void
 }
 
@@ -97,18 +84,20 @@ export function bindNativeFeatureSwitches(slots: SlotRegistry, inventory: Featur
     current = entry
     const inject = entry?.inject
     if (!entry || typeof inject !== 'function') return
+    const controls = observer?.document && createPluginListControls(observer.document)
     const decorated: typeof inject = function (...args) {
       const original = inject(...args)
       const face = original as unknown as PanelFace
       if (typeof face.hooks?.pluginManager?.getSnapshot !== 'function' || typeof face.hooks.pluginManager.subscribe !== 'function'
         || typeof face.setRowEnabled !== 'function' || typeof face.setEnabled !== 'function') return original
       const projected = featurePanelFace(face, inventory)
-      if (observer?.onPackagesSnapshot) {
+      if (observer?.onPackagesSnapshot || controls) {
         unsubObserver?.()
         const notify = () => {
           try {
             const snap = projected.hooks.pluginManager.getSnapshot()
-            observer.onPackagesSnapshot?.(snap.packages)
+            controls?.update(projected)
+            observer?.onPackagesSnapshot?.(snap.packages)
           } catch {}
         }
         unsubObserver = projected.hooks.pluginManager.subscribe(notify)
@@ -118,6 +107,7 @@ export function bindNativeFeatureSwitches(slots: SlotRegistry, inventory: Featur
     }
     entry.inject = decorated
     restore = () => {
+      controls?.dispose()
       unsubObserver?.()
       unsubObserver = undefined
       if (entry.inject === decorated) entry.inject = inject

@@ -146,10 +146,9 @@ function startFixture(tasks) {
   return { http, attempts, errors, waiting, disconnected }
 }
 
-async function runVariant(output, role, repetitions) {
+async function runVariant(output, role, repetitions, desktop = desktopRoot(output, role)) {
   for (const name of Object.keys(process.env)) if (secretOrAmbient.test(name)) delete process.env[name]
   const root = variantRoot(output, role)
-  const desktop = desktopRoot(output, role)
   const home = join(root, 'dsh-home')
   const localUser = join(root, 'user')
   const scratch = join(root, 'temp')
@@ -249,7 +248,9 @@ async function runVariant(output, role, repetitions) {
         // Explicit recovery prompts never request another write.
         const followup = check === 'rate-recovery' || JSON.stringify(initial.result).includes(terminal)
           ? null : await turn(task, task.recovery)
-        const snapshot = await rpc('session/page', { address: { kind: 'session', sessionId }, maxMessages: 40 })
+        const snapshot = await rpc(role === 'stable' ? 'session/page' : 'session/events', {
+          address: { kind: 'session', sessionId }, maxMessages: 40,
+        })
         const after = await effect(effectPath)
         samples.push({ task, before, during, after, initial, followup, snapshot })
         console.log(`${role} ${id}: ${initial.result.reason}, ${fixture.attempts.filter(attempt => attempt.task === id && attempt.stage === 'original').length} attempts`)
@@ -300,7 +301,16 @@ async function collect(output, [revision, stableDeps, currentDeps, repetitionsTe
 
 const [mode, destination, ...args] = process.argv.slice(2)
 assert.ok(destination, 'Usage: node scripts/benchmark-evolution-network-faults.mjs run <output> <current-revision> <stable-node_modules> <current-node_modules> [repetitions]')
-if (mode === 'variant') {
+if (mode === 'workspace') {
+  const repetitions = Number(args[0] ?? 3)
+  assert.ok(Number.isSafeInteger(repetitions) && repetitions > 0 && repetitions <= 20)
+  await mkdir(resolve(destination), { recursive: false })
+  await runVariant(resolve(destination), 'current', repetitions, join(repo, 'apps', 'dsh-desktop'))
+  const { checkObservation } = await import('./verify-evolution-network-faults.mjs')
+  const report = await checkObservation(resolve(destination), 'current', { ids, repetitions })
+  await write(join(resolve(destination), 'workspace-result.json'), json(report))
+  console.log(`Verified ${report.passedSamples} local fault cases and ${report.taskRequests} task requests`)
+} else if (mode === 'variant') {
   assert.ok(['stable', 'current'].includes(args[0]))
   await runVariant(resolve(destination), args[0], Number(args[1]))
 } else {

@@ -8,7 +8,7 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
 
 **ningbainb 8.0.4 stable release** · Adds live Windows system proxy support for bai relay sign-in and runtime requests, surfaces actionable sign-in error codes, and detects Privacy Shield strict offline mode. [Read the release notes](docs/launch/release-notes.md)
 
-The [desktop manifest](apps/dsh-desktop/package.json) pins the 8.0.4 stable release to official DSH `0.3.0-rc.2`. Both npm distribution tags (latest and next) pointed to this release candidate when pinned.
+**Development preview**  This branch adapts Desktop 8.0.4 to [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1). See the [desktop manifest](apps/dsh-desktop/package.json) for the pinned dependencies. The stable 8.0.4 downloads below still use DSH `0.3.0-rc.2`.
 
 [Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 8.0.4 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-Setup-8.0.4-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 

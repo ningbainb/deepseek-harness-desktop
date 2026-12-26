@@ -1,6 +1,7 @@
 import type { SessionId as OfficialSessionId } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
+import { workspaceDirectory, type WorkspaceDirectories } from './workspace-directory.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { AccessScope, SessionId, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { setImmediate as yieldToRuntime } from 'node:timers/promises'
@@ -34,7 +35,7 @@ type MemorySource = (scope: AccessScope) => Promise<{ revision: string; docs: Se
 type Agent = NonNullable<ToolRunContext['agent']>
 type Authority = Pick<UserScopeService, 'desktopScope' | 'currentScope' | 'canAccess' | 'snapshot' | 'ready'>
 type Query = Pick<SessionQueryEngine, 'listSessions' | 'readSession'>
-type Workspaces = Pick<WorkspaceRegistry, 'list'>
+type Workspaces = Pick<WorkspaceRegistry, 'list'> & WorkspaceDirectories
 
 interface ScopeIndex {
   index: WorkerPrincipalIndex
@@ -105,7 +106,9 @@ export class LocalSearchService {
       || !this.authority.canAccess(scope, { kind: 'workspace', workspaceId: id as WorkspaceId }).allowed) {
       throw new SearchAccessError()
     }
-    return workspace
+    const path = workspaceDirectory(this.workspaces, workspace)
+    if (!path) throw new SearchAccessError()
+    return { id: workspace.id, path }
   }
 
   private sessionWorkspace(id: string): string | undefined {

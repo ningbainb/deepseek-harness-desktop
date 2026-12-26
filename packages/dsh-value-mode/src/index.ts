@@ -514,13 +514,15 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     return resolved
   })
 
-  ctx.on('agent/request-error', async (payload, next) => {
+  ctx.on('agent/request-finish', async (payload, next) => {
+    // A normal finish precedes the committed stream frame that owns usage.
+    if (payload.reason.kind !== 'error' && payload.reason.kind !== 'aborted') return next()
     const key = requestKey(payload)
     const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
     if (attempt && key !== undefined) {
       routedRequestAttempts.delete(key)
       emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
-        params: { ...attempt.params, result: 'failure', error_type: routeErrorType(payload.failure) } })
+        params: { ...attempt.params, result: 'failure', error_type: routeErrorType(payload.reason.failure) } })
     }
     return next()
   })

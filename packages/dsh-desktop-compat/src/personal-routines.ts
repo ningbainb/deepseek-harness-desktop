@@ -1,3 +1,5 @@
+import { workspaceDirectory } from './workspace-directory.ts'
+import { availableWorkspaceDirectory } from './available-workspace-directory.ts'
 import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
@@ -57,9 +59,13 @@ export function createPersonalRoutineWorkspaceResolver(ctx: Context): (owner: st
     await mkdir(folder, { recursive: true, mode: 0o700 })
     const [homePath, folderPath, stat] = await Promise.all([realpath(home), realpath(folder), lstat(folder)])
     if (!stat.isDirectory() || relative(homePath, folderPath) !== join('personal-routines', key)) return undefined
-    const existing = ctx.workspaceRegistry.list().find(workspace => relative(workspace.path, folderPath) === '')
+    const existing = ctx.workspaceRegistry.list().find(workspace => {
+      const path = workspaceDirectory(ctx.workspaceRegistry, workspace)
+      return path !== undefined && relative(path, folderPath) === ''
+    })
     const workspace = existing ?? await ctx.workspaceRegistry.create(folderPath, 'Personal routines')
-    return await workspace.status() === 'ok' ? { id: String(workspace.id), path: workspace.path } : undefined
+    const path = await availableWorkspaceDirectory(ctx.workspaceRegistry, workspace)
+    return path && relative(path, folderPath) === '' ? { id: String(workspace.id), path } : undefined
   }
 }
 

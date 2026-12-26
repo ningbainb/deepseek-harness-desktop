@@ -853,8 +853,10 @@ function installSubagentRequestBudget(ctx, limitForController, resolveLedger, on
 			settle(signal.aborted ? "cancelled" : unfinished);
 		}
 	}, { global: true });
-	ctx.on("agent/request-error", async (attempt, next) => {
-		if (attempt.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" && attempt.failure.code !== "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return next();
+	ctx.on("agent/request-finish", async (attempt, next) => {
+		const { reason } = attempt;
+		if (reason.kind !== "error" && reason.kind !== "aborted") return next();
+		if (reason.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" && reason.failure.code !== "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return next();
 		onBlocked?.(attempt);
 	}, { prepend: true });
 }
@@ -2549,7 +2551,8 @@ function apply(ctx, initialConfig = {}) {
 		});
 		return resolved;
 	});
-	ctx.on("agent/request-error", async (payload, next) => {
+	ctx.on("agent/request-finish", async (payload, next) => {
+		if (payload.reason.kind !== "error" && payload.reason.kind !== "aborted") return next();
 		const key = requestKey(payload);
 		const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
 		if (attempt && key !== void 0) {
@@ -2560,7 +2563,7 @@ function apply(ctx, initialConfig = {}) {
 				params: {
 					...attempt.params,
 					result: "failure",
-					error_type: routeErrorType(payload.failure)
+					error_type: routeErrorType(payload.reason.failure)
 				}
 			});
 		}

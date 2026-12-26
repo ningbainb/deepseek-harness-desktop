@@ -292,9 +292,11 @@ export function installSubagentRequestBudget(
     }
   }, { global: true })
 
-  ctx.on('agent/request-error', async (attempt, next) => {
-    if (attempt.failure.code !== VALUE_MODE_SUBAGENT_REQUEST_LIMIT
-      && attempt.failure.code !== VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE) return next()
+  ctx.on('agent/request-finish', async (attempt, next) => {
+    const { reason } = attempt
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    if (reason.failure.code !== VALUE_MODE_SUBAGENT_REQUEST_LIMIT
+      && reason.failure.code !== VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE) return next()
     onBlocked?.(attempt)
     return undefined
   }, { prepend: true })

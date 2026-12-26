@@ -307,6 +307,15 @@ const MANIFEST = [
       .map(pkg => `packages/${pkg}/src/client/settings-card.module.css`),
   },
   {
+    file: 'workspace-directory.ts',
+    source: 'shared/host/workspace-directory.ts',
+    targets: [
+      ...['dsh-agent-inbox', 'dsh-aionui-panel', 'dsh-checkpoints', 'dsh-doc-ingest', 'dsh-git-graph',
+        'dsh-im-hub', 'dsh-local-search', 'dsh-utility-kit'].map(pkg => `packages/${pkg}/src/host/workspace-directory.ts`),
+      'packages/dsh-desktop-compat/src/workspace-directory.ts',
+    ],
+  },
+  {
     file: 'workspace-git-env.ts',
     source: 'shared/host/workspace-git-env.ts',
     targets: ['dsh-aionui-panel', 'dsh-git-graph'].map(pkg => `packages/${pkg}/src/host/workspace-git-env.ts`),

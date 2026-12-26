@@ -2,7 +2,7 @@ diff --git a/lib/client.js b/lib/client.js
 index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29ba0cf94c 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -26,78 +26,171 @@ window.__ModuleLoader__.load({
+@@ -26,78 +26,212 @@ window.__ModuleLoader__.load({
  		* @param workspaces - the workspaces service.
  		* @param cwd - the source session's workspace directory.
  		*/
@@ -113,12 +113,53 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		    remember?.(child, source);
 +		    return child;
 +		}
++		function recoveryTranscript(chat) {
++		    if ('legacy' in chat && chat.legacy)
++		        return chat.legacy;
++		    const turnEnds = new Map();
++		    for (const [turn, location] of chat.timeline.turns) {
++		        if (location.end)
++		            turnEnds.set(turn, location.end.seq);
++		    }
++		    const nodes = [];
++		    const runningCalls = [];
++		    // Include hidden cards too. A collapsed tool call still has side effects.
++		    for (const node of chat.nodes.values()) {
++		        switch (node.kind) {
++		            case 'user':
++		            case 'command':
++		            case 'turn-error':
++		            case 'turn-max-tokens':
++		                nodes.push(node.data);
++		                break;
++		            case 'manual-compaction':
++		                nodes.push(node.data.command);
++		                break;
++		            case 'assistant-step':
++		                if (node.data.finalNode)
++		                    nodes.push(node.data.finalNode);
++		                break;
++		            case 'tool-call': {
++		                const root = node.data.root;
++		                if ('kind' in root)
++		                    nodes.push(root);
++		                else
++		                    runningCalls.push(root);
++		                break;
++		            }
++		            case 'model-retry':
++		                nodes.push(node.data.current);
++		                break;
++		        }
++		    }
++		    return { nodes, turnEnds, runningCalls };
++		}
 +		function recoverySnapshot(binding, conversations) {
 +		    const chat = conversations.binding(binding).target('chat').getSnapshot();
 +		    if (chat === undefined)
 +		        return undefined;
 +		    const session = binding.session.getSnapshot();
-+		    return { ...chat.legacy, sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError };
++		    return { ...recoveryTranscript(chat), sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError };
 +		}
 +		async function connectBlank(sessions, workspaces, cwd) {
 +		    if (cwd === undefined || cwd === '')
@@ -244,7 +285,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  		}
  		//#endregion
  		//#region src/core/transcript.ts
-@@ -207,6 +260,7 @@ window.__ModuleLoader__.load({
+@@ -207,6 +341,7 @@ window.__ModuleLoader__.load({
  		* supervisor must stand down: acting would double the retry traffic.
  		*/
  		function hostRetryPending(snapshot, turn) {
@@ -252,7 +293,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			return snapshot.nodes.some((node) => node.kind === "model-retry" && node.turn === turn && (node.retryState === "scheduled" || node.retryState === "started"));
  		}
  		/** Whether the turn settled with a finalized (messageId-bearing) assistant message. */
-@@ -824,17 +878,20 @@ window.__ModuleLoader__.load({
+@@ -824,17 +959,20 @@ window.__ModuleLoader__.load({
  		* returns null wherever nothing applies.
  		*/
  		const TurnActionsView = (0, react.memo)(function TurnActionsView(props) {
@@ -268,9 +309,9 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 -			const failure = useSession((s) => failureOfLastTurn(s), (a, b) => a?.turn === b?.turn && a?.kind === b?.kind && a?.message === b?.message && a?.code === b?.code);
 -			const isHostPending = useSession((s) => failure !== null && hostRetryPending(s, failure.turn));
 -			const running = useSession((s) => s.running);
-+			const legacy = useChat(chat => chat.legacy);
++			const transcript = recoveryTranscript(useChat(chat => chat));
 +			const lifecycle = useSession(session => ({ running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError);
-+			const snapshot = { ...legacy, ...lifecycle, sessionId };
++			const snapshot = { ...transcript, ...lifecycle, sessionId };
 +			const target = lastCompletedUserTarget(snapshot);
 +			const failure = failureOfLastTurn(snapshot);
 +			const isHostPending = failure !== null && hostRetryPending(snapshot, failure.turn);
@@ -278,7 +319,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			const retryState = (0, react.useSyncExternalStore)(supervisor.subscribe, supervisor.getSnapshot);
  			const canEdit = target !== null && target.turn === turn && !running;
  			const busy = retryState.phase === "waiting" || retryState.phase === "running";
-@@ -953,12 +1010,11 @@ window.__ModuleLoader__.load({
+@@ -953,12 +1091,11 @@ window.__ModuleLoader__.load({
  		/**
  		* Composer dock entry: the retry status row (current attempt count, wait
  		* state, final failure reason, cancel / retry-now controls). Registered into
@@ -293,7 +334,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			if (!(state.phase === "waiting" && (state.targetId ?? state.sourceId) === sessionId || state.phase === "running" && state.targetId === sessionId || (state.phase === "failed" || state.phase === "exhausted") && state.sourceId === sessionId)) return null;
  			const cancelButton = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
  				type: "button",
-@@ -1158,7 +1214,9 @@ window.__ModuleLoader__.load({
+@@ -1158,7 +1295,9 @@ window.__ModuleLoader__.load({
  			"slots",
  			"locale",
  			"sessions",
@@ -304,7 +345,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  		];
  		/**
  		* Register the chat-recovery surface and start the retry supervisor.
-@@ -1170,44 +1228,60 @@ window.__ModuleLoader__.load({
+@@ -1170,44 +1309,60 @@ window.__ModuleLoader__.load({
  			ctx.effect(() => releaseChatRecoveryApply, "chat-recovery: apply claim");
  			ctx.effect(() => {
  				try {
@@ -377,7 +418,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  						locale: NS,
  						inject: () => ({
  							supervisor,
-@@ -1219,10 +1293,10 @@ window.__ModuleLoader__.load({
+@@ -1219,10 +1374,10 @@ window.__ModuleLoader__.load({
  					return () => {};
  				}
  			});
@@ -456,7 +497,7 @@ diff --git a/lib/types/client/wiring.d.ts b/lib/types/client/wiring.d.ts
 index 711391a4894a8f23dfa3a13bd89e9247cbc8d40e..06d296f7b501d120fda94472a8e1421953f6bc5a 100644
 --- a/lib/types/client/wiring.d.ts
 +++ b/lib/types/client/wiring.d.ts
-@@ -1,36 +1,14 @@
+@@ -1,36 +1,16 @@
 -/**
 - * Runtime wiring: fills the framework-free supervisor ports and the edit
 - * submission path with the real client services (ctx.sessions / ctx.workspaces).
@@ -467,7 +508,8 @@ index 711391a4894a8f23dfa3a13bd89e9247cbc8d40e..06d296f7b501d120fda94472a8e14219
 +import type { UiConversation } from '@deepseek-ai/dsh-client-ui-conversation/client';
 +import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client';
 +import type { SessionId } from '@deepseek-ai/dsh-session/types';
-+import type { RecoverySnapshot } from '../core/snapshot.ts';
++import type { ChatSnapshot, ChatNode, ConversationNode, RunningToolCall } from '@deepseek-ai/dsh-client-ui-chat/client'
++import type { RecoverySnapshot, RecoveryTranscript } from '../core/snapshot.ts';
  import type { RetryPorts } from '../core/retry-supervisor.ts';
 -/**
 - * Connect (or create) a blank session in the workspace the source session
@@ -500,6 +542,7 @@ index 711391a4894a8f23dfa3a13bd89e9247cbc8d40e..06d296f7b501d120fda94472a8e14219
 - */
 -export declare function createSubmitEdit(sessions: ISessions, workspaces: IWorkspaces): (input: SubmitEditInput) => Promise<void>;
 +export declare function currentSessionId(snapshot: SessionListState): SessionId | undefined;
++export declare function recoveryTranscript(chat: ChatSnapshot): RecoveryTranscript;
 +export declare function recoverySnapshot(binding: SessionBinding, conversations: UiConversation): RecoverySnapshot | undefined;
 +export declare function connectBlank(sessions: ISessions, workspaces: IWorkspaces, cwd: string | undefined): Promise<SessionId>;
 +export declare function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>): ReturnType<SessionBinding['session']['prompt']>;
@@ -577,10 +620,15 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..7a698ce1ed3a33a1759cc0746b2a10d035cd749b
 --- /dev/null
 +++ b/lib/types/core/snapshot.d.ts
-@@ -0,0 +1,4 @@
-+import type { ChatSnapshot, UserMessageNode, AssistantMessageNode, TurnErrorNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+@@ -0,0 +1,9 @@
++import type { ConversationNode, RunningToolCall, UserMessageNode, AssistantMessageNode, TurnErrorNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 +import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-+export type RecoverySnapshot = ChatSnapshot['legacy'] & Pick<SessionSnapshot, 'sessionId' | 'running' | 'removed' | 'lastAgentError'>
++export interface RecoveryTranscript {
++  readonly nodes: readonly ConversationNode[]
++  readonly turnEnds: ReadonlyMap<number, number>
++  readonly runningCalls: readonly RunningToolCall[]
++}
++export type RecoverySnapshot = RecoveryTranscript & Pick<SessionSnapshot, 'sessionId' | 'running' | 'removed' | 'lastAgentError'>
 +export type { UserMessageNode, AssistantMessageNode, TurnErrorNode }
 diff --git a/lib/types/core/transcript.d.ts b/lib/types/core/transcript.d.ts
 index 98383ca86f6f6d29000ccd53bc2c9214a9b9c132..1dad0e14056f8e41f9f34dee6d66ad5c5d2bcd6d 100644
@@ -693,17 +741,17 @@ index 0a2ff39e0f3c2032904ce594717137e01a67e126..a70733d8bf362841eadf887afbf2424a
 -    "react-dom": "^18.2.0"
 +    "react": "^18.2.0 || ^19.3.1",
 +    "react-dom": "^18.2.0 || ^19.3.1",
-+    "@deepseek-ai/dsh-api-session-controller": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-api-workspace-controller": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-chat": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-session": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-session": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2",
-+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2"
++    "@deepseek-ai/dsh-api-session-controller": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-api-workspace-controller": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-chat": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-session": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-ui-slots": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-session": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1"
    },
    "devDependencies": {
 -    "@deepseek-ai/cordis": "^4.0.1",
@@ -777,20 +825,21 @@ diff --git a/src/client/TurnActionsView.tsx b/src/client/TurnActionsView.tsx
 index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11c8c7a8d2 100644
 --- a/src/client/TurnActionsView.tsx
 +++ b/src/client/TurnActionsView.tsx
-@@ -12,9 +12,9 @@
+@@ -12,9 +12,10 @@
  import { memo, useState } from 'react'
  import { useSyncExternalStore } from 'react'
  import type { PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 -import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 -import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 -import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
++import { recoveryTranscript } from './wiring.ts'
 +import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 +import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 +import type { SessionId } from '@deepseek-ai/dsh-session/types'
  import { lastCompletedUserTarget, hostRetryPending } from '../core/transcript.ts'
  import { failureOfLastTurn } from '../core/retry-policy.ts'
  import type { RetrySupervisor } from '../core/retry-supervisor.ts'
-@@ -29,12 +29,12 @@ export interface TurnActionsFace {
+@@ -29,12 +30,12 @@ export interface TurnActionsFace {
  }
  
  export type TurnActionsProps = PropsRuntime<'conversation.chat.turnTail'> & {
@@ -805,7 +854,7 @@ index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11
    const turn = props.turn.turn
    const sessionId = props.sessionId
    const [editing, setEditing] = useState(false)
-@@ -42,18 +42,13 @@ export const TurnActionsView = memo(function TurnActionsView(props: TurnActionsP
+@@ -42,18 +43,13 @@ export const TurnActionsView = memo(function TurnActionsView(props: TurnActionsP
    const [saving, setSaving] = useState(false)
    const [error, setError] = useState<string | null>(null)
  
@@ -821,9 +870,9 @@ index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11
 -    (s) => failure !== null && hostRetryPending(s, failure.turn),
 -  )
 -  const running = useSession((s) => s.running)
-+  const legacy = useChat(chat => chat.legacy)
++  const transcript = recoveryTranscript(useChat(chat => chat))
 +  const lifecycle = useSession(session => ({ running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError)
-+  const snapshot = { ...legacy, ...lifecycle, sessionId }
++  const snapshot = { ...transcript, ...lifecycle, sessionId }
 +  const target = lastCompletedUserTarget(snapshot)
 +  const failure = failureOfLastTurn(snapshot)
 +  const isHostPending = failure !== null && hostRetryPending(snapshot, failure.turn)
@@ -966,7 +1015,7 @@ diff --git a/src/client/wiring.ts b/src/client/wiring.ts
 index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56fec5f27d3 100644
 --- a/src/client/wiring.ts
 +++ b/src/client/wiring.ts
-@@ -1,94 +1,163 @@
+@@ -1,94 +1,201 @@
 -/**
 - * Runtime wiring: fills the framework-free supervisor ports and the edit
 - * submission path with the real client services (ctx.sessions / ctx.workspaces).
@@ -983,7 +1032,8 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +import type { UiConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 +import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 +import type { SessionId } from '@deepseek-ai/dsh-session/types'
-+import type { RecoverySnapshot } from '../core/snapshot.ts'
++import type { ChatSnapshot, ChatNode, ConversationNode, RunningToolCall } from '@deepseek-ai/dsh-client-ui-chat/client'
++import type { RecoverySnapshot, RecoveryTranscript } from '../core/snapshot.ts'
  import type { RetryPorts } from '../core/retry-supervisor.ts'
  
 -/**
@@ -1040,11 +1090,48 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +  return child
 +}
 +
++export function recoveryTranscript(chat: ChatSnapshot): RecoveryTranscript {
++  if ('legacy' in chat && chat.legacy) return chat.legacy as RecoveryTranscript
++  const turnEnds = new Map<number, number>()
++  for (const [turn, location] of chat.timeline.turns) {
++    if (location.end) turnEnds.set(turn, location.end.seq)
++  }
++  const nodes: ConversationNode[] = []
++  const runningCalls: RunningToolCall[] = []
++  // Include hidden cards too. A collapsed tool call still has side effects.
++  for (const node of chat.nodes.values() as readonly ChatNode[]) {
++    switch (node.kind) {
++      case 'user':
++      case 'command':
++      case 'turn-error':
++      case 'turn-max-tokens':
++        nodes.push(node.data)
++        break
++      case 'manual-compaction':
++        nodes.push(node.data.command)
++        break
++      case 'assistant-step':
++        if (node.data.finalNode) nodes.push(node.data.finalNode)
++        break
++      case 'tool-call': {
++        const root = node.data.root
++        if ('kind' in root) nodes.push(root)
++        else runningCalls.push(root)
++        break
++      }
++      case 'model-retry':
++        nodes.push(node.data.current)
++        break
++    }
++  }
++  return { nodes, turnEnds, runningCalls }
++}
++
 +export function recoverySnapshot(binding: SessionBinding, conversations: UiConversation): RecoverySnapshot | undefined {
 +  const chat = conversations.binding(binding).target('chat').getSnapshot()
 +  if (chat === undefined) return undefined
 +  const session = binding.session.getSnapshot()
-+  return { ...chat.legacy, sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }
++  return { ...recoveryTranscript(chat), sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }
  }
  
 -/**
@@ -1307,10 +1394,15 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..7a698ce1ed3a33a1759cc0746b2a10d035cd749b
 --- /dev/null
 +++ b/src/core/snapshot.ts
-@@ -0,0 +1,4 @@
-+import type { ChatSnapshot, UserMessageNode, AssistantMessageNode, TurnErrorNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+@@ -0,0 +1,9 @@
++import type { ConversationNode, RunningToolCall, UserMessageNode, AssistantMessageNode, TurnErrorNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 +import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-+export type RecoverySnapshot = ChatSnapshot['legacy'] & Pick<SessionSnapshot, 'sessionId' | 'running' | 'removed' | 'lastAgentError'>
++export interface RecoveryTranscript {
++  readonly nodes: readonly ConversationNode[]
++  readonly turnEnds: ReadonlyMap<number, number>
++  readonly runningCalls: readonly RunningToolCall[]
++}
++export type RecoverySnapshot = RecoveryTranscript & Pick<SessionSnapshot, 'sessionId' | 'running' | 'removed' | 'lastAgentError'>
 +export type { UserMessageNode, AssistantMessageNode, TurnErrorNode }
 diff --git a/src/core/transcript.ts b/src/core/transcript.ts
 index f800eae427e556dd998c5ff4eb27a16840dbcb48..9c953386da8975df5d3c6f10472f51107174515b 100644

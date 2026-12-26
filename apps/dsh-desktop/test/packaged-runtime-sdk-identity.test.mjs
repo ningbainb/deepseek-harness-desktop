@@ -12,6 +12,7 @@ import { buildVerifiedWindowsInstaller } from '../scripts/package-win-stages.mjs
 import {
   REQUIRED_UNPACKED_RUNTIME_FILES,
   verifyPackagedRuntimeSdkIdentity,
+  verifyPackagedWorkflowLeaves,
 } from '../scripts/packaged-runtime-sdk-identity.mjs'
 
 const require = createRequire(import.meta.url)
@@ -22,6 +23,36 @@ async function writeFixtureFile(path, contents) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, contents)
 }
+
+test('the packaged workflow inventory verifies both npm aliases and material canonical names', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-packaged-workflow-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const modules = join(root, 'app', 'node_modules')
+  const client = '@deepseek-ai/dsh-client-ui-workflow-run'
+  const engine = '@deepseek-ai/dsh-workflow'
+  const version = '0.3.0-rc.2'
+  const alias = 'dsh-legacy-client-ui-workflow-run'
+  const deps = { [alias]: 'npm:' + client + '@' + version, 'dsh-legacy-workflow': 'npm:' + engine + '@' + version }
+  const install = async (dir, name) => {
+    await writeFixtureFile(join(dir, 'package.json'), JSON.stringify({ name, version, main: './lib/index.js' }))
+    await writeFixtureFile(join(dir, 'lib/index.js'), 'export const value = 1\n')
+  }
+  await install(join(modules, engine), engine)
+  // A source workspace outside the shipped app can conceal a missing alias.
+  await install(join(root, 'node_modules', alias), client)
+  await assert.rejects(verifyPackagedWorkflowLeaves(modules, deps), /ENOENT|outside the payload/u)
+  await install(join(modules, alias), client)
+  const paths = await verifyPackagedWorkflowLeaves(modules, deps)
+  assert.equal(paths.get(engine), join(modules, engine, 'package.json'))
+  assert.equal(paths.get(client), join(modules, alias, 'package.json'))
+  await install(join(modules, client), client)
+  await install(join(modules, alias), engine)
+  await assert.rejects(verifyPackagedWorkflowLeaves(modules, deps), /workflow identity mismatch/u)
+  await install(join(modules, alias), client)
+  await assert.rejects(verifyPackagedWorkflowLeaves(modules, { ...deps, [alias]: 'npm:' + client + '@0.1.0' }), /workflow identity mismatch/u)
+  await rm(join(modules, alias, 'lib/index.js'))
+  await assert.rejects(verifyPackagedWorkflowLeaves(modules, deps), /ENOENT|entry/u)
+})
 
 async function writeSdkPackage(modulesRoot, name, contents = 'export { boot } from "@deepseek-ai/dsh-app-boot"\n') {
   const packageRoot = join(modulesRoot, '@deepseek-ai', name)

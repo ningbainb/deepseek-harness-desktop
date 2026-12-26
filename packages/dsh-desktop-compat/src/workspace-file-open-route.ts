@@ -6,6 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { desktopJsonPost, writeJson } from './desktop-json-post.ts'
+import { workspaceDirectory, type WorkspaceDirectories, type WorkspaceLocation } from './workspace-directory.ts'
 import {
   DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV,
   isSafeDesktopWorkspaceFileOpenPath,
@@ -17,8 +18,8 @@ const MAX_ROOT_LENGTH = 32_767
 const MAX_RELATIVE_PATH_LENGTH = 4_096
 const MAX_BODY_BYTES = 1 << 20
 
-type WorkspaceAuthority = {
-  resolveByPath(path: string): Promise<{ path: string } | undefined>
+type WorkspaceAuthority = WorkspaceDirectories & {
+  resolveByPath(path: string): Promise<WorkspaceLocation | undefined>
 }
 
 type OpenTargetFailure = {
@@ -87,19 +88,20 @@ export async function resolveDesktopWorkspaceFileOpenTarget(
     return failure('invalid-request', 'workspace file request is invalid')
   }
 
-  let workspace: { path: string } | undefined
+  let workspace: WorkspaceLocation | undefined
   try {
     workspace = await workspaceRegistry.resolveByPath(normalizedRequest.root)
   } catch {
     return failure('workspace-unknown', 'workspace root is not registered')
   }
-  if (workspace === undefined) return failure('workspace-unknown', 'workspace root is not registered')
+  const registeredRoot = workspaceDirectory(workspaceRegistry, workspace)
+  if (!registeredRoot) return failure('workspace-unknown', 'workspace root is not registered')
 
   let requestedRoot: string
   let root: string
   try {
     requestedRoot = await realpath(normalizedRequest.root)
-    root = await realpath(workspace.path)
+    root = await realpath(registeredRoot)
   } catch {
     return failure('workspace-unknown', 'workspace root is unavailable')
   }
@@ -134,6 +136,9 @@ export async function resolveDesktopWorkspaceFileOpenTarget(
   if (!info.isFile()) return failure('external-open-denied', 'only regular files may be opened')
   if (!isSafeDesktopWorkspaceFileOpenPath(target)) {
     return failure('external-open-denied', 'workspace file type is not allowed for native opening')
+  }
+  if (workspaceDirectory(workspaceRegistry, workspace) !== registeredRoot) {
+    return failure('workspace-unknown', 'workspace root has changed')
   }
   return { ok: true, value: { path: target } }
 }

@@ -10,6 +10,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { FixtureSessionData } from '../../../shared/tests/session-fixture.ts'
+import { installRoutineToolBoundary } from '../../../packages/dsh-desktop-compat/src/routine-tool-boundary.ts'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import * as SubagentListCompatibility from '../src/runtime-subagent-list-compat.mjs'
 import { BoundedLogStore } from '../src/log-store.mjs'
@@ -28,6 +29,36 @@ async function createToolContext() {
   await ctx.plugin(await import(pathToFileURL(base.resolve('@deepseek-ai/dsh-tool-registry-native')).href))
   return ctx
 }
+
+test('a personal routine cannot see tools added directly to its own scope, including late program registries', async () => {
+  const ctx = await createToolContext()
+  try {
+    const routine = {}
+    const interactive = {}
+    const definition = name => ({
+      name, description: 'Local fixture', parameters: { type: 'object', properties: {} },
+      execute: () => assert.fail('a routine must never reach the tool'),
+      output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
+    })
+    ctx.tools.register(definition('inherited_tool'))
+    const local = definition('agent_tool')
+    const program = definition('cua_run_code')
+    const source = { get: name => name === program.name ? program : undefined, getAll: () => [program] }
+    await ctx.plugin({ inject: ['tools'], apply(child) {
+      const agent = createScope(child, routine)
+      installRoutineToolBoundary(agent.ctx)
+      agent.ctx.tools.register(local)
+      agent.ctx.tools.include(source)
+      createScope(child, interactive).ctx.tools.include(source)
+    } })
+    assert.deepEqual(ctx.tools.getAll(routine), [])
+    assert.equal(ctx.tools.get(program.name, routine), undefined)
+    assert.equal(ctx.tools.get(local.name, routine), undefined)
+    assert.deepEqual(ctx.tools.getAll(interactive).map(tool => tool.name).sort(), ['cua_run_code', 'inherited_tool'])
+    assert.ok(ctx.tools.checkGuards({ agent: routine, name: program.name }))
+    assert.equal(ctx.tools.checkGuards({ agent: interactive, name: program.name }), undefined)
+  } finally { await ctx.fiber.dispose() }
+})
 
 test('legacy discovery compatibility rejects a missing control provider', async () => {
   const ctx = await createToolContext()
@@ -137,7 +168,8 @@ test('upgraded custom presets mount and create sessions through the official run
       await cp(sourceDir, target, { recursive: true })
       const agentFile = join(target, 'agent.cordis.yml')
       const source = await readFile(agentFile, 'utf8')
-      await writeFile(agentFile, source.replace('prefix:', 'text:'))
+      await writeFile(agentFile, source.replace('prefix:', 'text:')
+        .replaceAll('@ningbainb/dsh-desktop-compat/', '@deepseek-ai/dsh-'))
       legacyPresetFiles.set(id, await readFile(agentFile, 'utf8'))
     }
     const sentinel = join(root, 'sessions', 'existing-history.txt')
@@ -189,6 +221,8 @@ test('upgraded custom presets mount and create sessions through the official run
       console.log(`PASS official runtime ${id}: active preset verified, session created, legacy data preserved`)
     }
     assert.equal(await readFile(sentinel, 'utf8'), 'existing-history-must-not-change')
+    assert.doesNotMatch(await logs.tail(2000), /disabling profile plugin row "(?:workflow-ptc|tool-workflow|tool-ralph|ui-workflow-run)"/u,
+      'a healthy roster must not conceal a disabled workflow component')
   } catch (error) {
     throw new Error(`${error.message}\nRecent runtime log:\n${await logs.tail(45)}`, { cause: error })
   } finally {

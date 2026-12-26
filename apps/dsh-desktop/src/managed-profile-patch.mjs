@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { isMap, isSeq, parseDocument, visit } from 'yaml'
 
 function markerOffsets(source, marker) {
@@ -78,10 +79,29 @@ export function parseManagedPatch(source) {
   return document
 }
 
+// A standalone JSON/YAML array cannot be concatenated with the managed
+// block sequence. Change only its outer list style, keeping row order,
+// quoted scalars, comments, tags and anchor references in the YAML document.
+function appendablePatchRows(source) {
+  if (!source.includes('[')) return source
+  const document = parseDocument(source)
+  if (!isSeq(document.contents) || !document.contents.flow) return source
+  if (document.errors.length) throw new Error('invalid flow-style profile patch')
+  const original = document.toJS()
+  document.contents.flow = false
+  document.directives.docStart = false
+  document.directives.docEnd = false
+  const rendered = document.toString({ lineWidth: 0 })
+  if (!isDeepStrictEqual(parseManagedPatch(rendered).toJS(), original)) {
+    throw new Error('profile patch sequence conversion would change user data')
+  }
+  return original.length ? rendered : rendered.replace(/^\[\]/mu, '')
+}
+
 export function reconcileManagedPatch(existing, template, startMarker, endMarker) {
   const source = String(existing)
   const bounds = managedPatchBounds(source, startMarker, endMarker)
-  if (bounds === undefined) return { managed: template, remainder: source }
+  if (bounds === undefined) return { managed: template, remainder: appendablePatchRows(source) }
   parseManagedPatch(source)
   const previous = parseManagedPatch(source.slice(bounds.bodyStart, bounds.bodyEnd))
   const templateBounds = managedPatchBounds(template, startMarker, endMarker)

@@ -15,13 +15,13 @@ test('the Office workbook fixture starts with stale zeros and the verification r
  entries['xl/worksheets/sheet1.xml'] = strToU8(strFromU8(entries['xl/worksheets/sheet1.xml']).replace('<f>SUM(A1:A2)</f><v>0</v>', '<f>SUM(A1:A2)</f><v>13</v>').replace('<f>B1+B2</f><v>0</v>', '<f>B1+B2</f><v>55</v>').replace('<f>A1*A2</f><v>0</v>', '<f>A1*A2</f><v>42</v>'))
  assert.deepEqual(assertRecalculatedWorkbook(zipSync(entries)), { B1: 13, B2: 42, C1: 55 })
 })
-test('Office runtime resolution uses the installed official RC2 service and 0.2.5 engine cohort', async () => {
+test('Office runtime resolution uses the installed official DSH 0.4 service and 0.2.5 engine cohort', async () => {
  const runtime = await resolveOfficeRuntime()
  assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'linux', 'x64'), '@deepseek-ai/libreoffice-kit-linux-x64-glibc')
  assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'darwin', 'arm64'), '@deepseek-ai/libreoffice-kit-darwin-arm64')
  assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'win32', 'x64'), '@deepseek-ai/libreoffice-kit-win32-x64')
  assert.throws(() => nativeOfficeEnginePackage({}, 'linux', 'x64'), /not declared/u)
- assert.equal(runtime.officeManifest.version, '0.3.0-rc.2'); assert.equal(runtime.kitManifest.version, '0.2.5')
+ assert.equal(runtime.officeManifest.version, '0.4.0-alpha.1'); assert.equal(runtime.kitManifest.version, '0.2.5')
  assert.equal(typeof runtime.office.OfficeKit, 'function'); assert.equal(typeof runtime.kit.createConverter, 'function')
 })
 

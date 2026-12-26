@@ -66,7 +66,11 @@ describe('desktop conversation import route', () => {
       return { title }
     })
     const ctx = {
-      workspaceRegistry: { create: async () => ({ id: 'workspace', attachSession }) },
+      workspaceRegistry: {
+        create: async (path: string) => ({ id: stored ? 'different-workspace' : 'workspace', path, attachSession }),
+        resolveBySession: (sessionId: SessionId) => stored && stored.header.id === sessionId
+          ? { id: 'workspace', path: stored.header.cwd, attachSession } : undefined,
+      },
       sessionData: { create },
       sessions: {
         get: () => undefined, messageProjections: [],
@@ -98,7 +102,7 @@ describe('desktop conversation import route', () => {
     expect(stored!.events[seed.length]?.type).toBe('session/end-seed')
     expect(stored!.header.createdAt).toBe(123)
     payload.title = 'Retry must not replace the title'
-    expect(await run()).toMatchObject({ ok: true, reused: true, title: 'Imported' })
+    expect(await run()).toMatchObject({ ok: true, reused: true, title: 'Imported', workspaceId: 'workspace' })
     expect(create).toHaveBeenCalledOnce()
     expect(rename).toHaveBeenCalledOnce()
     expect(attachSession).toHaveBeenCalledTimes(2)
@@ -120,7 +124,7 @@ describe('desktop conversation import route', () => {
     })
     const attachSession = vi.fn()
     const ctx = {
-      workspaceRegistry: { create: async () => ({ id: 'workspace', attachSession }) },
+      workspaceRegistry: { create: async (path: string) => ({ id: 'workspace', path, attachSession }) },
       sessionData: { create },
       sessionPersistence: { stat: () => undefined },
       sessions: { messageProjections: [], get: () => undefined, prepare: SdkSession.fromData, enter },

@@ -131,8 +131,13 @@ test('manual compaction preserves history and tool pairing across failure, retry
       session,
       2,
       `Continue from the tool output. ${'d'.repeat(1_200)}`,
-      'The uncompressed tail remains available.',
+      'The completed answer must remain in the source journal.',
     )
+    // In 0.4 the manual cut includes the last completed answer. Input that
+    // has not had an answer must survive verbatim on the active surface.
+    const pending = session.append('user/message', userMessage('The uncompressed tail remains available.'), {
+      surfaceOp: 'append',
+    })
 
     assert.equal(toolPairingBalancedBefore(session, toolRequest.seq), true)
     assert.equal(toolPairingBalancedAfter(session, toolRequest.seq), false)
@@ -179,7 +184,9 @@ test('manual compaction preserves history and tool pairing across failure, retry
     assert.equal(summarizeAttempts, 2)
     assert.equal(result.shadowedSeqs.includes(toolRequest.seq), true)
     assert.equal(result.shadowedSeqs.includes(toolResult.seq), true)
-    assert.equal(result.shadowedSeqs.includes(secondTurn.assistant.seq), false)
+    assert.equal(result.shadowedSeqs.includes(secondTurn.user.seq), true)
+    assert.equal(result.shadowedSeqs.includes(secondTurn.assistant.seq), true)
+    assert.equal(result.shadowedSeqs.includes(pending.seq), false)
     assert.deepEqual(
       session.snapshotEvents(0, originalLog.length).map(event => JSON.stringify(event)),
       originalLog,
@@ -189,7 +196,8 @@ test('manual compaction preserves history and tool pairing across failure, retry
     const compactedMessages = session.deriveMessages()
     assert.equal(compactedMessages.length, 2)
     assert.equal(isCompactCheckpointSource(compactedMessages[0].source), true)
-    assert.equal(compactedMessages[1].id, secondTurn.assistant.data.message.id)
+    assert.deepEqual(compactedMessages[1], pending.data)
+    assert.deepEqual(session.eventAt(secondTurn.assistant.seq), secondTurn.assistant)
     for (const seq of session.surface.nodes) {
       assert.equal(toolPairingBalancedBefore(session, seq), true)
       assert.equal(toolPairingBalancedAfter(session, seq), true)
@@ -206,6 +214,33 @@ test('manual compaction preserves history and tool pairing across failure, retry
     assert.equal(session.eventAt(firstUser.seq)?.data.id, firstUser.data.id)
     assert.equal(session.eventAt(toolRequest.seq)?.data.message.id, toolRequest.data.message.id)
     assert.equal(session.eventAt(toolResult.seq)?.data.message.id, toolResult.data.message.id)
+
+    // Unread tool output and its calling message must survive a second cut
+    // together, even when enough answered history precedes them.
+    const pendingCallId = ToolCallId('unread-compaction-call')
+    session.append('turn/start', { turn: 4 })
+    session.append('user/message', userMessage('Read the next fixture.'), { surfaceOp: 'append' })
+    session.append('step/start', { turn: 4, step: 1 })
+    const pendingRequest = session.append('assistant/message', {
+      turn: 4, step: 1, stream: [],
+      message: assistantMessage([{ type: 'tool-call', id: pendingCallId, name: 'read_fixture', arguments: '{}' }]),
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', {
+      turn: 4, step: 1, callId: pendingCallId, name: 'read_fixture', arguments: '{}',
+    })
+    const pendingResult = session.append('tool/result', {
+      turn: 4, step: 1,
+      message: createToolResultMessage({
+        callId: pendingCallId, content: [{ type: 'text', text: 'verbatim unread data' }], isError: false,
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 4, step: 1 })
+    session.append('turn/end', { turn: 4, reason: { kind: 'aborted' } })
+    const cut = await engine.compactNow(agent, new AbortController().signal, 'command-fixture-unread')
+    assert.ok(cut?.shadowedSeqs.includes(continuation.assistant.seq))
+    assert.equal(cut.shadowedSeqs.includes(pendingRequest.seq), false)
+    assert.equal(cut.shadowedSeqs.includes(pendingResult.seq), false)
+    assert.deepEqual(session.deriveMessages().slice(-2), [pendingRequest.data.message, pendingResult.data.message])
   } finally {
     await ctx.fiber.dispose()
   }

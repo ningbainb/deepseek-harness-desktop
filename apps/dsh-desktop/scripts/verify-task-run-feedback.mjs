@@ -1261,7 +1261,7 @@ async function verifyTrialInvocation(page, expected, {
     assert.equal(completed.reason, 'idle')
     assert.deepEqual(trialCalls.slice(offset), [expected])
   } finally { trialPrompt = undefined }
-  const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId }, maxMessages: 48 })
+  const history = await rpc(page, 'session/events', { address: { kind: 'session', sessionId }, maxMessages: 48 })
   const durable = JSON.stringify(history)
   assert.ok(durable.includes(input))
   assert.ok(!durable.includes(originalSkillLine) && !durable.includes(updatedSkillLine), 'Private trial instructions entered durable history')
@@ -1330,7 +1330,7 @@ async function executeObservedBoardTask(page, board, observedTitle, expectedInst
     trialPrompt = undefined
     page.off('response', onResponse).off('requestfailed', onRequestFailed)
   }
-  const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 48 })
+  const history = await rpc(page, 'session/events', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 48 })
   const inputs = history.records.filter(({ event }) => event.type === 'user/message' && event.data.source.kind === 'user')
   assert.ok(inputs.some(({ event }) => event.data.source.rpcId === execution.id && JSON.stringify(event.data.content).includes(observedPrompt)))
   assert.ok(!JSON.stringify(history).includes(originalSkillLine) && !JSON.stringify(history).includes(updatedSkillLine))
@@ -1721,7 +1721,7 @@ async function verifySkillDistillation() {
     const execution = task.executions.at(-1)
     assert.equal(execution.workspaceId, workspaceId)
     assert.equal(execution.promptDigest, createHash('sha256').update(calendarPrompt).digest('hex'))
-    const history = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 24 })
+    const history = await rpc(page, 'session/events', { address: { kind: 'session', sessionId: execution.sessionId }, maxMessages: 24 })
     const toolResult = history.records.find(({ event }) => event.type === 'tool/result' && event.data.message.toolCallId === 'calendar-fixture-call')?.event
     assert.ok(toolResult && toolResult.data.message.isError === false)
     const calendar = await page.evaluate(async ({ sessionId, seq }) => {

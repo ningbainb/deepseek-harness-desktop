@@ -166,7 +166,7 @@ async function rpc(method, request) {
 }
 
 async function verifyCalendarFile(sessionId, { caseId, repetition }) {
-  const page = await rpc('session/page', { address: { kind: 'session', sessionId }, maxMessages: 20 })
+  const page = await rpc('session/events', { address: { kind: 'session', sessionId }, maxMessages: 20 })
   const events = page.records.map(record => record.event)
   const call = events.find(event => event.type === 'tool/call' && event.data.name === calendarTool)
   const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === call?.data.callId)

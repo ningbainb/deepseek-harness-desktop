@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute } from 'node:path'
+import { basename, isAbsolute, relative } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -13,6 +13,7 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { desktopJsonPost, writeJson } from './desktop-json-post.ts'
+import { attachProjectSession, availableWorkspaceDirectory } from './available-workspace-directory.ts'
 import { isPlainRecord } from './plain-record.mjs'
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV } from './workspace-file-open-policy.ts'
 
@@ -229,12 +230,20 @@ export async function importConversationIntoHost(
     return failure('invalid-project', 'projectCwd does not exist or is unavailable')
   }
 
+  const requestedSessionId = request.sessionId === undefined ? undefined : SessionId(request.sessionId)
   let workspace
   try {
+    const owner = requestedSessionId === undefined ? undefined : ctx.workspaceRegistry.resolveBySession?.(requestedSessionId)
+    if (owner) {
+      const directory = await availableWorkspaceDirectory(ctx.workspaceRegistry, owner)
+      if (!directory || relative(directory, canonicalCwd) !== '') {
+        return failure('session-conflict', 'requested session belongs to a different project directory')
+      }
+    }
     // The workspace represents the imported project directory. Keep its
     // display name tied to that directory; request.title is the session title
     // and must not leak into workspace naming.
-    workspace = await ctx.workspaceRegistry.create(canonicalCwd, basename(canonicalCwd) || 'Workspace')
+    workspace = owner ?? await ctx.workspaceRegistry.create(canonicalCwd, basename(canonicalCwd) || 'Workspace')
   } catch (error) {
     return failure('workspace-create-failed', error instanceof Error ? error.message : String(error))
   }
@@ -244,7 +253,6 @@ export async function importConversationIntoHost(
   let detachSession: (() => void) | undefined
   let session
   try {
-    const requestedSessionId = request.sessionId === undefined ? undefined : SessionId(request.sessionId)
     const options: ImportSessionOptions = {
       seed: request.seed,
       meta: { cwd: canonicalCwd, ...(request.createdAt === undefined ? {} : { createdAt: request.createdAt }) },
@@ -289,7 +297,7 @@ export async function importConversationIntoHost(
         }
         eventCount = events.length
       } finally { await reader.close() }
-      await workspace.attachSession(id)
+      await attachProjectSession(ctx.workspaceRegistry, workspace, id, canonicalCwd)
       return { ok: true, workspaceId: String(workspace.id), sessionId: String(id), projectCwd: canonicalCwd, title: persistedTitle,
         seedEventCount: request.seed.length, eventCount, ...(existing ? { reused: true } : {}) }
     }
@@ -302,7 +310,7 @@ export async function importConversationIntoHost(
       if ('messageProjections' in ctx.sessions) {
         const id = requestedSessionId ?? SessionId(randomUUID())
         const published = await publishImport(ctx, id, options, effectiveTitle)
-        await workspace.attachSession(id)
+        await attachProjectSession(ctx.workspaceRegistry, workspace, id, canonicalCwd)
         return { ok: true, workspaceId: String(workspace.id), sessionId: String(id), projectCwd: canonicalCwd,
           title: published.persistedTitle, seedEventCount: request.seed.length, eventCount: published.eventCount }
       }
@@ -311,7 +319,7 @@ export async function importConversationIntoHost(
       detachSession = created.detach
     }
     persistedTitle = persistSessionTitle(ctx, session, effectiveTitle)
-    await workspace.attachSession(session.id)
+    await attachProjectSession(ctx.workspaceRegistry, workspace, session.id, session.header.cwd)
     await ctx.sessions.flush(session)
     if (detachSession) {
       await Promise.resolve(detachSession())

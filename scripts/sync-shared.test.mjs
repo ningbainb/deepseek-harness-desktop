@@ -30,7 +30,18 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 152)
+  assert.equal(entries.length, 161)
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/workspace-directory.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-agent-inbox/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-aionui-panel/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-checkpoints/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-doc-ingest/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-git-graph/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-im-hub/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-local-search/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-utility-kit/src/host/workspace-directory.ts'),
+    join(REPO_ROOT, 'packages/dsh-desktop-compat/src/workspace-directory.ts'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/request-tariff.ts').map(entry => entry.target), [
     join(REPO_ROOT, 'packages/dsh-value-mode/src/core/request-tariff.ts'),
     join(REPO_ROOT, 'packages/dsh-live-stats/src/request-tariff.ts'),
@@ -168,7 +179,7 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     join(REPO_ROOT, 'packages/dsh-aionui-panel/src/client/feature-telemetry.ts'),
   ])
   const hostCopies = entries.filter(entry => /[\\/]src[\\/]host[\\/]/.test(entry.target) || /[\\/]src[\\/]dsh-home\.ts$/.test(entry.target))
-  assert.equal(hostCopies.length, 43)
+  assert.equal(hostCopies.length, 51)
   for (const file of ['preset-schema.ts', 'preset-registry.ts', 'sync.ts']) {
     const copies = entries.filter(entry => entry.sourceRel === `shared/host/presets/${file}`)
     assert.deepEqual(copies.map(copy => copy.target), [

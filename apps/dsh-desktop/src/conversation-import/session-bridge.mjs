@@ -4,8 +4,9 @@
  * Strictly avoids writing raw database/persistence files or forging internal traces.
  */
 
-import { stat } from 'node:fs/promises'
-import { basename, isAbsolute, resolve } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
+import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { attachProjectSession, availableWorkspaceDirectory } from '@ningbainb/dsh-desktop-compat/workspace-directory'
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { computeTranscriptHash } from './schema.mjs'
 import { convertExternalEventsToDshEvents } from './transcript-protocol.mjs'
@@ -114,6 +115,29 @@ function createPreparedHostSession(sessionStore, id, options) {
   }
 }
 
+async function importWorkspace(registry, sessionId, cwd, title) {
+  if (!registry) return
+  // Multiple environments can start in the same directory. An existing
+  // session keeps its owner even if another workspace now appears first.
+  const owner = sessionId && registry.resolveBySession?.(sessionId)
+  if (owner) {
+    const directory = await availableWorkspaceDirectory(registry, owner)
+    if (!directory || relative(directory, await realpath(cwd)) !== '') {
+      throw new Error('requested session belongs to a different project directory')
+    }
+    return owner
+  }
+  if (typeof registry.findByMainDirectory === 'function') {
+    const [existing] = await registry.findByMainDirectory(cwd)
+    return existing ?? registry.create(cwd, title)
+  }
+  // Keep the actual instance. Spreading it loses the attachSession method.
+  const entries = typeof registry.list === 'function' ? registry.list() : registry.list?.getSnapshot?.().items
+  const existing = entries?.find(item => item.path && relative(item.path, cwd) === '')
+  if (existing || typeof registry.create !== 'function') return existing
+  return registry.create.length >= 2 ? registry.create(cwd, title) : registry.create({ path: cwd, title })
+}
+
 export class DSHSessionBridge {
   /**
    * @param {object} options
@@ -201,29 +225,9 @@ export class DSHSessionBridge {
     if (this.hostContext?.sessions) {
       let detachSession
       try {
-        let workspaceId = ''
-        let workspace
         const workspaces = this.hostContext.workspaceRegistry ?? this.hostContext.workspaces
-        if (workspaces) {
-          const list = typeof workspaces.list?.getSnapshot === 'function'
-            ? workspaces.list.getSnapshot()
-            : typeof workspaces.list === 'function'
-            ? { items: workspaces.list().map((item) => ({ ...item, workspaceId: item.id })) }
-            : { items: [] }
-          const norm = (p) => p.replace(/[\\/]+/gu, '/').toLowerCase().replace(/\/$/u, '')
-          const targetNorm = norm(validatedCwd)
-          const existing = (list.items || []).find((item) => norm(item.path || '') === targetNorm)
-          if (existing) {
-            workspaceId = existing.workspaceId || existing.id || ''
-            workspace = existing
-          } else if (typeof workspaces.create === 'function') {
-            const created = workspaces.create.length >= 2
-              ? await workspaces.create(validatedCwd, workspaceTitle)
-              : await workspaces.create({ path: validatedCwd, title: workspaceTitle })
-            workspace = created
-            workspaceId = created?.workspaceId || created?.id || ''
-          }
-        }
+        const workspace = await importWorkspace(workspaces, sessionId, validatedCwd, workspaceTitle)
+        const workspaceId = workspace?.workspaceId || workspace?.id
         if (!workspaceId) throw new Error('DSH workspace registry is unavailable')
 
         // A retry may reach the direct Host branch after the session was
@@ -232,7 +236,7 @@ export class DSHSessionBridge {
         let session = sessionId && typeof this.hostContext.sessions.get === 'function'
           ? this.hostContext.sessions.get(sessionId)
           : undefined
-        if (session && session.header?.cwd && session.header.cwd !== validatedCwd) {
+        if (session && (!session.header?.cwd || relative(await realpath(session.header.cwd), await realpath(validatedCwd)) !== '')) {
           throw new Error('requested session belongs to a different project directory')
         }
         if (!session) {
@@ -251,7 +255,7 @@ export class DSHSessionBridge {
         const createdSessionId = String(session.id)
 
         if (typeof workspace?.attachSession === 'function') {
-          await workspace.attachSession(session.id)
+          await attachProjectSession(workspaces, workspace, session.id, session.header?.cwd)
         }
 
         const persistedTitle = effectiveTitle

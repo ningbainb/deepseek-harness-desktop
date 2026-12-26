@@ -17,11 +17,11 @@
   },
   "runtime": {
     "packageName": "@deepseek-ai/dsh",
-    "version": "0.3.0-rc.2",
-    "integrity": "sha512-BJ0uIr5IzKTt3ngON6wwzl1SNTTmU4PMFmPO3lpaxOGgfk7Mrk765Xie+Wptmm7lK9wWVs004+iVaTmuPkAM/A==",
+    "version": "0.4.0-alpha.1",
+    "integrity": "sha512-eKYEVAZzrTwGUa2dxWD6Gwc3jWJPj0zrnuyYVIjfkUFg+Cb6dxSsrHDDGhFjTuOzq6ZK/Y/YB+ldmkU0mr+tjw==",
     "files": {
-      "package.json": "362e3faa45ab8011a2fe5f2182f09fc5c508f4bcfeddc69fac1c16c75f273235",
-      "lib/bin.js": "d35e3bd512c438ff509e4b0d0a39fc63d07076d340ea9d6a2a848c3a7c7e74ce"
+      "package.json": "6aea8b79374f6f795bc256f75e5538cc88f7d71fd2944c80ed5ba5160345c984",
+      "lib/bin.js": "9559b435616f1363a0766f87120c8b772c4a43950abf8ee40e81bbac7fa151d1"
     },
     "bin": {
       "dsh": "lib/bin.js"
@@ -38,12 +38,12 @@
   },
   "lockfile": {
     "path": "pnpm-lock.yaml",
-    "sha256": "3ff573fccbf5a3ce9267463a9b74b5ebacd2c78809407005b98f29849b48d1ba"
+    "sha256": "1ca7133727bea9202db90b1262ad6ca8b5d7353c60f97083891d8eb5a11ee33f"
   },
   "provider": {
     "providerId": "dsh-cli-provider-v1",
     "supportStatus": "supported",
-    "upstreamVersion": "0.3.0-rc.2",
+    "upstreamVersion": "0.4.0-alpha.1",
     "capabilities": [
       {
         "id": "runtime.lifecycle",
@@ -89,7 +89,7 @@
   },
   "compatPatches": {
     "registry": "packages/dsh-desktop-compat/src/patch-registry.ts",
-    "sha256": "a4db00e6ac087903266d40590f81cbcb40a0ccaffab8cf0952579081b0957f87",
+    "sha256": "bd0d391c92733307d5c04161a73435be35412a0295aae59d2d8be70578ef1a39",
     "ids": [
       "cancellation-presentation",
       "cold-blank-session-checkpoint",

@@ -4,6 +4,8 @@
  * Missing or unsupported v1 endpoints (404/405/501) downgrade cleanly to
  * `unavailable` without disrupting standard `/v1/models` operation.
  */
+import { createHash } from 'node:crypto'
+import { discardRelayBody, readRelayJson } from './core/relay-response.ts'
 import {
   RELAY_BASE_URL,
   RELAY_PROVIDER_ID,
@@ -54,11 +56,8 @@ export function formatMinorUnits(minor: string, decimals: number, currency: stri
   return `${sign}${prefix}${whole}${frac}`
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
-  const text = await response.text()
-  if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) return undefined
-  try { return JSON.parse(text) } catch { return undefined }
-}
+type ServiceReply = { state: RelayCapabilityAvailability; data?: unknown }
+type ServiceRequest = { method?: 'GET' | 'POST'; body?: Record<string, unknown>; idempotencyKey?: string }
 
 function parseBalances(payload: unknown): { accountRef?: string; asOf?: string; balances: RelayDesktopBalanceEntry[] } | undefined {
   if (!isRecord(payload)) return undefined
@@ -181,6 +180,9 @@ function parseUsage(payload: unknown): { nextCursor?: string; entries: RelayDesk
 
 export class RelayDesktopV1Client {
   private revision = 0
+  private credentialId: string | undefined
+  private readonly reads = new Map<string, Promise<ServiceReply>>()
+  private readonly activeReads = new Set<AbortController>()
   private lastOverview: { at: number; value: RelayDesktopOverviewResponse } | undefined
   private lastPrices: ({ at: number } & ReturnType<typeof parsePrices>) | undefined
 
@@ -190,8 +192,22 @@ export class RelayDesktopV1Client {
 
   clearCache(): void {
     this.revision++
+    this.credentialId = undefined
+    this.reads.clear()
+    for (const controller of this.activeReads) controller.abort()
+    this.activeReads.clear()
     this.lastOverview = undefined
     this.lastPrices = undefined
+  }
+
+  // A credential changed by another host can become readable before its
+  // notification. Scope both completed and pending reads to the resolved key,
+  // without keeping the raw key in a long-lived cache.
+  private selectCredential(apiKey: string): number {
+    const id = createHash('sha256').update(apiKey).digest('base64')
+    if (this.credentialId !== undefined && this.credentialId !== id) this.clearCache()
+    this.credentialId = id
+    return this.revision
   }
 
   /** Return cached live bai v1 tariff entry for a provider/model when available. */
@@ -210,12 +226,23 @@ export class RelayDesktopV1Client {
     return entry
   }
 
-  private async request(
-    apiKey: string,
-    path: string,
-    init: { method?: 'GET' | 'POST'; body?: Record<string, unknown>; idempotencyKey?: string } = {},
-  ): Promise<{ state: RelayCapabilityAvailability; data?: unknown }> {
+  // The host owns one credential revision at a time. Never combine writes
+  // or allow a previous read's cleanup to evict the new account's request.
+  private request(apiKey: string, path: string, init: ServiceRequest = {}): Promise<ServiceReply> {
+    if (init.method === 'POST') return this.performRequest(apiKey, path, init)
+    const pending = this.reads.get(path)
+    if (pending) return pending
+    const read = this.performRequest(apiKey, path, init).finally(() => {
+      if (this.reads.get(path) === read) this.reads.delete(path)
+    })
+    this.reads.set(path, read)
+    return read
+  }
+
+  private async performRequest(apiKey: string, path: string, init: ServiceRequest): Promise<ServiceReply> {
+    const revision = this.revision
     const controller = new AbortController()
+    if (init.method !== 'POST') this.activeReads.add(controller)
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
     try {
       const headers: Record<string, string> = {
@@ -226,28 +253,31 @@ export class RelayDesktopV1Client {
       if (init.idempotencyKey) headers['idempotency-key'] = init.idempotencyKey
       const response = await this.fetchImpl(`${DESKTOP_API_BASE}${path}`, {
         method: init.method ?? 'GET',
+        redirect: 'error',
+        cache: 'no-store',
         headers,
         ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
         signal: controller.signal,
       })
-      if (response.status === 404 || response.status === 405 || response.status === 501) {
-        return { state: 'unavailable' }
+      if (!response.ok || controller.signal.aborted || revision !== this.revision) {
+        discardRelayBody(response)
+        return { state: !controller.signal.aborted && revision === this.revision && [404, 405, 501].includes(response.status)
+          ? 'unavailable' : 'unconfirmed' }
       }
-      if (!response.ok) {
-        return { state: 'unconfirmed' }
-      }
-      const data = await readBoundedJson(response)
-      return data === undefined ? { state: 'unconfirmed' } : { state: 'available', data }
+      const data = await readRelayJson(response, MAX_RESPONSE_BYTES, controller.signal)
+      return controller.signal.aborted || revision !== this.revision || !isRecord(data)
+        ? { state: 'unconfirmed' } : { state: 'available', data }
     } catch {
       return { state: 'unconfirmed' }
     } finally {
       clearTimeout(timer)
+      this.activeReads.delete(controller)
     }
   }
 
   async fetchOverview(apiKey: string): Promise<RelayDesktopOverviewResponse> {
     const now = Date.now()
-    const revision = this.revision
+    const revision = this.selectCredential(apiKey)
     if (this.lastOverview && fresh(this.lastOverview.at, now)) {
       return this.lastOverview.value
     }
@@ -297,7 +327,7 @@ export class RelayDesktopV1Client {
 
   async fetchPrices(apiKey: string): Promise<{ ok: true; state: RelayCapabilityAvailability; asOf?: string; stale?: boolean; prices: RelayDesktopPriceEntry[] }> {
     const now = Date.now()
-    const revision = this.revision
+    const revision = this.selectCredential(apiKey)
     if (this.lastPrices && fresh(this.lastPrices.at, now)) {
       return { ok: true, state: 'available', asOf: this.lastPrices.asOf, stale: false, prices: this.lastPrices.prices }
     }
@@ -314,8 +344,10 @@ export class RelayDesktopV1Client {
   }
 
   async fetchUsage(apiKey: string, cursor?: string): Promise<{ ok: true; state: RelayCapabilityAvailability; nextCursor?: string; entries: RelayDesktopUsageEntry[] }> {
+    const revision = this.selectCredential(apiKey)
     const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
     const res = await this.request(apiKey, `/usage${query}`)
+    if (revision !== this.revision) return { ok: true, state: 'unconfirmed', entries: [] }
     if (res.state !== 'available') return { ok: true, state: res.state, entries: [] }
     const parsed = parseUsage(res.data)
     return { ok: true, state: 'available', ...parsed }
@@ -325,6 +357,7 @@ export class RelayDesktopV1Client {
     apiKey: string,
     input: { idempotencyKey: string; provider: string; model: string; maxRequests: number; maxCostMinor?: string; currency?: string },
   ): Promise<{ ok: true; state: RelayCapabilityAvailability; reservation?: RelayDesktopGrowthReservation }> {
+    const revision = this.selectCredential(apiKey)
     const res = await this.request(apiKey, '/growth/reservations', {
       method: 'POST',
       idempotencyKey: input.idempotencyKey,
@@ -336,6 +369,7 @@ export class RelayDesktopV1Client {
         ...(input.currency ? { currency: input.currency } : {}),
       },
     })
+    if (revision !== this.revision) return { ok: true, state: 'unconfirmed' }
     if (res.state !== 'available' || !isRecord(res.data)) return { ok: true, state: res.state }
     const reservationRef = safeString(res.data.reservationRef, 128)
     if (!reservationRef) return { ok: true, state: 'unconfirmed' }
@@ -361,11 +395,13 @@ export class RelayDesktopV1Client {
   ): Promise<{ ok: true; state: RelayCapabilityAvailability; cancelled?: boolean }> {
     const safeRef = safeString(reservationRef, 128)
     if (!safeRef) return { ok: true, state: 'unconfirmed', cancelled: false }
+    const revision = this.selectCredential(apiKey)
     const res = await this.request(apiKey, `/growth/reservations/${encodeURIComponent(safeRef)}/cancel`, {
       method: 'POST',
       idempotencyKey,
       body: {},
     })
+    if (revision !== this.revision) return { ok: true, state: 'unconfirmed', cancelled: false }
     if (res.state !== 'available') return { ok: true, state: res.state, cancelled: false }
     return { ok: true, state: 'available', cancelled: true }
   }

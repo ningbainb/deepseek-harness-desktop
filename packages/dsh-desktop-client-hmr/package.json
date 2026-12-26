@@ -40,18 +40,18 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5 || 4.2.0-alpha.1",
-    "@deepseek-ai/schemastery": "3.20.0",
-    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-modules": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.2"
+    "@deepseek-ai/cordis": "^4.0.5 || 4.2.0-alpha.1 || 4.2.2-alpha.3",
+    "@deepseek-ai/schemastery": "3.20.2-alpha.3",
+    "@deepseek-ai/dsh-client-connection": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-modules": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-host-webserver": "0.4.0-alpha.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/schemastery": "3.20.0",
-    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-modules": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.2",
+    "@deepseek-ai/cordis": "4.2.2-alpha.3",
+    "@deepseek-ai/schemastery": "3.20.2-alpha.3",
+    "@deepseek-ai/dsh-client-connection": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-modules": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-host-webserver": "0.4.0-alpha.1",
     "@types/node": "^22.20.0",
     "tsdown": "0.22.2",
     "typescript": "~5.7.2",

@@ -126,15 +126,15 @@
         maxDepth: 1
 
     - id: workflow-ptc
-      name: '@deepseek-ai/dsh-workflow-ptc'
+      name: '@ningbainb/dsh-desktop-compat/workflow-ptc'
       config:
         provider: spawn
 
     - id: tool-workflow
-      name: '@deepseek-ai/dsh-tool-workflow'
+      name: '@ningbainb/dsh-desktop-compat/tool-workflow'
 
     - id: tool-ralph
-      name: '@deepseek-ai/dsh-tool-ralph'
+      name: '@ningbainb/dsh-desktop-compat/tool-ralph'
       config:
         subagentProvider: spawn
         maxRounds: 64

@@ -7,8 +7,10 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
-import { boot, composeEntries, prepareProfilePatches, recomposeProfile } from '@deepseek-ai/dsh-app-boot'
-import { mergeDesktopPatch } from '../src/profile.mjs'
+import {
+  boot, composeEntries, evaluatePluginCompatibility, getDshRuntimeVersion, prepareProfilePatches, recomposeProfile,
+} from '@deepseek-ai/dsh-app-boot'
+import { mergeDesktopPatch, resolvePackageRoot, resolveRuntimePackages } from '../src/profile.mjs'
 import { adaptDesktopClientHmrPatches } from '../src/runtime-client-hmr.mjs'
 import { adaptRuntimeOptionalContextSafety } from '../src/runtime-optional-context-safety.mjs'
 
@@ -21,12 +23,30 @@ const patchesFor = (pollIntervalMs, disabled = true) => [
   { id: 'client-hmr', name: desktop, disabled, config: { pollIntervalMs } },
 ]
 
+test('the official boot preflight accepts every installed Desktop plugin without exemptions', async () => {
+  const appDir = join(import.meta.dirname, '..')
+  const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
+  const appManifest = join(appDir, 'package.json')
+  const version = (await readJson(appManifest)).dependencies['@deepseek-ai/dsh']
+  const { plugins, runtimeVersion } = await readJson(join(appDir, 'runtime-support/builtin-plugin-adaptation.json'))
+  const roots = resolveRuntimePackages()
+  assert.equal(getDshRuntimeVersion(), version)
+  assert.equal(runtimeVersion, version)
+  assert.ok(plugins.length > 0)
+  for (const { name } of plugins) {
+    const directory = roots.get(name) ?? resolvePackageRoot(name, [appManifest])
+    assert.ok(directory, `Missing installed plugin ${name}`)
+    const manifest = await readJson(join(directory, 'package.json'))
+    assert.equal(evaluatePluginCompatibility(manifest), undefined, `${name} rejected by DSH ${version}`)
+  }
+})
+
 test('installed ConfigEditor persists candidates and rollbacks before reconciling the Root Include', async () => {
   const require = createRequire(import.meta.url)
   const sdkRequire = createRequire(require.resolve('@deepseek-ai/dsh/package.json'))
   const source = await readFile(sdkRequire.resolve('@deepseek-ai/dsh-config-editor'), 'utf8')
-  if (['0.3.0-rc.1', '0.3.0-rc.2'].includes(sdkRequire('@deepseek-ai/dsh/package.json').version)) {
-    // The 0.3 RC series splits validation, locking and both reloads across three shared
+  if (['0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1'].includes(sdkRequire('@deepseek-ai/dsh/package.json').version)) {
+    // DSH 0.3 RC and 0.4 split validation, locking and both reloads across three shared
     // methods. Check the call path, not just the presence of each operation.
     const replace = source.indexOf('async replaceConfig(entry, change, requireActive)')
     const exclusive = source.indexOf('await this.exclusive(async () =>', replace)

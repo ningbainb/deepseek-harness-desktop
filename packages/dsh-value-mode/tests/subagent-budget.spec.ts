@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
-  createUserMessage, LlmAdapter, LlmRuntime, markAgentLoopRequest, ToolCallId,
+  createUserMessage, LlmAdapter, LlmAttemptId, LlmRuntime, markAgentLoopRequest, ToolCallId,
   type GenerateOptions, type LlmFailure, type StreamChunk, type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { ToolDispatchExecution, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -108,8 +108,10 @@ function fixture(limit = 1, path = ledgerPath()) {
   }
 
   function requestError(agent: Agent, turn: number, signal: AbortSignal, failure: LlmFailure) {
-    const payload = { agent, turn, step: 1, signal, provider: 'fixture', failure, retryPolicy: undefined }
-    return ctx.waterfall('agent/request-error', payload, async () => ({ kind: 'retry' }) as const)
+    const payload = { agent, turn, step: 1, signal, attemptId: LlmAttemptId('fixture-1'), startTime: 1, endTime: 2,
+      config: { provider: 'fixture', model: 'chosen' },
+      reason: { kind: 'error' as const, failure }, retryPolicy: undefined }
+    return ctx.waterfall('agent/request-finish', payload, async () => ({ kind: 'retry' }) as const)
   }
 
   function toolExecution(agent: Agent, name: string, signal: AbortSignal): ToolDispatchExecution {
@@ -336,7 +338,7 @@ describe('Value Mode delegated model request budget', () => {
     const partial = { type: 'text-delta', index: 0, text: 'Partial attempt' } as const
     f.respondWith([partial, { type: 'finish', reason: { kind: 'error', failure: providerFailure } }])
     const retry = vi.fn(async () => ({ kind: 'retry' }) as const)
-    f.ctx.on('agent/request-error', retry)
+    f.ctx.on('agent/request-finish', retry)
     expect(await f.stream(worker, signal)).toMatchObject([partial, { type: 'finish', reason: { kind: 'error', failure: providerFailure } }])
     expect(await f.requestError(worker, 1, signal, providerFailure)).toEqual({ kind: 'retry' })
     expect(await f.stream(worker, signal, { mark: false })).toHaveLength(2)

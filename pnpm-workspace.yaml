@@ -22,22 +22,25 @@ peerDependencyRules:
 # Desktop resolves the aggregate and Desktop-owned plugin fixes from this
 # workspace so the built bundles are the same ones the runtime loads.
 overrides:
-  '@deepseek-ai/cordis': '4.2.0'
-  '@deepseek-ai/cordis-plugin-group': '1.2.0'
-  '@deepseek-ai/cordis-plugin-hmr': '1.2.0'
-  '@deepseek-ai/cordis-plugin-include': '1.2.0'
-  '@deepseek-ai/cordis-plugin-loader': '1.2.0'
-  '@deepseek-ai/cordis-plugin-timer': '1.3.0'
+  '@deepseek-ai/cordis': '4.2.2-alpha.3'
+  '@deepseek-ai/cordis-plugin-group': '1.2.2-alpha.3'
+  '@deepseek-ai/cordis-plugin-hmr': '1.2.2-alpha.3'
+  '@deepseek-ai/cordis-plugin-include': '1.2.2-alpha.3'
+  '@deepseek-ai/cordis-plugin-loader': '1.2.2-alpha.3'
+  '@deepseek-ai/cordis-plugin-timer': '1.3.2-alpha.3'
   'dsh-builtin-browser>electron': '44.11.5'
   '@local/dsh-prompt-pilot>zod': '4.5.4'
-  'dsh-agent-plugins-market>@deepseek-ai/dsh-atomic-write': '0.3.0-rc.2'
-  'dsh-agent-plugins-market>@deepseek-ai/dsh-home-paths': '0.3.0-rc.2'
-  'dsh-agent-plugins-market>@deepseek-ai/dsh-hook-protocol': '0.3.0-rc.2'
-  'dsh-agent-plugins-market>@deepseek-ai/dsh-lsp': '0.3.0-rc.2'
-  'dsh-agent-plugins-market>@deepseek-ai/dsh-lsp-stdio': '0.3.0-rc.2'
-  'dsh-agent-plugins-market>@deepseek-ai/dsh-tool-lsp': '0.3.0-rc.2'
-  '@deepseek-ai/schemastery': '3.20.0'
-  '@deepseek-ai/dsh-client-ui-theme': '0.3.0-rc.2'
+  'dsh-agent-plugins-market>@deepseek-ai/dsh-atomic-write': '0.4.0-alpha.1'
+  'dsh-agent-plugins-market>@deepseek-ai/dsh-home-paths': '0.4.0-alpha.1'
+  'dsh-agent-plugins-market>@deepseek-ai/dsh-hook-protocol': '0.4.0-alpha.1'
+  'dsh-agent-plugins-market>@deepseek-ai/dsh-lsp': '0.4.0-alpha.1'
+  'dsh-agent-plugins-market>@deepseek-ai/dsh-lsp-stdio': '0.4.0-alpha.1'
+  'dsh-agent-plugins-market>@deepseek-ai/dsh-tool-lsp': '0.4.0-alpha.1'
+  '@deepseek-ai/schemastery': '3.20.2-alpha.3'
+  '@deepseek-ai/dsh-client-ui-theme': '0.4.0-alpha.1'
+  # Only the retired workflow leaf packages are kept. They share the active SDK.
+  '@deepseek-ai/dsh-workflow-ptc>@deepseek-ai/dsh-brand': '0.4.0-alpha.1'
+  '@deepseek-ai/dsh-workflow-ptc>@deepseek-ai/dsh-util-values': '0.4.0-alpha.1'
   # DSH projection contracts expose Zod types across package boundaries. Keep
   # the compatible ^4.4.3 range on one reviewed identity instead of allowing a
   # later registry publish to split plugin and Runtime type identities.
@@ -77,6 +80,12 @@ overrides:
 # still listed only as devDependencies. Extend the effective manifests so a
 # strict pnpm install and the packaged Desktop both retain those modules.
 packageExtensions:
+  '@deepseek-ai/dsh-workflow-ptc@0.3.0-rc.2':
+    dependencies:
+      '@deepseek-ai/dsh-workflow': '0.3.0-rc.2'
+  '@deepseek-ai/dsh-tool-workflow@0.3.0-rc.2':
+    dependencies:
+      '@deepseek-ai/dsh-workflow': '0.3.0-rc.2'
   # Verified against the published alpha.2 tarballs and the upstream dsh-web
   # alpha branch: these emitted imports are absent from their NPM manifests.
   '@deepseek-ai/dsh-client-store@0.1.6-alpha.2':
@@ -386,6 +395,45 @@ packageExtensions:
     dependencies:
       commander: '^15.0.0'
 
+  # Published 0.4 clients expose browser dependencies as development dependencies.
+  '@deepseek-ai/dsh-client-store@0.4.0-alpha.1':
+    dependencies:
+      immer: '^10.1.1'
+      zustand: '~4.5.7'
+
+  '@deepseek-ai/dsh-client-ui-primitives@0.4.0-alpha.1':
+    dependencies:
+      '@shikijs/langs': '^4.4.3'
+      '@deepseek-ai/dsh-client-store': '0.4.0-alpha.1'
+      '@deepseek-ai/dsh-util-code-language': '0.4.0-alpha.1'
+      '@deepseek-ai/dsh-util-file-drag': '0.4.0-alpha.1'
+      '@deepseek-ai/dsh-util-workspace-path': '0.4.0-alpha.1'
+      anser: '^2.3.5'
+      clsx: '^2.0.0'
+      diff: '^9.0.0'
+      katex: '^0.18.7'
+      mdast-util-from-markdown: '^2.1.0'
+      mdast-util-gfm: '^3.1.0'
+      mdast-util-math: '^3.0.0'
+      micromark-core-commonmark: '^2.0.3'
+      micromark-extension-gfm: '^3.0.0'
+      micromark-extension-math: '^3.1.0'
+      micromark-factory-space: '^2.0.1'
+      micromark-util-character: '^2.1.1'
+      micromark-util-classify-character: '^2.0.1'
+      micromark-util-decode-string: '^2.0.1'
+      micromark-util-sanitize-uri: '^2.0.1'
+      micromark-util-symbol: '^2.0.1'
+      shiki: '^4.4.3'
+      simple-icons: '16.31.0'
+    peerDependencies:
+      react: '^19.3.1'
+      react-dom: '^19.3.1'
+
+  '@deepseek-ai/dsh-cmdline@0.4.0-alpha.1':
+    dependencies:
+      commander: '^15.0.0'
+
 allowBuilds:
   # The cloudflared postinstall downloads the platform binary (the auto-tunnel
   # feature ships its own tunnel client — users install nothing).
@@ -411,15 +459,15 @@ allowBuilds:
   tesseract.js: false
 
 minimumReleaseAgeExclude:
-  # Exact official runtime libraries paired with DSH 0.3.0-rc.1.
-  - '@deepseek-ai/cordis-plugin-group@1.2.0'
-  - '@deepseek-ai/cordis-plugin-hmr@1.2.0'
-  - '@deepseek-ai/cordis-plugin-include@1.2.0'
-  - '@deepseek-ai/cordis-plugin-loader@1.2.0'
-  - '@deepseek-ai/cordis-plugin-timer@1.3.0'
-  - '@deepseek-ai/cordis@4.2.0'
-  - '@deepseek-ai/cosmokit@1.10.0'
-  - '@deepseek-ai/schemastery@3.20.0'
+  # Exact official runtime libraries paired with DSH 0.4.0-alpha.1.
+  - '@deepseek-ai/cordis-plugin-group@1.2.2-alpha.3'
+  - '@deepseek-ai/cordis-plugin-hmr@1.2.2-alpha.3'
+  - '@deepseek-ai/cordis-plugin-include@1.2.2-alpha.3'
+  - '@deepseek-ai/cordis-plugin-loader@1.2.2-alpha.3'
+  - '@deepseek-ai/cordis-plugin-timer@1.3.2-alpha.3'
+  - '@deepseek-ai/cordis@4.2.2-alpha.3'
+  - '@deepseek-ai/cosmokit@1.10.2-alpha.3'
+  - '@deepseek-ai/schemastery@3.20.2-alpha.3'
   # Exact official cohort selected for Desktop 5.2.0 compatibility evaluation.
   - '@deepseek-ai/dsh@0.1.1-rc.1 || 0.1.5-alpha.1 || 0.1.5-rc.1 || 0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.1-rc.4 || 0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2'
   - '@deepseek-ai/dsh-agent@0.1.1-rc.1 || 0.1.5-alpha.1 || 0.1.5-rc.1 || 0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.1-rc.4 || 0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2'
@@ -900,8 +948,10 @@ patchedDependencies:
   '@linxin666/dsh-usage@0.4.10': patches/@linxin666__dsh-usage@0.4.10.patch
   '@local/dsh-prompt-pilot@1.2.3': patches/@local__dsh-prompt-pilot@1.2.3.patch
   'dsh-dafeiyu-pet@0.2.0': patches/dsh-dafeiyu-pet@0.2.0.patch
+  'dsh-builtin-browser@0.4.14': patches/dsh-builtin-browser@0.4.14.patch
   'dsh-agent-plugins-market@0.11.1': patches/dsh-agent-plugins-market@0.11.1.patch
   '@linxin666/dsh-chat-recovery@0.3.5': patches/@linxin666__dsh-chat-recovery@0.3.5.patch
+  '@linxin666/dsh-liangshen@0.4.4': patches/@linxin666__dsh-liangshen@0.4.4.patch
   'dsh-better-sidebar@0.24.1': patches/dsh-better-sidebar@0.24.1.patch
   '@linxin666/dsh-client-ui-community-plugins@0.4.4': patches/@linxin666__dsh-client-ui-community-plugins@0.4.4.patch
   '@linxin666/dsh-client-ui-model-capabilities@0.4.4': patches/@linxin666__dsh-client-ui-model-capabilities@0.4.4.patch

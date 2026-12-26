@@ -2,9 +2,9 @@
 
 Authoritative Desktop version: 8.0.4.
 
-Stable DSH package version: 0.3.0-rc.2.
+Stable DSH package version: 0.4.0-alpha.1.
 
-Lockfile SHA-256: `3ff573fccbf5a3ce9267463a9b74b5ebacd2c78809407005b98f29849b48d1ba`.
+Lockfile SHA-256: `1ca7133727bea9202db90b1262ad6ca8b5d7353c60f97083891d8eb5a11ee33f`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 498 |
 | public-experimental | 232 |
-| compatibility-patch | 143 |
+| compatibility-patch | 145 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -286,6 +286,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/routine-model-budget.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/routine-model-budget.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/routine-tool-boundary.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-data | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
@@ -311,6 +312,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/watch-rule-store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workflow-compat/context.mjs | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-agent-default-model | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workflow-triggers.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
@@ -1164,11 +1166,11 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/profile-asar-resolution.test.mjs | 2 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 17 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 11 | profileDir |
-| profile-home | apps/dsh-desktop/test/profile.test.mjs | 5 | DSH_HOME |
-| profile-home | apps/dsh-desktop/test/profile.test.mjs | 87 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/profile.test.mjs | 6 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/profile.test.mjs | 89 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/profile.test.mjs | 155 | profileDir |
-| profile-home | apps/dsh-desktop/test/profile.test.mjs | 8 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/profile.test.mjs | 17 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/test/profile.test.mjs | 10 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/profile.test.mjs | 18 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 4 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 15 | profileDir |
 | profile-home | apps/dsh-desktop/test/qqbot.test.mjs | 21 | profileDir |
@@ -1191,6 +1193,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 2 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 4 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 6 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-profile-composition.test.mjs | 2 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/runtime-provider.test.mjs | 5 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-readiness.test.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/runtime-sdk-cohort.test.mjs | 1 | DSH_HOME |
@@ -1501,8 +1504,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | slot | packages/nbfast/src/client/index.ts | 1 | web-ui.plugin.item |
 | slot | packages/skins/skin-center/src/client/index.ts | 1 | settings.section |
 | slot | packages/skins/skin-center/src/client/index.ts | 1 | web-ui.plugin.item |
-| workspace | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 3 | create |
-| workspace | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 1 | list |
+| workspace | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 1 | create |
 | workspace | gallery/bundles.js | 2 | list |
 | workspace | packages/dsh-checkpoints/src/host/service.ts | 1 | list |
 | workspace | packages/dsh-local-search/src/host/service.ts | 3 | list |

@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './workspace-directory.ts'
 import { DESKTOP_PROFILE_NAME, desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { createHmac, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises'
@@ -43,7 +44,8 @@ export function verifiedPlayScope(ctx: Context, owner: { principalId: string; so
   const workspace = matches[0]!
   const authority = ctx.get('userScope' as never, false) as unknown as { canAccess(scope: unknown, resource: unknown): { allowed: boolean } }
   if (!authority?.canAccess(owner, { kind: 'workspace', workspaceId: String(workspace.id) }).allowed) return
-  return playDigest(String(sessionId), owner.principalId, String(workspace.id), workspace.path)
+  const path = workspaceDirectory(ctx.workspaceRegistry, workspace)
+  if (path) return playDigest(String(sessionId), owner.principalId, String(workspace.id), path)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

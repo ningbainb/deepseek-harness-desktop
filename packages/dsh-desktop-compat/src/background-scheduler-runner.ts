@@ -22,6 +22,8 @@ import type { SessionTitleService } from '@deepseek-ai/dsh-session-title'
 import type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { manageQueuedTurnsExplicitly, recoverQueuedTurns } from './recovery.ts'
 import { isRoutineModelBudgetFailure, type TrackRoutineModelBudget } from './routine-model-budget.ts'
+import { availableWorkspaceDirectory } from './available-workspace-directory.ts'
+import { installRoutineToolBoundary } from './routine-tool-boundary.ts'
 import {
   canHostSchedulerOwnTask,
   effectiveScheduledTaskIsolation,
@@ -393,9 +395,8 @@ async function resolveScheduledWorkspace(
   }
   if (project === undefined) return undefined
   const workspace = options.workspaceRegistry.get(project.workspaceId as WorkspaceId)
-  return workspace !== undefined && await workspace.status() === 'ok'
-    ? { id: project.workspaceId, path: workspace.path }
-    : undefined
+  const path = await availableWorkspaceDirectory(options.workspaceRegistry, workspace)
+  return path ? { id: project.workspaceId, path } : undefined
 }
 
 /**
@@ -573,16 +574,12 @@ export function createDesktopTaskBoardHostScheduleRunner(
           // selection listeners and unwinds them with the handle lifecycle.
           // The SDK owns durable selection; agentOptions supplies the route.
           installModelSelection(agentCtx)
-          if (personal) {
-            const reason = 'Personal routines can generate text and cannot run tools.'
-            agentCtx.tools.restrict({ allow: [] })
-            agentCtx.tools.guard(() => reason)
-            agentCtx.on('tools/pre-execute', async () => ({ kind: 'deny', reason }), { prepend: true })
-          }
+          if (personal) installRoutineToolBoundary(agentCtx)
           if (releaseRoutineBudget !== undefined) {
             // A provider's always-retry policy must stop at an accounting denial.
-            agentCtx.on('agent/request-error', async ({ failure }, next) =>
-              isRoutineModelBudgetFailure(failure.code) ? undefined : next(), { prepend: true })
+            agentCtx.on('agent/request-finish', async ({ reason }, next) =>
+              (reason.kind === 'error' || reason.kind === 'aborted') && isRoutineModelBudgetFailure(reason.failure.code)
+                ? undefined : next(), { prepend: true })
           }
           // Reject before publication so the SDK can unwind with the original inbox intact.
           return { commit: () => assertReadyToSubmit(agent) }

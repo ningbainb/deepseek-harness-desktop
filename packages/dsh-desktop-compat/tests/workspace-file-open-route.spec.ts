@@ -84,6 +84,32 @@ async function drive(
 }
 
 describe('Desktop workspace native-open authority', () => {
+  it('resolves the current 0.4 environment and never falls back to an obsolete path', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'desktop-environment-open-')))
+    const old = join(root, 'former')
+    const environment = { defaultEnvironmentId: 'env-1', path: old }
+    let current: string | undefined = root
+    const registry = {
+      resolveByPath: async () => environment,
+      environments: { mainDirectory(id: string) {
+        if (id !== 'env-1' || !current) throw new Error('Environment missing')
+        return current
+      } },
+    }
+    try {
+      await mkdir(old)
+      for (const directory of [root, old]) await writeFile(join(directory, 'note.txt'), 'fixture')
+      const open = (directory: string) => resolveDesktopWorkspaceFileOpenTarget(registry, { root: directory, path: 'note.txt' })
+      expect(await open(root)).toEqual({ ok: true, value: { path: join(root, 'note.txt') } })
+      expect((await open(old)).ok).toBe(false)
+      current = old
+      expect((await open(root)).ok).toBe(false)
+      expect((await open(old)).ok).toBe(true)
+      current = undefined
+      expect((await open(old)).ok).toBe(false)
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   it('accepts only the opaque per-runtime capability token shape', () => {
     expect(isDesktopWorkspaceFileOpenToken(CAPABILITY_TOKEN)).toBe(true)
     for (const value of ['', 'short', `${CAPABILITY_TOKEN}=`, 'a'.repeat(42), 'a'.repeat(44), 'a'.repeat(42) + '*']) {

@@ -16,6 +16,7 @@ import { metadataText, normalizeMarkdown } from './host/normalize.ts'
 import { fetchPublicHtml, parsePublicUrl } from './host/web-fetch.ts'
 import { runParseWorker } from './host/worker.ts'
 import { openWorkspaceDocument } from './host/workspace.ts'
+import { workspaceDirectory } from './host/workspace-directory.ts'
 
 export { inspectDocument, readDocument } from './host/document.ts'
 export type { DocumentMetadata, DocumentResult, ReadOptions } from './core/types.ts'
@@ -70,11 +71,14 @@ function admittedWorkspace(ctx: Context, session: OrganizerSession) {
   if (!scope || !userScope.canAccess(scope, { kind: 'session', sessionId }).allowed) {
     throw new Error('Document access requires an authorized session.')
   }
-  const workspace = ctx.get('workspaceRegistry')?.list().find(item => item.sessionIds.includes(session.id))
-  if (!workspace || !userScope.canAccess(scope, { kind: 'workspace', workspaceId: workspace.id as unknown as WorkspaceId }).allowed) {
+  const registry = ctx.get('workspaceRegistry')
+  const matches = registry?.list().filter(item => item.sessionIds.includes(session.id))
+  const workspace = matches?.length === 1 ? matches[0] : undefined
+  const path = workspaceDirectory(registry, workspace)
+  if (!workspace || !path || !userScope.canAccess(scope, { kind: 'workspace', workspaceId: workspace.id as unknown as WorkspaceId }).allowed) {
     throw new Error('Document access requires an authorized workspace.')
   }
-  return { scope, workspace, sessionId, userScope }
+  return { scope, workspace: { id: workspace.id, path }, sessionId, userScope }
 }
 
 function scopedWorkspace(ctx: Context, exec: ToolRunContext): string {

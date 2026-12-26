@@ -65,6 +65,30 @@ test('DSHSessionBridge validates directory and imports legitimate session with s
   )
 })
 
+test('an import retry uses the owning 0.4 workspace when two environments start in the same directory', async () => {
+  const attached = []
+  const session = { id: 'imported-session', header: { cwd: process.cwd() } }
+  class Workspace {
+    constructor(id) { this.id = id }
+    get defaultEnvironmentId() { return this.id + '-env' }
+    async attachSession(id) { attached.push([this.id, id]) }
+  }
+  const owner = new Workspace('original')
+  const workspaceRegistry = {
+    environments: { mainDirectory: () => process.cwd() },
+    findByMainDirectory: async () => [new Workspace('other'), owner],
+    resolveBySession: id => id === session.id ? owner : undefined,
+  }
+  const hostContext = { workspaceRegistry, sessions: { get: () => session, flush: async () => {} } }
+  const bridge = new DSHSessionBridge({ hostContext })
+  const result = await bridge.importConversationSession({
+    projectCwd: process.cwd(), conversation: { events: [] }, sessionId: session.id,
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.workspaceId, owner.id)
+  assert.deepEqual(attached, [[owner.id, session.id]])
+})
+
 test('DSHSessionBridge detaches a prepared import session after the durability flush', async () => {
   const codexFixture = fileURLToPath(new URL('../fixtures/codex/sanitized-rollout.jsonl', import.meta.url))
   const conversation = await new CodexAdapter().readConversation(codexFixture)

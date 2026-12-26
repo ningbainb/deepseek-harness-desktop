@@ -7,6 +7,7 @@
  * @module dsh-aionui-panel/host/gate
  */
 
+import { workspaceDirectory } from './workspace-directory.ts'
 import { realpath } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -65,7 +66,8 @@ export function createWorkspaceGate(ctx: Context): WorkspaceGate {
     }
     const workspaces = ctx.workspaceRegistry.list()
     for (const workspace of workspaces) {
-      if (isPathInside(workspace.path, canonical)) {
+      const root = workspaceDirectory(ctx.workspaceRegistry, workspace)
+      if (root && isPathInside(root, canonical)) {
         return { ok: true, canonical }
       }
     }

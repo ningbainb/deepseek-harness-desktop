@@ -8,12 +8,12 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 8.0.4 pins the official 0.3.0 RC2 core', () => {
+test('Desktop 8.0.4 pins the official 0.4.0 alpha 1 core', () => {
   assert.equal(manifest.version, '8.0.4')
   assert.equal(rootManifest.version, manifest.version)
-  assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.3.0-rc.2')
-  assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.3.0-rc.2')
-  assert.equal(manifest.dependencies['@deepseek-ai/cordis'], '4.2.0')
+  assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.4.0-alpha.1')
+  assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.4.0-alpha.1')
+  assert.equal(manifest.dependencies['@deepseek-ai/cordis'], '4.2.2-alpha.3')
 })
 
 test('the 6.0 upgrade guide pairs its topics by locale and retains the 5.7 privacy guide', () => {

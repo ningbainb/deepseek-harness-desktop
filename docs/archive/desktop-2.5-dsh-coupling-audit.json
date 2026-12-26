@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "desktopVersion": "8.0.4",
-  "upstreamVersion": "0.3.0-rc.2",
-  "lockfileSha256": "3ff573fccbf5a3ce9267463a9b74b5ebacd2c78809407005b98f29849b48d1ba",
+  "upstreamVersion": "0.4.0-alpha.1",
+  "lockfileSha256": "1ca7133727bea9202db90b1262ad6ca8b5d7353c60f97083891d8eb5a11ee33f",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -2430,6 +2430,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/routine-tool-boundary.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
@@ -2647,6 +2656,15 @@
     },
     {
       "path": "packages/dsh-desktop-compat/src/web-change-watch-tool.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/workflow-compat/context.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
       "typeOnly": false,
@@ -9443,13 +9461,13 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "operation": "DSH_HOME",
-      "count": 5
+      "count": 6
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "operation": "ensureDesktopProfile",
-      "count": 87
+      "count": 89
     },
     {
       "category": "profile-home",
@@ -9461,13 +9479,13 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "operation": "resolveDshCliPath",
-      "count": 8
+      "count": 10
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "operation": "resolveRuntimePackages",
-      "count": 17
+      "count": 18
     },
     {
       "category": "profile-home",
@@ -9600,6 +9618,12 @@
       "path": "apps/dsh-desktop/test/runtime-permission-presets.test.mjs",
       "operation": "profileDir",
       "count": 6
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/runtime-profile-composition.test.mjs",
+      "operation": "resolveRuntimePackages",
+      "count": 2
     },
     {
       "category": "profile-home",
@@ -11465,12 +11489,6 @@
       "category": "workspace",
       "path": "apps/dsh-desktop/src/conversation-import/session-bridge.mjs",
       "operation": "create",
-      "count": 3
-    },
-    {
-      "category": "workspace",
-      "path": "apps/dsh-desktop/src/conversation-import/session-bridge.mjs",
-      "operation": "list",
       "count": 1
     },
     {

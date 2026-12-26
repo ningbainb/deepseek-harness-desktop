@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { getHostService } from "../../core/host-types.js";
+import { workspaceDirectory } from "../workspace-directory.js";
 export class ImWorkspaceUnavailableError extends Error {
     constructor() {
         super('没有可用的已登记工作区。请在桌面端检查工作区和访问权限。');
@@ -39,8 +40,11 @@ export function admitWorkspace(ctx, requested) {
         const workspaceId = workspace.id;
         if (!service.canAccess(scope, { kind: 'workspace', workspaceId }).allowed)
             continue;
-        const path = canonicalDirectory(workspace.path);
-        if (path && relative(path, resolve(workspace.path)) === '' && (!requestedPath || relative(path, requestedPath) === ''))
+        const root = workspaceDirectory(registry, workspace);
+        if (!root)
+            continue;
+        const path = canonicalDirectory(root);
+        if (path && relative(path, resolve(root)) === '' && (!requestedPath || relative(path, requestedPath) === ''))
             return { path, scope, service };
     }
     throw new ImWorkspaceUnavailableError();

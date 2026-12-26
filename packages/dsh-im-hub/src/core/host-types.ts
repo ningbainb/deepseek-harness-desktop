@@ -70,11 +70,13 @@ export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unava
 export interface WorkspaceInfoLike {
   id: string
   title?: string
-  path: string
+  path?: string
+  defaultEnvironmentId?: string
 }
 
 export interface WorkspaceRegistryLike {
   list?: () => ReadonlyArray<WorkspaceInfoLike>
+  environments?: { mainDirectory(id: string): string }
 }
 
 export interface UserScopeServiceLike {

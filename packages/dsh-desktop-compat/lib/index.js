@@ -1,4 +1,5 @@
 import { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, manageQueuedTurnsExplicitly, normalizeCancellationDecision, recoverQueuedTurns } from "./recovery.js";
+import { n as availableWorkspaceDirectory, r as workspaceDirectory, t as attachProjectSession } from "./available-workspace-directory-1axEdSYN.js";
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, ENCRYPTED_SYNC_SCOPE_PATH, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath } from "./workspace-file-open-policy.js";
 import { createRequire } from "node:module";
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
@@ -9,8 +10,8 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { ToolCompositionError, ToolNotFoundError, ToolRegistryUnavailableError, defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { FileLockError, withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { Service, symbols } from "@deepseek-ai/cordis";
@@ -318,6 +319,26 @@ function installTaskRunModelMetering(ctx, resolve, tariffForRequest) {
 	}, { global: true });
 }
 //#endregion
+//#region src/routine-tool-boundary.ts
+/** Apply only to the individual agent running an approved text-only routine. */
+function installRoutineToolBoundary(agentCtx) {
+	const reason = "Personal routines can generate text and cannot run tools.";
+	agentCtx.tools.restrict({ allow: [] });
+	agentCtx.tools.setHosts?.({
+		get: () => void 0,
+		getAll: () => [],
+		include: () => () => {},
+		register: () => {
+			throw new Error(reason);
+		}
+	});
+	agentCtx.tools.guard(() => reason);
+	agentCtx.on("tools/pre-execute", async () => ({
+		kind: "deny",
+		reason
+	}), { prepend: true });
+}
+//#endregion
 //#region src/background-scheduler-runner.ts
 /**
 * Desktop-owned Task Board runner for the durable Host scheduler.
@@ -545,9 +566,10 @@ async function resolveScheduledWorkspace(input, options) {
 	if (task.personalRoutineOwner !== void 0) return options.personalWorkspace?.(task.personalRoutineOwner);
 	if (project === void 0) return void 0;
 	const workspace = options.workspaceRegistry.get(project.workspaceId);
-	return workspace !== void 0 && await workspace.status() === "ok" ? {
+	const path = await availableWorkspaceDirectory(options.workspaceRegistry, workspace);
+	return path ? {
 		id: project.workspaceId,
-		path: workspace.path
+		path
 	} : void 0;
 }
 /**
@@ -692,16 +714,8 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 				const setup = (agentCtx, agent) => {
 					manageQueuedTurnsExplicitly(agent);
 					installModelSelection(agentCtx);
-					if (personal) {
-						const reason = "Personal routines can generate text and cannot run tools.";
-						agentCtx.tools.restrict({ allow: [] });
-						agentCtx.tools.guard(() => reason);
-						agentCtx.on("tools/pre-execute", async () => ({
-							kind: "deny",
-							reason
-						}), { prepend: true });
-					}
-					if (releaseRoutineBudget !== void 0) agentCtx.on("agent/request-error", async ({ failure }, next) => isRoutineModelBudgetFailure(failure.code) ? void 0 : next(), { prepend: true });
+					if (personal) installRoutineToolBoundary(agentCtx);
+					if (releaseRoutineBudget !== void 0) agentCtx.on("agent/request-finish", async ({ reason }, next) => (reason.kind === "error" || reason.kind === "aborted") && isRoutineModelBudgetFailure(reason.failure.code) ? void 0 : next(), { prepend: true });
 					return { commit: () => assertReadyToSubmit(agent) };
 				};
 				handle = previous ? await options.agents.resume({
@@ -1565,10 +1579,14 @@ function createPersonalRoutineWorkspaceResolver(ctx) {
 			lstat(folder)
 		]);
 		if (!stat.isDirectory() || relative(homePath, folderPath) !== join("personal-routines", key)) return void 0;
-		const workspace = ctx.workspaceRegistry.list().find((workspace) => relative(workspace.path, folderPath) === "") ?? await ctx.workspaceRegistry.create(folderPath, "Personal routines");
-		return await workspace.status() === "ok" ? {
+		const workspace = ctx.workspaceRegistry.list().find((workspace) => {
+			const path = workspaceDirectory(ctx.workspaceRegistry, workspace);
+			return path !== void 0 && relative(path, folderPath) === "";
+		}) ?? await ctx.workspaceRegistry.create(folderPath, "Personal routines");
+		const path = await availableWorkspaceDirectory(ctx.workspaceRegistry, workspace);
+		return path && relative(path, folderPath) === "" ? {
 			id: String(workspace.id),
-			path: workspace.path
+			path
 		} : void 0;
 	};
 }
@@ -1666,7 +1684,7 @@ function registerFolderWatcher(ctx) {
 	const rules = new FolderWatchRules(join(desktopProfileDirectory(process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile), "state", "task-board", "folder-watch.json"), async (owner, workspaceId) => {
 		if (!desktopWorkspaceAllowed(ctx, owner, workspaceId)) return void 0;
 		const workspace = ctx.workspaceRegistry.get(workspaceId);
-		return workspace !== void 0 && await workspace.status() === "ok" ? workspace.path : void 0;
+		return availableWorkspaceDirectory(ctx.workspaceRegistry, workspace);
 	}, {
 		subscribe: (root, change, fault) => nativeWorkspaceWatch.subscribe(root, change, fault),
 		subscribeState: stateWatch.subscribe.bind(stateWatch),
@@ -5206,9 +5224,15 @@ async function importConversationIntoHost(ctx, request, requirePersistence = fal
 	} catch {
 		return failure$1("invalid-project", "projectCwd does not exist or is unavailable");
 	}
+	const requestedSessionId = request.sessionId === void 0 ? void 0 : SessionId(request.sessionId);
 	let workspace;
 	try {
-		workspace = await ctx.workspaceRegistry.create(canonicalCwd, basename(canonicalCwd) || "Workspace");
+		const owner = requestedSessionId === void 0 ? void 0 : ctx.workspaceRegistry.resolveBySession?.(requestedSessionId);
+		if (owner) {
+			const directory = await availableWorkspaceDirectory(ctx.workspaceRegistry, owner);
+			if (!directory || relative(directory, canonicalCwd) !== "") return failure$1("session-conflict", "requested session belongs to a different project directory");
+		}
+		workspace = owner ?? await ctx.workspaceRegistry.create(canonicalCwd, basename(canonicalCwd) || "Workspace");
 	} catch (error) {
 		return failure$1("workspace-create-failed", error instanceof Error ? error.message : String(error));
 	}
@@ -5217,7 +5241,6 @@ async function importConversationIntoHost(ctx, request, requirePersistence = fal
 	let detachSession;
 	let session;
 	try {
-		const requestedSessionId = request.sessionId === void 0 ? void 0 : SessionId(request.sessionId);
 		const options = {
 			seed: request.seed,
 			meta: {
@@ -5262,7 +5285,7 @@ async function importConversationIntoHost(ctx, request, requirePersistence = fal
 			} finally {
 				await reader.close();
 			}
-			await workspace.attachSession(id);
+			await attachProjectSession(ctx.workspaceRegistry, workspace, id, canonicalCwd);
 			return {
 				ok: true,
 				workspaceId: String(workspace.id),
@@ -5281,7 +5304,7 @@ async function importConversationIntoHost(ctx, request, requirePersistence = fal
 			if ("messageProjections" in ctx.sessions) {
 				const id = requestedSessionId ?? SessionId(randomUUID());
 				const published = await publishImport(ctx, id, options, effectiveTitle);
-				await workspace.attachSession(id);
+				await attachProjectSession(ctx.workspaceRegistry, workspace, id, canonicalCwd);
 				return {
 					ok: true,
 					workspaceId: String(workspace.id),
@@ -5297,7 +5320,7 @@ async function importConversationIntoHost(ctx, request, requirePersistence = fal
 			detachSession = created.detach;
 		}
 		persistedTitle = persistSessionTitle(ctx, session, effectiveTitle);
-		await workspace.attachSession(session.id);
+		await attachProjectSession(ctx.workspaceRegistry, workspace, session.id, session.header.cwd);
 		await ctx.sessions.flush(session);
 		if (detachSession) {
 			await Promise.resolve(detachSession());
@@ -5404,12 +5427,13 @@ async function resolveDesktopWorkspaceFileOpenTarget(workspaceRegistry, request)
 	} catch {
 		return failure("workspace-unknown", "workspace root is not registered");
 	}
-	if (workspace === void 0) return failure("workspace-unknown", "workspace root is not registered");
+	const registeredRoot = workspaceDirectory(workspaceRegistry, workspace);
+	if (!registeredRoot) return failure("workspace-unknown", "workspace root is not registered");
 	let requestedRoot;
 	let root;
 	try {
 		requestedRoot = await realpath(normalizedRequest.root);
-		root = await realpath(workspace.path);
+		root = await realpath(registeredRoot);
 	} catch {
 		return failure("workspace-unknown", "workspace root is unavailable");
 	}
@@ -5432,6 +5456,7 @@ async function resolveDesktopWorkspaceFileOpenTarget(workspaceRegistry, request)
 	if (info.isDirectory()) return failure("is-directory", "workspace target is a directory");
 	if (!info.isFile()) return failure("external-open-denied", "only regular files may be opened");
 	if (!isSafeDesktopWorkspaceFileOpenPath(target)) return failure("external-open-denied", "workspace file type is not allowed for native opening");
+	if (workspaceDirectory(workspaceRegistry, workspace) !== registeredRoot) return failure("workspace-unknown", "workspace root has changed");
 	return {
 		ok: true,
 		value: { path: target }
@@ -7120,7 +7145,8 @@ function verifiedPlayScope(ctx, owner, sessionId) {
 		kind: "workspace",
 		workspaceId: String(workspace.id)
 	}).allowed) return;
-	return playDigest(String(sessionId), owner.principalId, String(workspace.id), workspace.path);
+	const path = workspaceDirectory(ctx.workspaceRegistry, workspace);
+	if (path) return playDigest(String(sessionId), owner.principalId, String(workspace.id), path);
 }
 function isRecord(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -13772,7 +13798,7 @@ function createDesktopSkillDistillationSource({ sessionQuery, sessions, workspac
 	const workspaceFor = (input) => {
 		const memberships = workspaceRegistry.list().filter((item) => item.sessionIds.some((id) => id === input.sessionId));
 		const workspace = memberships[0];
-		if (memberships.length === 1 && workspace?.id === input.workspaceId && isAbsolute(workspace.path)) return workspace.path;
+		if (memberships.length === 1 && workspace?.id === input.workspaceId) return workspaceDirectory(workspaceRegistry, workspace);
 	};
 	return { async read(input, signal) {
 		try {
@@ -15000,7 +15026,10 @@ function registerPilotWorkflowRuntime(ctx) {
 	const getWorkspaces = () => {
 		try {
 			const registry = ctx.get("workspaceRegistry", false);
-			return typeof registry?.list === "function" ? registry.list() : [];
+			return registry?.list().flatMap((workspace) => {
+				const path = workspaceDirectory(registry, workspace);
+				return path ? [{ path }] : [];
+			}) ?? [];
 		} catch {
 			return [];
 		}
@@ -15131,7 +15160,7 @@ function registerPilotWorkflowRuntime(ctx) {
 						};
 						return next();
 					}, { prepend: true });
-					agentCtx.on("agent/request-error", async ({ failure }, next) => failure.code === "PILOT_WORKFLOW_REQUEST_CAP" ? void 0 : next(), { prepend: true });
+					agentCtx.on("agent/request-finish", async ({ reason }, next) => (reason.kind === "error" || reason.kind === "aborted") && reason.failure.code === "PILOT_WORKFLOW_REQUEST_CAP" ? void 0 : next(), { prepend: true });
 				}
 			});
 			if (disposed || run.revoked) return;
@@ -16582,18 +16611,19 @@ function installLoopGuard(ctx) {
 }
 //#endregion
 //#region src/model-retry-guard.ts
+const routeChanged = "模型已切换，已停止旧模型的自动重试。请确认新模型后点击重试。";
 function changed(agent, route) {
 	const current = agent.model.current();
 	return current != null && (current.provider !== route.provider || current.model !== route.model);
 }
-/** RC2 freezes the route per step. Never replay a failed step on a stale
+/** The SDK freezes the route per step. Never replay a failed step on a stale
 * route, or silently resubmit its input to a different provider. */
 function installModelRetryGuard(ctx) {
 	const routes = /* @__PURE__ */ new WeakMap();
 	ctx.on("agent/request", async ({ agent, turn, step, signal }, next) => {
 		const prior = routes.get(agent);
 		const request = await next();
-		if (prior?.turn === turn && prior.step === step && changed(agent, prior)) throw new Error("模型已切换，已停止旧模型的自动重试。请确认新模型后点击重试。");
+		if (prior?.turn === turn && prior.step === step && (changed(agent, prior) || request.provider !== prior.provider || request.model !== prior.model)) throw new Error(routeChanged);
 		if (!signal.aborted) routes.set(agent, {
 			turn,
 			step,
@@ -16602,13 +16632,28 @@ function installModelRetryGuard(ctx) {
 		});
 		return request;
 	}, { prepend: true });
-	ctx.on("agent/request-error", async ({ agent, turn, step, provider, signal }, next) => {
+	ctx.on("agent/request-finish", async ({ agent, turn, step, config, signal }, next) => {
 		const route = routes.get(agent);
-		if (!route || route.turn !== turn || route.step !== step || route.provider !== provider) return next();
+		if (!route || route.turn !== turn || route.step !== step) return next();
+		if (route.provider !== config.provider || route.model !== config.model) return;
 		const stale = () => signal.aborted || routes.get(agent) !== route || changed(agent, route);
 		if (stale()) return;
 		const decision = await next();
-		return decision?.kind === "retry" && stale() ? void 0 : decision;
+		if (decision?.kind !== "retry") return decision;
+		if (stale()) return;
+		if (!decision.beforeResend) return decision;
+		const assertCurrent = () => {
+			signal.throwIfAborted();
+			if (stale()) throw new Error(routeChanged);
+		};
+		return {
+			...decision,
+			beforeResend: async () => {
+				assertCurrent();
+				await decision.beforeResend?.();
+				assertCurrent();
+			}
+		};
 	}, { prepend: true });
 }
 //#endregion
@@ -16791,7 +16836,8 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		appliesTo: [
 			"0.2.0-rc.2",
 			"0.3.0-rc.1",
-			"0.3.0-rc.2"
+			"0.3.0-rc.2",
+			"0.4.0-alpha.1"
 		],
 		upstreamReference: "@deepseek-ai/dsh-session session/event and SessionStore.flush with @deepseek-ai/dsh-session-projection-cache write",
 		owner: "desktop-platform",
@@ -16805,7 +16851,8 @@ const DESKTOP_COMPAT_PATCHES = validateCompatPatchRegistry([
 		appliesTo: [
 			"0.2.0-rc.2",
 			"0.3.0-rc.1",
-			"0.3.0-rc.2"
+			"0.3.0-rc.2",
+			"0.4.0-alpha.1"
 		],
 		upstreamReference: "@deepseek-ai/dsh-session-projection getProjectionsFromCache and getProjections over a validated read-only log, then @deepseek-ai/dsh-session-projection-cache write",
 		owner: "desktop-platform",

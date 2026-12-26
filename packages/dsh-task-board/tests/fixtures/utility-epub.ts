@@ -1,4 +1,6 @@
 import { once } from 'node:events'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { EpubEvaluationBook } from '../../src/core/skill-epub-evaluation.ts'
 
@@ -8,7 +10,8 @@ type Work = { kind: 'epub'; book: EpubEvaluationBook; name: string }
 
 /** Run the actual Utility Kit codec without a model or workspace. */
 export function realEpubPreview() {
-  const worker = new Worker(new URL('../../../dsh-utility-kit/src/parse-worker.ts', import.meta.url), { execArgv: [], env: {} })
+  const manifest = createRequire(import.meta.url).resolve('@ningbainb/dsh-utility-kit/package.json')
+  const worker = new Worker(join(dirname(manifest), 'src', 'parse-worker.ts'), { execArgv: [], env: {} })
   async function run(work: Work, signal: AbortSignal): Promise<Entry[]> {
     signal.throwIfAborted()
     const reply = once(worker, 'message', { signal })

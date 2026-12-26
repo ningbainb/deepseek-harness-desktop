@@ -243,7 +243,7 @@ async function verifyScheduledRoutine(initialLease, before) {
   const { items } = await rpc(page, 'session/list', {})
   const sessionTitle = items.find(session => session.sessionId === run.sessionId)?.projections?.values?.title
   assert.equal(sessionTitle, routine.title, 'the approved title must be readable from the official session projection')
-  const { records } = await rpc(page, 'session/page', { address: { kind: 'session', sessionId: run.sessionId }, maxMessages: 4 })
+  const { records } = await rpc(page, 'session/events', { address: { kind: 'session', sessionId: run.sessionId }, maxMessages: 4 })
   const terminal = records.findLast(entry => entry.event?.type === 'turn/end' && entry.event.data.reason.kind === 'completed')?.event
   assert.ok(terminal, 'the official session history must contain the completed scheduled turn')
   const execution = task.executions.find(item => item.sessionId === run.sessionId)

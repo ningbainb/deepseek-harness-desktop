@@ -1,5 +1,6 @@
 import { createPublicKey, randomUUID, verify, type KeyObject } from 'node:crypto'
 import { isAbsolute, relative } from 'node:path'
+import { workspaceDirectory, type WorkspaceDirectories, type WorkspaceLocation } from './workspace-directory.ts'
 import type { AccessScope, SessionId, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import type { Checkpoint, CheckpointDiff, CheckpointRestorePreview, CheckpointRestoreResult } from '../core/protocol.ts'
 import type { ShadowGit } from '../core/shadow-git.ts'
@@ -12,13 +13,13 @@ const MAX_PENDING = 32
 type ScopeService = Pick<UserScopeService, 'canAccess' | 'currentScope' | 'desktopScope'>
 type CheckpointStore = Pick<ShadowGit, 'list' | 'capture' | 'diff' | 'previewRestore' | 'restore'>
 type DiffRequest = { path?: string; against?: 'parent' | 'working' }
-type WorkspaceReference = { id: string; path: string; sessionIds: readonly string[] }
+type WorkspaceReference = WorkspaceLocation & { id: string; sessionIds: readonly string[] }
 type ErrorCode = 'approval-required' | 'approval-unavailable' | 'busy' | 'forbidden' | 'not-found' | 'stale-preview' | 'unavailable'
 
 interface HostOptions {
   store: CheckpointStore
   userScope: ScopeService
-  workspaces: { list(): readonly WorkspaceReference[] }
+  workspaces: WorkspaceDirectories & { list(): readonly WorkspaceReference[] }
   approvalKey?: KeyObject
   now?: () => number
   vaultHome?: string
@@ -99,16 +100,17 @@ export class CheckpointHost {
     }
     const registered = workspaces.list().filter(workspace => workspace.sessionIds.includes(sessionId))
     const workspace = registered.length === 1 ? registered[0] : undefined
-    if (!workspace || !isAbsolute(workspace.path)
+    const root = workspaceDirectory(workspaces, workspace)
+    if (!workspace || !root
       || !userScope.canAccess(scope, { kind: 'workspace', workspaceId: workspace.id as WorkspaceId }).allowed) {
       throw new CheckpointAccessError('forbidden')
     }
-    if (this.options.validWorkspace && !this.options.validWorkspace(workspace.path)) throw new CheckpointAccessError('forbidden')
-    if (vaultHome && (contains(workspace.path, vaultHome) || contains(vaultHome, workspace.path))) {
+    if (this.options.validWorkspace && !this.options.validWorkspace(root)) throw new CheckpointAccessError('forbidden')
+    if (vaultHome && (contains(root, vaultHome) || contains(vaultHome, root))) {
       throw new CheckpointAccessError('forbidden')
     }
-    if (executable && contains(workspace.path, executable)) throw new CheckpointAccessError('forbidden')
-    return { sessionId, workspaceId: workspace.id, root: workspace.path, principalId: scope.principalId }
+    if (executable && contains(root, executable)) throw new CheckpointAccessError('forbidden')
+    return { sessionId, workspaceId: workspace.id, root, principalId: scope.principalId }
   }
 
   private assertAccess(previous: WorkspaceAccess): void {

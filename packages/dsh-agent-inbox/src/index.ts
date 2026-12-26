@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './host/workspace-directory.ts'
 import { createActivity } from './host/activity.ts'
 import { createApprovalClaims } from './host/approval-claims.ts'
 import type { BoardActivitySource } from './workbench/types.ts'
@@ -216,16 +217,18 @@ export function apply(ctx: Context) {
           })
           if (url.pathname.endsWith('/diff')) {
             const workspace = workspaces.find(item => item.id === url.searchParams.get('workspaceId'))
-            const result = workspace && await preview(workspace.path, url.searchParams.get('path') ?? '', getEnvironment())
+            const root = workspaceDirectory(ctx.workspaceRegistry, workspace)
+            const result = root && await preview(root, url.searchParams.get('path') ?? '', getEnvironment())
             send(result ? 200 : 404, result ?? { error: 'diff-unavailable' })
             return
           }
           const offset = Number(url.searchParams.get('offset') ?? 0)
           if (!Number.isSafeInteger(offset) || offset < 0) { send(400, { error: 'invalid-offset' }); return }
           const result: WorkspaceChanges[] = []
-          for (const { id, title, path } of workspaces.slice(offset, offset + 20)) {
-            const state = await changes(path, getEnvironment()).catch(() => ({ files: [], unavailable: true }))
-            result.push({ id, title, ...state })
+          for (const workspace of workspaces.slice(offset, offset + 20)) {
+            const root = workspaceDirectory(ctx.workspaceRegistry, workspace)
+            const state = root ? await changes(root, getEnvironment()).catch(() => undefined) : undefined
+            result.push({ id: workspace.id, title: workspace.title, ...(state ?? { files: [], unavailable: true }) })
           }
           send(200, { workspaces: result, nextOffset: offset + 20 < workspaces.length ? offset + 20 : undefined })
         } finally { gitBusy = false }

@@ -2284,6 +2284,22 @@ var ConversationQueue = class {
 	}
 };
 //#endregion
+//#region src/host/workspace-directory.ts
+/**
+* Resolve the primary directory at the moment of use. DSH 0.4 stores that
+* authority on the environment. Neither a stale path nor another resource
+* can authorize access when the environment has been removed or changed.
+*/
+function workspaceDirectory(registry, workspace) {
+	if (!workspace) return void 0;
+	try {
+		const path = "defaultEnvironmentId" in workspace ? workspace.defaultEnvironmentId && registry?.environments?.mainDirectory(workspace.defaultEnvironmentId) : workspace.path;
+		return typeof path === "string" && isAbsolute(path) ? path : void 0;
+	} catch {
+		return;
+	}
+}
+//#endregion
 //#region src/host/core/workspace-admission.ts
 var ImWorkspaceUnavailableError = class extends Error {
 	constructor() {
@@ -2318,8 +2334,10 @@ function admitWorkspace(ctx, requested) {
 			kind: "workspace",
 			workspaceId
 		}).allowed) continue;
-		const path = canonicalDirectory(workspace.path);
-		if (path && relative(path, resolve(workspace.path)) === "" && (!requestedPath || relative(path, requestedPath) === "")) return {
+		const root = workspaceDirectory(registry, workspace);
+		if (!root) continue;
+		const path = canonicalDirectory(root);
+		if (path && relative(path, resolve(root)) === "" && (!requestedPath || relative(path, requestedPath) === "")) return {
 			path,
 			scope,
 			service

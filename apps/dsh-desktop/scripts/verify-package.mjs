@@ -31,7 +31,7 @@ import {
   packagePathSegments,
 } from '../src/profile.mjs'
 import { verifyPackagedRuntimeCriticalFiles, verifyWindowsSharpBinding } from './packaged-runtime-integrity.mjs'
-import { verifyPackagedRuntimeSdkIdentity } from './packaged-runtime-sdk-identity.mjs'
+import { verifyPackagedRuntimeSdkIdentity, verifyPackagedWorkflowLeaves, verifyRuntimePeerIdentity } from './packaged-runtime-sdk-identity.mjs'
 import { verifyPackagedWorkspaceAliases } from './verify-packaged-workspace-aliases.mjs'
 import { assertPackagedUpdateIdentity } from '../src/update-identity.mjs'
 import { isTelemetryConfiguration, parseTelemetryEndpoint, TELEMETRY_CONFIG_FILE_NAME } from '../src/telemetry-config.mjs'
@@ -132,8 +132,9 @@ const requiredNativeBindings = REQUIRED_NATIVE_BINDINGS[
 ] ?? []
 requiredPackages.push(...requiredNativeBindings, '@napi-rs/canvas')
 
+const packagedWorkflows = await verifyPackagedWorkflowLeaves(unpackedModules, desktopManifest.dependencies)
 for (const packageName of requiredPackages) {
-  const manifestPath = join(unpackedModules, ...packagePathSegments(packageName), 'package.json')
+  const manifestPath = packagedWorkflows.get(packageName) ?? join(unpackedModules, ...packagePathSegments(packageName), 'package.json')
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   if (manifest.name !== packageName) throw new Error(`packaged manifest mismatch for ${packageName}`)
   if (
@@ -524,6 +525,21 @@ const aionHost = await readFile(join(aionRoot, 'lib', 'index.js'), 'utf8')
 const aionClient = await readFile(join(aionRoot, 'lib', 'client.js'), 'utf8')
 const desktopCompatRoot = join(unpackedModules, '@ningbainb', 'dsh-desktop-compat')
 const desktopCompatHost = await readFile(join(desktopCompatRoot, 'lib', 'index.js'), 'utf8')
+// The 0.4 adapters import exact legacy npm aliases and generated shared chunks.
+// Resolve from the unpacked app to catch flattened or pruned dependencies.
+const resolveCompat = createRequire(join(desktopCompatRoot, 'package.json'))
+for (const [entry, symbol] of [
+  ['workspace-directory', 'attachProjectSession'],
+  ['workflow-ptc', 'default'],
+  ['tool-workflow', 'apply'],
+  ['tool-ralph', 'apply'],
+]) {
+  const filename = resolveCompat.resolve('@ningbainb/dsh-desktop-compat/' + entry)
+  const local = relative(desktopCompatRoot, filename)
+  if (isAbsolute(local) || local.startsWith('..')) throw new Error(`Desktop compatibility entry escaped its package: ${entry}`)
+  const loaded = await import(pathToFileURL(filename).href)
+  if (typeof loaded[symbol] !== 'function') throw new Error(`Desktop compatibility entry is incomplete: ${entry}`)
+}
 const desktopOpenPolicy = await import(pathToFileURL(join(desktopCompatRoot, 'lib', 'workspace-file-open-policy.js')).href)
 if (
   aionManifest.dsh?.compatibility?.capabilities?.includes('workspace-files.open') !== true
@@ -557,6 +573,10 @@ if (!settingsBridge.includes('"particle-theme"')) {
 }
 await access(join(resources, 'app.asar'))
 console.log(`verified ${await verifyPackagedWorkspaceAliases(resources)} relocatable workspace package entry points`)
+const peerCount = await verifyRuntimePeerIdentity(
+  join(unpackedModules, '..', 'package.json'), desktopManifest.dependencies['@deepseek-ai/dsh'], unpackedModules,
+)
+console.log('verified ' + peerCount + ' runtime SDK peer bindings inside the unpacked payload')
 const packagedSdkIdentity = await verifyPackagedRuntimeSdkIdentity(resources, {
   expectedManifest: desktopManifest,
   sourceDirectory: join(appDir, 'src'),

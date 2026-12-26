@@ -2,6 +2,7 @@ import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from './deferred.ts'
 import { credentialKey, credentialRef, type CredentialRef, type CredentialRecordEntry } from '@deepseek-ai/dsh-credentials'
 import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import {
@@ -11,7 +12,11 @@ import {
   RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH,
   type RelayConnectResponse,
   RELAY_CREDENTIAL_REF,
+  RELAY_DESKTOP_GROWTH_RESERVE_PATH,
+  RELAY_DESKTOP_GROWTH_CANCEL_PATH,
   RELAY_DESKTOP_OVERVIEW_PATH,
+  RELAY_DESKTOP_USAGE_PATH,
+  RELAY_DESKTOP_PRICES_PATH,
   RELAY_PROVIDER_ID,
   RELAY_PROVIDER_DISPLAY_NAME,
   RELAY_PENDING_MODEL_ID,
@@ -324,6 +329,256 @@ describe('relay automatic model updates and first default', () => {
     inputPerMillion: 1.25, cacheReadPerMillion: 0, cacheWritePerMillion: 2, outputPerMillion: 3,
   }
 
+  it('retries one transient gateway response and commits only the successful model list', async () => {
+    const { routes, call, fetchImpl, settings, credentials } = setup()
+    const cancel = vi.fn()
+    const failed = new Response(new ReadableStream({ cancel }), { status: 502 })
+    fetchImpl.mockResolvedValueOnce(failed)
+    try {
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })).body).toMatchObject({
+        ok: true, models: [{ id: 'model-one' }],
+      })
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET'])
+      expect(settings.writes).toHaveLength(1)
+      expect(credentials.value()).toBe('test-key')
+    } finally { routes.dispose() }
+  })
+
+  it.each([401, 403, 429, 400])('does not retry HTTP %s or keep its error stream open', async status => {
+    const { routes, call, fetchImpl, credentials } = setup()
+    const cancel = vi.fn()
+    fetchImpl.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status }))
+    try {
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'bad-key' })).status).toBe(502)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      expect(credentials.value()).toBeUndefined()
+    } finally { routes.dispose() }
+  })
+
+  it('honors a long Retry-After without another catalog request or a delayed credential write', async () => {
+    const { routes, call, fetchImpl, credentials } = setup()
+    fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'retry-after': '120' } }))
+    try {
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'key' })).body).toMatchObject({ code: 'relay-server' })
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      expect(credentials.value()).toBeUndefined()
+    } finally { routes.dispose() }
+  })
+
+  it.each([true, false])('does not let a late 401 from an old credential disable a new login (notified: %s)', async notified => {
+    const { routes, call, fetchImpl, credentials } = setup()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'first-key' })
+      const pending = deferred<Response>()
+      fetchImpl.mockReturnValueOnce(pending.promise)
+      const first = call(RELAY_REFRESH_PATH)
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+      await credentials.seam.set({} as CredentialRef, 'replacement-key')
+      if (notified) routes.invalidateCredential()
+      pending.resolve(new Response(null, { status: 401 }))
+      expect((await first).body).toEqual({ ok: false, code: 'configuration-changed' })
+      expect((await call(RELAY_STATUS_PATH)).body).toMatchObject({ configured: true })
+    } finally { routes.dispose() }
+  })
+
+  it.each([RELAY_CONFIGURE_PATH, RELAY_DESKTOP_PRICES_PATH])(
+    'bounds a stalled response stream even when the fetch implementation ignores abort at %s', async path => {
+      const { routes, call, fetchImpl, credentials, settings } = setup({}, 'previous-key')
+      const cancel = vi.fn()
+      let controller!: ReadableStreamDefaultController<Uint8Array>
+      const response = new Response(new ReadableStream<Uint8Array>({
+        start(stream) { controller = stream; stream.enqueue(new TextEncoder().encode('{"data":[')) },
+        cancel,
+      }))
+      fetchImpl.mockResolvedValueOnce(response)
+      try {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const pending = call(path, { apiKey: 'candidate' })
+        await vi.advanceTimersByTimeAsync(1)
+        expect(response.body?.locked).toBe(true)
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(cancel).toHaveBeenCalledOnce()
+        const result = await pending
+        expect(response.body?.locked).toBe(false)
+        expect(result.body).toMatchObject(path === RELAY_CONFIGURE_PATH
+          ? { ok: false, code: 'relay-unreachable' }
+          : { ok: true, state: 'unconfirmed', prices: [] })
+        expect(credentials.value()).toBeUndefined()
+        expect(settings.writes).toHaveLength(0)
+        expect(fetchImpl).toHaveBeenCalledOnce()
+      } finally {
+        if (response.body?.locked) controller.close()
+        routes.dispose()
+      }
+    },
+  )
+
+  it('aborts pending discovery on disposal and rejects a late success without storing the key', async () => {
+    const { routes, call, fetchImpl, settings, credentials } = setup()
+    const pending = deferred<Response>()
+    fetchImpl.mockReturnValueOnce(pending.promise)
+    const configuring = call(RELAY_CONFIGURE_PATH, { apiKey: 'pending' })
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce())
+    routes.dispose()
+    pending.resolve(Response.json({ data: [{ id: 'late-model' }] }))
+    expect((await configuring).body).toMatchObject({ ok: false })
+    expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(credentials.value()).toBeUndefined()
+    expect(settings.writes).toHaveLength(0)
+  })
+
+  it('does not share cached prices or pending usage if an external key change precedes notification', async () => {
+    const { routes, call, credentials, fetchImpl } = setup({}, 'old-key')
+    const delayed = deferred<Response>()
+    try {
+      fetchImpl.mockResolvedValueOnce(Response.json({ prices: [rate] }))
+      expect((await call(RELAY_DESKTOP_PRICES_PATH)).body).toMatchObject({ prices: [{ version: 'v1' }] })
+      fetchImpl.mockReturnValueOnce(delayed.promise)
+      const oldUsage = call(RELAY_DESKTOP_USAGE_PATH)
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+      await credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'new-key')
+      fetchImpl.mockResolvedValueOnce(Response.json({ prices: [{ ...rate, version: 'v2' }] }))
+      expect((await call(RELAY_DESKTOP_PRICES_PATH)).body).toMatchObject({ prices: [{ version: 'v2' }] })
+      expect(fetchImpl.mock.calls[1][1]?.signal?.aborted).toBe(true)
+      fetchImpl.mockResolvedValueOnce(Response.json({ entries: [], nextCursor: 'new-account' }))
+      expect((await call(RELAY_DESKTOP_USAGE_PATH)).body).toMatchObject({ nextCursor: 'new-account' })
+      delayed.resolve(Response.json({ entries: [], nextCursor: 'old-account' }))
+      expect((await oldUsage).body).toEqual({ ok: true, state: 'unconfirmed', entries: [] })
+    } finally { routes.dispose() }
+  })
+
+  it.each([RELAY_DESKTOP_GROWTH_RESERVE_PATH, RELAY_DESKTOP_GROWTH_CANCEL_PATH])(
+    'blocks incomplete requests and account switches during a slow body at %s', async path => {
+      const { routes, call, credentials, fetchImpl } = setup({}, 'old-key')
+      try {
+        expect((await call(path, null)).status).toBe(400)
+        const started = deferred<void>()
+        const proceed = deferred<void>()
+        const request = relayRequest(path)
+        Object.defineProperty(request, Symbol.asyncIterator, {
+          value: async function* () {
+            started.resolve()
+            await proceed.promise
+            yield Buffer.from(JSON.stringify({ reservationRef: 'test-reservation', idempotencyKey: 'test-write' }))
+          },
+        })
+        const pending = invoke(routes, path, request)
+        await started.promise
+        await credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'new-key')
+        routes.invalidateCredential()
+        proceed.resolve()
+        expect(await pending).toMatchObject({ status: 409, body: { code: 'configuration-changed' } })
+        expect(fetchImpl).not.toHaveBeenCalled()
+      } finally { routes.dispose() }
+    },
+  )
+
+  it('never retries writes on a gateway error or reuses a generated idempotency key for distinct operations', async () => {
+    const { routes, call, fetchImpl } = setup({}, 'saved')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    fetchImpl.mockImplementation(async () => new Response(null, { status: 503 }))
+    try {
+      const results = await Promise.all([call(RELAY_DESKTOP_GROWTH_RESERVE_PATH), call(RELAY_DESKTOP_GROWTH_RESERVE_PATH)])
+      expect(results.map(result => result.body)).toEqual(Array(2).fill({ ok: true, state: 'unconfirmed' }))
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      const keys = fetchImpl.mock.calls.map(([, init]) => new Headers(init?.headers).get('idempotency-key'))
+      expect(keys[0]).toBeTruthy()
+      expect(keys[0]).not.toBe(keys[1])
+    } finally { routes.dispose() }
+  })
+
+  it('never substitutes the default budget for an explicitly invalid limit or route', async () => {
+    const { routes, call, fetchImpl } = setup({}, 'saved')
+    try {
+      for (const invalid of [
+        { maxRequests: 0 }, { maxRequests: -1 }, { maxRequests: 0.1 }, { maxRequests: '3' },
+        { maxCostMinor: '-1' }, { maxCostMinor: 7 }, { currency: '' }, { provider: null },
+        { model: '' }, { idempotencyKey: 'not\nvalid' },
+      ]) {
+        expect((await call(RELAY_DESKTOP_GROWTH_RESERVE_PATH, invalid)).status).toBe(400)
+      }
+      expect(fetchImpl).not.toHaveBeenCalled()
+      fetchImpl.mockResolvedValueOnce(Response.json({ reservationRef: 'approved' }))
+      const input = { provider: 'bai', model: 'model-one', maxRequests: 3, maxCostMinor: '100', currency: 'CNY' }
+      const result = await call(RELAY_DESKTOP_GROWTH_RESERVE_PATH, { ...input, idempotencyKey: 'one-reservation' })
+      expect(result.body).toMatchObject({ state: 'available', reservation: { reservationRef: 'approved' } })
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      const [, request] = fetchImpl.mock.calls[0]
+      expect(new Headers(request?.headers).get('idempotency-key')).toBe('one-reservation')
+      expect(JSON.parse(String(request?.body))).toEqual(input)
+    } finally { routes.dispose() }
+  })
+
+  it('rejects malformed optional service parameters without sending a different usage or cancellation request', async () => {
+    const { routes, call, fetchImpl } = setup({}, 'saved')
+    try {
+      for (const value of ['\ud800', 'a\nb', 4]) {
+        expect((await call(RELAY_DESKTOP_USAGE_PATH, { cursor: value })).status).toBe(400)
+        expect((await call(RELAY_DESKTOP_GROWTH_CANCEL_PATH, { reservationRef: value })).status).toBe(400)
+      }
+      expect((await call(RELAY_DESKTOP_GROWTH_CANCEL_PATH, { reservationRef: '..' })).status).toBe(400)
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally { routes.dispose() }
+  })
+
+  it('does not expose optional endpoints to an unconfigured ambient credential under strict offline', async () => {
+    const settings = fakeSettings()
+    const credentials = fakeCredentials('ambient-key')
+    const fetchImpl = vi.fn<typeof fetch>()
+    const routes = makeRelayRoutes({ settings: settings.seam, credentials: credentials.seam, fetchImpl,
+      privacyPolicy: { network: { strictOfflineMode: true } } })
+    try {
+      for (const path of [RELAY_DESKTOP_OVERVIEW_PATH, RELAY_DESKTOP_PRICES_PATH, RELAY_DESKTOP_USAGE_PATH,
+        RELAY_DESKTOP_GROWTH_RESERVE_PATH, RELAY_DESKTOP_GROWTH_CANCEL_PATH]) {
+        const result = await invoke(routes, path, relayRequest(path, { reservationRef: 'not-sent' }))
+        expect(result).toMatchObject({ status: 403, body: { ok: false, code: 'offline-mode' } })
+      }
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally { routes.dispose() }
+  })
+
+  it('coalesces price reads and cancels oversized optional responses before buffering', async () => {
+    const { routes, call, fetchImpl } = setup()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'first-key' })
+      const pending = deferred<Response>()
+      fetchImpl.mockReturnValueOnce(pending.promise)
+      const prices = call(RELAY_DESKTOP_PRICES_PATH)
+      const warming = routes.warmPrices()
+      await vi.waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThan(1))
+      pending.resolve(Response.json({ prices: [rate] }))
+      await warming
+      expect((await prices).body).toMatchObject({ prices: [{ version: 'v1' }] })
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(fetchImpl.mock.calls[1][1]?.redirect).toBe('error')
+      const cancel = vi.fn()
+      fetchImpl.mockResolvedValueOnce(new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array(512 * 1024 + 1)) },
+        cancel,
+      })))
+      expect((await call(RELAY_DESKTOP_USAGE_PATH)).body).toMatchObject({ state: 'unconfirmed' })
+      expect(cancel).toHaveBeenCalledOnce()
+    } finally { routes.dispose() }
+  })
+
+  it('drops usage results and cancels read requests belonging to an old account', async () => {
+    const { routes, call, fetchImpl } = setup()
+    try {
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'first-key' })
+      const pending = deferred<Response>()
+      fetchImpl.mockReturnValueOnce(pending.promise)
+      const usage = call(RELAY_DESKTOP_USAGE_PATH)
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+      await call(RELAY_CONFIGURE_PATH, { apiKey: 'second-key' })
+      pending.resolve(Response.json({ entries: [{ entryRef: 'old-account', at: '2026-12-01', status: 'paid', currency: 'USD', amountMinor: '100' }] }))
+      expect((await usage).body).toEqual({ ok: true, state: 'unconfirmed', entries: [] })
+      expect(fetchImpl.mock.calls[1][1]?.signal?.aborted).toBe(true)
+    } finally { routes.dispose() }
+  })
+
   it('prices only the exact route or its unique bai alias and never guesses between versions', async () => {
     const { routes, call, fetchImpl } = setup()
     try {
@@ -504,6 +759,19 @@ describe('relay automatic model updates and first default', () => {
     } finally { fixture.routes.dispose() }
   })
 
+  it('does not install a pending default after credentials change during initial account discovery', async () => {
+    const { routes, credentials, officialAccount, saveSelection } = setup()
+    officialAccount.getState = async () => {
+      await credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'replacement-key')
+      routes.invalidateCredential()
+      return { status: 'signed-out' }
+    }
+    try {
+      await routes.initializeDefault()
+      expect(saveSelection).not.toHaveBeenCalled()
+    } finally { routes.dispose() }
+  })
+
   it('preserves a default changed while initial account metadata is loading', async () => {
     const fixture = setup({ provider: 'deepseek-official', model: 'deepseek-flash' })
     fixture.officialAccount.getState = async () => {
@@ -670,6 +938,72 @@ describe('relay automatic model updates and first default', () => {
         configured: false, sync: { phase: 'failed', error: 'relay-auth' },
       })
     } finally { fixture.routes.dispose() }
+  })
+
+  it.each(['shutdown', 'external-change'])('does not commit a stale model list after %s during key storage', async interruption => {
+    const { routes, credentials, settings, call } = setup()
+    const store = credentials.seam.set
+    try {
+      credentials.seam.set = async (ref, key) => {
+        await store(ref, key)
+        if (interruption === 'shutdown') routes.dispose()
+        else await store(ref, 'other-account')
+      }
+      const result = await call(RELAY_CONFIGURE_PATH, { apiKey: 'candidate' })
+      expect(result.body).toEqual({ ok: false, code: 'configuration-changed' })
+      expect(credentials.value()).toBe(interruption === 'shutdown' ? undefined : 'other-account')
+      expect(settings.writes).toHaveLength(0)
+    } finally { routes.dispose() }
+  })
+
+  it('does not announce a ready catalog or change the default after the account changes during settings persistence', async () => {
+    const { routes, credentials, settings, call, saveSelection } = setup()
+    const mutate = settings.seam.mutate
+    try {
+      settings.seam.mutate = async (...args) => {
+        await mutate(...args)
+        await credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'new-account')
+        routes.invalidateCredential()
+      }
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'candidate' })).body).toEqual({ ok: false, code: 'configuration-changed' })
+      expect(credentials.value()).toBe('new-account')
+      expect(saveSelection).not.toHaveBeenCalled()
+    } finally { routes.dispose() }
+  })
+
+  it('rejects a refresh when the key changes during a catalog write before the credential event', async () => {
+    const { routes, credentials, settings, call, saveSelection, fetchImpl } = setup()
+    try {
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'first-key' })).status).toBe(200)
+      saveSelection.mockClear()
+      const mutate = settings.seam.mutate
+      settings.seam.mutate = async (...args) => {
+        await mutate(...args)
+        await credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'second-key')
+      }
+      fetchImpl.mockResolvedValueOnce(Response.json({ data: [{ id: 'old-account-only' }] }))
+      expect(await call(RELAY_REFRESH_PATH)).toMatchObject({ status: 409, body: { code: 'configuration-changed' } })
+      expect(credentials.value()).toBe('second-key')
+      expect(saveSelection).not.toHaveBeenCalled()
+      settings.seam.mutate = mutate
+      expect((await call(RELAY_REFRESH_PATH)).body).toMatchObject({ ok: true, models: [{ id: 'model-one' }] })
+      expect(fetchImpl.mock.calls.at(-1)?.[1]?.headers).toMatchObject({ authorization: 'Bearer second-key' })
+    } finally { routes.dispose() }
+  })
+
+  it.each([true, false])('keeps a superseded account from selecting the first default (notified: %s)', async notified => {
+    const { routes, credentials, call, officialAccount, saveSelection } = setup()
+    officialAccount.getState = async () => {
+      await credentials.seam.set(credentialRef(RELAY_CREDENTIAL_REF), 'replacement-key')
+      if (notified) routes.invalidateCredential()
+      return { status: 'signed-out' }
+    }
+    try {
+      const result = await call(RELAY_CONFIGURE_PATH, { apiKey: 'first-key' })
+      expect(result).toMatchObject({ status: 409, body: { code: 'configuration-changed' } })
+      expect(saveSelection).not.toHaveBeenCalled()
+      expect(credentials.value()).toBe('replacement-key')
+    } finally { routes.dispose() }
   })
 
   it('keeps the existing saved key and catalog usable if saving a replacement catalog fails', async () => {

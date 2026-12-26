@@ -2012,6 +2012,45 @@ test('private pipe overlay keeps SDK startup configuration while disabling the H
   }
 })
 
+test('profile bootstrap composes a JSON array with managed rows on first boot and restart', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-desktop-flow-patch-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const dir = join(home, 'profiles', 'desktop')
+  const patch = join(dir, 'cordis.patch.yml')
+  const rows = [{ id: 'workspace-controller', config: { documentsDirectory: join(home, 'Local documents') } }]
+  const packages = resolveRuntimePackages()
+  await mkdir(dir, { recursive: true })
+  await writeFile(patch, JSON.stringify(rows))
+  await ensureDesktopProfile({ dshHome: home, packageRoots: packages })
+  const first = await readFile(patch, 'utf8')
+  assert.deepEqual(parse(first).filter(row => row.id === rows[0].id), rows)
+  const composed = spawnSync(process.execPath, [
+    runtimeEntryPath(resolveDshCliPath()), '--dsh-cli', resolveDshCliPath(), '--profile', 'desktop', '--dump-config',
+  ], { encoding: 'utf8', env: { ...process.env, DSH_HOME: home }, timeout: 20_000 })
+  assert.equal(composed.status, 0, composed.stderr)
+  await ensureDesktopProfile({ dshHome: home, packageRoots: packages })
+  assert.equal(await readFile(patch, 'utf8'), first)
+})
+
+test('flow-style patch rows retain comments, alias bindings and scalar types when Desktop adds its section', () => {
+  const source = '# user settings\r\n[ {id: custom-a, config: &prefs {label: "true", list: [a, b]}},\r\n'
+    + '  {id: custom-b, config: *prefs} ] # retained note\r\n'
+  const merged = mergeDesktopPatch(source)
+  const rows = parse(merged).filter(row => row.id?.startsWith('custom-'))
+  assert.deepEqual(rows, parse(source))
+  assert.equal(rows[0].config, rows[1].config)
+  assert.ok(merged.includes('# user settings'))
+  assert.ok(merged.includes('# retained note'))
+  assert.equal(mergeDesktopPatch(merged), merged)
+  const tagged = mergeDesktopPatch('---\n[{id: custom-tag, config: {value: !!js process.env.DSH_RETAINED_OPTION}}]\n...\n')
+  assert.match(tagged, /!!js process\.env\.DSH_RETAINED_OPTION/u)
+  assert.equal(mergeDesktopPatch(tagged), tagged)
+  const empty = mergeDesktopPatch('[] # empty user list\n')
+  assert.ok(empty.includes('# empty user list'))
+  assert.deepEqual(parse(empty), parse(mergeDesktopPatch('')))
+  assert.throws(() => mergeDesktopPatch('[{id: broken}'), /invalid flow-style profile patch/u)
+})
+
 test('profile bootstrap repairs semantically empty patch documents without replacing user entries', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-empty-patch-shapes-'))
   const dshHome = join(root, 'home')

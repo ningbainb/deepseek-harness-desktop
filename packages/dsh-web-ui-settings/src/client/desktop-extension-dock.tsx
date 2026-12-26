@@ -120,7 +120,7 @@ export async function openRuntimePluginSettings(
         }
       }
       // The SDK falls back to the list for a bundle that is no longer installed.
-      if (loading && root.querySelector('[data-plugin-group], [role="alert"], [role="status"], [role="tabpanel"] > p:only-child')) finish(false)
+      if (loading && root.querySelector('[data-plugin-group], [data-mine-group], [role="alert"], [role="status"], [role="tabpanel"] > p:only-child')) finish(false)
     }
     observePluginPage(ownerDocument, navigation, request, inspect, !direct)()
   })
@@ -178,8 +178,8 @@ function observePluginPage(
   }
 }
 
-/** The SDK owns list selection, inventory and permissions. More is exposed only as a button. */
-function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation, request: AbortController): void {
+/** The SDK owns list selection, inventory, permissions and group expansion. */
+function openPluginGroup(doc: Document, navigation: ManagementNavigation, request: AbortController, group: 'installed' | 'experimental'): void {
   let loading = false
   let retry: ReturnType<typeof setTimeout> | undefined
   const stop = () => request.abort()
@@ -187,10 +187,18 @@ function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation
     // openList may still be committing over Discover or More. Inspect the installed list only.
     const tab = panel.querySelector('[role="tabpanel"]')
     if (tab && !tab.id.endsWith('-installed-panel')) return
+    const target = (tab ?? panel).querySelector<HTMLElement>(`[data-plugin-scroll-list] [data-mine-group="${group}"]`)
+    if (target) {
+      stop()
+      // Only expand a collapsed group. No package row or switch is a navigation control.
+      target.querySelector<HTMLButtonElement>(':scope > button[aria-controls][aria-expanded="false"]')?.click()
+      target.scrollIntoView({ block: 'start', inline: 'nearest' })
+      return
+    }
     const inventory = tab ?? panel.querySelector('[data-plugin-body] > [data-plugin-bar] ~ div:not([data-client-sync-failure])')
     const heading = inventory?.querySelector('[data-plugin-group="extensions"] h3')
     const more = heading?.parentElement?.querySelector<HTMLButtonElement>('button')
-    if (more) {
+    if (more && group === 'experimental') {
       stop()
       more.click()
       return
@@ -214,7 +222,9 @@ function openExperimentalPlugins(doc: Document, navigation: ManagementNavigation
     }
     observe()
   }
-  openList()
+  // The Installed action already selected the list and may have a result notice.
+  if (group === 'installed') observe()
+  else openList()
 }
 
 /**
@@ -237,12 +247,12 @@ export function installDesktopManagementRouting(
   let unsubscribePluginSettings: (() => void) | undefined
   let unsubscribeNativePage: (() => void) | undefined
   let pageRequest = 0
-  let experimentalRequest: AbortController | undefined
+  let groupRequest: AbortController | undefined
   let settingsRequest: { name: string; controller: AbortController; entry: HTMLElement | null } | undefined
   const cancelPage = (): void => {
     ++pageRequest
-    experimentalRequest?.abort()
-    experimentalRequest = undefined
+    groupRequest?.abort()
+    groupRequest = undefined
     settingsRequest?.entry?.removeAttribute('aria-busy')
     settingsRequest?.controller.abort()
     settingsRequest = undefined
@@ -369,8 +379,8 @@ export function installDesktopManagementRouting(
       const outcome = typeof payload === 'string' ? undefined : payload.notice
       const sourceUrl = typeof payload === 'string' ? undefined : payload.sourceUrl
       if (destination === 'experimental-plugins') {
-        experimentalRequest = new AbortController()
-        openExperimentalPlugins(ownerDocument, navigation, experimentalRequest)
+        groupRequest = new AbortController()
+        openPluginGroup(ownerDocument, navigation, groupRequest, 'experimental')
         return
       }
       const request = pageRequest
@@ -386,6 +396,8 @@ export function installDesktopManagementRouting(
         if (disposed || request !== pageRequest) return
         if (!opened) opened = navigation.openPlugins()
         if (opened && destination === 'plugins') {
+          groupRequest = new AbortController()
+          openPluginGroup(ownerDocument, navigation, groupRequest, 'installed')
           if (outcome) {
             notice?.remove()
             clearTimeout(noticeTimer)

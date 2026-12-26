@@ -15,6 +15,7 @@ const listWorkspacesMock = vi.mocked(listWorkspaces)
 const workspaces: WorkspaceRow[] = [
   {
     workspaceId: 'ws-1' as never,
+    defaultEnvironmentId: 'env-1' as WorkspaceRow['defaultEnvironmentId'],
     path: '/tmp/first',
     title: 'First',
     sessionIds: [] as never,
@@ -23,6 +24,7 @@ const workspaces: WorkspaceRow[] = [
   },
   {
     workspaceId: 'ws-2' as never,
+    defaultEnvironmentId: 'env-2' as WorkspaceRow['defaultEnvironmentId'],
     path: '/tmp/second',
     title: 'Second',
     sessionIds: [] as never,

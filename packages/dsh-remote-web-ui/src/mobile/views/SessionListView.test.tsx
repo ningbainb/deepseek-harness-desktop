@@ -19,6 +19,7 @@ const createSessionMock = vi.mocked(createSession)
 
 const workspace: WorkspaceRow = {
   workspaceId: 'w-1' as never,
+  defaultEnvironmentId: 'env-1' as WorkspaceRow['defaultEnvironmentId'],
   path: '/tmp/demo',
   title: '演示项目',
   sessionIds: ['s-1'] as never,

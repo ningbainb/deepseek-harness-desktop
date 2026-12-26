@@ -9,6 +9,7 @@
  * @module @ningbainb/dsh-client-ui-git-graph
  */
 
+import { workspaceDirectory } from './host/workspace-directory.ts'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -40,7 +41,7 @@ function createWorkspaceGate(ctx: Context): WorkspaceGate {
     } catch {
       return { ok: false, error: { code: 'workspace-unknown', message: 'path does not resolve on disk' } }
     }
-    if (ctx.workspaceRegistry.list().some(workspace => workspace.path === canonical)) {
+    if (ctx.workspaceRegistry.list().some(workspace => workspaceDirectory(ctx.workspaceRegistry, workspace) === canonical)) {
       return { ok: true, canonical }
     }
     return { ok: false, error: { code: 'workspace-unknown', message: 'path is not a registered workspace' } }
@@ -68,8 +69,9 @@ export function apply(ctx: Context): void {
         : typeof (workspace as unknown as { id?: unknown }).id === 'string'
           ? (workspace as unknown as { id: string }).id
           : undefined
-      if (workspaceId === undefined || typeof workspace.path !== 'string') continue
-      const registered = await worktreeRegistry.register({ workspaceId, root: workspace.path })
+      const root = workspaceDirectory(ctx.workspaceRegistry, workspace)
+      if (workspaceId === undefined || !root) continue
+      const registered = await worktreeRegistry.register({ workspaceId, root })
       if (registered.ok) activeIds.add(workspaceId)
     }
     for (const registered of worktreeRegistry.list()) {
