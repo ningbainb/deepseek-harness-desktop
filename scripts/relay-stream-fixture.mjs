@@ -12,6 +12,16 @@ export const burst = Array.from({ length: 4096 }, (_, i) => 'word' + i + ' ')
 const promptText = message => typeof message.content === 'string' ? message.content
   : message.content?.map(part => part.text ?? '').join('\n') ?? ''
 
+const gatewayErrors = {
+  'inband-gateway': '504 Gateway Timeout',
+  'inband-bracket': '[502] Bad Gateway',
+  'inband-html': '<title>524 A Timeout Occurred</title>',
+  'inband-cn': '上游响应超时，状态码：504',
+  'inband-eof': '500 Internal Server Error: unexpected EOF from upstream stream',
+  'inband-delay': '503 service unavailable, retry in 504 ms',
+  'inband-bytes': 'worker returned 524 bytes',
+}
+
 /** Count requests only after reading the entire POST. Keep digests, never prompts or headers. */
 export async function createRelayFixture(model) {
   const calls = []
@@ -70,6 +80,10 @@ export async function createRelayFixture(model) {
         ...info, object: 'chat.completion.chunk', created: 0, choices: [{ index: 0, delta, finish_reason: reason }],
       }) + '\n\n'
       const delta = content => frame({ role: 'assistant', content })
+      const usage = output => 'data: ' + JSON.stringify({
+        ...info, object: 'chat.completion.chunk', created: 0, choices: [],
+        usage: { prompt_tokens: 20, completion_tokens: output, total_tokens: 20 + output },
+      }) + '\n\n'
       const end = () => res.end(frame({}, 'stop') + 'data: [DONE]\n\n')
       const tool = { index: 0, id: 'write-' + id, type: 'function', function: { name: toolName, arguments: '{}' } }
       active.received.resolve()
@@ -80,6 +94,9 @@ export async function createRelayFixture(model) {
         res.write(delta(partial))
         await delay(200)
         return res.destroy()
+      }
+      if (kind === 'tool-replay' && attempt.number <= 2) {
+        return writeFixtureCompletion(res, { ...info, id: 'replayed-' + id }, { role: 'assistant', tool_calls: [tool] }, 'tool_calls')
       }
       if (attempt.number > 1 || kind === 'normal') return finish('Completed ' + id)
       if (kind === 'cancel-backoff') {
@@ -97,15 +114,38 @@ export async function createRelayFixture(model) {
         return writeFixtureCompletion(res, info, { role: 'assistant', tool_calls: [tool] }, 'tool_calls')
       }
       sse()
+      if (Object.hasOwn(gatewayErrors, kind)) {
+        return res.end('data: ' + JSON.stringify({ error: { message: gatewayErrors[kind] } }) + '\n\n')
+      }
       switch (kind) {
-        case 'inband-gateway':
-          return res.end('data: {"error":{"message":"504 Gateway Timeout"}}\n\n')
+        case 'tool-no-id':
+        case 'tool-mixed': {
+          const broken = { ...tool, index: 1, id: '' }
+          const calls = kind === 'tool-mixed' ? [tool, broken] : [broken]
+          res.write(delta(partial))
+          return res.end(frame({ tool_calls: calls }) + frame({}, 'tool_calls') + 'data: [DONE]\n\n')
+        }
+        case 'thought-text':
+        case 'reason-stop':
+          res.write(frame({ role: 'assistant', reasoning_content: 'Synthetic reasoning' }))
+          if (kind === 'thought-text') res.write(delta('Completed ' + id))
+          return end()
+        case 'space-stop':
+          res.write(delta(' \n '))
+          return end()
+        case 'cap-text':
+        case 'cap-reasoning':
+        case 'cap-tool':
+        case 'cap-usage':
+          if (kind === 'cap-text') res.write(delta(partial))
+          if (kind === 'cap-reasoning') res.write(frame({ role: 'assistant', reasoning_content: 'Synthetic reasoning' }))
+          if (kind === 'cap-tool') res.write(frame({ role: 'assistant', tool_calls: [tool] }))
+          if (kind === 'cap-usage') res.write(usage(7))
+          return res.end(frame({}, 'length') + 'data: [DONE]\n\n')
         case 'usage-only':
         case 'usage-zero':
         case 'usage-rate-limit': {
-          const output = kind === 'usage-zero' ? 0 : 7
-          const usage = { prompt_tokens: 20, completion_tokens: output, total_tokens: 20 + output }
-          res.write('data: ' + JSON.stringify({ ...info, object: 'chat.completion.chunk', created: 0, choices: [], usage }) + '\n\n')
+          res.write(usage(kind === 'usage-zero' ? 0 : 7))
           if (kind === 'usage-rate-limit') return res.end('data: {"error":{"message":"429 Rate limit reached."}}\n\n')
           return end()
         }

@@ -13,16 +13,17 @@ export function manageQueuedTurnsExplicitly(agent: Agent): void {
   explicitlyManagedQueues.add(agent)
 }
 
-/**
- * Re-arm an idle official agent that retained ordinary turns across a cancel.
- * Removing and re-appending the final item preserves the complete FIFO order,
- * while `followup` supplies the wake edge missing in DSH rc.6.
- */
+/** Wake an existing queue without emitting new discard and insertion events. */
 export function recoverQueuedTurns(agent: Agent): boolean {
   if (agent.status !== 'idle') return false
   const queued = agent.inbox.nextTurn
   const candidate = queued.at(-1)
   if (candidate === undefined) return false
+  if (typeof agent.wake === 'function') {
+    agent.wake()
+    return true
+  }
+  // Older drivers only wake through followup. Reinsert the tail to preserve FIFO.
   if (!agent.inbox.remove(candidate.id)) return false
 
   try {
@@ -37,23 +38,80 @@ export function recoverQueuedTurns(agent: Agent): boolean {
 
 export type QueueMicrotask = (callback: () => void) => void
 
-/** Coalesce status notifications and recover at most once per idle transition. */
+/** Remember only the current backlog. A failed pre-step can return a cloned
+ * claim to the queue and emit idle again without admitting any user message. */
 export function createQueueRecoveryScheduler(
   enqueue: QueueMicrotask = queueMicrotask,
   onError: (error: unknown) => void = () => undefined,
 ): (agent: Agent, status: AgentStatus) => void {
-  const pending = new WeakSet<Agent>()
+  const pending = new WeakMap<Agent, object>()
+  const previous = new WeakMap<Agent, {
+    hold: string
+    checked?: ReadonlySet<string>
+    through?: Agent['session']['seq']
+  }>()
 
   return (agent, status) => {
-    if (status !== 'idle' || explicitlyManagedQueues.has(agent) || pending.has(agent)) return
-    pending.add(agent)
-    enqueue(() => {
+    if (status !== 'idle') {
       pending.delete(agent)
-      if (agent.status !== 'idle' || explicitlyManagedQueues.has(agent)) return
+      return
+    }
+    if (explicitlyManagedQueues.has(agent) || pending.has(agent)) return
+    const ticket = {}
+    pending.set(agent, ticket)
+    const current = () => pending.get(agent) === ticket && agent.status === 'idle' && !explicitlyManagedQueues.has(agent)
+    enqueue(async () => {
       try {
+        if (!current()) return
+        const { nextTurn, nextStep = [] } = agent.inbox
+        const head = nextTurn[0]
+        if (!head) {
+          previous.delete(agent)
+          return
+        }
+        // wake() also consumes steering and may run the entire remaining queue.
+        const ids = new Set<string>([...nextTurn, ...nextStep].map(message => message.id))
+        const prior = previous.get(agent)
+        if (prior && ids.has(prior.hold)) return
+        const { session } = agent
+        let through = session?.seq
+        if (typeof session?.readEvents === 'function') {
+          const checked = prior?.checked
+          let from = checked && [...ids].every(id => checked.has(id)) ? prior.through : undefined
+          let restored: string | undefined
+          // A background event can advance the cursor while the snapshot resolves.
+          // Check the new tail once, without polling a continuously changing log.
+          for (let pass = 0; pass < 2; pass++) {
+            through = session.seq
+            const events = await session.readEvents(from, through)
+            if (!current() || agent.session !== session || agent.inbox.nextTurn !== nextTurn
+              || agent.inbox.nextStep !== nextStep) return
+            for (const event of events) {
+              // A failed model switch puts the claim back before turn/end.
+              // Waking it here would post the same summary again.
+              if (event.type === 'turn/start') restored = undefined
+              if (event.type === 'agent/inbox/spliced' && event.data.target === 'next-turn' && event.data.start === 0) {
+                restored = event.data.inserted[0]?.id
+              }
+              let hold: string | undefined
+              if (event.type === 'user/message') hold = event.data.id
+              if (event.type === 'turn/end' && event.data.reason.kind === 'error'
+                && event.data.reason.error?.code === 'MODEL_SWITCH_COMPACTION_FAILED') hold = restored
+              if (hold === undefined || !ids.has(hold)) continue
+              previous.set(agent, { hold })
+              return
+            }
+            if (session.seq === through) break
+            from = through
+          }
+          if (session.seq !== through) return
+        }
+        previous.set(agent, { hold: head.id, checked: ids, through })
         recoverQueuedTurns(agent)
       } catch (error) {
         onError(error)
+      } finally {
+        if (pending.get(agent) === ticket) pending.delete(agent)
       }
     })
   }

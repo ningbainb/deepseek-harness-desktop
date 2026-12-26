@@ -30,6 +30,10 @@ export interface CouncilResult {
 
 const modes = new Set<CouncilMode>(['quick', 'deep', 'debate'])
 
+export function seatsFor(mode: CouncilMode): number {
+  return mode === 'debate' ? 2 : memberLimit
+}
+
 export function validRoute(route: ModelRoute): boolean {
   return /^[a-z\d][a-z\d._:@-]{0,127}$/iu.test(route.provider)
     && /^[a-z\d][a-z\d._:/@-]{0,199}$/iu.test(route.model)
@@ -52,7 +56,7 @@ export function parseCouncilInput(source: string): CouncilInput | undefined {
     const match = /^--models\s+([^\s]+)\s+--\s+/u.exec(question)
     if (!match) return undefined
     const entries = match[1]!.split(',')
-    if (entries.length > (mode === 'debate' ? 2 : memberLimit)) return undefined
+    if (entries.length > seatsFor(mode)) return undefined
     routes = entries.map(entry => {
       const split = entry.indexOf('/')
       return { provider: entry.slice(0, split), model: entry.slice(split + 1) }

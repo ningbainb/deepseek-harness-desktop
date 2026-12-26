@@ -23,7 +23,7 @@ import { TaskLedgerV3ConflictError } from './store-v3.ts'
 import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 import type { WorktreeExecutionResult } from './worktree-execution.ts'
 import {
-  settleExecution, startExecution, taskExecutionPrompt, withStatus,
+  browserClaimForSlot, settleExecution, startExecution, taskExecutionPrompt, withStatus,
   type ExecutionRecord, type NewTaskInput, type ScheduleMisfirePolicy, type ScheduleRunningPolicy, type TaskRecord, type TaskStatus,
 } from './tasks.ts'
 import { applyCreateTask } from './use-cases/task-create.ts'
@@ -205,6 +205,7 @@ export class BoardController {
   private externalReadVersion = 0
   private externalRead: Promise<void> | undefined
   private externalReadFailed = false
+  private readonly lifetime = new AbortController()
   private disposed = false
   private rejectedAdmissions = new Map<string, TaskStatus>()
   /**
@@ -221,8 +222,13 @@ export class BoardController {
 
   // --- lifecycle -------------------------------------------------------------
 
-  /** Load the persisted ledger and start the navigation/status subscriptions. */
-  start(initialTasks?: TaskRecord[]): void | Promise<void> {
+  /** Null means the initial read failed. Keep drafts local until a verified reload. */
+  start(initialTasks?: TaskRecord[] | null): void | Promise<void> {
+    if (initialTasks === null) {
+      this.externalReadFailed = true
+      this.persistence = 'error'
+      return this.finishStart([])
+    }
     const loaded = initialTasks ?? this.deps.store.load()
     if (isPromise(loaded)) {
       return loaded.then(tasks => { this.finishStart(tasks) })
@@ -232,10 +238,11 @@ export class BoardController {
 
   /** Complete startup synchronously for local stores and after await for Host stores. */
   private finishStart(tasks: TaskRecord[]): void {
+    if (this.disposed) return
     this.observeSelection()
     this.tasks = tasks
     this.savedTasks = tasks
-    void this.loadEvidence()
+    if (!this.externalReadFailed) void this.loadEvidence()
     void this.reconcileRunningTasks()
     // A sibling tab may have edited or deleted the ledger (same origin,
     // storage events). Reload on external change so a task deleted in
@@ -251,14 +258,45 @@ export class BoardController {
 
   /** Stop all subscriptions and drop retained state (idempotent). */
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
     this.externalReadVersion++
     for (const dispose of this.disposers.splice(0)) dispose()
+    this.lifetime.abort()
     this.listeners.clear()
+    const opening = new Map<string, ExecutionRecord>()
+    for (const task of this.tasks) {
+      const run = task.executions.at(-1)
+      if (isRunningExecution(run) && this.activeExecutionIds.get(run.id) === 'opening') opening.set(task.id, run)
+    }
+    this.activeExecutionIds.clear()
+    if (opening.size) this.trackWrite(this.retireManualStarts(opening))
     if (this.reconcileTimer !== undefined) clearTimeout(this.reconcileTimer)
     this.reconcileTimer = undefined
     if (this.claimTimer !== undefined) clearTimeout(this.claimTimer)
     this.claimTimer = undefined
+  }
+
+  /** An unsubmitted manual start has no turn or cron claim to recover. Use
+   * only the committed ledger so shutdown cannot replay a failed local edit. */
+  private async retireManualStarts(opening: Map<string, ExecutionRecord>): Promise<boolean> {
+    try {
+      await (this.writeQueue ?? this.externalRead)
+      const saved = await this.loadSavedTasks()
+      const next = saved.map(task => {
+        const owned = opening.get(task.id)
+        const run = task.executions.at(-1)
+        if (!owned || task.status !== 'running' || !isRunningExecution(run) || run.id !== owned.id
+          || (run.sessionId !== undefined && run.sessionId !== owned.sessionId)) return task
+        const cancelled = settleTaskRun(task, { kind: 'settled', taskId: task.id, executionId: run.id, outcome: 'cancelled' }, this.now())
+        return { ...cancelled, schedule: task.schedule }
+      })
+      if (next.some((row, i) => row !== saved[i])) await this.saveTasks(next)
+      return true
+    } catch (error) {
+      console.error('[dsh-task-board] could not retire an unsubmitted task start', error)
+      return false
+    }
   }
 
   // --- snapshot / subscription ------------------------------------------------
@@ -506,7 +544,7 @@ export class BoardController {
    */
   async runTask(id: string, canStart?: () => boolean): Promise<boolean> {
     if (this.writeQueue !== undefined) await this.waitForPersistence()
-    if (this.persistence !== 'saved' || (canStart !== undefined && !canStart())) return false
+    if (this.disposed || this.persistence !== 'saved' || (canStart !== undefined && !canStart())) return false
     const task = this.tasks.find(candidate => candidate.id === id)
     if (task === undefined || task.personalRoutineOwner !== undefined || task.status === 'running') return false
     const dated = !!canStart && task.scheduleUsesRunDate
@@ -514,9 +552,9 @@ export class BoardController {
     if (dated && (!slot || !task.pinnedWorkspace || !task.schedule?.enabled || task.isolationMode === 'git-worktree')) return false
     const beforeStart = this.tasks
     const { task: started, execution } = startExecution(task, this.now(), this.uuid())
-    const due = canStart && task.pinnedWorkspace && task.schedule?.enabled ? task.schedule.nextRunAt : undefined
+    const due = canStart && task.schedule?.enabled ? task.schedule.nextRunAt : undefined
     if (due !== undefined && due <= execution.startedAt) {
-      if (task.executions.some(run => run.browserScheduledAt === due)) return false
+      if (browserClaimForSlot(task, due)) return false
       execution.browserScheduledAt = due
     }
     const next = addTaskRunReference(started, createTaskRunReference({
@@ -532,12 +570,15 @@ export class BoardController {
     // record before opening an agent session. If the Host claimed the same
     // task between a stale ownership read and this save, RemoteTaskStoreV3
     // returns a revision conflict and no second agent is started.
-    if (!await this.persistExecutionStart(beforeStart, execution.browserScheduledAt !== undefined)) return false
     // This page owns the settlement of its own launches: the live watch
     // (ExecutionService.run) settles on the turn boundary, and list
     // reconciliation must not pre-empt it with a session that has not
     // started a turn yet (its list row is idle, not completed).
-    this.activeExecutionIds.add(execution.id)
+    this.activeExecutionIds.set(execution.id, canStart ? 'active' : 'opening')
+    if (!await this.persistExecutionStart(beforeStart, execution.browserScheduledAt !== undefined) || this.disposed) {
+      this.activeExecutionIds.delete(execution.id)
+      return false
+    }
     // Session creation and persistence can outlive a schedule edit. Recheck the original
     // authorization on both sides of the asynchronous session acknowledgement.
     const stillAuthorized = () => {
@@ -548,22 +589,28 @@ export class BoardController {
         && current.scheduleUsesRunDate === task.scheduleUsesRunDate
     }
     const observe = (event: ExecutionEvent) => this.handleExecutionEvent(event, stillAuthorized)
+    const runShared = (input: TaskRecord) => this.deps.exec.run(input, execution, observe, this.lifetime.signal,
+      () => { this.activeExecutionIds.set(execution.id, 'active') })
     const worktree = this.deps.worktreeExecution
     if (task.isolationMode === 'git-worktree' && worktree !== undefined) {
+      this.activeExecutionIds.set(execution.id, 'active')
       let result
       try {
-        result = await worktree.runTask(next, execution, worktree.resolveProject?.(task), event => { this.handleExecutionEvent(event) })
+        result = await worktree.runTask(next, execution, worktree.resolveProject?.(task), observe)
       } catch (error) {
         this.activeExecutionIds.delete(execution.id)
         throw error
       }
+      if (this.disposed) return true
       if (result.mode === 'shared-workspace-fallback') {
         this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution unavailable; shared workspace used', result.capabilityEvidence)
-        await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, observe)
+        if (!canStart) this.activeExecutionIds.set(execution.id, 'opening')
+        await runShared(this.tasks.find(candidate => candidate.id === id) ?? next)
       } else if (result.mode === 'blocked') {
         if (result.run !== undefined) this.attachRunResult(execution.id, result.run)
         else this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution blocked', result.capabilityEvidence)
-        this.handleExecutionEvent({ kind: 'settled', taskId: id, executionId: execution.id, outcome: 'failed', error: result.fallbackReason ?? 'Worktree execution blocked' })
+        this.handleExecutionEvent({ kind: 'settled', taskId: id, executionId: execution.id,
+          outcome: result.resultStatus === 'cancelled' ? 'cancelled' : 'failed', error: result.fallbackReason ?? 'Worktree execution blocked' })
       } else if (result.run !== undefined) {
         this.attachRunResult(execution.id, result.run)
       }
@@ -572,7 +619,7 @@ export class BoardController {
       // The execution driver hashes the resolved text. Keep the approved template unchanged in the ledger.
       const input = slot ? { ...next, prompt: renderRunDate(slot, execution.startedAt) }
         : this.tasks.find(candidate => candidate.id === id) ?? next
-      await this.deps.exec.run(input, execution, observe)
+      await runShared(input)
     }
     return true
   }
@@ -608,6 +655,7 @@ export class BoardController {
       })
     }
     this.activeExecutionIds.delete(event.executionId)
+    if (this.disposed) return
     const task = this.tasks.find(candidate => candidate.id === event.taskId)
     if (task === undefined) return
     const settlement = this.stageTaskSettlement(task, event)
@@ -667,7 +715,7 @@ export class BoardController {
   private lastCurrent: string | undefined = undefined
 
   /** Execution ids launched on this page; they settle via their live watch, never list reconciliation. */
-  private readonly activeExecutionIds = new Set<string>()
+  private readonly activeExecutionIds = new Map<string, 'opening' | 'active'>()
 
   /** Debounce timer for {@link reconcileRunningTasks}. */
   private reconcileTimer: ReturnType<typeof setTimeout> | undefined = undefined
@@ -682,7 +730,7 @@ export class BoardController {
   private watchExternalClaims(tasks: TaskRecord[]): void {
     if (this.disposed || !tasks.some(task => {
       const run = task.executions.at(-1)
-      return task.status === 'running' && !!task.pinnedWorkspace && run?.browserScheduledAt !== undefined
+      return task.status === 'running' && run?.browserScheduledAt !== undefined
         && !this.activeExecutionIds.has(run.id)
     })) return
     if (this.reconcileInFlight) this.reconcileExternalClaim = true
@@ -716,13 +764,14 @@ export class BoardController {
       const events: Array<{ taskId: string; event: Settled; sessionId?: string }> = []
       let nextCheck = Infinity
       for (const task of this.tasks) {
+        if (this.disposed) return
         if (task.status !== 'running' || task.personalRoutineOwner !== undefined) continue
         const execution = task.executions[task.executions.length - 1]
         // Runs launched on this page settle through their live watch (turn
         // boundary); reconciliation exists for background/leftover runs.
         if (execution !== undefined && this.activeExecutionIds.has(execution.id)) continue
         let checkInterruptedStart = false
-        if (task.pinnedWorkspace && execution?.browserScheduledAt !== undefined
+        if (execution?.browserScheduledAt !== undefined
           && !execution.hostDispatchId && isRunningExecution(execution)) {
           // A sibling may still be opening the session. After a grace period,
           // recover as a visible failure, never by resending the model request.
@@ -739,8 +788,9 @@ export class BoardController {
         const run = runId === undefined ? undefined : task.runs?.find(candidate => candidate.runId === runId)
         const worktree = this.deps.worktreeExecution
         if (execution !== undefined && run?.worktreeId !== undefined && worktree?.reconcileTask !== undefined) {
-          this.activeExecutionIds.add(execution.id)
+          this.activeExecutionIds.set(execution.id, 'active')
           void worktree.reconcileTask(task, execution, worktree.resolveProject?.(task)).then((result) => {
+            if (this.disposed) return
             if (result === undefined) {
               this.activeExecutionIds.delete(execution.id)
               return
@@ -756,6 +806,7 @@ export class BoardController {
               ...(result.fallbackReason === undefined ? {} : { error: result.fallbackReason }),
             })
           }).catch((error) => {
+            if (this.disposed) return
             const reason = error instanceof Error ? error.message : String(error)
             this.annotateRunFallback(execution.id, `Worktree reconciliation failed: ${reason}`)
             this.handleExecutionEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed', error: reason })
@@ -764,7 +815,7 @@ export class BoardController {
           })
           continue
         }
-        const event = await this.deps.exec.reconcile(task, checkInterruptedStart)
+        const event = await this.deps.exec.reconcile(task, checkInterruptedStart, this.lifetime.signal)
         if (event !== undefined && event.kind === 'settled') events.push({ taskId: task.id, event, sessionId: execution?.sessionId })
       }
       if (this.disposed) return
@@ -834,15 +885,21 @@ export class BoardController {
     return this.persistence === 'saved'
   }
 
+  get needsLedgerLoad(): boolean {
+    return this.externalReadFailed && this.draftBase === undefined
+  }
+
   /** Retry only the local differences, preserving unrelated Host/SSE updates. */
   async retryPersistence(): Promise<boolean> {
     if (this.persistence === 'saving') return false
+    if (this.needsLedgerLoad) return this.reloadSavedTasks()
     return this.enqueueWrite(this.tasks, { reload: true })
   }
 
   /** Explicitly discard a draft, only after a fresh authoritative read succeeds. */
   reloadSavedTasks(): Promise<boolean> {
     if (this.persistence === 'saving') return Promise.resolve(false)
+    const initialRead = this.needsLedgerLoad
     const version = ++this.writeVersion
     this.persistence = 'saving'
     this.writesInFlight++
@@ -855,6 +912,10 @@ export class BoardController {
       this.draftBase = undefined
       this.sharedEvidenceDrafts.clear()
       this.applyExternalSnapshot(tasks)
+      if (initialRead) {
+        void this.loadEvidence()
+        void this.reconcileRunningTasks()
+      }
       return true
     }, () => {
       if (version === this.writeVersion) { this.persistence = 'error'; this.notify() }
@@ -939,9 +1000,7 @@ export class BoardController {
             return settle(true, tasks)
           }, handleFailure)
         }
-        const result = this.deps.store.saveChecked !== undefined
-          ? this.deps.store.saveChecked(tasks)
-          : this.deps.store.save(tasks)
+        const result = this.saveTasks(tasks)
         return isPromise(result) ? result.then(() => settle(true, tasks), handleFailure) : settle(true, tasks)
       } catch (error) { return handleFailure(error) }
     }
@@ -1027,6 +1086,11 @@ export class BoardController {
 
   private loadSavedTasks(): TaskRecord[] | Promise<TaskRecord[]> {
     return this.deps.store.loadChecked !== undefined ? this.deps.store.loadChecked() : this.deps.store.load()
+  }
+
+  private saveTasks(tasks: readonly TaskRecord[]): void | Promise<void> {
+    const { store } = this.deps
+    return store.saveChecked !== undefined ? store.saveChecked(tasks) : store.save(tasks)
   }
 
   /** Apply a Host/SSE reload without writing it back to the authoritative store. */

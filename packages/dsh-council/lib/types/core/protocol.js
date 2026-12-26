@@ -5,6 +5,9 @@ const cardLimit = 30_000;
 const maxQuestion = 6000;
 export const memberLimit = 3;
 const modes = new Set(['quick', 'deep', 'debate']);
+export function seatsFor(mode) {
+    return mode === 'debate' ? 2 : memberLimit;
+}
 export function validRoute(route) {
     return /^[a-z\d][a-z\d._:@-]{0,127}$/iu.test(route.provider)
         && /^[a-z\d][a-z\d._:/@-]{0,199}$/iu.test(route.model);
@@ -26,7 +29,7 @@ export function parseCouncilInput(source) {
         if (!match)
             return undefined;
         const entries = match[1].split(',');
-        if (entries.length > (mode === 'debate' ? 2 : memberLimit))
+        if (entries.length > seatsFor(mode))
             return undefined;
         routes = entries.map(entry => {
             const split = entry.indexOf('/');

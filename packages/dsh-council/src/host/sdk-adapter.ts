@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { LlmRuntime, TokenUsage } from '@deepseek-ai/dsh-llm'
 import {
-  councilUsageService, memberLimit, routeKey, validRoute,
+  councilUsageService, routeKey, seatsFor, validRoute,
   type CouncilInput, type ModelRoute,
 } from '../core/protocol.ts'
 import { settle, type CouncilModel } from '../core/conduct.ts'
@@ -18,6 +18,16 @@ declare module '@deepseek-ai/dsh-llm/types' {
 
 interface UsageMeter {
   record(sample: TokenUsage & { model: string; dedupeKey: string }): void
+}
+
+interface CredentialEvents {
+  on(event: 'credentials/reference-updated', listener: (ref: string) => void): () => void
+}
+
+export function watchRelayCredential(ctx: Context, changed: AbortController): () => void {
+  return (ctx as unknown as CredentialEvents).on('credentials/reference-updated', ref => {
+    if (ref === 'PROJECT_RELAY_API_KEY') changed.abort()
+  })
 }
 
 const providerDiscoveryTimeout = 1800
@@ -45,7 +55,7 @@ export async function selectCouncilRoutes(
       .filter(model => !model.inputModalities || model.inputModalities.includes('text'))
       .map(model => ({ provider, model: model.id })).find(usable)
   }))
-  return [...initial, ...choices.filter(usable)].slice(0, memberLimit)
+  return [...initial, ...choices.filter(usable)].slice(0, seatsFor(input.mode))
 }
 
 export function makeCouncilModel(ctx: Context, invocation: CommandInvocation): CouncilModel {
@@ -92,6 +102,8 @@ export function makeCouncilModel(ctx: Context, invocation: CommandInvocation): C
           // Some adapters emit a zero-filled trailer after an actual receipt.
           if (sample.inputTokens || sample.outputTokens || sample.cacheReadTokens || sample.cacheWriteTokens) {
             usage = { ...sample }
+            // The abort listener may have fired before this receipt. Iterator close can stall.
+            if (request.signal.aborted) recordUsage()
           }
         }
         request.signal.throwIfAborted()

@@ -3,6 +3,13 @@ import { RELAY_PROVIDER_ID } from '../relay-protocol.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
 
 type TurnError = { code?: string; status?: number; message?: string }
+type SessionRow = ReturnType<ISessions['list']['getSnapshot']>['byId'][SessionBinding['sessionId']]
+
+// Recent views keep receiving live events even after navigation. Only the
+// visible composer owns the global sign-in dialog and model switch prompt.
+export function isMainSession(row: SessionRow | undefined): boolean {
+  return !!row && (!row.retainedBy || (row.retainedBy.mainView ?? 0) > 0)
+}
 
 // The SDK snapshots its subscribers before dispatch, so teardown can run
 // while our callback is still waiting in that snapshot.
@@ -34,6 +41,7 @@ export function watchSessionTurnErrors(
   source: SessionEventSource,
   onError: (provider: string, error: TurnError) => void,
   lastUsed?: () => string | undefined,
+  clearError?: () => void,
 ): () => void {
   let watermark = -1
   let providerSeq = -1
@@ -49,6 +57,7 @@ export function watchSessionTurnErrors(
         providerSeq = event.seq
         provider = recorded
       }
+      if (live && newTail && event.type === 'turn/start') clearError?.()
       if (live && newTail && event.type === 'turn/end' && event.data.reason.kind === 'error') {
         const route = provider ?? (hasMore ? lastUsed?.() : undefined)
         if (route) onError(route, event.data.reason.error)
@@ -63,6 +72,7 @@ export function watchSessionTurnErrors(
       return
     }
     if (change.kind === 'replace') {
+      clearError?.()
       provider = undefined
       providerSeq = -1
     }
@@ -74,6 +84,7 @@ export function watchSessionTurnErrors(
 
 interface TurnErrorListener {
   onError(provider: string, error: TurnError, binding: SessionBinding): void
+  /** The displayed failure no longer owns this view or turn. */
   onRelease?(binding: SessionBinding): void
 }
 
@@ -83,23 +94,27 @@ const observers = new WeakMap<ISessions['list'], ReturnType<typeof observeSessio
 
 function observeSessions(sessions: ISessions) {
   const listeners = new Set<TurnErrorListener>()
+  const clear = (binding: SessionBinding) => {
+    for (const listener of listeners) listener.onRelease?.(binding)
+  }
   const watching = new Map<SessionBinding['sessionId'], { binding: SessionBinding; dispose(): void }>()
   const reconcile = () => {
     const { byId } = sessions.list.getSnapshot()
     for (const [id, watch] of watching) {
-      if (byId[id] && sessions.binding(id) === watch.binding) continue
+      if (isMainSession(byId[id]) && sessions.binding(id) === watch.binding) continue
       watching.delete(id)
       watch.dispose()
-      for (const listener of listeners) listener.onRelease?.(watch.binding)
+      clear(watch.binding)
     }
-    for (const { id } of Object.values(byId)) {
-      if (watching.has(id)) continue
+    for (const row of Object.values(byId)) {
+      const { id } = row
+      if (!isMainSession(row) || watching.has(id)) continue
       const binding = sessions.binding(id)
       if (!binding) continue
       const dispose = watchSessionTurnErrors(binding.eventSource, (provider, error) => {
-        if (sessions.binding(id) !== binding) return
+        if (sessions.binding(id) !== binding || !isMainSession(sessions.list.getSnapshot().byId[id])) return
         for (const listener of listeners) listener.onError(provider, error, binding)
-      }, () => lastUsedProvider(binding))
+      }, () => lastUsedProvider(binding), () => clear(binding))
       watching.set(id, { binding, dispose })
     }
   }

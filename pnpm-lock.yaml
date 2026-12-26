@@ -55,7 +55,7 @@ overrides:
 packageExtensionsChecksum: sha256-OeNV6gYb9/1UOAqoaPvLY/zuTreNKeSl7hL1YSmpZiE=
 
 patchedDependencies:
-  '@linxin666/dsh-chat-recovery@0.3.5': d11281198115134a2986743a5173189824fb0c10791ce704db912c5f081cd11e
+  '@linxin666/dsh-chat-recovery@0.3.5': 8eb60c08070a547115a03ac8d3da5e44b9f5432033d862b802d647e39f03be24
   '@linxin666/dsh-client-ui-community-plugins@0.4.4': 07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f
   '@linxin666/dsh-client-ui-model-capabilities@0.4.4': 2eadf7794ca78e064a7d1a67ab1811a0d5daaf8cebfa9e2d2a7b07da8279cf3d
   '@linxin666/dsh-client-ui-skin-center': 5ae8f8024d97a3fd8d4bf66c5fe4b49b825442a2586d90ba45c47228eb044a43
@@ -408,7 +408,7 @@ importers:
         version: 0.1.2
       '@linxin666/dsh-chat-recovery':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=d11281198115134a2986743a5173189824fb0c10791ce704db912c5f081cd11e)
+        version: 0.3.5(patch_hash=8eb60c08070a547115a03ac8d3da5e44b9f5432033d862b802d647e39f03be24)
       '@linxin666/dsh-client-ui-aionui-panel':
         specifier: workspace:@ningbainb/dsh-client-ui-aionui-panel@*
         version: link:../../packages/dsh-aionui-panel
@@ -2039,7 +2039,7 @@ importers:
     dependencies:
       '@linxin666/dsh-chat-recovery':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=d11281198115134a2986743a5173189824fb0c10791ce704db912c5f081cd11e)
+        version: 0.3.5(patch_hash=8eb60c08070a547115a03ac8d3da5e44b9f5432033d862b802d647e39f03be24)
       '@linxin666/dsh-client-ui-community-plugins':
         specifier: 0.4.4
         version: 0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.4.0-alpha.1(8aca5652e0b4ae73fcca0803de1e3ba6))
@@ -3121,7 +3121,7 @@ importers:
     dependencies:
       '@linxin666/dsh-chat-recovery':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=d11281198115134a2986743a5173189824fb0c10791ce704db912c5f081cd11e)
+        version: 0.3.5(patch_hash=8eb60c08070a547115a03ac8d3da5e44b9f5432033d862b802d647e39f03be24)
       '@linxin666/dsh-client-ui-community-plugins':
         specifier: 0.4.4
         version: 0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.4.0-alpha.1(59d273e529f553574b5b84fcd75ca6b6))
@@ -21743,7 +21743,7 @@ snapshots:
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
 
-  '@linxin666/dsh-chat-recovery@0.3.5(patch_hash=d11281198115134a2986743a5173189824fb0c10791ce704db912c5f081cd11e)': {}
+  '@linxin666/dsh-chat-recovery@0.3.5(patch_hash=8eb60c08070a547115a03ac8d3da5e44b9f5432033d862b802d647e39f03be24)': {}
 
   '@linxin666/dsh-client-ui-community-plugins@0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.4.0-alpha.1(032f22e14a303aaa9137f38b69ea104a))':
     dependencies:

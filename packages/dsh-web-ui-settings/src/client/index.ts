@@ -64,7 +64,7 @@ import {
 import { relayEn, relayZh, type RelayLocaleKey } from './locales.ts'
 import { installRelayModelEntrances } from './relay-model-entrances.tsx'
 import { installRelaySendGuard, readRelaySelection } from './relay-send-guard.ts'
-import { installRelayAuthFailures } from './relay-auth-failures.ts'
+import { installRelayAuthFailures, isMainSession } from './relay-auth-failures.ts'
 import { installSuccessfulConversationTracking } from './successful-conversations.ts'
 import { installRelayErrorFallback } from './relay-error-fallback.tsx'
 import { RelayInterruptedReply } from './RelayInterruptedReply.tsx'
@@ -205,9 +205,11 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register('chatgpt-auth', { zh: chatGptAuthZh, en: chatGptAuthEn }), 'web-ui-settings: ChatGPT dictionaries')
   ctx.effect(() => ctx.locale.register('relay-onboarding', { zh: relayZh, en: relayEn }), 'web-ui-settings: relay dictionaries')
   ctx.effect(() => installRelayModelEntrances(document, ctx.locale.bind('relay-onboarding')), 'web-ui-settings: relay model entrances')
-  if (!dockSetting) ctx.inject(['conversation', 'modelDirectories'], scope => {
+  if (!dockSetting) ctx.inject(['conversation', 'modelDirectories', 'sessions'], scope => {
     scope.effect(() => installRelaySendGuard(scope.conversation, document, key => scope.locale.bind('relay-onboarding')(key), undefined,
       session => readRelaySelection(session, () => scope.modelDirectories.directoryFor(session.sessionId)),
+      session => scope.sessions.binding(session.sessionId)?.session === session
+        && isMainSession(scope.sessions.list.getSnapshot().byId[session.sessionId]),
     ), 'web-ui-settings: selected bai access')
   })
   if (!dockSetting) ctx.inject(['sessions'], scope => {

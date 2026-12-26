@@ -327,6 +327,34 @@ describe('HostDurableScheduler', () => {
     expect(saved.tasks[0]).toMatchObject({ status: 'done', executions: [{ id: 'browser-run', result: 'succeeded' }] })
   })
 
+  it('advances a settled browser slot without dispatching it again after Host ownership returns', async () => {
+    const due = at(10, 0)
+    let now = due + 5_000
+    const project = createProject({ id: 'project', name: 'shared', workspaceId: 'ws' })
+    const task = { ...scheduledTask(), projectId: project.id }
+    const browser = startExecution(task, due + 500, 'browser-run')
+    browser.execution.browserScheduledAt = due
+    browser.execution.sessionId = 'browser-session'
+    const finished = settleExecution(browser.task, browser.execution.id, 'succeeded', due + 1_000, undefined)
+    const store = await makeStore([finished], () => now, [project])
+    const calls: HostScheduledRunInput[] = []
+    const scheduler = new HostDurableScheduler({ store, ownerId: 'takeover', now: () => now, runner: runner(calls) })
+    try {
+      expect((await store.load()).tasks[0].schedule).toMatchObject({ enabled: true, nextRunAt: due })
+      await scheduler.tick()
+      await scheduler.drain()
+      expect(calls).toHaveLength(0)
+      expect((await store.load()).tasks[0]).toMatchObject({
+        schedule: { nextRunAt: due + 60_000, lastTriggeredAt: due + 500 },
+        executions: [{ id: 'browser-run', result: 'succeeded', browserScheduledAt: due }],
+      })
+      now += 60_000
+      await scheduler.tick()
+      await scheduler.drain()
+      expect(calls.map(input => input.scheduledAt)).toEqual([due + 60_000])
+    } finally { await scheduler.dispose(); await store.close() }
+  })
+
   it('retains the deterministic execution key when a provider reports an internal run id', async () => {
     let now = at(10, 0, 10)
     const store = await makeStore([scheduledTask()], () => now)

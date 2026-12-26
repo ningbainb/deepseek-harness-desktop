@@ -86,6 +86,11 @@ describe('relay response recovery', () => {
     }
     expect(notice({ code: 'TRANSPORT', message: 'Connection error.: getaddrinfo ENOTFOUND loopback.invalid' })).toBeUndefined()
     expect(notice({ code: 'SERVER', message: '504 Gateway Timeout' })).toEqual({ text: '' })
+    for (const message of ['上游响应超时，状态码：504', '[502] Bad Gateway', '<title>524 A Timeout Occurred</title>',
+      '500 Internal Server Error: unexpected EOF from upstream stream']) {
+      expect(notice({ code: 'SERVER', message })).toEqual({ text: '' })
+    }
+    expect(notice({ code: 'SERVER', message: 'worker returned 524 bytes' })).toBeUndefined()
     for (const status of [429, 500, 503]) expect(notice({ code: 'SERVER', status })).toBeUndefined()
   })
 

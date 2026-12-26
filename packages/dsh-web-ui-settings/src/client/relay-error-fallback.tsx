@@ -8,7 +8,7 @@ import {
 } from '../relay-protocol.ts'
 import type { RelayLocaleKey } from './locales.ts'
 import { postRelay, relayConfigurationChanged } from './relay-client.ts'
-import { subscribeSessionTurnErrors } from './relay-auth-failures.ts'
+import { isMainSession, subscribeSessionTurnErrors } from './relay-auth-failures.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
 import { Button } from './settings-sdk-adapter.ts'
 import css from './relay-onboarding.module.css'
@@ -21,8 +21,15 @@ export interface FallbackErrorLike {
   message?: string
 }
 
+type Choice = { provider: string; model: string; reasoningEffort?: string }
+
 export interface FallbackDirectoryTarget {
+  store?: { getSnapshot(): { current: Choice | null; pending: Choice | null } }
   select(selection: { provider: string; model: string }): Promise<unknown>
+}
+
+function sameChoice(a?: Choice | null, b?: Choice | null): boolean {
+  return a?.provider === b?.provider && a?.model === b?.model && a?.reasoningEffort === b?.reasoningEffort
 }
 
 export interface FallbackModelDirectories {
@@ -139,14 +146,14 @@ export function installRelayErrorFallback(
     show(null)
   }
 
-  const handleSwitch = () => {
+  const handleSwitch = async () => {
     if (disposed || busy || current === null) return
     const target = current
     const { binding } = target
     // A replacement can be visible through binding() before list notification.
     const active = () => {
       if (disposed || current !== target) return false
-      if (sessions.binding(binding.sessionId) === binding) return true
+      if (sessions.binding(binding.sessionId) === binding && isMainSession(sessions.list.getSnapshot().byId[binding.sessionId])) return true
       show(null)
       return false
     }
@@ -155,8 +162,15 @@ export function installRelayErrorFallback(
     const fail = (error: RelayLocaleKey) => {
       if (active()) show({ ...target, error })
     }
-    void readStatus().then(async status => {
+    try {
+      const directory = modelDirectories.directoryFor(binding.sessionId)
+      const initial = directory.store?.getSnapshot()
+      if (initial?.pending) return show(null)
+      const status = await readStatus()
       if (!active()) return
+      // Both the model picker and /model can supersede this action.
+      const latest = directory.store?.getSnapshot()
+      if (latest?.pending || !sameChoice(initial?.current, latest?.current)) return show(null)
       if (!status.configured || status.sync?.error === 'relay-auth') {
         show(null)
         doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'error-fallback' } }))
@@ -165,11 +179,11 @@ export function installRelayErrorFallback(
       const preferred = status.models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? status.models[0]
       if (!preferred) return fail('errorNoModels')
       try {
-        const result = await modelDirectories.directoryFor(binding.sessionId).select({
-          provider: RELAY_PROVIDER_ID,
-          model: preferred.id,
-        })
+        const choice = { provider: RELAY_PROVIDER_ID, model: preferred.id }
+        const result = await directory.select(choice)
         if (!active()) return
+        const after = directory.store?.getSnapshot()
+        if (after?.pending || (!sameChoice(after?.current, choice) && !sameChoice(after?.current, initial?.current))) return show(null)
         // The SDK resolves a refused RemoteResult instead of rejecting.
         if (result && typeof result === 'object' && 'ok' in result && result.ok === false) return fail('errorGeneric')
       } catch {
@@ -177,7 +191,9 @@ export function installRelayErrorFallback(
       }
       show({ binding, kind: target.kind, switched: true })
       autoHideTimer = setTimeout(() => show(null), 4000)
-    }).catch(reason => fail(relayConfigurationChanged(reason) ? 'errorRelayChanged' : 'errorLoad'))
+    } catch (reason) {
+      fail(relayConfigurationChanged(reason) ? 'errorRelayChanged' : 'errorLoad')
+    }
   }
 
   const unsubscribe = subscribeSessionTurnErrors(sessions, {

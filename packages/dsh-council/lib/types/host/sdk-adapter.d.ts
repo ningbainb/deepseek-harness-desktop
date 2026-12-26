@@ -9,5 +9,6 @@ declare module '@deepseek-ai/dsh-llm/types' {
         'community-council': true;
     }
 }
+export declare function watchRelayCredential(ctx: Context, changed: AbortController): () => void;
 export declare function selectCouncilRoutes(llm: LlmRuntime, current: ModelRoute | undefined, input: CouncilInput, signal: AbortSignal): Promise<ModelRoute[]>;
 export declare function makeCouncilModel(ctx: Context, invocation: CommandInvocation): CouncilModel;

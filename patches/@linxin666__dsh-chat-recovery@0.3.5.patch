@@ -1,8 +1,8 @@
 diff --git a/lib/client.js b/lib/client.js
-index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29ba0cf94c 100644
+index 71a71f57918ae671caa31c783c454554bb0d308d..3984abd92581b485aafd9a48e32fc3065cd2a7a7 100644
 --- a/lib/client.js
 +++ b/lib/client.js
-@@ -26,78 +26,212 @@ window.__ModuleLoader__.load({
+@@ -26,78 +26,220 @@ window.__ModuleLoader__.load({
  		* @param workspaces - the workspaces service.
  		* @param cwd - the source session's workspace directory.
  		*/
@@ -58,16 +58,8 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 -					};
 -				}
 -			};
-+		function currentBinding(sessions, id) {
-+		    const list = sessions.list.getSnapshot();
-+		    const binding = sessions.binding(id);
-+		    const state = binding?.session.getSnapshot();
-+		    if (list.phase !== 'ready' || !list.ids.includes(id) || currentSessionId(list) !== id
-+		        || binding?.sessionId !== id || state?.sessionId !== id || state.removed || state.running
-+		        || list.byId[id]?.running || (state.subagent && state.subagent.address.mode !== 'continuable')) {
-+		        throw new Error('The conversation changed before recovery.');
-+		    }
-+		    return binding;
++		function hasQueuedUserInput(inbox) {
++		    return ['next-turn', 'next-step'].some(target => inbox?.[target]?.some(message => message.source?.kind === 'user'));
  		}
 -		/**
 -		* Edit submission: fork a child from the history prefix before the edited
@@ -94,6 +86,20 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 -				}], "queue");
 -				if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
 -			};
++		function recoveryBusy(binding, state) {
++		    return state.running || !!state.pendingSubmissions?.length || hasQueuedUserInput(binding.session.projections?.faceOf('inbox').getSnapshot());
++		}
++		function currentBinding(sessions, id) {
++		    const list = sessions.list.getSnapshot();
++		    const binding = sessions.binding(id);
++		    const state = binding?.session.getSnapshot();
++		    if (list.phase !== 'ready' || !list.ids.includes(id) || currentSessionId(list) !== id
++		        || binding?.sessionId !== id || state?.sessionId !== id || state.removed || recoveryBusy(binding, state)
++		        || list.byId[id]?.running || (state.subagent && state.subagent.address.mode !== 'continuable')) {
++		        throw new Error('The conversation changed before recovery.');
++		    }
++		    return binding;
++		}
 +		function projectedModel(binding) {
 +		    return binding.session.projections?.faceOf('modelSelection').getSnapshot()?.next;
 +		}
@@ -159,7 +165,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		    if (chat === undefined)
 +		        return undefined;
 +		    const session = binding.session.getSnapshot();
-+		    return { ...recoveryTranscript(chat), sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError };
++		    return { ...recoveryTranscript(chat), sessionId: session.sessionId, running: recoveryBusy(binding, session), removed: session.removed, lastAgentError: session.lastAgentError };
 +		}
 +		async function connectBlank(sessions, workspaces, cwd) {
 +		    if (cwd === undefined || cwd === '')
@@ -210,15 +216,17 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		            finish();
 +		    });
 +		}
-+		async function promptRetained(sessions, id, text, prepare, previousId) {
++		async function promptRetained(sessions, id, text, prepare, previousId, checkActive) {
 +		    return sessions.using(id, { source: 'controllerOperation' }, async (reference) => {
 +		        await reference.ready;
 +		        await waitForMainView(sessions, id, previousId);
++		        checkActive?.();
 +		        const binding = currentBinding(sessions, id);
 +		        if (reference.sessionId !== id || reference.binding !== binding)
 +		            throw new Error('The recovery binding changed.');
 +		        if (prepare) {
 +		            await prepare(binding);
++		            checkActive?.();
 +		            if (currentBinding(sessions, id) !== binding)
 +		                throw new Error('The recovery binding changed.');
 +		        }
@@ -252,7 +260,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		                opening = undefined;
 +		            }
 +		        },
-+		        prompt: async (id, text) => {
++		        prompt: async (id, text, checkActive) => {
 +		            const selection = pending?.id === id ? pending.selection : undefined;
 +		            const previousId = (pending?.id === id ? pending.sourceId : undefined) ?? (lastTransition?.to === id ? lastTransition.from : undefined);
 +		            pending = undefined;
@@ -265,7 +273,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 +		                if (!applySelection)
 +		                    throw new Error('Cannot confirm the retry model.');
 +		                await applySelection(id, selection);
-+		            }), previousId);
++		            }), previousId, checkActive);
 +		            return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message };
 +		        },
 +		        schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
@@ -285,7 +293,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  		}
  		//#endregion
  		//#region src/core/transcript.ts
-@@ -207,6 +341,7 @@ window.__ModuleLoader__.load({
+@@ -207,6 +349,7 @@ window.__ModuleLoader__.load({
  		* supervisor must stand down: acting would double the retry traffic.
  		*/
  		function hostRetryPending(snapshot, turn) {
@@ -293,7 +301,16 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			return snapshot.nodes.some((node) => node.kind === "model-retry" && node.turn === turn && (node.retryState === "scheduled" || node.retryState === "started"));
  		}
  		/** Whether the turn settled with a finalized (messageId-bearing) assistant message. */
-@@ -427,11 +562,11 @@
+@@ -259,7 +402,7 @@ window.__ModuleLoader__.load({
+ 				turn = t;
+ 				end = e;
+ 			}
+-			if (turn === -1) return null;
++			if (turn === -1 || snapshot.nodes.some(node => node.kind === "user" && node.seq > end)) return null;
+ 			const error = turnErrorInTurn(snapshot, turn);
+ 			if (error !== null) return {
+ 				kind: "turn-error",
+@@ -427,11 +570,11 @@
  				const current = this.ports.currentId();
  				switch (this.state.phase) {
  					case "idle": {
@@ -307,7 +324,23 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  							const suppressedEnd = this.suppressedFailureEnds.get(current) ?? -1;
  							if (verdict.failure.turnEndSeq <= suppressedEnd) return;
  							this.suppressedFailureEnds.delete(current);
-@@ -824,17 +959,20 @@ window.__ModuleLoader__.load({
+@@ -684,7 +827,14 @@ window.__ModuleLoader__.load({
+ 				if (!this.ownsRunningAttempt(generation, targetId)) return;
+ 				let outcome;
+ 				try {
+-					outcome = await this.ports.prompt(targetId, plan.text);
++					outcome = await this.ports.prompt(targetId, plan.text, () => {
++						if (!this.ownsRunningAttempt(generation, targetId)) throw new Error("The retry was cancelled.");
++						const latest = this.ports.snapshot(targetId);
++						if (latest?.running || latest?.nodes.some(node => node.kind === "user" && node.seq > this.attemptStartEndSeq)) {
++							this.cancel();
++							throw new Error("The conversation changed before recovery.");
++						}
++					});
+ 				} catch (error) {
+ 					if (!this.ownsAttempt(generation)) return;
+ 					this.finish("failed", messageOf(error));
+@@ -824,17 +974,21 @@ window.__ModuleLoader__.load({
  		* returns null wherever nothing applies.
  		*/
  		const TurnActionsView = (0, react.memo)(function TurnActionsView(props) {
@@ -323,8 +356,9 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
 -			const failure = useSession((s) => failureOfLastTurn(s), (a, b) => a?.turn === b?.turn && a?.kind === b?.kind && a?.message === b?.message && a?.code === b?.code);
 -			const isHostPending = useSession((s) => failure !== null && hostRetryPending(s, failure.turn));
 -			const running = useSession((s) => s.running);
-+			const lifecycle = useSession(session => ({ running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError);
-+			const chat = useChat(chat => lifecycle.running ? null : chat);
++			const lifecycle = useSession(session => ({ running: session.running || !!session.pendingSubmissions?.length, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError);
++			const queued = props.useProjection("inbox", hasQueuedUserInput);
++			const chat = useChat(chat => lifecycle.running || queued ? null : chat);
 +			const snapshot = chat === null ? null : { ...recoveryTranscript(chat), ...lifecycle, sessionId };
 +			const target = snapshot === null ? null : lastCompletedUserTarget(snapshot);
 +			const failure = snapshot === null ? null : failureOfLastTurn(snapshot);
@@ -333,7 +367,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			const retryState = (0, react.useSyncExternalStore)(supervisor.subscribe, supervisor.getSnapshot);
  			const canEdit = target !== null && target.turn === turn && !running;
  			const busy = retryState.phase === "waiting" || retryState.phase === "running";
-@@ -953,12 +1091,11 @@ window.__ModuleLoader__.load({
+@@ -953,12 +1107,11 @@ window.__ModuleLoader__.load({
  		/**
  		* Composer dock entry: the retry status row (current attempt count, wait
  		* state, final failure reason, cancel / retry-now controls). Registered into
@@ -348,7 +382,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  			if (!(state.phase === "waiting" && (state.targetId ?? state.sourceId) === sessionId || state.phase === "running" && state.targetId === sessionId || (state.phase === "failed" || state.phase === "exhausted") && state.sourceId === sessionId)) return null;
  			const cancelButton = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
  				type: "button",
-@@ -1158,7 +1295,9 @@ window.__ModuleLoader__.load({
+@@ -1158,7 +1311,9 @@ window.__ModuleLoader__.load({
  			"slots",
  			"locale",
  			"sessions",
@@ -359,7 +393,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  		];
  		/**
  		* Register the chat-recovery surface and start the retry supervisor.
-@@ -1170,44 +1309,60 @@ window.__ModuleLoader__.load({
+@@ -1170,44 +1325,60 @@ window.__ModuleLoader__.load({
  			ctx.effect(() => releaseChatRecoveryApply, "chat-recovery: apply claim");
  			ctx.effect(() => {
  				try {
@@ -432,7 +466,7 @@ index 71a71f57918ae671caa31c783c454554bb0d308d..d1665278ebd810e0694b7af1a053cf29
  						locale: NS,
  						inject: () => ({
  							supervisor,
-@@ -1219,10 +1374,10 @@ window.__ModuleLoader__.load({
+@@ -1219,10 +1390,10 @@ window.__ModuleLoader__.load({
  					return () => {};
  				}
  			});
@@ -508,10 +542,10 @@ index e3ce310453e496df78a4130f63796dbc0e58cefb..ea9785d6444c79ab1a5b6d10a07803ac
  declare module '@deepseek-ai/dsh-client-ui-slots' {
      interface LocaleNamespaceMap {
 diff --git a/lib/types/client/wiring.d.ts b/lib/types/client/wiring.d.ts
-index 711391a4894a8f23dfa3a13bd89e9247cbc8d40e..06d296f7b501d120fda94472a8e1421953f6bc5a 100644
+index 711391a4894a8f23dfa3a13bd89e9247cbc8d40e..5fd188432a8fad8c6e53733bbbb91a657163bbaf 100644
 --- a/lib/types/client/wiring.d.ts
 +++ b/lib/types/client/wiring.d.ts
-@@ -1,36 +1,16 @@
+@@ -1,36 +1,17 @@
 -/**
 - * Runtime wiring: fills the framework-free supervisor ports and the edit
 - * submission path with the real client services (ctx.sessions / ctx.workspaces).
@@ -556,10 +590,11 @@ index 711391a4894a8f23dfa3a13bd89e9247cbc8d40e..06d296f7b501d120fda94472a8e14219
 - */
 -export declare function createSubmitEdit(sessions: ISessions, workspaces: IWorkspaces): (input: SubmitEditInput) => Promise<void>;
 +export declare function currentSessionId(snapshot: SessionListState): SessionId | undefined;
++export declare function hasQueuedUserInput(value: unknown): boolean;
 +export declare function recoveryTranscript(chat: ChatSnapshot): RecoveryTranscript;
 +export declare function recoverySnapshot(binding: SessionBinding, conversations: UiConversation): RecoverySnapshot | undefined;
 +export declare function connectBlank(sessions: ISessions, workspaces: IWorkspaces, cwd: string | undefined): Promise<SessionId>;
-+export declare function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>): ReturnType<SessionBinding['session']['prompt']>;
++export declare function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>, previousId?: SessionId, checkActive?: () => void): ReturnType<SessionBinding['session']['prompt']>;
 +export declare function createRetryPorts(sessions: ISessions, workspaces: IWorkspaces, conversations: UiConversation, navigation: UiWorkspace, applySelection?: (id: SessionId, selection: import("@deepseek-ai/dsh-api-session-controller/types").ModelSelection) => Promise<void>): RetryPorts;
 +export interface SubmitEditInput { sessionId: SessionId; forkAtSeq: number | null; editedText: string; }
 +export declare function createSubmitEdit(sessions: ISessions, workspaces: IWorkspaces, navigation: UiWorkspace): (input: SubmitEditInput) => Promise<void>;
@@ -603,7 +638,7 @@ index 31f69c90003a6f7667233f293248afa81e7e0841..2c20a208ff3efeb9c9c770bb9526a20f
 -export declare function verdictFor(snapshot: ConversationSnapshot): RetryVerdict;
 +export declare function verdictFor(snapshot: RecoverySnapshot): RetryVerdict;
 diff --git a/lib/types/core/retry-supervisor.d.ts b/lib/types/core/retry-supervisor.d.ts
-index 182dfc7232e6579fa2b4daef9e597c41c621d88c..99cc77165fc81efa85b4c3e12abb5b42092f40b7 100644
+index 182dfc7232e6579fa2b4daef9e597c41c621d88c..d3b8b13c0843a6f21f07b8681add37449969c08c 100644
 --- a/lib/types/core/retry-supervisor.d.ts
 +++ b/lib/types/core/retry-supervisor.d.ts
 @@ -1,3 +1,4 @@
@@ -629,6 +664,15 @@ index 182dfc7232e6579fa2b4daef9e597c41c621d88c..99cc77165fc81efa85b4c3e12abb5b42
      cwdOf(id: SessionId): string | undefined;
      fork(opts: {
          sessionId: SessionId;
+@@ -56,7 +57,7 @@ export interface RetryPorts {
+     /** Connect (or create) a blank session in the same workspace as the source. */
+     connectBlank(cwd: string | undefined): Promise<SessionId>;
+     open(id: SessionId): void;
+-    prompt(id: SessionId, text: string): Promise<PromptOutcome>;
++    prompt(id: SessionId, text: string, checkActive?: () => void): Promise<PromptOutcome>;
+     schedule(fn: () => void, ms: number): () => void;
+ }
+ export interface RetrySupervisorOptions {
 diff --git a/lib/types/core/snapshot.d.ts b/lib/types/core/snapshot.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..7a698ce1ed3a33a1759cc0746b2a10d035cd749b
@@ -836,7 +880,7 @@ index 750231643a91f55263838a0cc15af7298ef06d8d..a61440f84721ed0d617d0c9fb7e27071
    const visible =
      (state.phase === 'waiting' && (state.targetId ?? state.sourceId) === sessionId) ||
 diff --git a/src/client/TurnActionsView.tsx b/src/client/TurnActionsView.tsx
-index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11c8c7a8d2 100644
+index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..ec9b1c05fa624b5767c4859617f2a8dc3facc93a 100644
 --- a/src/client/TurnActionsView.tsx
 +++ b/src/client/TurnActionsView.tsx
 @@ -12,9 +12,10 @@
@@ -846,7 +890,7 @@ index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11
 -import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 -import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 -import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
-+import { recoveryTranscript } from './wiring.ts'
++import { hasQueuedUserInput, recoveryTranscript } from './wiring.ts'
 +import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 +import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 +import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -868,7 +912,7 @@ index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11
    const turn = props.turn.turn
    const sessionId = props.sessionId
    const [editing, setEditing] = useState(false)
-@@ -42,18 +43,13 @@ export const TurnActionsView = memo(function TurnActionsView(props: TurnActionsP
+@@ -42,18 +43,14 @@ export const TurnActionsView = memo(function TurnActionsView(props: TurnActionsP
    const [saving, setSaving] = useState(false)
    const [error, setError] = useState<string | null>(null)
  
@@ -884,8 +928,9 @@ index f9eae403cb843bec4707ab6cc7eb574d5bfa6412..4f8f9de77ee795ffcd5003190839ac11
 -    (s) => failure !== null && hostRetryPending(s, failure.turn),
 -  )
 -  const running = useSession((s) => s.running)
-+  const lifecycle = useSession(session => ({ running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError)
-+  const chat = useChat(chat => lifecycle.running ? null : chat)
++  const lifecycle = useSession(session => ({ running: session.running || !!session.pendingSubmissions?.length, removed: session.removed, lastAgentError: session.lastAgentError }), (left, right) => left.running === right.running && left.removed === right.removed && left.lastAgentError === right.lastAgentError)
++  const queued = props.useProjection('inbox', hasQueuedUserInput)
++  const chat = useChat(chat => lifecycle.running || queued ? null : chat)
 +  const snapshot = chat === null ? null : { ...recoveryTranscript(chat), ...lifecycle, sessionId }
 +  const target = snapshot === null ? null : lastCompletedUserTarget(snapshot)
 +  const failure = snapshot === null ? null : failureOfLastTurn(snapshot)
@@ -1026,10 +1071,10 @@ index 4bef81651a2f32cbacf7686f0708e660cea27767..64244f45a21c3e412295f2cf9ba70652
          order: 500,
          locale: NS,
 diff --git a/src/client/wiring.ts b/src/client/wiring.ts
-index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56fec5f27d3 100644
+index 0235538b890cdf9ce3452ac53574bbbbb289eaec..b9091e7a345b7c518500d963f9d284afdd9813ad 100644
 --- a/src/client/wiring.ts
 +++ b/src/client/wiring.ts
-@@ -1,94 +1,201 @@
+@@ -1,94 +1,213 @@
 -/**
 - * Runtime wiring: fills the framework-free supervisor ports and the edit
 - * submission path with the real client services (ctx.sessions / ctx.workspaces).
@@ -1066,12 +1111,22 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +  if (rows.length === 1 && snapshot.ids.includes(rows[0]!.id)) return rows[0]!.id
 +}
 +
++// A queued echo can retire before its user message reaches the transcript.
++export function hasQueuedUserInput(value: unknown): boolean {
++  const inbox = value as Record<string, readonly { source?: { kind?: string } }[]> | undefined
++  return ['next-turn', 'next-step'].some(target => inbox?.[target]?.some(message => message.source?.kind === 'user'))
++}
++
++function recoveryBusy(binding: SessionBinding, state: ReturnType<SessionBinding['session']['getSnapshot']>) {
++  return state.running || !!state.pendingSubmissions?.length || hasQueuedUserInput(binding.session.projections?.faceOf('inbox').getSnapshot())
++}
++
 +function currentBinding(sessions: ISessions, id: SessionId) {
 +  const list = sessions.list.getSnapshot()
 +  const binding = sessions.binding(id)
 +  const state = binding?.session.getSnapshot()
 +  if (list.phase !== 'ready' || !list.ids.includes(id) || currentSessionId(list) !== id
-+    || binding?.sessionId !== id || state?.sessionId !== id || state.removed || state.running
++    || binding?.sessionId !== id || state?.sessionId !== id || state.removed || recoveryBusy(binding, state)
 +    || list.byId[id]?.running || (state.subagent && state.subagent.address.mode !== 'continuable')) {
 +    throw new Error('The conversation changed before recovery.')
    }
@@ -1145,7 +1200,7 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +  const chat = conversations.binding(binding).target('chat').getSnapshot()
 +  if (chat === undefined) return undefined
 +  const session = binding.session.getSnapshot()
-+  return { ...recoveryTranscript(chat), sessionId: session.sessionId, running: session.running, removed: session.removed, lastAgentError: session.lastAgentError }
++  return { ...recoveryTranscript(chat), sessionId: session.sessionId, running: recoveryBusy(binding, session), removed: session.removed, lastAgentError: session.lastAgentError }
  }
  
 -/**
@@ -1195,14 +1250,16 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +  })
 +}
 +
-+export async function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>, previousId?: SessionId) {
++export async function promptRetained(sessions: ISessions, id: SessionId, text: string, prepare?: (binding: SessionBinding) => Promise<void>, previousId?: SessionId, checkActive?: () => void) {
 +  return sessions.using(id, { source: 'controllerOperation' }, async reference => {
 +    await reference.ready
 +    await waitForMainView(sessions, id, previousId)
++    checkActive?.()
 +    const binding = currentBinding(sessions, id)
 +    if (reference.sessionId !== id || reference.binding !== binding) throw new Error('The recovery binding changed.')
 +    if (prepare) {
 +      await prepare(binding)
++      checkActive?.()
 +      if (currentBinding(sessions, id) !== binding) throw new Error('The recovery binding changed.')
 +    }
 +    return binding.session.prompt([{ type: 'text', text }], 'queue')
@@ -1239,7 +1296,8 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +      opening = id
 +      try { navigation.openSession(id) } finally { opening = undefined }
      },
-     prompt: async (id, text) => {
+-    prompt: async (id, text) => {
++    prompt: async (id, text, checkActive) => {
 -      const binding = sessions.binding(id)
 -      if (binding === undefined) {
 -        return { ok: false, code: 'session-unavailable', message: 'target session is not available' }
@@ -1263,7 +1321,7 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
 +          && current.reasoningEffort === selection.reasoningEffort) return
 +        if (!applySelection) throw new Error('Cannot confirm the retry model.')
 +        await applySelection(id, selection)
-+      }), previousId)
++      }), previousId, checkActive)
 +      return result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message }
      },
 +    schedule: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer) },
@@ -1307,7 +1365,7 @@ index 0235538b890cdf9ce3452ac53574bbbbb289eaec..2170886494322ad5e8987612d182a56f
    }
  }
 diff --git a/src/core/retry-policy.ts b/src/core/retry-policy.ts
-index bf9f59c0134820199b8a7f41a62efa0ba4a1891d..a54b5b1fce900924b29b11157e84c0cd2dc32fa0 100644
+index bf9f59c0134820199b8a7f41a62efa0ba4a1891d..ed5b8370f2e8c17052d9c03db8c0270a5c493344 100644
 --- a/src/core/retry-policy.ts
 +++ b/src/core/retry-policy.ts
 @@ -1,9 +1,9 @@
@@ -1331,7 +1389,17 @@ index bf9f59c0134820199b8a7f41a62efa0ba4a1891d..a54b5b1fce900924b29b11157e84c0cd
    if (snapshot.running) return null
    let turn = -1
    let end = 0
-@@ -130,7 +130,7 @@ const NON_RETRYABLE_PATTERN = /(400|401|402|403|404|405|422|quota|auth|credentia
+@@ -65,7 +65,8 @@ export function failureOfLastTurn(snapshot: ConversationSnapshot): TurnFailure |
+       end = e
+     }
+   }
+-  if (turn === -1) return null
++  // An accepted composer echo retires when its durable user message arrives.
++  if (turn === -1 || snapshot.nodes.some(node => node.kind === 'user' && node.seq > end)) return null
+   const error = turnErrorInTurn(snapshot, turn)
+   if (error !== null) {
+     return {
+@@ -130,7 +131,7 @@ const NON_RETRYABLE_PATTERN = /(400|401|402|403|404|405|422|quota|auth|credentia
   * @param turn - the failed turn number.
   * @returns the plan, or null when the turn has no safely-replayable user message.
   */
@@ -1340,7 +1408,7 @@ index bf9f59c0134820199b8a7f41a62efa0ba4a1891d..a54b5b1fce900924b29b11157e84c0cd
    const message = lastUserInTurn(snapshot, turn)
    if (message === null) return null
    const text = userText(message.content)
-@@ -151,7 +151,7 @@ export function planForTurn(snapshot: ConversationSnapshot, turn: number): Retry
+@@ -151,7 +152,7 @@ export function planForTurn(snapshot: ConversationSnapshot, turn: number): Retry
   * crash (lastAgentError), never when the user stopped the turn on purpose;
   * output-token caps are never auto-retried.
   */
@@ -1349,7 +1417,7 @@ index bf9f59c0134820199b8a7f41a62efa0ba4a1891d..a54b5b1fce900924b29b11157e84c0cd
    if (failure.hasTools) return false
    switch (failure.kind) {
      case 'turn-error':
-@@ -169,7 +169,7 @@ function isAutoRetryable(snapshot: ConversationSnapshot, failure: TurnFailure):
+@@ -169,7 +170,7 @@ function isAutoRetryable(snapshot: ConversationSnapshot, failure: TurnFailure):
   * failed but not auto-retryable lands on the manual path (transcript button).
   * @param snapshot - the live conversation snapshot.
   */
@@ -1359,7 +1427,7 @@ index bf9f59c0134820199b8a7f41a62efa0ba4a1891d..a54b5b1fce900924b29b11157e84c0cd
    const failure = failureOfLastTurn(snapshot)
    if (failure === null) return { action: 'none' }
 diff --git a/src/core/retry-supervisor.ts b/src/core/retry-supervisor.ts
-index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..e714904c13267813983269bc9caba63e5c6ab7f7 100644
+index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..fc94a1e9402a9b7bc3a3aa8fa99aa0cee683675f 100644
 --- a/src/core/retry-supervisor.ts
 +++ b/src/core/retry-supervisor.ts
 @@ -1,3 +1,4 @@
@@ -1376,7 +1444,7 @@ index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..e714904c13267813983269bc9caba63e
  import { assistantFinalizedInTurn, lastTurnOf, userNodeCount, userNodeCountBefore } from './transcript.ts'
  import {
    BACKOFF_DELAYS_MS,
-@@ -67,7 +68,7 @@ export interface PromptOutcome {
+@@ -67,13 +68,13 @@ export interface PromptOutcome {
  /** Everything the supervisor needs from the runtime; the client wiring fills it. */
  export interface RetryPorts {
    currentId(): SessionId | undefined
@@ -1385,6 +1453,13 @@ index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..e714904c13267813983269bc9caba63e
    cwdOf(id: SessionId): string | undefined
    fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId>
    /** Connect (or create) a blank session in the same workspace as the source. */
+   connectBlank(cwd: string | undefined): Promise<SessionId>
+   open(id: SessionId): void
+-  prompt(id: SessionId, text: string): Promise<PromptOutcome>
++  prompt(id: SessionId, text: string, checkActive?: () => void): Promise<PromptOutcome>
+   schedule(fn: () => void, ms: number): () => void
+ }
+ 
 @@ -146,11 +147,11 @@
      const current = this.ports.currentId()
      switch (this.state.phase) {
@@ -1399,7 +1474,25 @@ index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..e714904c13267813983269bc9caba63e
            const suppressedEnd = this.suppressedFailureEnds.get(current) ?? -1
            if (verdict.failure.turnEndSeq <= suppressedEnd) return
            this.suppressedFailureEnds.delete(current)
-@@ -514,7 +515,7 @@ export class RetrySupervisor {
+@@ -430,7 +431,16 @@ export class RetrySupervisor {
+     if (!this.ownsRunningAttempt(generation, targetId)) return
+     let outcome: PromptOutcome
+     try {
+-      outcome = await this.ports.prompt(targetId, plan.text)
++      // History and model selection can still be pending when the user cancels.
++      outcome = await this.ports.prompt(targetId, plan.text, () => {
++        if (!this.ownsRunningAttempt(generation, targetId)) throw new Error('The retry was cancelled.')
++        // Until this prompt starts, any user message past the fork is a takeover.
++        const latest = this.ports.snapshot(targetId)
++        if (latest?.running || latest?.nodes.some(node => node.kind === 'user' && node.seq > this.attemptStartEndSeq)) {
++          this.cancel()
++          throw new Error('The conversation changed before recovery.')
++        }
++      })
+     } catch (error) {
+       if (!this.ownsAttempt(generation)) return
+       this.finish('failed', messageOf(error))
+@@ -514,7 +524,7 @@ export class RetrySupervisor {
    }
  
    /** Record one terminal failure so ordinary subscription churn cannot re-arm it. */
@@ -1408,7 +1501,7 @@ index 6a6b43e8e90ce549c1f0e9e97446cdf594f4c4d8..e714904c13267813983269bc9caba63e
      if (snapshot === undefined) return undefined
      const failure = failureOfLastTurn(snapshot)
      if (failure === null) return undefined
-@@ -542,7 +543,7 @@ function messageOf(error: unknown): string {
+@@ -542,7 +552,7 @@ function messageOf(error: unknown): string {
  }
  
  /** Highest completed turn/end seq in one snapshot (0 for blank/unavailable). */

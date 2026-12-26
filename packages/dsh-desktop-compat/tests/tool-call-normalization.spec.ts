@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { BlockAssembler, ToolCallId } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { BlockAssembler, ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 
@@ -88,6 +88,103 @@ function exactToolCallStream(raw: string): StreamChunk[] {
     { type: 'finish', reason: { kind: 'tool-calls' } },
   ]
 }
+
+describe('relay tool identity at stream settlement', () => {
+  const provider = 'project-relay'
+  const model = 'fixture-model'
+  const first = { type: 'tool-call' as const, id: ToolCallId('write-1'), name: 'Pwsh', arguments: '{"command":"first"}' }
+  const other = { ...first, id: ToolCallId('write-2') }
+  const replayState = { response: { kind: 'pi-ai', responseId: 'original' } }
+  const assistant = createAssistantMessage({ source: { provider, model, replayState }, content: [first] })
+  const result = createToolResultMessage({ callId: first.id, content: [{ type: 'text', text: 'ok' }], isError: false })
+  const prefix: StreamChunk = { type: 'text-delta', index: 0, text: 'before the tool' }
+  const usage: StreamChunk = { type: 'usage', usage: { inputTokens: 30, outputTokens: 5 } }
+  const finish: StreamChunk = { type: 'finish', reason: { kind: 'tool-calls' }, replayState }
+  const batch = (calls: typeof first[], last: StreamChunk = finish, messages: GenerateOptions['messages'] = [], route = provider) =>
+    collect(normalizeToolCallArgumentStream({ ...request(), provider: route, messages }, stream([
+      prefix, ...calls.map((block, i) => ({ type: 'block-end' as const, index: i + 1, block })), usage, last,
+    ])))
+
+  it.each([
+    { ...other, id: ToolCallId('') }, { ...other, id: ToolCallId('  ') },
+    { ...other, name: '' }, { ...other, name: '\t' }, first,
+  ])('rejects the entire batch before any effect if an id or name is unusable (%#)', async invalid => {
+    for (const kind of ['stop', 'tool-calls'] as const) {
+      const chunks = await batch([first, invalid], { type: 'finish', reason: { kind } })
+      expect(chunks[0]).toEqual(prefix)
+      expect(chunks.at(-2)).toEqual(usage)
+      expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS' } } })
+      expect(JSON.stringify(chunks.at(-1))).not.toContain(first.arguments)
+    }
+  })
+
+  it('stops an exact replay of a completed tool and preserves distinct calls and new prompts', async () => {
+    const history = [assistant, result]
+    expect((await batch([first], finish, history)).at(-1)).toMatchObject({ reason: { kind: 'error' } })
+    expect((await batch([other, first], finish, history)).at(-1)).toMatchObject({ reason: { kind: 'error' } })
+    for (const calls of [[other], [{ ...first, arguments: '{}' }], [{ ...first, name: 'read' }]]) {
+      expect((await batch(calls, finish, history)).at(-1)).toEqual(finish)
+    }
+    expect((await batch([first], finish, [...history, { role: 'user', content: [] }])).at(-1)).toEqual(finish)
+    expect((await batch([first], finish, [assistant])).at(-1)).toEqual(finish)
+    const next = { ...finish, replayState: { response: { kind: 'pi-ai', responseId: 'another' } } }
+    expect((await batch([first], next, history)).at(-1)).toEqual(next)
+    expect((await batch([first, other])).at(-1)).toEqual(finish)
+  })
+
+  it.each(['runtime-context', 'time-context'])('detects a replay across a passive %s snapshot only', async kind => {
+    const sections = [{ name: 'plugin:chat-artifacts:recent', text: 'fixture' }]
+    const context = (source: unknown) => createUserMessage({ source: source as never, content: [{ type: 'text', text: 'fixture' }] })
+    const snapshot = context({ kind, form: 'snapshot', sections })
+    const history = [assistant, result]
+    const replay = await batch([first], finish, [...history, snapshot])
+    expect(replay.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS' } } })
+    for (const source of [
+      { kind: 'user' }, { kind: 'custom', form: 'snapshot', sections },
+      { kind, form: 'instructions' }, { kind, form: 'snapshot' },
+    ]) {
+      expect((await batch([first], finish, [...history, context(source), snapshot])).at(-1)).toEqual(finish)
+    }
+  })
+
+  it('compares the matching call by JSON object value, preserving array order and exact invalid strings', async () => {
+    const replay = async (previous: string, current: string) => {
+      const prior = createAssistantMessage({ source: { provider, model, replayState }, content: [{ ...first, arguments: previous }] })
+      return (await batch([{ ...first, arguments: current }], finish, [prior, result])).at(-1)
+    }
+    const original = '{"options":{"a":1,"b":true},"steps":[1,2]}'
+    expect(await replay(original, '{ "steps": [1,2], "options": {"b": true, "a": 1} }'))
+      .toMatchObject({ reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS' } } })
+    expect(await replay(original, '{"steps":[2,1],"options":{"a":1,"b":true}}')).toEqual(finish)
+    expect(await replay(original, '{"steps":[1,2],"options":{"a":"1","b":true}}')).toEqual(finish)
+    expect(await replay('{bad', '{bad')).toMatchObject({ reason: { kind: 'error' } })
+    expect(await replay('{bad', '{other')).toEqual(finish)
+    expect(await replay('{bad', '{}')).toEqual(finish)
+  })
+
+  it('does not read old argument text when response, tool ID or name differ', async () => {
+    const unread = { ...first, get arguments(): string { throw new Error('unexpected argument read') } }
+    const history = [{ ...assistant, content: [unread] }, result]
+    const next = { ...finish, replayState: { response: { kind: 'pi-ai', responseId: 'new' } } }
+    expect((await batch([first], next, history)).at(-1)).toEqual(next)
+    expect((await batch([other], finish, history)).at(-1)).toEqual(finish)
+    expect((await batch([{ ...first, name: 'read' }], finish, history)).at(-1)).toEqual(finish)
+  })
+
+  it('keeps a real error, truncation, cancellation, other providers and late valid metadata intact', async () => {
+    const invalid = { ...first, name: '' }
+    for (const kind of ['aborted', 'error', 'max-tokens'] as const) {
+      const end: StreamChunk = { type: 'finish', reason: { kind, failure: { code: 'TIMEOUT', message: 'original' } } }
+      expect((await batch([invalid], end)).at(-1)).toEqual(end)
+    }
+    expect((await batch([invalid], finish, [], 'local')).at(-1)).toEqual(finish)
+    const late = await collect(normalizeToolCallArgumentStream({ ...request(), provider }, stream([
+      { type: 'tool-call-delta', index: 0, id: ToolCallId(''), argumentsDelta: first.arguments },
+      { type: 'block-end', index: 0, block: first }, finish,
+    ])))
+    expect(late.at(-1)).toEqual(finish)
+  })
+})
 
 describe('schema-aware tool call argument recovery', () => {
   it('removes a redundant sandbox escalation when Desktop already has full access', () => {

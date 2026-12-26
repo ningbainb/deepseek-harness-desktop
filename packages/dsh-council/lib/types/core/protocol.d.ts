@@ -35,6 +35,7 @@ export interface CouncilResult {
     synthesized: boolean;
     unavailable: number;
 }
+export declare function seatsFor(mode: CouncilMode): number;
 export declare function validRoute(route: ModelRoute): boolean;
 export declare function routeKey(route: ModelRoute): string;
 export declare function parseCouncilInput(source: string): CouncilInput | undefined;

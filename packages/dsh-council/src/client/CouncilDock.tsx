@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { CouncilCard } from './CouncilCard.tsx'
-import { recentCouncils, type CouncilEventSource } from './council-history.ts'
+import { councilHistoryReader, type CouncilEventSource } from './council-history.ts'
 import type { CouncilDockProps } from './sdk-adapter.ts'
 import styles from './council.module.css'
 
@@ -10,9 +10,8 @@ export function CouncilDock({ source, t }: CouncilDockProps & { source: CouncilE
 
 function SessionCouncilDock({ source, t }: Pick<CouncilDockProps, 't'> & { source: CouncilEventSource }) {
   const subscribe = useCallback((notify: () => void) => source.subscribe(notify), [source])
-  const read = useCallback(() => source.getSnapshot(), [source])
-  const snapshot = useSyncExternalStore(subscribe, read)
-  const [latest, ...earlier] = useMemo(() => recentCouncils(snapshot.entries), [snapshot])
+  const read = useMemo(() => councilHistoryReader(source), [source])
+  const [latest, ...earlier] = useSyncExternalStore(subscribe, read)
   if (!latest) return null
   return <div data-dsh-council-dock>
     <CouncilCard key={latest.id} outcome={latest.outcome} t={t} />

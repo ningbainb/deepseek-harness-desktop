@@ -249,6 +249,28 @@ it('does not open login if cancelled during the status request', async () => {
   expect(test.original).not.toHaveBeenCalled()
 })
 
+it('retains a rejected draft without opening a global sign-in for a session left during preflight', async () => {
+  const test = fixture(false, 'project-relay')
+  test.dispose()
+  const pending = deferred<RelayStatusResponse>()
+  let visible = true
+  const read = vi.fn(() => pending.promise)
+  disposers.push(installRelaySendGuard(test.conversation, document, () => '暂未登录', read, test.readSelection,
+    session => visible && session === test.session))
+  const accept = vi.fn()
+  const send = test.conversation.sendSession(test.session, 'retained prompt', [], 'queue', undefined, accept)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  visible = false
+  pending.resolve(status)
+  expect(await send).toEqual({ kind: 'error', text: '暂未登录' })
+  expect(test.original).not.toHaveBeenCalled()
+  expect(accept).not.toHaveBeenCalled()
+  expect(test.required).not.toHaveBeenCalled()
+  visible = true
+  expect(await test.send()).toEqual({ kind: 'error', text: '暂未登录' })
+  expect(test.required).toHaveBeenCalledOnce()
+})
+
 it('releases a cancelled send while authorization metadata is still pending', async () => {
   const test = fixture(false, 'project-relay')
   const controller = new AbortController()

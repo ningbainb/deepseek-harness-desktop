@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
-import type { GenerateOptions, StreamChunk, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk, ToolCallBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 
 /**
@@ -302,6 +303,47 @@ function* flushRawBufferedToolCall(
   yield* pending.chunks
 }
 
+function relayResponseId(replay: unknown): string | undefined {
+  const response = isJsonObject(replay) && replay.response
+  if (isJsonObject(response) && response.kind === 'pi-ai' && typeof response.responseId === 'string') {
+    return response.responseId.trim() || undefined
+  }
+}
+
+// The loop appends these snapshots as user messages after tools without a new prompt.
+function passiveSnapshot(source: unknown): boolean {
+  return isJsonObject(source) && (source.kind === 'runtime-context' || source.kind === 'time-context')
+    && source.form === 'snapshot' && Array.isArray(source.sections)
+}
+
+function sameToolArguments(previous: string, current: string): boolean {
+  if (previous === current) return true
+  const object = parseObject(previous)
+  return object !== undefined && isDeepStrictEqual(object, parseObject(current))
+}
+
+/** Only the preceding tool exchange can be a replay. A fresh prompt, a
+ * different response id, or a distinct operation is independent work. */
+function repeatsToolResult(options: GenerateOptions, replay: unknown, calls: Map<ToolCallId, ToolCallBlock>): boolean {
+  const id = relayResponseId(replay)
+  if (!id) return false
+  const results = new Set<ToolCallId>()
+  for (let i = options.messages.length - 1; i >= 0; i--) {
+    const message = options.messages[i]!
+    if (message.role === 'tool') results.add(message.toolCallId)
+    if (message.role === 'user' && !passiveSnapshot(message.source)) return false
+    if (message.role !== 'assistant') continue
+    if (message.source.provider !== options.provider || message.source.model !== options.model
+      || relayResponseId(message.source.replayState) !== id) return false
+    return message.content.some(block => {
+      if (block.type !== 'tool-call' || !results.has(block.id)) return false
+      const call = calls.get(block.id)
+      return call?.name === block.name && sameToolArguments(block.arguments, call.arguments)
+    })
+  }
+  return false
+}
+
 /**
  * Normalize model tool-call payloads before dsh-agent-loop parses raw JSON.
  * Complete `block-end` calls are transformed in place. Delta-only calls are
@@ -318,6 +360,8 @@ export async function* normalizeToolCallArgumentStream(
   const buffered = new Map<number, BufferedToolCall>()
   const liveArtifacts = new Set<number>()
   const artifactAvailable = lookup.get('render_artifact')?.kind === 'found'
+  let relayCalls: Map<ToolCallId, ToolCallBlock> | undefined
+  let invalidCall = false
 
   try {
     for await (const chunk of source) {
@@ -351,10 +395,16 @@ export async function* normalizeToolCallArgumentStream(
             diagnostic,
             permissionMode,
           )
-          yield {
-            ...chunk,
-            block: { ...chunk.block, arguments: arguments_ },
+          const block = { ...chunk.block, arguments: arguments_ }
+          if (options.provider === 'project-relay') {
+            // The id and name can arrive after the argument deltas. Validate
+            // final blocks as a batch before the SDK executes the first tool.
+            relayCalls ??= new Map()
+            invalidCall ||= typeof block.id !== 'string' || !block.id.trim() || typeof block.name !== 'string'
+              || !block.name.trim() || relayCalls.has(block.id)
+            relayCalls.set(block.id, block)
           }
+          yield { ...chunk, block }
           continue
         }
 
@@ -369,6 +419,14 @@ export async function* normalizeToolCallArgumentStream(
         // assistant message must preserve first-seen tool-call ordering.
         for (const index of [...buffered.keys()]) {
           yield* flushBufferedToolCall(index, buffered, options, lookup, diagnostic, permissionMode)
+        }
+        if (relayCalls && (chunk.reason.kind === 'tool-calls' || chunk.reason.kind === 'stop')
+          && (invalidCall || repeatsToolResult(options, chunk.replayState, relayCalls))) {
+          const message = invalidCall
+            ? '中转站返回的工具名称或调用编号缺失，或编号重复。本批工具未执行。'
+            : '中转站重复返回上一阶段已处理的工具调用。本批工具未再次执行，请先核对已有结果。'
+          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS', message } } }
+          return
         }
         yield chunk
         continue

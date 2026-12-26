@@ -330,6 +330,11 @@ export function withSchedule(
   return { ...task, updatedAt: now, schedule }
 }
 
+/** A browser admission consumes this occurrence regardless of who owns the next tick. */
+export function browserClaimForSlot(task: TaskRecord, due: number): ExecutionRecord | undefined {
+  return task.executions.find(execution => execution.browserScheduledAt === due)
+}
+
 /**
  * Open a fresh execution on a task: move it to 'running' and append a
  * running execution record. Returns the new task and the new execution.

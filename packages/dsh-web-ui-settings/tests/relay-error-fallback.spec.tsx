@@ -54,7 +54,125 @@ function setupSessions(provider = 'deepseek-official', source?: SessionEventSour
   }
 }
 
+// SDK 0.4 retains a running session's binding and event feed as recentViews
+// after its mainView moves elsewhere. No binding replacement is required.
+function retainedSessions() {
+  const a = new MutableSessionEventSource()
+  const b = new MutableSessionEventSource()
+  const bindings = { a: { sessionId: 'a', eventSource: a }, b: { sessionId: 'b', eventSource: b } }
+  let main = 'a'
+  let changed = () => {}
+  const row = (id: string) => ({ id, retainedBy: id === main ? { mainView: 1 } : { recentViews: 1 } })
+  const sessions = {
+    list: {
+      getSnapshot: () => ({ byId: { a: row('a'), b: row('b') } }),
+      subscribe: (notify: () => void) => { changed = notify; return () => { changed = () => {} } },
+    },
+    binding: (id: 'a' | 'b') => bindings[id],
+  } as unknown as ISessions
+  const signIn = vi.fn()
+  document.addEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, signIn)
+  disposers.push(() => document.removeEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, signIn))
+  const fail = (feed: MutableSessionEventSource, seq: number, status: number) => act(() => {
+    const provider = status === 401 ? 'project-relay' : 'other'
+    feed.append({ type: 'event', event: { type: 'request/context', seq, data: { provider } } } as SessionEventLikeEntry)
+    feed.append({ type: 'event', event: {
+      type: 'turn/end', seq: seq + 1, data: { reason: { kind: 'error', error: { status } } },
+    } } as SessionEventLikeEntry)
+  })
+  const focus = (id: string, notify = true) => act(() => { main = id; if (notify) changed() })
+  return { a, b, sessions, fail, focus, signIn }
+}
+
 describe('relay error fallback', () => {
+  it('keeps background errors out of the current composer and does not replay them on return', () => {
+    const f = retainedSessions()
+    const directories = setupSessions().modelDirectories
+    act(() => {
+      disposers.push(installRelayAuthFailures(f.sessions, document))
+      disposers.push(installRelayErrorFallback(f.sessions, directories, document, translate))
+    })
+    f.fail(f.a, 1, 429)
+    expect(screen.getByText(translate('fallbackRateLimit'))).toBeTruthy()
+    f.focus('b')
+    expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
+    f.fail(f.a, 3, 401)
+    f.fail(f.a, 5, 503)
+    f.focus('a')
+    expect(f.signIn).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
+    f.fail(f.a, 7, 401)
+    expect(f.signIn).toHaveBeenCalledOnce()
+    f.fail(f.a, 9, 429)
+    expect(screen.getByText(translate('fallbackRateLimit'))).toBeTruthy()
+  })
+
+  it.each([true, false])('checks mainView again before a delayed access result even before list notifications (%s)', async configured => {
+    const f = retainedSessions()
+    const setup = setupSessions()
+    const pending = deferred<RelayStatusResponse>()
+    act(() => { disposers.push(installRelayErrorFallback(f.sessions, setup.modelDirectories, document, translate, () => pending.promise)) })
+    f.fail(f.a, 10, 429)
+    fireEvent.click(screen.getByRole('button', { name: translate('fallbackAction') }))
+    f.focus('b', false)
+    await act(async () => { pending.resolve({ ...configuredStatus, configured }) })
+    expect(setup.select).not.toHaveBeenCalled()
+    expect(f.signIn).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
+    f.focus('b')
+    f.fail(f.b, 10, 429)
+    expect(screen.getByText(translate('fallbackRateLimit'))).toBeTruthy()
+  })
+
+  it.each(['pending', 'confirmed'])('never overwrites a newer %s model choice during a delayed fallback', async state => {
+    const setup = setupSessions()
+    const pending = deferred<RelayStatusResponse>()
+    const initial = { provider: 'deepseek-official', model: 'alpha' }
+    const chosen = { provider: 'custom', model: 'beta' }
+    let choice: { current: typeof initial; pending: typeof initial | null } = { current: initial, pending: null }
+    const directory = { select: setup.select, store: { getSnapshot: () => choice } }
+    act(() => { disposers.push(installRelayErrorFallback(setup.sessions, { directoryFor: () => directory }, document, translate, () => pending.promise)) })
+    setup.emitError(1, { status: 429 })
+    fireEvent.click(screen.getByRole('button', { name: translate('fallbackAction') }))
+    choice = state === 'pending' ? { current: initial, pending: chosen } : { current: chosen, pending: null }
+    await act(async () => { pending.resolve(configuredStatus) })
+    expect(setup.select).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
+  })
+
+  it.each(['next turn', 'reconnect'])('retires a pending fallback after a %s in the same binding', async change => {
+    const f = retainedSessions()
+    const setup = setupSessions()
+    const pending = deferred<RelayStatusResponse>()
+    act(() => { disposers.push(installRelayErrorFallback(f.sessions, setup.modelDirectories, document, translate, () => pending.promise)) })
+    f.fail(f.a, 10, 429)
+    fireEvent.click(screen.getByRole('button', { name: translate('fallbackAction') }))
+    act(() => {
+      if (change === 'reconnect') f.a.replace(f.a.getSnapshot().entries, false)
+      else f.a.append({ type: 'event', event: { type: 'turn/start', seq: 12, data: { turn: 2 } } } as SessionEventLikeEntry)
+    })
+    await act(async () => { pending.resolve(configuredStatus) })
+    expect(setup.select).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
+    f.fail(f.a, 13, 503)
+    expect(screen.getByText(translate('fallbackTimeout'))).toBeTruthy()
+  })
+
+  it('does not claim a successful switch when a later manual choice supersedes the SDK receipt', async () => {
+    const setup = setupSessions()
+    const pending = deferred<{ ok: boolean }>()
+    setup.select.mockReturnValueOnce(pending.promise)
+    let current = { provider: 'deepseek-official', model: 'original' }
+    const directory = { select: setup.select, store: { getSnapshot: () => ({ current, pending: null }) } }
+    act(() => { disposers.push(installRelayErrorFallback(setup.sessions, { directoryFor: () => directory }, document, translate, async () => configuredStatus)) })
+    setup.emitError(1, { status: 429 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: translate('fallbackAction') })) })
+    expect(setup.select).toHaveBeenCalledOnce()
+    current = { provider: 'official', model: 'newer' }
+    await act(async () => { pending.resolve({ ok: true }) })
+    expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
+  })
+
   it.each(['auth', 'fallback'])('shares one feed and one route lookup when %s is disposed first', first => {
     const feed = new MutableSessionEventSource()
     const sourceStop = vi.fn()

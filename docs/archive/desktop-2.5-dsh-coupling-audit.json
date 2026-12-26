@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "8.0.4",
   "upstreamVersion": "0.4.0-alpha.1",
-  "lockfileSha256": "8c1429f15af6e5b9af6562408d4309f869bc8d39e5cb71b45b88e30e72cdefaa",
+  "lockfileSha256": "4974bc9e851c4aa81b3d64e7f60572de87744ca330039fb8b91b97bd94b7ef0b",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -2208,7 +2208,7 @@
       "path": "packages/dsh-desktop-compat/src/model-retry-guard.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "typeOnly": true,
+      "typeOnly": false,
       "count": 1,
       "classification": "compatibility-patch",
       "controlled": true
@@ -7903,7 +7903,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-council/src/index.ts",
-      "operation": "llm",
+      "operation": "project-relay",
       "count": 1
     },
     {
@@ -10964,7 +10964,7 @@
       "category": "session",
       "path": "packages/dsh-task-board/src/core/worktree-execution.ts",
       "operation": "subscribe",
-      "count": 2
+      "count": 1
     },
     {
       "category": "session",

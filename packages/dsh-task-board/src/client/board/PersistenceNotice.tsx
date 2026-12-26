@@ -9,10 +9,11 @@ import { ConfirmDialog } from './ConfirmDialog.tsx'
 export function PersistenceNotice({ controller, status }: { controller: BoardController; status: PersistenceStatus }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   if (status === 'saved') return null
+  const loadFailed = status === 'error' && controller.needsLedgerLoad
   return <div className={css.persistenceNotice} role={status === 'saving' ? 'status' : 'alert'} data-persistence={status}>
-    <span>{t(status === 'saving' ? 'save.pending' : status === 'conflict' ? 'save.conflict' : 'save.failed')}</span>
+    <span>{t(loadFailed ? 'load.failed' : status === 'saving' ? 'save.pending' : status === 'conflict' ? 'save.conflict' : 'save.failed')}</span>
     {status !== 'saving' && <>
-      <button type="button" className={css.ghostButton} onClick={() => { void controller.retryPersistence() }}>{t('save.retry')}</button>
+      <button type="button" className={css.ghostButton} onClick={() => { void controller.retryPersistence() }}>{t(loadFailed ? 'load.retry' : 'save.retry')}</button>
       <button type="button" className={css.ghostButton} onClick={() => { setConfirmDiscard(true) }}>{t('save.reload')}</button>
     </>}
     {confirmDiscard && <ConfirmDialog title={t('save.reload')} message={t('save.discardConfirm')} confirmLabel={t('save.reload')} onCancel={() => { setConfirmDiscard(false) }} onConfirm={() => { setConfirmDiscard(false); void controller.reloadSavedTasks() }} />}

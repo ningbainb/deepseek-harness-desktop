@@ -8,6 +8,9 @@ const modes = /* @__PURE__ */ new Set([
 	"deep",
 	"debate"
 ]);
+function seatsFor(mode) {
+	return mode === "debate" ? 2 : 3;
+}
 function validRoute(route) {
 	return /^[a-z\d][a-z\d._:@-]{0,127}$/iu.test(route.provider) && /^[a-z\d][a-z\d._:/@-]{0,199}$/iu.test(route.model);
 }
@@ -27,7 +30,7 @@ function parseCouncilInput(source) {
 		const match = /^--models\s+([^\s]+)\s+--\s+/u.exec(question);
 		if (!match) return void 0;
 		const entries = match[1].split(",");
-		if (entries.length > (mode === "debate" ? 2 : 3)) return void 0;
+		if (entries.length > seatsFor(mode)) return void 0;
 		routes = entries.map((entry) => {
 			const split = entry.indexOf("/");
 			return {
@@ -118,7 +121,7 @@ function reviewerOutput(from, raw, choices) {
 	};
 }
 async function conductCouncil(input, routes, call, signal, timeout = roundTimeoutMs) {
-	const members = routes.slice(0, input.mode === "debate" ? 2 : 3);
+	const members = routes.slice(0, seatsFor(input.mode));
 	if (members.length === 0) return void 0;
 	const participants = (input.mode === "debate" && members.length === 1 ? [members[0], members[0]] : members).map((route, index) => ({
 		id: proposalIds[index],
@@ -197,6 +200,11 @@ async function conductCouncil(input, routes, call, signal, timeout = roundTimeou
 }
 //#endregion
 //#region src/host/sdk-adapter.ts
+function watchRelayCredential(ctx, changed) {
+	return ctx.on("credentials/reference-updated", (ref) => {
+		if (ref === "PROJECT_RELAY_API_KEY") changed.abort();
+	});
+}
 const providerDiscoveryTimeout = 1800;
 const providerDiscoveryLimit = 8;
 const maxOutput = 12e3;
@@ -214,7 +222,7 @@ async function selectCouncilRoutes(llm, current, input, signal) {
 			model: model.id
 		})).find(usable);
 	}));
-	return [...initial, ...choices.filter(usable)].slice(0, 3);
+	return [...initial, ...choices.filter(usable)].slice(0, seatsFor(input.mode));
 }
 function makeCouncilModel(ctx, invocation) {
 	const sessionId = invocation.agent.session.id;
@@ -262,7 +270,10 @@ function makeCouncilModel(ctx, invocation) {
 			})) {
 				if (chunk.type === "usage") {
 					const sample = chunk.usage;
-					if (sample.inputTokens || sample.outputTokens || sample.cacheReadTokens || sample.cacheWriteTokens) usage = { ...sample };
+					if (sample.inputTokens || sample.outputTokens || sample.cacheReadTokens || sample.cacheWriteTokens) {
+						usage = { ...sample };
+						if (request.signal.aborted) recordUsage();
+					}
 				}
 				request.signal.throwIfAborted();
 				if (chunk.type === "text-delta") {
@@ -289,6 +300,7 @@ function makeCouncilModel(ctx, invocation) {
 const name = councilCommand;
 const inject = ["commands", "llm"];
 const activeLimit = 4;
+const usesRelay = (route) => route.provider === "project-relay";
 function apply(ctx) {
 	const active = /* @__PURE__ */ new Map();
 	ctx.effect(() => ctx.commands.register({
@@ -313,15 +325,20 @@ function apply(ctx) {
 			text: "Another council is running. Try again when it finishes."
 		};
 		const cancellation = new AbortController();
-		const signal = AbortSignal.any([invocation.signal, cancellation.signal]);
+		let signal = AbortSignal.any([invocation.signal, cancellation.signal]);
+		let stopWatching;
 		active.set(sessionId, cancellation);
 		try {
+			const changed = new AbortController();
+			if (!input.routes || input.routes.some(usesRelay)) stopWatching = watchRelayCredential(ctx, changed);
 			const routes = await selectCouncilRoutes(invocation.agent.ctx.llm, invocation.agent.model.current(), input, signal);
 			if (routes.length === 0 || input.routes && routes.length !== input.routes.length) return {
 				kind: "error",
 				text: "The selected council model routes are unavailable."
 			};
+			if (routes.some(usesRelay)) signal = AbortSignal.any([signal, changed.signal]);
 			const result = await conductCouncil(input, routes, makeCouncilModel(ctx, invocation), signal);
+			signal.throwIfAborted();
 			return result ? {
 				kind: "success",
 				text: encodeCouncilResult(result)
@@ -336,6 +353,7 @@ function apply(ctx) {
 			};
 		} finally {
 			active.delete(sessionId);
+			stopWatching?.();
 		}
 	}
 }

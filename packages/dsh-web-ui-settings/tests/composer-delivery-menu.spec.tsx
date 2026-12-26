@@ -173,7 +173,7 @@ it('opens the native composer menu from the keyboard and only dispatches availab
     type Slot = Parameters<typeof ComposerDeliveryMenu>[0]
     const useSession = (() => running) as Slot['useSession']
     const sessionId = 'a' as Slot['sessionId']
-    return <ComposerDeliveryMenu sessionId={sessionId} useSession={useSession} t={key => en[key]}
+    return <ComposerDeliveryMenu sessionId={sessionId} useSession={useSession} useAccess={() => true} t={key => en[key]}
       send={send} notifyUnavailable={() => {}} />
   }
   const view = render(menu(false))
@@ -205,6 +205,54 @@ it('opens the native composer menu from the keyboard and only dispatches availab
   expect(screen.getAllByRole('menuitem')).toHaveLength(1)
 })
 
+it('withdraws prompt actions when the SDK denies session/prompt and leaves the side question available', () => {
+  type Slot = Parameters<typeof ComposerDeliveryMenu>[0]
+  const send = vi.fn()
+  const menu = (allowed: boolean) => <ComposerDeliveryMenu sessionId={'a' as Slot['sessionId']} useSession={(() => true) as Slot['useSession']}
+    useAccess={action => action !== 'session/prompt' || allowed} t={key => en[key]} send={send} notifyUnavailable={() => {}} />
+  const view = render(menu(true))
+  fireEvent.click(screen.getByRole('button', { name: en.sendMode }))
+  expect(screen.getAllByRole('menuitem')).toHaveLength(3)
+  view.rerender(menu(false))
+  expect(screen.queryByRole('menuitem', { name: en.sendQueued })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: en.sendSteer })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: en.sendBtw })).toBeTruthy()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it.each(['ended', 'blocked', 'rebound', 'background'])('rechecks a menu action before dispatch during a session transition (%s)', change => {
+  type Entry = { inject(id: string): { send(mode: 'queue' | 'steer'): void } }
+  const register = vi.fn((_entry: Entry) => () => {})
+  const submit = vi.fn()
+  let running = true
+  let editable = true
+  let visible = true
+  let binding = { sessionId: 'a', ctx: {}, session: { getSnapshot: () => ({ running }) } }
+  const dispose = registerComposerDelivery({
+    locale: { bind: () => (key: WebUIPluginsKey) => en[key] },
+    slots: { inject: (_slot: string, install: () => unknown) => install(), register },
+    sessions: {
+      scope: () => binding.ctx, binding: () => binding,
+      retainInfo: () => ({ getSnapshot: () => ({
+        retainedBy: visible ? { mainView: 1 } : { recentViews: 1 },
+        retainedFacets: visible ? { conversation: 1 } : undefined,
+      }) }),
+    },
+    conversation: { input: { for: () => ({ submit, canInsertReferences: () => editable }) } },
+  } as unknown as Parameters<typeof registerComposerDelivery>[0])
+  onTestFinished(dispose)
+  const [entry] = register.mock.calls[0]!
+  const menu = entry.inject('a')
+  menu.send('queue')
+  expect(submit).toHaveBeenCalledExactlyOnceWith('queue', 'click')
+  if (change === 'ended') running = false
+  if (change === 'blocked') editable = false
+  if (change === 'rebound') binding = { ...binding, ctx: {} }
+  if (change === 'background') visible = false
+  menu.send('steer')
+  expect(submit).toHaveBeenCalledOnce()
+})
+
 it('subscribes the composer slot to the DSH locale and retranslates an open question without losing its draft', async () => {
   const register = vi.fn()
   registerComposerDelivery({ locale: { bind: () => (key: WebUIPluginsKey) => en[key] }, slots: {
@@ -215,7 +263,7 @@ it('subscribes the composer slot to the DSH locale and retranslates an open ques
   expect(register).toHaveBeenCalledWith(expect.objectContaining({ name: 'conversation.input.dock', locale: 'web-ui-plugins' }), ComposerAsideDock)
   type Slot = Parameters<typeof ComposerDeliveryMenu>[0]
   const props = {
-    sessionId: 'a' as Slot['sessionId'], useSession: (() => false) as Slot['useSession'],
+    sessionId: 'a' as Slot['sessionId'], useSession: (() => false) as Slot['useSession'], useAccess: () => true,
     send: () => {}, notifyUnavailable: () => {},
   }
   function composer(dict: Record<WebUIPluginsKey, string>) {

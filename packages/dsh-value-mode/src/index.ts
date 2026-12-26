@@ -37,9 +37,7 @@ import {
 } from './core/policy.ts'
 import { createConsultExpertTool } from './core/expert.ts'
 import { valueModeState } from './core/state.ts'
-import {
-  installSubagentRequestBudget, VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE, VALUE_MODE_SUBAGENT_REQUEST_LIMIT,
-} from './subagent-budget.ts'
+import { installSubagentRequestBudget, isSubagentBudgetDenial } from './subagent-budget.ts'
 import { openSubagentBudgetLedger, type SubagentBudgetCostSummary, type SubagentBudgetLedger } from './subagent-budget-ledger.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { resolveRequestTariff } from './core/request-tariff.ts'
@@ -181,6 +179,7 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     owner: WeakRef<Agent['session']>
     signal: AbortSignal
     attemptId?: string
+    awaitingFinish?: boolean
     usage?: TokenUsage
   }
   const routedRequestAttempts = new Map<string, RoutedAttempt>()
@@ -280,11 +279,13 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') liveExpertTurns.set(session, event.data.turn)
     else if (event.type === 'step/end') {
-      // Preparation can fail after admission but before the SDK opens a
-      // stream. A handled finish has already removed its attempt.
+      // Preparation may fail before start, or a throwing stream may end as
+      // assistant/attempt without request-finish. Active streams still own their result.
       const key = requestKey(session.id, event.data)
       const attempt = pendingAttempt(key, session)
-      if (key !== undefined && attempt && attempt.attemptId === undefined) settleRoute(key, attempt, 'undispatched')
+      if (key === undefined || !attempt) return
+      if (attempt.attemptId === undefined) settleRoute(key, attempt, 'undispatched')
+      else if (attempt.awaitingFinish) settleRoute(key, attempt, attempt.signal.aborted ? 'cancelled' : 'unknown')
     } else if (event.type === 'turn/end') {
       if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session)
       complexityBySessionId.delete(String(session.id))
@@ -578,9 +579,11 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       if (frame.chunk.type === 'finish') {
         const { reason } = frame.chunk
         if (reason.kind === 'error' || reason.kind === 'aborted') {
-          // The budget listener removes undispatched requests from call totals.
-          if (reason.failure.code === VALUE_MODE_SUBAGENT_REQUEST_LIMIT
-            || reason.failure.code === VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE) return
+          // Cancellation after a denial can skip the budget's request-finish hook.
+          if (active.attempt.params.role === 'subagent' && isSubagentBudgetDenial(reason)) {
+            streams.delete(stream)
+            return settleRoute(active.key, active.attempt, 'undispatched')
+          }
           active.terminal = reason.kind === 'aborted' ? 'cancelled' : routeErrorType(reason.failure)
         } else active.terminal = 'none'
       }
@@ -592,6 +595,7 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     // attempt ends before request-finish, which a retry guard may short-circuit.
     if (attempt.signal.aborted || frame.outcome.kind === 'abandoned') return settleRoute(key, attempt, 'cancelled')
     if (frame.outcome.eventType === 'assistant/message') return settleRoute(key, attempt, terminal ?? 'none')
-    if (terminal !== undefined) settleRoute(key, attempt, terminal === 'none' ? 'cancelled' : terminal)
+    if (terminal !== undefined) return settleRoute(key, attempt, terminal === 'none' ? 'cancelled' : terminal)
+    attempt.awaitingFinish = true
   })
 }

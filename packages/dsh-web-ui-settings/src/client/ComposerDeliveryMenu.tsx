@@ -10,12 +10,13 @@ import { AskAboutSelection } from './AskAboutSelection.tsx'
 
 type Delivery = 'queue' | 'steer'
 
-export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.input.right'>, 'useSession' | 'sessionId'> & {
+export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.input.right'>, 'useSession' | 'sessionId' | 'useAccess'> & {
   t(key: WebUIPluginsKey): string
   send(mode: Delivery): void
   notifyUnavailable(): void
 }) {
-  const running = props.useSession(view => view.running)
+  const canPrompt = props.useAccess('session/prompt')
+  const running = props.useSession(view => view.running) && canPrompt
   const { sessionId } = props
   const [open, setOpen] = useState(false)
   const label = props.t('sendMode')
@@ -150,16 +151,26 @@ export function registerComposerDelivery(ctx: Context) {
   const copy = ctx.locale.bind('web-ui-plugins')
   const menu = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'workbench-delivery', order: 90, locale: 'web-ui-plugins',
-    inject: sessionId => ({
-      notifyUnavailable() {
-        const scope = ctx.sessions.scope(sessionId as Parameters<typeof ctx.sessions.scope>[0])
-        if (scope) ctx.conversation.input.for(scope).notify('error', copy('asideNeedsSession'))
-      },
-      send(mode: Delivery) {
-        const scope = ctx.sessions.scope(sessionId as Parameters<typeof ctx.sessions.scope>[0])
-        if (scope) ctx.conversation.input.for(scope).submit(mode, 'click')
-      },
-    }),
+    inject: sessionId => {
+      // Match the SDK's conversation owner. A recent view can keep a binding
+      // running after the composer has left it, and an id can be rebound.
+      const id = sessionId as Parameters<typeof ctx.sessions.binding>[0]
+      const binding = ctx.sessions.binding(id)
+      const current = () => {
+        if (!binding || ctx.sessions.binding(id) !== binding) return
+        if (!ctx.sessions.retainInfo(id).getSnapshot().retainedFacets?.conversation) return
+        return ctx.conversation.input.for(binding.ctx)
+      }
+      return {
+        notifyUnavailable() { current()?.notify('error', copy('asideNeedsSession')) },
+        send(mode: Delivery) {
+          // submit() skips the native button's checks. The SDK's edit gate
+          // covers a blocked, removed, read-only or already submitting draft.
+          const input = current()
+          if (input?.canInsertReferences() && binding?.session.getSnapshot().running) input.submit(mode, 'click')
+        },
+      }
+    },
   }, ComposerDeliveryMenu))
   const dock = ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'workbench-aside', order: 90, locale: 'web-ui-plugins',

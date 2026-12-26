@@ -33,6 +33,26 @@ function setup(tasks: TaskRecord[] = [initial()]) {
 }
 
 describe('task persistence recovery', () => {
+  it('settles an abandoned unpinned browser start once and keeps an explicit manual retry available', async () => {
+    const due = NOW - 180_000
+    const row = { ...initial(), schedule: { ...initial().schedule!, nextRunAt: due } }
+    const { task, execution } = startExecution(row, due, 'abandoned')
+    execution.browserScheduledAt = due
+    const ctx = setup([task])
+    try {
+      await ctx.controller.waitForPersistence()
+      expect(ctx.saved()[0]).toMatchObject({
+        status: 'failed', schedule: { enabled: true },
+        executions: [{ id: 'abandoned', result: 'failed', error: expect.stringMatching(/interrupted/i) }],
+      })
+      expect(await ctx.controller.runTask(row.id, () => true)).toBe(false)
+      expect(ctx.exec.run).not.toHaveBeenCalled()
+      expect(await ctx.controller.runTask(row.id)).toBe(true)
+      expect(ctx.exec.run).toHaveBeenCalledOnce()
+      expect(ctx.saved()[0].executions.at(-1)?.browserScheduledAt).toBeUndefined()
+    } finally { ctx.controller.dispose() }
+  })
+
   it.each(['external', 'conflict'])('recovers an abandoned browser slot received through %s without another session event', async kind => {
     vi.useFakeTimers()
     const due = NOW - 180_000

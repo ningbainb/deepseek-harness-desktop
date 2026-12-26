@@ -13,7 +13,7 @@ import { VALUE_MODE_RESTRICTED_PROVIDERS, isEffectivelyActive, isCompleteModelRo
 import { buildSystemPromptGuidance, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, } from "./core/policy.js";
 import { createConsultExpertTool } from "./core/expert.js";
 import { valueModeState } from "./core/state.js";
-import { installSubagentRequestBudget, VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE, VALUE_MODE_SUBAGENT_REQUEST_LIMIT, } from "./subagent-budget.js";
+import { installSubagentRequestBudget, isSubagentBudgetDenial } from "./subagent-budget.js";
 import { openSubagentBudgetLedger } from "./subagent-budget-ledger.js";
 import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { resolveRequestTariff } from "./core/request-tariff.js";
@@ -218,12 +218,16 @@ export function apply(ctx, initialConfig = {}) {
         if (event.type === 'turn/start')
             liveExpertTurns.set(session, event.data.turn);
         else if (event.type === 'step/end') {
-            // Preparation can fail after admission but before the SDK opens a
-            // stream. A handled finish has already removed its attempt.
+            // Preparation may fail before start, or a throwing stream may end as
+            // assistant/attempt without request-finish. Active streams still own their result.
             const key = requestKey(session.id, event.data);
             const attempt = pendingAttempt(key, session);
-            if (key !== undefined && attempt && attempt.attemptId === undefined)
+            if (key === undefined || !attempt)
+                return;
+            if (attempt.attemptId === undefined)
                 settleRoute(key, attempt, 'undispatched');
+            else if (attempt.awaitingFinish)
+                settleRoute(key, attempt, attempt.signal.aborted ? 'cancelled' : 'unknown');
         }
         else if (event.type === 'turn/end') {
             if (liveExpertTurns.get(session) === event.data.turn)
@@ -536,10 +540,11 @@ export function apply(ctx, initialConfig = {}) {
             if (frame.chunk.type === 'finish') {
                 const { reason } = frame.chunk;
                 if (reason.kind === 'error' || reason.kind === 'aborted') {
-                    // The budget listener removes undispatched requests from call totals.
-                    if (reason.failure.code === VALUE_MODE_SUBAGENT_REQUEST_LIMIT
-                        || reason.failure.code === VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE)
-                        return;
+                    // Cancellation after a denial can skip the budget's request-finish hook.
+                    if (active.attempt.params.role === 'subagent' && isSubagentBudgetDenial(reason)) {
+                        streams.delete(stream);
+                        return settleRoute(active.key, active.attempt, 'undispatched');
+                    }
                     active.terminal = reason.kind === 'aborted' ? 'cancelled' : routeErrorType(reason.failure);
                 }
                 else
@@ -556,6 +561,7 @@ export function apply(ctx, initialConfig = {}) {
         if (frame.outcome.eventType === 'assistant/message')
             return settleRoute(key, attempt, terminal ?? 'none');
         if (terminal !== undefined)
-            settleRoute(key, attempt, terminal === 'none' ? 'cancelled' : terminal);
+            return settleRoute(key, attempt, terminal === 'none' ? 'cancelled' : terminal);
+        attempt.awaitingFinish = true;
     });
 }

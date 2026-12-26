@@ -4,7 +4,7 @@ Authoritative Desktop version: 8.0.4.
 
 Stable DSH package version: 0.4.0-alpha.1.
 
-Lockfile SHA-256: `8c1429f15af6e5b9af6562408d4309f869bc8d39e5cb71b45b88e30e72cdefaa`.
+Lockfile SHA-256: `4974bc9e851c4aa81b3d64e7f60572de87744ca330039fb8b91b97bd94b7ef0b`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -261,7 +261,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/mcp-sync/tool.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/model-capabilities.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/model-retry-guard.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/model-retry-guard.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/model-retry-guard.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
@@ -905,7 +905,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | host-service | packages/dsh-checkpoints/src/client/index.ts | 1 | locale |
 | host-service | packages/dsh-checkpoints/src/index.ts | 1 | sessions |
 | host-service | packages/dsh-council/src/client/index.ts | 1 | conversation.chat.commandview |
-| host-service | packages/dsh-council/src/index.ts | 1 | llm |
+| host-service | packages/dsh-council/src/index.ts | 1 | project-relay |
 | host-service | packages/dsh-data-location/src/client/Panel.tsx | 1 | data-location |
 | host-service | packages/dsh-desktop-client-hmr/src/client/index.ts | 1 | modules |
 | host-service | packages/dsh-desktop-client-hmr/src/index.ts | 1 | connection.authentication |
@@ -1415,7 +1415,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-task-board/src/client/index.ts | 1 | create |
 | session | packages/dsh-task-board/src/core/execution.ts | 1 | create |
 | session | packages/dsh-task-board/src/core/worktree-execution.ts | 1 | prompt |
-| session | packages/dsh-task-board/src/core/worktree-execution.ts | 2 | subscribe |
+| session | packages/dsh-task-board/src/core/worktree-execution.ts | 1 | subscribe |
 | session | packages/dsh-user-scope/src/index.ts | 1 | list |
 | session | packages/dsh-utility-kit/src/index.ts | 1 | get |
 | session | packages/dsh-value-mode/src/core/state.ts | 2 | get |

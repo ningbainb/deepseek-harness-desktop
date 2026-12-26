@@ -33,7 +33,7 @@ import { mountBoard } from './board-mount.tsx'
 import { workspaceTaskNotes } from './workspace-task-notes.ts'
 import { WorkEntry } from './board/WorkHome.tsx'
 import { selectPreferredTaskStore } from './host-store.ts'
-import { RemoteTaskStoreV3 } from './v3-host-store.ts'
+import { MissingV3LedgerRoute, RemoteTaskStoreV3 } from './v3-host-store.ts'
 import { RemoteWorktreeReviewClient } from './worktree-client.ts'
 import { shouldRunTaskInClientScheduler } from './host-scheduler.ts'
 import { legacyScheduledRun } from './legacy-schedule.ts'
@@ -146,24 +146,24 @@ export function apply(ctx: ClientContext): void {
       // Host and client SDKs both augment Context.sessions. This scope is the browser client.
       const sessions = (ctx.get as (name: string) => unknown)('sessions') as ISessions
       const workspaces = ctx.workspaces
-      const ownedSessions = new Set<{ release(): void }>()
 
-      // HostTaskStore v3 is authoritative when reachable. Its Host half does
-      // the copy-first v2 migration; the old v2/local path remains the safe
-      // fallback for older DSH web hosts.
+      // Migration preserves the old ledger. A failed v3 read must never
+      // re-enable a schedule the user has since deleted or disabled.
       const v3Store = new RemoteTaskStoreV3()
-      let initialTasks: Awaited<ReturnType<RemoteTaskStoreV3['load']>> | undefined
-      let store: TaskStore
-      let evidenceStore: InMemoryEvidenceStore | RemoteTaskStoreV3
+      let initialTasks: Awaited<ReturnType<RemoteTaskStoreV3['load']>> | null
+      let store: TaskStore = v3Store
       try {
-        // This read already validated the ledger and established its revision.
-        initialTasks = await v3Store.load()
-        store = v3Store
-        evidenceStore = v3Store
-      } catch {
-        store = await selectPreferredTaskStore({ local: new LocalStorageTaskStore() })
-        evidenceStore = new InMemoryEvidenceStore()
+        initialTasks = await v3Store.load().catch(async error => {
+          if (!(error instanceof MissingV3LedgerRoute)) throw error
+          store = await selectPreferredTaskStore({ local: new LocalStorageTaskStore() })
+          return store.load()
+        })
+      } catch (error) {
+        console.error('[dsh-task-board] initial ledger read failed:', error)
+        initialTasks = null
       }
+      const evidenceStore = store === v3Store ? v3Store : new InMemoryEvidenceStore()
+      if (generation !== mountGeneration || !desiredEnabled) return
       const exec = new ExecutionService({
         sessions: {
           list: sessions.list,
@@ -173,18 +173,7 @@ export function apply(ctx: ClientContext): void {
             : {}),
           acquire: id => {
             const reference = sessions.retain(id as SessionId, { source: 'taskBoard' })
-            ownedSessions.add(reference)
-            let released = false
-            return {
-              binding: reference.binding,
-              ready: reference.ready,
-              release: () => {
-                if (released) return
-                released = true
-                ownedSessions.delete(reference)
-                reference.release()
-              },
-            }
+            return { binding: reference.binding, ready: reference.ready, release: () => reference.release() }
           },
         },
         workspaces: {
@@ -278,10 +267,6 @@ export function apply(ctx: ClientContext): void {
       scheduler.start()
 
       const disposers: Array<() => void> = []
-      disposers.push(() => {
-        for (const reference of ownedSessions) reference.release()
-        ownedSessions.clear()
-      })
       const openSessionFromDeepLink = async (sessionId: string): Promise<void> => {
         const refresh = (sessions as typeof sessions & { refresh?: () => Promise<void> }).refresh
         // Keep the SessionRuntime receiver when the optional compatibility
@@ -383,16 +368,16 @@ export function apply(ctx: ClientContext): void {
       }
 
       uiDisposer = () => {
-        for (const dispose of disposers.splice(0)) dispose()
         scheduler.dispose()
         controller.dispose()
+        for (const dispose of disposers.splice(0)) dispose()
         uiDisposer = undefined
       }
     })().catch((error) => {
       console.error('[dsh-task-board] HostStore initialization failed:', error)
     }).finally(() => {
       mountPending = false
-      if (desiredEnabled && uiDisposer === undefined) mountUi()
+      if (desiredEnabled && generation !== mountGeneration && uiDisposer === undefined) mountUi()
     })
   }
   const syncEnabled = (): void => {

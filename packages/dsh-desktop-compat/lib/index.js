@@ -7,7 +7,7 @@ import { cpus, homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
-import { MessageId, createUserMessage, freezeMessage, isAgentLoopRequest, markAgentLoopRequest } from "@deepseek-ai/dsh-llm";
+import { LlmError, MessageId, createUserMessage, freezeMessage, isAgentLoopRequest, markAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { ToolCompositionError, ToolNotFoundError, ToolRegistryUnavailableError, defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -4862,6 +4862,38 @@ function* flushRawBufferedToolCall(index, buffered) {
 	buffered.delete(index);
 	yield* pending.chunks;
 }
+function relayResponseId(replay) {
+	const response = isJsonObject(replay) && replay.response;
+	if (isJsonObject(response) && response.kind === "pi-ai" && typeof response.responseId === "string") return response.responseId.trim() || void 0;
+}
+function passiveSnapshot(source) {
+	return isJsonObject(source) && (source.kind === "runtime-context" || source.kind === "time-context") && source.form === "snapshot" && Array.isArray(source.sections);
+}
+function sameToolArguments(previous, current) {
+	if (previous === current) return true;
+	const object = parseObject(previous);
+	return object !== void 0 && isDeepStrictEqual(object, parseObject(current));
+}
+/** Only the preceding tool exchange can be a replay. A fresh prompt, a
+* different response id, or a distinct operation is independent work. */
+function repeatsToolResult(options, replay, calls) {
+	const id = relayResponseId(replay);
+	if (!id) return false;
+	const results = /* @__PURE__ */ new Set();
+	for (let i = options.messages.length - 1; i >= 0; i--) {
+		const message = options.messages[i];
+		if (message.role === "tool") results.add(message.toolCallId);
+		if (message.role === "user" && !passiveSnapshot(message.source)) return false;
+		if (message.role !== "assistant") continue;
+		if (message.source.provider !== options.provider || message.source.model !== options.model || relayResponseId(message.source.replayState) !== id) return false;
+		return message.content.some((block) => {
+			if (block.type !== "tool-call" || !results.has(block.id)) return false;
+			const call = calls.get(block.id);
+			return call?.name === block.name && sameToolArguments(block.arguments, call.arguments);
+		});
+	}
+	return false;
+}
 /**
 * Normalize model tool-call payloads before dsh-agent-loop parses raw JSON.
 * Complete `block-end` calls are transformed in place. Delta-only calls are
@@ -4873,6 +4905,8 @@ async function* normalizeToolCallArgumentStream(options, source, diagnostic, per
 	const buffered = /* @__PURE__ */ new Map();
 	const liveArtifacts = /* @__PURE__ */ new Set();
 	const artifactAvailable = lookup.get("render_artifact")?.kind === "found";
+	let relayCalls;
+	let invalidCall = false;
 	try {
 		for await (const chunk of source) {
 			if (chunk.type === "tool-call-delta") {
@@ -4893,12 +4927,18 @@ async function* normalizeToolCallArgumentStream(options, source, diagnostic, per
 				if (chunk.block.type === "tool-call") {
 					yield* flushRawBufferedToolCall(chunk.index, buffered);
 					const arguments_ = normalizeToolCall(chunk.block.arguments, chunk.block.name, String(chunk.block.id), "block-end", options, lookup, diagnostic, permissionMode);
+					const block = {
+						...chunk.block,
+						arguments: arguments_
+					};
+					if (options.provider === "project-relay") {
+						relayCalls ??= /* @__PURE__ */ new Map();
+						invalidCall ||= typeof block.id !== "string" || !block.id.trim() || typeof block.name !== "string" || !block.name.trim() || relayCalls.has(block.id);
+						relayCalls.set(block.id, block);
+					}
 					yield {
 						...chunk,
-						block: {
-							...chunk.block,
-							arguments: arguments_
-						}
+						block
 					};
 					continue;
 				}
@@ -4908,6 +4948,19 @@ async function* normalizeToolCallArgumentStream(options, source, diagnostic, per
 			}
 			if (chunk.type === "finish") {
 				for (const index of [...buffered.keys()]) yield* flushBufferedToolCall(index, buffered, options, lookup, diagnostic, permissionMode);
+				if (relayCalls && (chunk.reason.kind === "tool-calls" || chunk.reason.kind === "stop") && (invalidCall || repeatsToolResult(options, chunk.replayState, relayCalls))) {
+					yield {
+						type: "finish",
+						reason: {
+							kind: "error",
+							failure: {
+								code: "INVALID_TOOL_ARGUMENTS",
+								message: invalidCall ? "中转站返回的工具名称或调用编号缺失，或编号重复。本批工具未执行。" : "中转站重复返回上一阶段已处理的工具调用。本批工具未再次执行，请先核对已有结果。"
+							}
+						}
+					};
+					return;
+				}
 				yield chunk;
 				continue;
 			}
@@ -16639,8 +16692,12 @@ const uncertainStatus = /* @__PURE__ */ new Set([
 /** Successful HTTP responses can carry a gateway failure in an SSE event.
 * Prefer an explicit HTTP status. Ignore arbitrary digits in delays and IDs. */
 function gatewayStatus(message) {
-	const match = /(?:^\s*|\b(?:http(?:\/[\d.]+)?|status(?:[_ -]?code)?|code|error|returned)["']?[\s:=(]+["']?|\(\s*)([45]\d\d)\b/iu.exec(message);
-	return match ? Number(match[1]) : void 0;
+	const match = /^\s*\[?([45]\d\d)\b/u.exec(message) ?? /(?:\b(?:http(?:\/[\d.]+)?|status|code|error|returned|cloudflare)(?:[_ -]?code)?["']?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)["']?([45]\d\d)\b/iu.exec(message) ?? /(?:<(?:title|h1)>|\()\s*([45]\d\d)\b/iu.exec(message) ?? /\b([45]\d\d)\]?\s+\(?(?:bad gateway|gateway (?:timeout|error)|a timeout occurred|connection timed out)\b/iu.exec(message);
+	if (!match || /^\s*(?:ms|milliseconds?|seconds?|bytes?|tokens?)\b/iu.test(message.slice(match.index + match[0].length))) return;
+	return Number(match[1]);
+}
+function upstreamInterrupted(message) {
+	return /(?<!\bno )\b(?:upstream(?: (?:read|idle|stream))?|gateway|request|response body) (?:timed? out|timeout)\b(?! (?:configured|set|disabled)\b)/iu.test(message) || /(?:上游(?:响应|请求|读取)?|读取上游响应时?|网关)超时|上游连接已?断开/u.test(message) || /\bupstream (?:reset before response headers|stream (?:interrupted|ended unexpectedly))\b/iu.test(message) || /\bupstream[ _-](?:sse[ _-]stream[ _-]failed|disconnected|connection closed|prematurely closed connection)\b/iu.test(message) || /\b(?:unexpected EOF from upstream|upstream request exceeded \d+\s*(?:ms|milliseconds?|seconds?))\b/iu.test(message);
 }
 /** Some relays emit output accounting even when they lose the text stream. */
 function reportedOutput(usage) {
@@ -16649,13 +16706,15 @@ function reportedOutput(usage) {
 /** A failed request can still have reached the upstream model. Keep the
 * retry decision and the interrupted message warning on the same evidence. */
 function deliveryUncertain(failure) {
-	const status = failure.status ?? gatewayStatus(failure.message ?? "");
+	const message = failure.message ?? "";
+	const status = failure.status ?? gatewayStatus(message);
 	if (status !== void 0 && uncertainStatus.has(status)) return true;
 	if (failure.code === "STREAM_CLOSED") return true;
+	if (status === 429 || status === 503) return false;
+	if (failure.code === "SERVER") return upstreamInterrupted(message);
 	if (failure.code !== "TRANSPORT" && failure.code !== "TIMEOUT") return false;
-	if (failure.status === 429 || failure.status === 503) return false;
 	if (failure.status !== void 0 || failure.requestId !== void 0 || failure.traceId !== void 0) return true;
-	const cause = (failure.message ?? "").replace(/^(?:Connection error\.|Request timed out\.): /u, "");
+	const cause = message.replace(/^(?:Connection error\.|Request timed out\.): /u, "");
 	return !(/^getaddrinfo (?:EAI_AGAIN|ENOTFOUND)(?: \S+)?$/u.test(cause) || /^connect (?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT)(?: \S+)?(?: - Local \([^()\r\n]+\))?$/u.test(cause) || /^AggregateError \((?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH)\)$/u.test(cause) || /^Connect Timeout Error(?: \([^()\r\n]+\))? \(UND_ERR_CONNECT_TIMEOUT\)$/u.test(cause));
 }
 //#endregion
@@ -16663,23 +16722,47 @@ function deliveryUncertain(failure) {
 const routeChanged = "模型已切换，已停止旧模型的自动重试。请确认新模型后点击重试。";
 const credentialChanged = "中转站凭据已更改，已停止自动重试。请确认账户后手动重试。";
 const changedBeforeSend = "中转站凭据已更改，本次请求未发送。请核对账户后再试。";
-const endpointChanged = "中转站地址已更改，已停止自动重试。请确认地址后手动重试。";
+const endpointChanged = "中转站地址已更改，已停止后续请求。请核对地址和本轮操作后再试。";
 const partialOutput = "已收到部分中转站回复，已停止自动重试。请检查已有内容后手动重试。";
 const deliveryUnknown = "无法确认中转站请求是否已处理，已停止自动重试。请核对后手动重试。";
 const missingTool = "中转站声明了工具调用，但未返回完整的工具信息。请核对本轮已完成的操作。";
-function hasOutput(chunk) {
-	switch (chunk.type) {
-		case "usage": return reportedOutput(chunk.usage);
-		case "text-delta":
-		case "reasoning-delta": return chunk.text.length > 0;
-		case "tool-call-delta": return true;
-		case "block-start": return chunk.blockType === "tool-call";
-		case "block-end": return chunk.block.type === "tool-call" || (chunk.block.type === "text" || chunk.block.type === "reasoning") && chunk.block.text.length > 0;
-		default: return false;
-	}
+const unchangedContext = "会话压缩未能缩短上下文，已停止重复发送。请检查本轮结果后再试。";
+const missingAnswer = "中转站已结束生成，但没有返回可显示的正文。请先核对用量，再决定是否重试。";
+const summaryUnknown = "无法确认中转站摘要是否完成，已停止自动切换模型重发。请核对本轮用量后再试。";
+function recordOutput(relay, chunk) {
+	if (relay.output === "tool") return;
+	const part = chunk.type === "block-end" ? chunk.block : chunk;
+	if (part.type === "tool-call") relay.output = "tool";
+	else if (relay.output === "visible") return;
+	else if (part.type === "text" || part.type === "text-delta") {
+		if (part.text.length) relay.output = /\S/u.test(part.text) ? "visible" : "partial";
+	} else if (part.type === "reasoning" || part.type === "reasoning-delta") {
+		if (part.text.length) relay.output = "partial";
+	} else if (part.type === "image" || part.type === "file") relay.output = "visible";
+	else if (part.type === "tool-call-delta" || part.type === "block-start" && part.blockType === "tool-call" || part.type === "usage" && reportedOutput(part.usage)) relay.output = "partial";
 }
-function recordFailure(relay, reason) {
-	if (relay.hasOutput && (reason.kind === "error" || reason.kind === "aborted")) relay.blocked = partialOutput;
+function protectPartialReply(relay, reason) {
+	if (relay.output && (reason.kind === "error" || reason.kind === "aborted" || reason.kind === "max-tokens")) relay.blocked = partialOutput;
+}
+async function* observeSummary(window, next) {
+	const evidence = {};
+	let finished = false;
+	try {
+		for await (const chunk of next()) {
+			if (chunk.type === "finish") {
+				finished = true;
+				const reason = chunk.reason;
+				if (reason.kind === "error" || reason.kind === "aborted") {
+					if (evidence.output || deliveryUncertain(reason.failure)) window.stopped = summaryUnknown;
+				} else if (reason.kind !== "stop" || evidence.output !== "visible") window.stopped = summaryUnknown;
+			} else recordOutput(evidence, chunk);
+			yield chunk;
+		}
+		if (!finished) window.stopped = summaryUnknown;
+	} catch (error) {
+		if (evidence.output || error instanceof LlmError && deliveryUncertain(error.failure)) window.stopped = summaryUnknown;
+		throw error;
+	}
 }
 /** The SDK freezes the route per step. Never replay a failed step on a stale
 * route, or silently resubmit its input to a different provider. */
@@ -16689,41 +16772,67 @@ function installModelRetryGuard(ctx) {
 	ctx.on("credentials/reference-updated", (ref) => {
 		if (ref === "PROJECT_RELAY_API_KEY") credentialRevision++;
 	});
-	function blocked(agent, route) {
+	async function duringRecovery(route, run) {
+		route.summary = { relay: route.relay ?? {
+			credentialRevision,
+			resend: false
+		} };
+		try {
+			return await run();
+		} finally {
+			delete route.summary;
+		}
+	}
+	function blocked(agent, route, relay = route.relay) {
 		const current = agent.model.current();
 		if (current && (current.provider !== route.provider || current.model !== route.model)) return routeChanged;
-		if (route.relay && route.relay.credentialRevision !== credentialRevision) return credentialChanged;
-		return route.relay?.blocked;
+		if (relay && relay.credentialRevision !== credentialRevision) return credentialChanged;
+		return relay?.blocked;
 	}
+	function beginRelay(prior, turn, step, resend = false) {
+		const source = prior?.turn === turn && (prior.step === step || prior.step < step && prior.relay?.output === "tool" && !prior.relay.blocked) ? prior.relay : void 0;
+		return {
+			credentialRevision: source?.credentialRevision ?? credentialRevision,
+			endpoint: source?.endpoint,
+			resend
+		};
+	}
+	ctx.on("agent/pre-step", ({ agent, turn, step, modelSelection: { provider, model } }, next) => {
+		const prior = routes.get(agent);
+		const route = {
+			turn,
+			step,
+			provider,
+			model,
+			relay: provider === "project-relay" ? beginRelay(prior, turn, step) : void 0,
+			preparing: true
+		};
+		routes.set(agent, route);
+		return duringRecovery(route, next);
+	}, { prepend: true });
 	ctx.on("agent/request", async ({ agent, turn, step, signal }, next) => {
 		const prior = routes.get(agent);
+		const resend = prior?.turn === turn && prior.step === step && !prior.preparing;
 		const revisionAtStart = credentialRevision;
 		const request = await next();
-		if (request.provider === "project-relay" && revisionAtStart !== credentialRevision) {
+		const relay = request.provider === "project-relay" ? beginRelay(prior, turn, step, resend) : void 0;
+		if (relay && (revisionAtStart !== credentialRevision || relay.credentialRevision !== credentialRevision)) {
 			signal.throwIfAborted();
 			throw new Error(changedBeforeSend);
 		}
-		const resend = prior?.turn === turn && prior.step === step;
 		if (resend) {
 			signal.throwIfAborted();
 			if (request.provider !== prior.provider || request.model !== prior.model) throw new Error(routeChanged);
 			const reason = blocked(agent, prior);
 			if (reason) throw new Error(reason);
 		}
-		if (!signal.aborted) {
-			const relay = request.provider === "project-relay" ? {
-				credentialRevision,
-				resend,
-				endpoint: resend ? prior.relay?.endpoint : void 0
-			} : void 0;
-			routes.set(agent, {
-				turn,
-				step,
-				provider: request.provider,
-				model: request.model,
-				relay
-			});
-		}
+		if (!signal.aborted) routes.set(agent, {
+			turn,
+			step,
+			provider: request.provider,
+			model: request.model,
+			relay
+		});
 		return request;
 	}, { prepend: true });
 	ctx.on("agent/assistant-stream", ({ agent, frame }) => {
@@ -16735,22 +16844,40 @@ function installModelRetryGuard(ctx) {
 			relay.id = frame.attemptId;
 			relay.open = true;
 		} else if (relay.open && frame.attemptId === relay.id) if (frame.type === "end") relay.open = false;
-		else if (frame.chunk.type === "finish") recordFailure(relay, frame.chunk.reason);
-		else {
-			if (frame.chunk.type === "block-end" && frame.chunk.block.type === "tool-call") relay.completedTool = true;
-			relay.hasOutput ||= hasOutput(frame.chunk);
-		}
+		else if (frame.chunk.type === "finish") protectPartialReply(relay, frame.chunk.reason);
+		else recordOutput(relay, frame.chunk);
 	});
-	ctx.on("llm-pi-ai/request-headers", (request, _headers, next) => {
-		if (request.provider !== "project-relay" || request.purpose !== void 0 || request.sessionId === void 0) return next();
+	ctx.on("llm/stream", (request, next) => {
+		if (request.purpose !== "compaction" || request.sessionId === void 0) return next();
 		const agent = ctx.get("agents", false)?.get(request.sessionId);
 		const route = agent && routes.get(agent);
-		if (!agent || !route?.relay?.open || route.model !== request.model) return next();
-		const relay = route.relay;
-		if (relay.credentialRevision !== credentialRevision) throw new Error(changedBeforeSend);
+		if (!agent || !route?.summary) return next();
+		const { summary } = route;
+		const relay = request.provider === "project-relay";
+		if (relay) summary.usedRelay = true;
+		if (!summary.usedRelay) return next();
+		const reason = summary.stopped ?? blocked(agent, route, summary.relay);
+		if (reason) throw new Error(reason);
+		return relay ? observeSummary(summary, next) : next();
+	}, { prepend: true });
+	ctx.on("llm-pi-ai/request-headers", (request, _headers, next) => {
+		const summary = request.purpose === "compaction";
+		if (request.provider !== "project-relay" || request.sessionId === void 0 || request.purpose && !summary) return next();
+		const agent = ctx.get("agents", false)?.get(request.sessionId);
+		const route = agent && routes.get(agent);
+		if (!agent || !route) return next();
+		const relay = summary ? route.summary?.relay : route.relay;
+		if (!relay || !summary && (!relay.open || route.model !== request.model)) return next();
+		if (relay.credentialRevision !== credentialRevision) {
+			if (summary) relay.blocked = changedBeforeSend;
+			throw new Error(changedBeforeSend);
+		}
 		const endpoint = createHash("sha256").update(request.baseURL).digest("hex");
-		if (relay.resend) {
-			if (relay.endpoint !== void 0 && relay.endpoint !== endpoint) relay.blocked = endpointChanged;
+		if (relay.endpoint !== void 0 && relay.endpoint !== endpoint) {
+			relay.blocked = endpointChanged;
+			throw new Error(endpointChanged);
+		}
+		if (relay.resend || summary) {
 			const reason = blocked(agent, route);
 			if (reason) throw new Error(reason);
 		}
@@ -16764,20 +16891,22 @@ function installModelRetryGuard(ctx) {
 		const relay = route.relay;
 		if (relay) {
 			if (relay.id !== void 0 && relay.id !== attemptId) return;
-			if (relay.open && reason.kind === "tool-calls" && !relay.completedTool) {
+			if (relay.open && (reason.kind === "tool-calls" && relay.output !== "tool" || reason.kind === "stop" && relay.output === "partial")) {
 				signal.throwIfAborted();
-				relay.blocked = missingTool;
-				throw new Error(missingTool);
+				relay.blocked = reason.kind === "tool-calls" ? missingTool : missingAnswer;
+				if (reason.kind === "stop") throw new LlmError(relay.blocked, "INVALID_RESPONSE");
+				throw new Error(relay.blocked);
 			}
-			recordFailure(relay, reason);
+			protectPartialReply(relay, reason);
 			if (!relay.blocked && retryPolicy?.mode === "normal" && reason.kind === "error" && deliveryUncertain(reason.failure)) relay.blocked = deliveryUnknown;
 		}
 		const stale = () => signal.aborted || routes.get(agent) !== route || blocked(agent, route) !== void 0;
 		if (stale()) return;
-		const decision = await next();
+		const cutAt = relay && reason.kind === "max-tokens" && reason.maxTokens !== void 0 ? agent.session.surface.replaceGeneration : void 0;
+		const decision = await duringRecovery(route, next);
 		if (decision?.kind !== "retry") return decision;
 		if (stale()) return;
-		if (!decision.beforeResend) return decision;
+		if (!decision.beforeResend && cutAt === void 0) return decision;
 		const assertCurrent = () => {
 			signal.throwIfAborted();
 			if (routes.get(agent) !== route) throw new Error(routeChanged);
@@ -16788,8 +16917,12 @@ function installModelRetryGuard(ctx) {
 			...decision,
 			beforeResend: async () => {
 				assertCurrent();
-				await decision.beforeResend?.();
+				if (decision.beforeResend) await duringRecovery(route, () => decision.beforeResend?.());
 				assertCurrent();
+				if (relay && cutAt !== void 0 && agent.session.surface.replaceGeneration <= cutAt) {
+					relay.blocked = unchangedContext;
+					throw new Error(unchangedContext);
+				}
 			}
 		};
 	}, { prepend: true });

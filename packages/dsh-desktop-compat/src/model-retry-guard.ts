@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { FinishReason, GenerateOptions, LlmAttemptId, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmError, type FinishReason, type GenerateOptions, type LlmAttemptId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { deliveryUncertain, reportedOutput } from './relay-delivery.ts'
 
 // The optional pi-ai adapter exposes this metadata after resolving credentials
 // and immediately before inference. It does not expose the resolved key.
-type HeaderRequest = Readonly<Pick<GenerateOptions<string>, 'provider' | 'model' | 'sessionId' | 'purpose'> & { baseURL: string }>
+type HeaderRequest = Readonly<Pick<GenerateOptions<string>, 'provider' | 'model' | 'sessionId'> & { baseURL: string; purpose?: string }>
 interface PiAiEvents {
   on(name: 'llm-pi-ai/request-headers', listener: (request: HeaderRequest, headers: Headers, next: () => Headers) => Headers): void
 }
@@ -17,8 +17,7 @@ interface RelayAttempt {
   endpoint?: string
   id?: LlmAttemptId
   open?: boolean
-  hasOutput?: boolean
-  completedTool?: boolean
+  output?: 'partial' | 'visible' | 'tool'
   blocked?: string
 }
 
@@ -27,32 +26,70 @@ interface StepRoute {
   step: number
   provider: string
   model: string
+  preparing?: boolean
   relay?: RelayAttempt
+  summary?: SummaryWindow
+}
+
+interface SummaryWindow {
+  relay: RelayAttempt
+  usedRelay?: boolean
+  stopped?: string
 }
 
 const routeChanged = '模型已切换，已停止旧模型的自动重试。请确认新模型后点击重试。'
 const credentialChanged = '中转站凭据已更改，已停止自动重试。请确认账户后手动重试。'
 const changedBeforeSend = '中转站凭据已更改，本次请求未发送。请核对账户后再试。'
-const endpointChanged = '中转站地址已更改，已停止自动重试。请确认地址后手动重试。'
+const endpointChanged = '中转站地址已更改，已停止后续请求。请核对地址和本轮操作后再试。'
 const partialOutput = '已收到部分中转站回复，已停止自动重试。请检查已有内容后手动重试。'
 const deliveryUnknown = '无法确认中转站请求是否已处理，已停止自动重试。请核对后手动重试。'
 const missingTool = '中转站声明了工具调用，但未返回完整的工具信息。请核对本轮已完成的操作。'
+const unchangedContext = '会话压缩未能缩短上下文，已停止重复发送。请检查本轮结果后再试。'
+const missingAnswer = '中转站已结束生成，但没有返回可显示的正文。请先核对用量，再决定是否重试。'
+const summaryUnknown = '无法确认中转站摘要是否完成，已停止自动切换模型重发。请核对本轮用量后再试。'
 
-function hasOutput(chunk: StreamChunk): boolean {
-  switch (chunk.type) {
-    case 'usage': return reportedOutput(chunk.usage)
-    case 'text-delta':
-    case 'reasoning-delta': return chunk.text.length > 0
-    case 'tool-call-delta': return true
-    case 'block-start': return chunk.blockType === 'tool-call'
-    case 'block-end': return chunk.block.type === 'tool-call'
-      || ((chunk.block.type === 'text' || chunk.block.type === 'reasoning') && chunk.block.text.length > 0)
-    default: return false
+// Keep just the strongest evidence, never a second copy of the stream.
+function recordOutput(relay: Pick<RelayAttempt, 'output'>, chunk: StreamChunk): void {
+  if (relay.output === 'tool') return
+  const part = chunk.type === 'block-end' ? chunk.block : chunk
+  if (part.type === 'tool-call') relay.output = 'tool'
+  else if (relay.output === 'visible') return
+  else if (part.type === 'text' || part.type === 'text-delta') {
+    if (part.text.length) relay.output = /\S/u.test(part.text) ? 'visible' : 'partial'
+  } else if (part.type === 'reasoning' || part.type === 'reasoning-delta') {
+    if (part.text.length) relay.output = 'partial'
+  } else if (part.type === 'image' || part.type === 'file') relay.output = 'visible'
+  else if (part.type === 'tool-call-delta' || (part.type === 'block-start' && part.blockType === 'tool-call')
+    || (part.type === 'usage' && reportedOutput(part.usage))) relay.output = 'partial'
+}
+
+function protectPartialReply(relay: RelayAttempt, reason: FinishReason): void {
+  if (relay.output && (reason.kind === 'error' || reason.kind === 'aborted' || reason.kind === 'max-tokens')) {
+    relay.blocked = partialOutput
   }
 }
 
-function recordFailure(relay: RelayAttempt, reason: FinishReason): void {
-  if (relay.hasOutput && (reason.kind === 'error' || reason.kind === 'aborted')) relay.blocked = partialOutput
+// SDK summaries stream outside agent/assistant-stream. A failed summary on
+// the previous model may immediately fall back to the newly selected one.
+async function* observeSummary(window: SummaryWindow, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
+  const evidence: Pick<RelayAttempt, 'output'> = {}
+  let finished = false
+  try {
+    for await (const chunk of next()) {
+      if (chunk.type === 'finish') {
+        finished = true
+        const reason = chunk.reason
+        if (reason.kind === 'error' || reason.kind === 'aborted') {
+          if (evidence.output || deliveryUncertain(reason.failure)) window.stopped = summaryUnknown
+        } else if (reason.kind !== 'stop' || evidence.output !== 'visible') window.stopped = summaryUnknown
+      } else recordOutput(evidence, chunk)
+      yield chunk
+    }
+    if (!finished) window.stopped = summaryUnknown
+  } catch (error) {
+    if (evidence.output || (error instanceof LlmError && deliveryUncertain(error.failure))) window.stopped = summaryUnknown
+    throw error
+  }
 }
 
 /** The SDK freezes the route per step. Never replay a failed step on a stale
@@ -64,24 +101,50 @@ export function installModelRetryGuard(ctx: Context): void {
     if (ref === 'PROJECT_RELAY_API_KEY') credentialRevision++
   })
 
-  function blocked(agent: Agent, route: StepRoute): string | undefined {
+  // A cold session can summarize on the last relay model even when the
+  // selected model is local. Scope this state to the SDK waterfall alone.
+  async function duringRecovery<T>(route: StepRoute, run: () => T): Promise<Awaited<T>> {
+    route.summary = { relay: route.relay ?? { credentialRevision, resend: false } }
+    try { return await run() }
+    finally { delete route.summary }
+  }
+
+  function blocked(agent: Agent, route: StepRoute, relay = route.relay): string | undefined {
     const current = agent.model.current()
     if (current && (current.provider !== route.provider || current.model !== route.model)) return routeChanged
-    if (route.relay && route.relay.credentialRevision !== credentialRevision) return credentialChanged
-    return route.relay?.blocked
+    if (relay && relay.credentialRevision !== credentialRevision) return credentialChanged
+    return relay?.blocked
   }
+
+  function beginRelay(prior: StepRoute | undefined, turn: number, step: number, resend = false): RelayAttempt {
+    // A tool result is sent automatically in a new step. Keep its account
+    // and endpoint across that boundary without freezing the next model.
+    const sameAccount = prior?.turn === turn && (prior.step === step
+      || (prior.step < step && prior.relay?.output === 'tool' && !prior.relay.blocked))
+    const source = sameAccount ? prior.relay : undefined
+    return { credentialRevision: source?.credentialRevision ?? credentialRevision, endpoint: source?.endpoint, resend }
+  }
+
+  ctx.on('agent/pre-step', ({ agent, turn, step, modelSelection: { provider, model } }, next) => {
+    const prior = routes.get(agent)
+    const relay = provider === 'project-relay' ? beginRelay(prior, turn, step) : undefined
+    const route = { turn, step, provider, model, relay, preparing: true }
+    routes.set(agent, route)
+    return duringRecovery(route, next)
+  }, { prepend: true })
 
   ctx.on('agent/request', async ({ agent, turn, step, signal }, next) => {
     const prior = routes.get(agent)
+    const resend = prior?.turn === turn && prior.step === step && !prior.preparing
     const revisionAtStart = credentialRevision
     const request = await next()
-    if (request.provider === 'project-relay' && revisionAtStart !== credentialRevision) {
+    const relay = request.provider === 'project-relay' ? beginRelay(prior, turn, step, resend) : undefined
+    if (relay && (revisionAtStart !== credentialRevision || relay.credentialRevision !== credentialRevision)) {
       signal.throwIfAborted()
       throw new Error(changedBeforeSend)
     }
     // Recovery middleware can short-circuit the error waterfall. Recheck
     // before the adapter is opened even if that listener owned the retry.
-    const resend = prior?.turn === turn && prior.step === step
     if (resend) {
       signal.throwIfAborted()
       if (request.provider !== prior.provider || request.model !== prior.model) throw new Error(routeChanged)
@@ -89,9 +152,6 @@ export function installModelRetryGuard(ctx: Context): void {
       if (reason) throw new Error(reason)
     }
     if (!signal.aborted) {
-      const relay = request.provider === 'project-relay'
-        ? { credentialRevision, resend, endpoint: resend ? prior.relay?.endpoint : undefined }
-        : undefined
       routes.set(agent, { turn, step, provider: request.provider, model: request.model, relay })
     }
     return request
@@ -109,27 +169,47 @@ export function installModelRetryGuard(ctx: Context): void {
       // Failed streams close before request-finish. Mark the terminal chunk
       // too, in case another recovery listener bypasses that waterfall.
       if (frame.type === 'end') relay.open = false
-      else if (frame.chunk.type === 'finish') recordFailure(relay, frame.chunk.reason)
-      else {
-        if (frame.chunk.type === 'block-end' && frame.chunk.block.type === 'tool-call') relay.completedTool = true
-        relay.hasOutput ||= hasOutput(frame.chunk)
-      }
+      else if (frame.chunk.type === 'finish') protectPartialReply(relay, frame.chunk.reason)
+      else recordOutput(relay, frame.chunk)
     }
   })
 
-  const transport = ctx as unknown as PiAiEvents
-  transport.on('llm-pi-ai/request-headers', (request, _headers, next) => {
-    if (request.provider !== 'project-relay' || request.purpose !== undefined || request.sessionId === undefined) return next()
+  ctx.on('llm/stream', (request: GenerateOptions<string>, next) => {
+    if (request.purpose !== 'compaction' || request.sessionId === undefined) return next()
     const agent = ctx.get('agents', false)?.get(request.sessionId)
     const route = agent && routes.get(agent)
-    if (!agent || !route?.relay?.open || route.model !== request.model) return next()
-    const relay = route.relay
+    if (!agent || !route?.summary) return next()
+    const { summary } = route
+    // A fallback provider may never use the pi-ai header hook.
+    const relay = request.provider === 'project-relay'
+    if (relay) summary.usedRelay = true
+    if (!summary.usedRelay) return next()
+    const reason = summary.stopped ?? blocked(agent, route, summary.relay)
+    if (reason) throw new Error(reason)
+    return relay ? observeSummary(summary, next) : next()
+  }, { prepend: true })
+
+  const transport = ctx as unknown as PiAiEvents
+  transport.on('llm-pi-ai/request-headers', (request, _headers, next) => {
+    const summary = request.purpose === 'compaction'
+    if (request.provider !== 'project-relay' || request.sessionId === undefined || (request.purpose && !summary)) return next()
+    const agent = ctx.get('agents', false)?.get(request.sessionId)
+    const route = agent && routes.get(agent)
+    if (!agent || !route) return next()
+    const relay = summary ? route.summary?.relay : route.relay
+    if (!relay || (!summary && (!relay.open || route.model !== request.model))) return next()
     // Credentials can rotate during the adapter's async resolution, after
     // agent/request. Compare the effective URL without retaining it.
-    if (relay.credentialRevision !== credentialRevision) throw new Error(changedBeforeSend)
+    if (relay.credentialRevision !== credentialRevision) {
+      if (summary) relay.blocked = changedBeforeSend
+      throw new Error(changedBeforeSend)
+    }
     const endpoint = createHash('sha256').update(request.baseURL).digest('hex')
-    if (relay.resend) {
-      if (relay.endpoint !== undefined && relay.endpoint !== endpoint) relay.blocked = endpointChanged
+    if (relay.endpoint !== undefined && relay.endpoint !== endpoint) {
+      relay.blocked = endpointChanged
+      throw new Error(endpointChanged)
+    }
+    if (relay.resend || summary) {
       const reason = blocked(agent, route)
       if (reason) throw new Error(reason)
     }
@@ -146,26 +226,33 @@ export function installModelRetryGuard(ctx: Context): void {
     const relay = route.relay
     if (relay) {
       if (relay.id !== undefined && relay.id !== attemptId) return
-      // No completed tool block means the SDK would otherwise treat an
-      // incomplete tool finish as a successful message with no work left.
-      if (relay.open && reason.kind === 'tool-calls' && !relay.completedTool) {
+      // Reject an empty success before the loop commits a blank assistant
+      // message. Genuine empty-response errors retain the provider policy.
+      if (relay.open && ((reason.kind === 'tool-calls' && relay.output !== 'tool')
+        || (reason.kind === 'stop' && relay.output === 'partial'))) {
         signal.throwIfAborted()
-        relay.blocked = missingTool
-        throw new Error(missingTool)
+        relay.blocked = reason.kind === 'tool-calls' ? missingTool : missingAnswer
+        if (reason.kind === 'stop') throw new LlmError(relay.blocked, 'INVALID_RESPONSE')
+        throw new Error(relay.blocked)
       }
-      recordFailure(relay, reason)
+      protectPartialReply(relay, reason)
       if (!relay.blocked && retryPolicy?.mode === 'normal' && reason.kind === 'error' && deliveryUncertain(reason.failure)) {
         relay.blocked = deliveryUnknown
       }
     }
     const stale = () => signal.aborted || routes.get(agent) !== route || blocked(agent, route) !== undefined
     if (stale()) return
+    // The SDK can replay a response cut at a lowered output cap even if
+    // summarization fails. Only an empty attempt with a replaced history can
+    // benefit from this retry. Preserve ordinary context-overflow recovery.
+    const cutAt = relay && reason.kind === 'max-tokens' && reason.maxTokens !== undefined
+      ? agent.session.surface.replaceGeneration : undefined
     // next() includes the provider's cancellable backoff. A selection can
     // change while the countdown is visible, even inside one provider.
-    const decision = await next()
+    const decision = await duringRecovery(route, next)
     if (decision?.kind !== 'retry') return decision
     if (stale()) return
-    if (!decision.beforeResend) return decision
+    if (!decision.beforeResend && cutAt === undefined) return decision
     // In 0.4 the loop may compact or otherwise prepare a replay after the
     // waterfall has returned. Do not carry that work across a route change.
     const assertCurrent = () => {
@@ -176,8 +263,12 @@ export function installModelRetryGuard(ctx: Context): void {
     }
     return { ...decision, beforeResend: async () => {
       assertCurrent()
-      await decision.beforeResend?.()
+      if (decision.beforeResend) await duringRecovery(route, () => decision.beforeResend?.())
       assertCurrent()
+      if (relay && cutAt !== undefined && agent.session.surface.replaceGeneration <= cutAt) {
+        relay.blocked = unchangedContext
+        throw new Error(unchangedContext)
+      }
     } }
   }, { prepend: true })
 }

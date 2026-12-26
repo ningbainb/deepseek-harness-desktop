@@ -164,6 +164,34 @@ describe('route settlement telemetry through official SDK events',()=>{
     })
     expect(emitValueModeRuntimeTelemetry).toHaveBeenCalledTimes(4)
   })
+  it('settles measured usage if the stream throws before finish and the SDK skips request-finish', async () => {
+    const { ctx, agent, payload, request, endStep } = fixture()
+    const before = valueModeState.getSessionMetrics(agent.id)
+    const config = await request()
+    const attemptId = 'middleware-threw'
+    const usage = { inputTokens: 23, outputTokens: 8 }
+    const emit = (frame: unknown) => ctx.emit('agent/assistant-stream', { agent, frame } as never)
+    emit({ type: 'start', attemptId, turn: 1, step: 1 })
+    emit({ type: 'chunk', attemptId, chunk: { type: 'usage', usage } })
+    emit({ type: 'end', attemptId, outcome: { kind: 'committed', eventType: 'assistant/attempt' } })
+    endStep({ ...agent.session })
+    expect(emitValueModeRuntimeTelemetry).toHaveBeenCalledOnce()
+    endStep()
+    endStep()
+    const after = valueModeState.getSessionMetrics(agent.id)
+    expect(after.expertTokens).toEqual({
+      inputTokens: before.expertTokens.inputTokens + usage.inputTokens,
+      outputTokens: before.expertTokens.outputTokens + usage.outputTokens,
+    })
+    expect(after.expertCalls).toBe(before.expertCalls + 1)
+    await ctx.waterfall('agent/request-finish', { ...payload, config, attemptId, usage,
+      reason: { kind: 'error', failure: { code: 'TIMEOUT' } } } as never, async () => undefined)
+    expect(valueModeState.getSessionMetrics(agent.id)).toEqual(after)
+    expect(emitValueModeRuntimeTelemetry).toHaveBeenCalledTimes(2)
+    expect(emitValueModeRuntimeTelemetry).toHaveBeenLastCalledWith(expect.objectContaining({
+      params: expect.objectContaining({ result: 'failure', error_type: 'unknown' }),
+    }))
+  })
   it('keeps a long stream with recent deltas when another session triggers stale request cleanup', async () => {
     const { ctx, agent, payload, request } = fixture()
     const before = valueModeState.getSessionMetrics(agent.id)
@@ -257,6 +285,26 @@ describe('route settlement telemetry through official SDK events',()=>{
       })
     },
   )
+  it('rolls back a budget denial even when cancellation skips request-finish', async () => {
+    const { ctx, agent, payload, request, endStep } = fixture('subagent')
+    const controller = new AbortController()
+    payload.signal = controller.signal
+    const before = valueModeState.getSessionMetrics(agent.id)
+    await request()
+    const attemptId = 'denied-before-abort'
+    const emit = (frame: unknown) => ctx.emit('agent/assistant-stream', { agent, frame } as never)
+    emit({ type: 'start', attemptId, turn: 1, step: 1 })
+    emit({ type: 'chunk', attemptId, chunk: { type: 'finish',
+      reason: { kind: 'error', failure: { code: VALUE_MODE_SUBAGENT_REQUEST_LIMIT } } } })
+    controller.abort()
+    emit({ type: 'end', attemptId, outcome: { kind: 'committed', eventType: 'assistant/attempt' } })
+    endStep()
+    expect(valueModeState.getSessionMetrics(agent.id)).toEqual(before)
+    expect(emitValueModeRuntimeTelemetry).toHaveBeenCalledTimes(2)
+    expect(emitValueModeRuntimeTelemetry).toHaveBeenLastCalledWith(expect.objectContaining({
+      params: expect.objectContaining({ result: 'cancelled', error_type: 'cancelled' }),
+    }))
+  })
   it.each([false, true])('removes an undispatched worker and closes its attempt (stream frames: %s)', async withFrames => {
     const { ctx, agent, payload, request } = fixture('subagent')
     const stopAgents = ctx.provide('agents', { get: () => agent } as never)

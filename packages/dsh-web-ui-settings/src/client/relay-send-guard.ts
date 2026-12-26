@@ -43,6 +43,7 @@ export function installRelaySendGuard(
   translate: (notice: DraftNotice) => string,
   readStatus: (signal: AbortSignal) => Promise<RelayStatusResponse> = signal => postRelay<RelayStatusResponse>(RELAY_STATUS_PATH, {}, signal),
   readSelection: (session: SessionFace) => ModelSelection | null | undefined | Promise<ModelSelection | null | undefined> = selectionOf,
+  canPromptSignIn: (session: SessionFace) => boolean = () => true,
 ): () => void {
   if (service === null || typeof service !== 'object' || !('sendSession' in service) || typeof service.sendSession !== 'function') return () => {}
   const conversation = service as ConversationSender
@@ -87,7 +88,7 @@ export function installRelaySendGuard(
       }
       signal?.throwIfAborted()
       if (active && notice) {
-        if (notice === 'notSignedIn') doc.dispatchEvent(new Event(RELAY_SIGN_IN_REQUIRED_EVENT))
+        if (notice === 'notSignedIn' && canPromptSignIn(session)) doc.dispatchEvent(new Event(RELAY_SIGN_IN_REQUIRED_EVENT))
         return { kind: 'error', text: translate(notice) }
       }
     }

@@ -10,6 +10,8 @@ import { workZh, workEn } from './board/work-copy.ts'
 
 export const zh = {
   ...workZh,
+  'load.failed': '暂时无法读取任务列表。此窗口将暂停调度，直到列表载入成功。',
+  'load.retry': '重试载入',
   'save.pending': '正在保存更改。定时任务仍按已保存的设置运行。',
   'save.failed': '保存未成功，当前更改仅保留在此窗口，关闭或刷新会丢失。定时任务仍按已保存的设置运行。',
   'save.conflict': '其他窗口或运行中的任务已修改相同内容，当前草稿尚未保存。重试不会覆盖这些修改。定时任务仍按已保存的设置运行。',
@@ -477,6 +479,8 @@ export const zh = {
 /** en dictionary, complete against the zh key set. */
 export const en: Record<keyof typeof zh, string> = {
   ...workEn,
+  'load.failed': 'Could not load the task list. Scheduling in this window is paused until the list loads.',
+  'load.retry': 'Retry loading',
   'save.pending': 'Saving changes. Scheduled tasks still use the last saved settings.',
   'save.failed': 'Changes were not saved and are kept only in this window. Closing or refreshing will lose them. Scheduled tasks still use the last saved settings.',
   'save.conflict': 'Another window or running task changed the same content. Your draft is not saved; retrying will not overwrite those changes. Scheduled tasks still use the last saved settings.',

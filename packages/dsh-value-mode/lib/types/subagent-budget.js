@@ -3,6 +3,11 @@ import { createHash } from 'node:crypto';
 import { hasReportedUsage } from "./core/routed-call.js";
 export const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = 'VALUE_MODE_SUBAGENT_REQUEST_LIMIT';
 export const VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE = 'VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE';
+export function isSubagentBudgetDenial(reason) {
+    return (reason.kind === 'error' || reason.kind === 'aborted')
+        && (reason.failure.code === VALUE_MODE_SUBAGENT_REQUEST_LIMIT
+            || reason.failure.code === VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE);
+}
 const SPAWN_TOOLS = new Set(['subagent', 'subagent_fork', 'spawn_teammate', 'spawn_teammate_role']);
 const unavailableBudget = Symbol('unavailable budget');
 const unavailableFailure = {
@@ -343,11 +348,7 @@ export function installSubagentRequestBudget(ctx, limitForController, resolveLed
         }
     }, { global: true });
     ctx.on('agent/request-finish', async (attempt, next) => {
-        const { reason } = attempt;
-        if (reason.kind !== 'error' && reason.kind !== 'aborted')
-            return next();
-        if (reason.failure.code !== VALUE_MODE_SUBAGENT_REQUEST_LIMIT
-            && reason.failure.code !== VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE)
+        if (!isSubagentBudgetDenial(attempt.reason))
             return next();
         onBlocked?.(attempt);
         return undefined;

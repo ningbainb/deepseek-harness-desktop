@@ -1,13 +1,9 @@
 /**
  * Browser-side scheduler: the heartbeat behind scheduled task runs.
  *
- * The board is a pure client plugin with no server channel, so "定时任务"
- * lives in the tab: a timer ticks every minute (plus immediately on tab
- * visibility recovery) and triggers any task whose `schedule.nextRunAt` is
- * due, rolling the schedule forward to the next cron match before triggering
- * so the same tick never double-fires. Missed runs are skipped, never queued:
- * a task still running at its due instant is skipped by the controller's
- * runTask guard and simply waits for the next cron match.
+ * A tick checks Host ownership before asking the controller to claim a due
+ * slot. The cursor advances after admission. A stored claim protects the gap
+ * between dispatch and that cursor write across a reload or Host takeover.
  *
  * The ticker is controlled: `start` arms a single interval guarded by an
  * idempotence check (a second start while running is a no-op, so wiring can
@@ -19,7 +15,7 @@
  * (structural faces), so tests drive ticks directly without timers.
  */
 import { advanceDueSlot, nextRunAtMsInTimeZone } from './schedule.ts'
-import type { TaskRecord } from './tasks.ts'
+import { browserClaimForSlot, type TaskRecord } from './tasks.ts'
 
 /** Everything the scheduler needs from its host (the board controller). */
 export interface SchedulerDeps {
@@ -162,7 +158,7 @@ export class SchedulerService {
         const due = schedule.nextRunAt
         // A browser may close after dispatch but before the schedule rolls forward.
         // Never invalidate another live tab's authorization during session creation.
-        const claim = task.pinnedWorkspace && task.executions.find(run => run.browserScheduledAt === due)
+        const claim = browserClaimForSlot(task, due)
         if (claim && task.status === 'running') continue
         const checkedAt = this.deps.now()
         const { missed, nextRunAt: next } = advanceDueSlot(schedule.cron, due, checkedAt, schedule.timezone)
@@ -179,6 +175,7 @@ export class SchedulerService {
           continue
         }
         const accepted = await this.deps.runTask(task.id, () => !this.disposed && scheduleIsCurrent())
+        if (this.disposed) return
         if (accepted && scheduleIsCurrent()) this.deps.applySchedule(task.id, next, checkedAt)
       }
     } finally {

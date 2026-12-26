@@ -330,6 +330,7 @@ test('Recovery confirms the newly selected model before replay and never sends o
     const state = fixture()
     const selection = { provider: 'provider', model: 'new', reasoningEffort: 'high' }
     state.binding.session.projections = { faceOf: key => {
+      if (key === 'inbox') return { getSnapshot: () => undefined }
       assert.equal(key, 'modelSelection')
       return { getSnapshot: () => ({ next: selection }) }
     } }
@@ -384,6 +385,8 @@ test('The edit and retry controls ignore streaming history until the turn settle
   })
   let reads = 0
   let running = true
+  let pendingSubmissions = []
+  const inbox = { 'next-turn': [], 'next-step': [] }
   const rows = Array.from({ length: 2_000 }, () => ({ kind: 'assistant-step', data: {} }))
   rows.push({ kind: 'user', data: { kind: 'user', seq: 11, content: [{ type: 'text', text: 'check the stream' }] } })
   const chat = {
@@ -392,7 +395,8 @@ test('The edit and retry controls ignore streaming history until the turn settle
   }
   const props = {
     useChat: select => select(chat),
-    useSession: select => select({ running, removed: false, lastAgentError: null }),
+    useSession: select => select({ running, pendingSubmissions, removed: false, lastAgentError: null }),
+    useProjection: (name, select) => { assert.equal(name, 'inbox'); return select(inbox) },
     sessionId: 'source', turn: { turn: 2 }, t: label => label,
     supervisor: { getSnapshot: () => ({ phase: 'idle' }) },
   }
@@ -404,9 +408,22 @@ test('The edit and retry controls ignore streaming history until the turn settle
   assert.equal(reads, 1)
   assert.equal(result.children[0].children, 'edit.button')
   assert.equal(result.children[1].children, 'retry.button')
+  pendingSubmissions = [{ requestId: 'accepted' }]
+  assert.equal(View(props), null)
+  assert.equal(reads, 1)
+  pendingSubmissions = []
+  inbox['next-turn'].push({ source: { kind: 'user' } })
+  assert.equal(View(props), null)
+  assert.equal(reads, 1)
+  inbox['next-turn'].pop()
+  rows.push({ kind: 'user', data: { kind: 'user', seq: 17, content: [{ type: 'text', text: 'check the stream' }] } })
+  assert.equal(View(props), null)
+  chat.timeline.turns.set(3, { end: { seq: 20 } })
+  rows.push({ kind: 'turn-error', data: { kind: 'turn-error', seq: 19, turn: 3, message: 'network error' } })
+  assert.equal(View({ ...props, turn: { turn: 3 } }).children[1].children, 'retry.button')
 })
 
-test('The shipped supervisor only replays a manual retry once, in the newly selected child', async () => {
+function manualRetryFixture(applySelection) {
   const RetrySupervisor = runInNewContext(
     `${section('//#region src/core/transcript.ts', '//#region \\0dsh-css:')}; RetrySupervisor`, { console },
   )
@@ -427,14 +444,26 @@ test('The shipped supervisor only replays a manual retry once, in the newly sele
   }
   const navigation = {
     openSession(id) {
+      if (applySelection && id !== 'source') {
+        state.sessions.binding(id).session.projections = { faceOf: () => ({ getSnapshot: () => ({ next: null }) }) }
+      }
       state.list.byId[id].retainedBy.mainView = 1
       supervisor.review()
       state.navigation.openSession(id)
       supervisor.review()
     },
   }
-  const ports = wiring.createRetryPorts(state.sessions, state.workspaces, conversations, navigation)
+  if (applySelection) {
+    const next = { provider: 'project-relay', model: 'fixture' }
+    state.binding.session.projections = { faceOf: () => ({ getSnapshot: () => ({ next }) }) }
+  }
+  const ports = wiring.createRetryPorts(state.sessions, state.workspaces, conversations, navigation, applySelection)
   const supervisor = new RetrySupervisor(ports)
+  return { state, supervisor, child, source }
+}
+
+test('The shipped supervisor only replays a manual retry once, in the newly selected child', async () => {
+  const { state, supervisor, child, source } = manualRetryFixture()
   try {
     supervisor.review()
     assert.deepEqual(state.actions, [], 'a failed turn alone must not submit anything')
@@ -453,6 +482,117 @@ test('The shipped supervisor only replays a manual retry once, in the newly sele
     assert.equal(state.activeReferences, 0)
   } finally { supervisor.dispose() }
 })
+
+test('A native acceptance retires the old retry until a new failure, even when the text is identical', async () => {
+  const { state, supervisor } = manualRetryFixture()
+  try {
+    state.sessionSnapshot.pendingSubmissions = [{ requestId: 'accepted' }]
+    supervisor.manualRetry('source')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(state.actions, [])
+    state.sessionSnapshot.pendingSubmissions = []
+    state.legacy.nodes.push({ kind: 'user', seq: 11, content: [{ type: 'text', text: 'retry this' }] })
+    supervisor.manualRetry('source')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(state.actions, [])
+    state.legacy.turnEnds.set(3, 14)
+    state.legacy.nodes.push({ kind: 'turn-error', turn: 3, message: 'network error' })
+    supervisor.manualRetry('source')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(state.actions[0], ['fork', { sessionId: 'source', atSeq: 9, increaseTitle: false }])
+    assert.deepEqual(state.actions.filter(([kind]) => kind === 'prompt'), [
+      ['prompt', [{ type: 'text', text: 'retry this' }], 'queue'],
+    ])
+  } finally { supervisor.dispose() }
+})
+
+test('An acceptance in the source while a fork is pending prevents opening the retry branch', async () => {
+  const state = fixture()
+  const fork = state.sessions.fork
+  state.sessions.fork = async options => {
+    const child = await fork(options)
+    state.sessionSnapshot.pendingSubmissions = [{ requestId: 'accepted' }]
+    return child
+  }
+  const ports = wiring.createRetryPorts(state.sessions, state.workspaces, state.conversations, state.navigation)
+  await assert.rejects(ports.fork({ sessionId: 'source', atSeq: 4 }), /changed before recovery/)
+  assert.deepEqual(state.actions.map(([kind]) => kind), ['fork'])
+})
+
+test('A queued or steering user message outlives its accepted echo and releases retry when removed', async () => {
+  for (const target of ['next-turn', 'next-step']) {
+    const { state, supervisor } = manualRetryFixture()
+    const inbox = { 'next-turn': [], 'next-step': [] }
+    state.binding.session.projections = { faceOf: key => ({ getSnapshot: () => key === 'inbox' ? inbox : undefined }) }
+    state.sessionSnapshot.pendingSubmissions = []
+    try {
+      inbox[target].push({ source: { kind: 'user' } })
+      supervisor.manualRetry('source')
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(state.actions, [])
+      inbox[target].pop()
+      inbox['next-step'].push({ source: { kind: 'system' } })
+      supervisor.manualRetry('source')
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(state.actions.filter(([kind]) => kind === 'prompt').length, 1)
+    } finally { supervisor.dispose() }
+  }
+})
+
+for (const observed of [false, true]) {
+  test(`A user taking over during model selection keeps the child and prevents replay (observed=${observed})`, async () => {
+    const gate = Promise.withResolvers()
+    const { state, supervisor, child } = manualRetryFixture(() => gate.promise)
+    try {
+      supervisor.manualRetry('source')
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(supervisor.getSnapshot().phase, 'running')
+      const session = state.sessions.binding('fork-child').session.getSnapshot()
+      session.pendingSubmissions = [{ requestId: 'accepted' }]
+      supervisor.review()
+      if (observed) {
+        child.nodes.push({ kind: 'user', seq: 6, content: [{ type: 'text', text: 'retry this' }] })
+        session.pendingSubmissions = []
+        supervisor.review()
+      }
+      gate.resolve()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(state.actions.map(([kind]) => kind), ['fork', 'navigate', 'retain', 'release'])
+      assert.equal(wiring.currentSessionId(state.list), 'fork-child')
+      assert.equal(state.activeReferences, 0)
+    } finally { gate.resolve(); supervisor.dispose() }
+  })
+}
+
+for (const wait of ['history', 'model']) {
+  test(`A manual retry cancelled during ${wait} cannot submit after the wait`, async () => {
+    for (const action of ['cancel', 'dispose', 'continue']) {
+      const gate = Promise.withResolvers()
+      const { state, supervisor, source } = manualRetryFixture(async id => {
+        state.actions.push(['select', id])
+        if (wait === 'model') await gate.promise
+      })
+      try {
+        if (wait === 'history') state.setReady(gate.promise)
+        supervisor.manualRetry('source')
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(supervisor.getSnapshot().phase, 'running')
+        assert.equal(state.activeReferences, 1)
+        assert.equal(state.actions.at(-1)[0], wait === 'history' ? 'retain' : 'select')
+        if (action === 'cancel') supervisor.cancel()
+        if (action === 'dispose') supervisor.dispose()
+        gate.resolve()
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(state.activeReferences, 0)
+        const expected = ['fork', 'navigate', 'retain']
+        if (wait === 'model' || action === 'continue') expected.push('select')
+        if (action === 'continue') expected.push('prompt')
+        assert.deepEqual(state.actions.map(([kind]) => kind), [...expected, 'release'], action)
+        assert.deepEqual(state.legacy, source)
+      } finally { gate.resolve(); supervisor.dispose() }
+    }
+  })
+}
 
 test('Recovery mounts both preserved controls, observes Chat updates and cleans up every observer', () => {
   const state = fixture()

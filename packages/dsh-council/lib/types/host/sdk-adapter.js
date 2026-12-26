@@ -1,5 +1,11 @@
-import { councilUsageService, memberLimit, routeKey, validRoute, } from "../core/protocol.js";
+import { councilUsageService, routeKey, seatsFor, validRoute, } from "../core/protocol.js";
 import { settle } from "../core/conduct.js";
+export function watchRelayCredential(ctx, changed) {
+    return ctx.on('credentials/reference-updated', ref => {
+        if (ref === 'PROJECT_RELAY_API_KEY')
+            changed.abort();
+    });
+}
 const providerDiscoveryTimeout = 1800;
 const providerDiscoveryLimit = 8;
 const maxOutput = 12_000;
@@ -19,7 +25,7 @@ export async function selectCouncilRoutes(llm, current, input, signal) {
             .filter(model => !model.inputModalities || model.inputModalities.includes('text'))
             .map(model => ({ provider, model: model.id })).find(usable);
     }));
-    return [...initial, ...choices.filter(usable)].slice(0, memberLimit);
+    return [...initial, ...choices.filter(usable)].slice(0, seatsFor(input.mode));
 }
 export function makeCouncilModel(ctx, invocation) {
     const sessionId = invocation.agent.session.id;
@@ -68,6 +74,9 @@ export function makeCouncilModel(ctx, invocation) {
                     // Some adapters emit a zero-filled trailer after an actual receipt.
                     if (sample.inputTokens || sample.outputTokens || sample.cacheReadTokens || sample.cacheWriteTokens) {
                         usage = { ...sample };
+                        // The abort listener may have fired before this receipt. Iterator close can stall.
+                        if (request.signal.aborted)
+                            recordUsage();
                     }
                 }
                 request.signal.throwIfAborted();

@@ -10,6 +10,9 @@ export const TASK_BOARD_V3_API_PATH = '/api/dsh-task-board/v3'
 export const TASK_BOARD_V3_EVENTS_PATH = '/api/dsh-task-board/v3/events'
 export { TaskLedgerV3ConflictError }
 
+/** Only an absent endpoint permits the client to schedule from the retained legacy ledger. */
+export class MissingV3LedgerRoute extends Error {}
+
 type FetchLike = typeof fetch
 type EventSourceLike = Pick<EventSource, 'close' | 'onmessage' | 'onerror'>
 type EventSourceFactory = (url: string) => EventSourceLike
@@ -162,6 +165,7 @@ export class RemoteTaskStoreV3 implements TaskStore, EvidenceStore {
 
   private async fetchDocument(): Promise<TaskLedgerDocumentV3> {
     const response = await this.fetchImpl(TASK_BOARD_V3_API_PATH, { headers: { accept: 'application/json' }, cache: 'no-store' })
+    if ([404, 405, 501].includes(response.status)) throw new MissingV3LedgerRoute(`task-board v3 GET unavailable (${response.status})`)
     if (!response.ok) throw new Error(`task-board v3 GET failed (${response.status})`)
     const parsed = parseLedgerDocumentV3(await response.text())
     if (parsed === undefined) throw new Error('task-board v3 returned an invalid document')

@@ -1,4 +1,4 @@
-import { jsonObject, memberLimit, routeKey, statementList, } from "./protocol.js";
+import { jsonObject, routeKey, seatsFor, statementList, } from "./protocol.js";
 const proposalIds = ['A', 'B', 'C'];
 const roundTimeoutMs = 25_000;
 const proposalLimit = 2400;
@@ -58,7 +58,7 @@ function reviewerOutput(from, raw, choices) {
     return { from, ranking, text: text.slice(0, reviewLimit) };
 }
 export async function conductCouncil(input, routes, call, signal, timeout = roundTimeoutMs) {
-    const members = routes.slice(0, input.mode === 'debate' ? 2 : memberLimit);
+    const members = routes.slice(0, seatsFor(input.mode));
     if (members.length === 0)
         return undefined;
     const seats = input.mode === 'debate' && members.length === 1 ? [members[0], members[0]] : members;

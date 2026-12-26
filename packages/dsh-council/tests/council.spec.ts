@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { councilHistoryReader, recentCouncils } from '../src/client/council-history.ts'
 import { conductCouncil, type CouncilModel, type CouncilRequest } from '../src/core/conduct.ts'
 import { decodeCouncilResult, encodeCouncilResult, parseCouncilInput } from '../src/core/protocol.ts'
 
@@ -10,6 +11,53 @@ const routes = [
 const verdict = JSON.stringify({ conclusion: 'Final recommendation', consensus: ['Shared view'], differences: ['A material risk'] })
 const run = (mode: 'quick' | 'deep' | 'debate', model: CouncilModel, roster = routes, timeout?: number) =>
   conductCouncil({ mode, question: 'How should we evaluate the plan?' }, roster, model, new AbortController().signal, timeout)
+
+describe('council history during live streams', () => {
+  const start = { type: 'event', event: { type: 'command/run', data: { commandId: 'card', name: 'council' } } }
+  const done = { type: 'event', event: { type: 'command/done', data: { commandId: 'card', kind: 'error', text: 'Cancelled' } } }
+  const delta = { type: 'transient', event: { type: 'assistant/live-chunk' } }
+  const durable = { type: 'event', event: { type: 'assistant/message' } }
+  it('counts only durable events towards the bounded history, including on remount', () => {
+    const live = Array.from({ length: 4096 }, () => delta)
+    const prior = Array.from({ length: 1199 }, () => durable)
+    expect(recentCouncils([start, ...prior, ...live])).toEqual([{ id: 'card', outcome: null }])
+    expect(recentCouncils([start, ...prior, durable, ...live])).toEqual([])
+  })
+
+  it('keeps a stable result without expanding a live window again until a durable event or a revision gap', () => {
+    let reads = 0
+    type Entry = typeof start | typeof done | typeof delta
+    let entries: Entry[] = [start]
+    let revision = 0
+    const frame = (kind: string, tail: Entry[]) => ({
+      revision: ++revision, change: { kind, entries: tail }, get entries() { reads++; return entries },
+    })
+    let current = frame('replace', entries)
+    const read = councilHistoryReader({ getSnapshot: () => current, subscribe: () => () => {} })
+    const first = read()
+    expect(first).toEqual([{ id: 'card', outcome: null }])
+    for (let i = 0; i < 4096; i++) {
+      current = frame('append', [delta])
+      expect(read()).toBe(first)
+    }
+    expect(reads).toBe(1)
+    entries = [start, done]
+    current = frame('append', [done])
+    expect(read()).toEqual([{ id: 'card', outcome: { kind: 'error', text: 'Cancelled' } }])
+    expect(reads).toBe(2)
+    entries = []
+    revision++
+    current = frame('append', [delta])
+    expect(read()).toEqual([])
+    entries = [start]
+    current = frame('prepend', entries)
+    expect(read()).toEqual(first)
+    entries = []
+    current = frame('replace', entries)
+    expect(read()).toEqual([])
+    expect(reads).toBe(5)
+  })
+})
 
 describe('council orchestration', () => {
   it('hides sentence-final identities from peers and chair while preserving longer identifiers', async () => {

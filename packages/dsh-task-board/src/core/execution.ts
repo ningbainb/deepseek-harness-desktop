@@ -141,6 +141,24 @@ type TurnMatch = { boundary?: TurnBoundary; startedAt?: number; allowLegacySumma
 export type ExecutionAdmission = boolean | 'superseded'
 type ExecutionObserver = (event: ExecutionEvent) => unknown
 
+/** The board owns its listeners and retention only. The accepted turn belongs to the Host. */
+function sessionObservation(lifetime?: AbortSignal) {
+  const cleanup: Array<() => void> = []
+  let closed = false
+  const release = () => {
+    closed = true
+    lifetime?.removeEventListener('abort', release)
+    // Unsubscribe before releasing the reference, which can publish a list update.
+    for (const dispose of cleanup.splice(0).reverse()) dispose()
+  }
+  lifetime?.addEventListener('abort', release, { once: true })
+  return {
+    get closed() { return closed },
+    add(dispose: () => void) { if (closed) dispose(); else cleanup.push(dispose) },
+    release,
+  }
+}
+
 function eventOf(entry: EventEntries[number]): ExecutionHistoryEvent {
   return 'event' in entry ? entry.event : entry
 }
@@ -221,14 +239,21 @@ export class ExecutionService {
     task: TaskRecord,
     execution: ExecutionRecord,
     onEvent: ExecutionObserver,
+    lifetime?: AbortSignal,
+    onSubmitting?: () => void,
   ): Promise<void> {
-    let release: (() => void) | undefined
+    if (lifetime?.aborted) return
+    const observation = sessionObservation(lifetime)
     let watching = false
     try {
       const { sessionId, workspaceId } = await this.connectSession(task.pinnedWorkspace)
+      if (observation.closed) return
       const owned = this.env.sessions.acquire?.(sessionId)
-      release = owned?.release
-      if (owned !== undefined) await owned.ready
+      if (owned) {
+        observation.add(() => owned.release())
+        await owned.ready
+        if (observation.closed) return
+      }
       const binding = owned?.binding ?? this.env.sessions.binding(sessionId)
       if (binding === undefined) {
         onEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed', error: 'execution session is not ready' })
@@ -239,6 +264,7 @@ export class ExecutionService {
       await driver.rename(task.title).catch(() => { /* rename is cosmetic */ })
       const text = taskExecutionPrompt(task)
       const promptDigest = await digestExecutionPrompt(text)
+      if (observation.closed) return
       // Capture the boundary BEFORE the prompt round-trip: a turn that
       // completes while prompt is in flight must still advance past this
       // baseline, or the watch below would never observe it settle.
@@ -247,12 +273,16 @@ export class ExecutionService {
         kind: 'started', taskId: task.id, executionId: execution.id, sessionId, workspaceId, turnBoundary: baseline,
         ...(promptDigest === undefined ? {} : { promptDigest }),
       })
+      if (observation.closed) return
       if (admitted === 'superseded') {
         onEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'cancelled' })
         return
       }
       if (admitted === false) throw new Error('task execution session was not saved')
+      // From this point a missing receipt does not prove the Host rejected the turn.
+      onSubmitting?.()
       const accepted = await driver.prompt([{ type: 'text', text }], 'queue', undefined, execution.id)
+      if (observation.closed) return
       if (!accepted.ok) {
         onEvent({
           kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed',
@@ -260,15 +290,16 @@ export class ExecutionService {
         })
         return
       }
-      this.watchForSettlement(binding, task.id, execution.id, onEvent, baseline, release)
+      this.watchForSettlement(binding, task.id, execution.id, onEvent, baseline, observation)
       watching = true
     } catch (error) {
+      if (observation.closed) return
       onEvent({
         kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed',
         error: messageOf(error),
       })
     } finally {
-      if (!watching) release?.()
+      if (!watching) observation.release()
     }
   }
 
@@ -286,7 +317,8 @@ export class ExecutionService {
    * @param task - a task whose latest execution has no endedAt.
    * @returns a settled event when the session state proves completion, else undefined.
    */
-  async reconcile(task: TaskRecord, checkInterruptedStart = false): Promise<ExecutionEvent | undefined> {
+  async reconcile(task: TaskRecord, checkInterruptedStart = false, lifetime?: AbortSignal): Promise<ExecutionEvent | undefined> {
+    if (lifetime?.aborted) return undefined
     const execution = task.executions[task.executions.length - 1]
     if (execution === undefined || execution.sessionId === undefined || execution.finishedAt !== undefined || execution.endedAt !== undefined) return undefined
     const list = this.env.sessions.list.getSnapshot()
@@ -314,10 +346,12 @@ export class ExecutionService {
     if (this.env.sessions.acquire !== undefined) {
       const prior = this.coldReads.get(execution)
       if (prior && prior.updatedAt === summary.updatedAt && prior.retryAfter > Date.now()) return undefined
-      let reference: ReturnType<NonNullable<SessionsExecutionFace['acquire']>> | undefined
+      const observation = sessionObservation(lifetime)
       try {
-        reference = this.env.sessions.acquire(execution.sessionId)
+        const reference = this.env.sessions.acquire(execution.sessionId)
+        observation.add(() => reference.release())
         await reference.ready
+        if (observation.closed) return undefined
         const { eventSource, session } = reference.binding
         const entries = eventSource?.getSnapshot().entries
         const snapshot = session.getSnapshot()
@@ -342,7 +376,7 @@ export class ExecutionService {
         return undefined
       } finally {
         this.coldReads.set(execution, { updatedAt: summary.updatedAt, retryAfter: Date.now() + 5_000 })
-        reference?.release()
+        observation.release()
       }
     }
     let entries: EventEntries | undefined = warmEntries
@@ -381,30 +415,20 @@ export class ExecutionService {
     executionId: string,
     onEvent: ExecutionObserver,
     baseline: TurnBoundary,
-    release?: () => void,
+    observation: ReturnType<typeof sessionObservation>,
   ): void {
     const driver = binding.session
-    let settled = false
-    let unsubscribeSession: () => void = () => {}
-    let unsubscribeEvents: () => void = () => {}
     const check = (): void => {
-      if (settled) return
+      if (observation.closed) return
       const snapshot = driver.getSnapshot()
       if (snapshot.running) return
       const outcome = completedTurn(binding.eventSource?.getSnapshot().entries, snapshot, { boundary: baseline })
       if (!outcome) return
-      settled = true
-      unsubscribeSession()
-      unsubscribeEvents()
-      try {
-        onEvent({
-          kind: 'settled', taskId, executionId,
-          ...outcome,
-        })
-      } finally { release?.() }
+      observation.release()
+      onEvent({ kind: 'settled', taskId, executionId, ...outcome })
     }
-    unsubscribeSession = driver.subscribe(check)
-    unsubscribeEvents = binding.eventSource?.subscribe(check) ?? (() => {})
+    observation.add(driver.subscribe(check))
+    if (binding.eventSource && !observation.closed) observation.add(binding.eventSource.subscribe(check))
     // A turn can complete during the prompt round-trip (before subscribe):
     // re-check immediately so a fast turn is never missed.
     check()

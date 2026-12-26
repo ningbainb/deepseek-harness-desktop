@@ -84,3 +84,29 @@ it('leaves manual and unpinned starts on their original controller path', async 
   expect(target.runTask).toHaveBeenCalledTimes(2)
   expect(store.load).not.toHaveBeenCalled()
 })
+
+it('protects unpinned schedules on a shared ledger before its cross-tab notification arrives', async () => {
+  let available = false
+  vi.stubGlobal('navigator', { locks: {
+    request: (_name: string, options: LockOptions, dispatch: (lock: object | null) => Promise<boolean> | boolean) => {
+      expect(options.ifAvailable).toBe(true)
+      return dispatch(available ? {} : null)
+    },
+  } })
+  const target = page()
+  const unpinned = { ...task, pinnedWorkspace: undefined }
+  target.snapshot.tasks = [unpinned]
+  const store = { load: vi.fn(() => [unpinned]), subscribeExternal: () => () => {} }
+  const run = legacyScheduledRun(target, store)
+  expect(await run(task.id, enabled)).toBe(false)
+  expect(store.load).not.toHaveBeenCalled()
+  available = true
+  store.load.mockReturnValueOnce([{ ...unpinned, executions: [{
+    id: 'other-window', startedAt: due, browserScheduledAt: due, sessionId: 'other-session',
+    endedAt: due + 1, result: 'succeeded', error: undefined,
+  }] }])
+  expect(await run(task.id, enabled)).toBe(false)
+  expect(target.runTask).not.toHaveBeenCalled()
+  expect(await run(task.id)).toBe(true)
+  expect(store.load).toHaveBeenCalledOnce()
+})

@@ -1,7 +1,31 @@
 import { councilCommand, decodeCouncilResult } from "../core/protocol.js";
+export function councilHistoryReader(source) {
+    let previous;
+    let rows = [];
+    return () => {
+        const snapshot = source.getSnapshot();
+        if (previous === snapshot)
+            return rows;
+        const contiguous = previous?.revision !== undefined && snapshot.revision === previous.revision + 1;
+        previous = snapshot;
+        const { change } = snapshot;
+        // The SDK materializes the whole event window on first access to entries.
+        if (contiguous && change?.kind === 'append' && change.entries?.every(entry => entry.type === 'transient'))
+            return rows;
+        rows = recentCouncils(snapshot.entries);
+        return rows;
+    };
+}
 export function recentCouncils(entries) {
     const councilRows = new Map();
-    for (const entry of entries.slice(-1200)) {
+    let start = entries.length;
+    let remaining = 1200;
+    while (start > 0 && remaining > 0) {
+        if (entries[--start].type === 'event')
+            remaining--;
+    }
+    for (let i = start; i < entries.length; i++) {
+        const entry = entries[i];
         if (entry.type !== 'event')
             continue;
         const { type, data } = entry.event;

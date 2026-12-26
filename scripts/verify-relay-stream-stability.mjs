@@ -18,13 +18,15 @@ const { values, positionals } = parseArgs({
   options: {
     desktop: { type: 'string' }, turns: { type: 'string', default: '64' },
     rounds: { type: 'string', default: '1' }, 'idle-ms': { type: 'string', default: '6500' },
-    'native-idle': { type: 'boolean' }, 'kernel-defaults': { type: 'boolean' },
+    'native-idle': { type: 'boolean' }, 'kernel-defaults': { type: 'boolean' }, 'context-limits': { type: 'boolean' },
   },
 })
-assert.equal(positionals.length, 1, 'Usage: pnpm relay:stream:check <new-directory> [--desktop <app.asar.unpacked>] [--turns 64] [--rounds 1] [--idle-ms 6500 | --native-idle] [--kernel-defaults]')
+assert.equal(positionals.length, 1, 'Usage: pnpm relay:stream:check <new-directory> [--desktop <app.asar.unpacked>] [--turns 64] [--rounds 1] [--idle-ms 6500 | --native-idle | --context-limits] [--kernel-defaults]')
 const turns = Number(values.turns)
 const rounds = Number(values.rounds)
 const nativeIdle = values['native-idle']
+const contextLimits = values['context-limits']
+assert.ok(!nativeIdle || !contextLimits, 'Run native idle timing and context limits separately')
 const idleMs = nativeIdle ? 300_000 : Number(values['idle-ms'])
 assert.ok(Number.isSafeInteger(turns) && turns >= 1 && turns <= 80)
 assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 10)
@@ -53,6 +55,9 @@ const { ensureDesktopProfile, resolveRuntimePackages, resolveDshCliPath } = awai
 const { DshRuntimeController } = await load('runtime-controller.mjs')
 const { DEFAULT_API_RETRY_POLICY } = await load('api-retry-policy.mjs')
 const profile = relayProviderProfile([{ id: model, name: 'DeepSeek Flash' }])
+// A per-model maximum near its context size forces the real SDK to lower
+// the requested output cap. The synthetic gateway never generates that much.
+if (contextLimits) profile.models[0] = { ...profile.models[0], contextWindow: 262_144, maxTokens: 250_000 }
 if (!nativeIdle) profile.streamIdleTimeoutMs = idleMs
 if (!values['kernel-defaults']) profile.retryPolicy = DEFAULT_API_RETRY_POLICY
 const settings = {
@@ -81,17 +86,21 @@ const expectedError = new Map([
   ['http-524', 'SERVER'], ['http-598', 'SERVER'], ['http-599', 'SERVER'],
   ['burst-eof', 'TRANSPORT'], ['inband-gateway', 'SERVER'], ['usage-rate-limit', 'RATE_LIMIT'],
   ['usage-only', 'EMPTY_RESPONSE'], ['tool-missing', 'UNKNOWN'], ['tool-tail', 'UNKNOWN'],
+  ['inband-bracket', 'SERVER'], ['inband-html', 'SERVER'], ['inband-cn', 'SERVER'], ['inband-eof', 'SERVER'],
+  ['tool-no-id', 'INVALID_TOOL_ARGUMENTS'], ['tool-mixed', 'INVALID_TOOL_ARGUMENTS'], ['tool-replay', 'INVALID_TOOL_ARGUMENTS'],
+  ['reason-stop', 'INVALID_RESPONSE'], ['space-stop', 'INVALID_RESPONSE'],
 ])
 const recoverable = new Map([
   ['http-429', 'RATE_LIMIT'], ['http-503', 'SERVER'], ['empty', 'EMPTY_RESPONSE'], ['usage-zero', 'EMPTY_RESPONSE'],
+  ['inband-delay', 'SERVER'], ['inband-bytes', 'SERVER'],
 ])
-const scenarioIds = nativeIdle ? ['stall', 'slow'] : [
+const scenarioIds = nativeIdle ? ['stall', 'slow'] : contextLimits ? ['cap-text', 'cap-reasoning', 'cap-tool', 'cap-usage'] : [
   ...expectedError.keys(), ...recoverable.keys(), 'slow', 'burst', 'segmented', 'same-id',
-  'cancel-pending', 'cancel-stream', 'cancel-backoff',
+  'cancel-pending', 'cancel-stream', 'cancel-backoff', 'thought-text',
 ]
 const report = {
   passed: false, startedAt: new Date().toISOString(), turns, rounds, idleMs, nativeIdle: !!nativeIdle,
-  policy: profile.retryPolicy ? 'desktop' : 'kernel', samples: [], auxiliary: fixture.auxiliary, calls: fixture.calls,
+  contextLimits: !!contextLimits, policy: profile.retryPolicy ? 'desktop' : 'kernel', samples: [], auxiliary: fixture.auxiliary, calls: fixture.calls,
 }
 let sessionId
 let origin
@@ -135,6 +144,8 @@ async function waitForTurn(afterSeq, deadline) {
 
 async function submit(id, kind = 'normal', text = 'Synthetic local test. Do not call tools.') {
   const cancel = kind.startsWith('cancel-')
+  const capped = kind.startsWith('cap-')
+  const write = kind === 'after-write' || kind === 'tool-replay'
   const error = expectedError.get(kind)
   const retry = recoverable.get(kind)
   const { cursor } = await rpc('session/state', { sessionId })
@@ -178,10 +189,10 @@ async function submit(id, kind = 'normal', text = 'Synthetic local test. Do not 
   if (kind !== 'normal' || report.samples.length % 16 === 0) console.log(JSON.stringify(sample))
   assert.deepEqual(fixture.errors, [], id)
   assert.equal(terminal.length, 1, id)
-  assert.equal(outcome.kind, error ? 'error' : cancel ? 'aborted' : 'completed', id)
+  assert.equal(outcome.kind, error ? 'error' : cancel ? 'aborted' : capped ? 'max-tokens' : 'completed', id)
   assert.equal(outcome.error?.code, error, id)
   assert.equal(ofType('user/message').filter(data => data.source?.kind === 'user').length, 1, id)
-  assert.equal(attempts.length, retry || kind === 'after-write' ? 2 : 1, id)
+  assert.equal(attempts.length, retry || write ? 2 : 1, id)
   for (const call of attempts) {
     assert.ok(call.firstTurn, id + ' lost the start of the conversation')
     assert.equal(call.copies, 1, id + ' duplicated history')
@@ -195,7 +206,7 @@ async function submit(id, kind = 'normal', text = 'Synthetic local test. Do not 
   if (retry) assert.equal(attempts[0].digest, attempts[1].digest, id)
   if ((cancel && kind !== 'cancel-backoff') || error === 'TIMEOUT') assert.equal(attempts[0].closedEarly, true, id)
   if (error === 'TIMEOUT' || kind === 'slow') assert.ok(sample.durationMs >= idleMs - 100, id)
-  if (['reset', 'eof', 'done-only', 'stall', 'missing-done', 'malformed', 'after-write', 'tool-tail'].includes(kind)) {
+  if (['reset', 'eof', 'done-only', 'stall', 'missing-done', 'malformed', 'after-write', 'tool-tail', 'tool-no-id', 'tool-mixed'].includes(kind)) {
     assert.equal(stream.flatMap(row => row.texts ?? []).join(''), partial, id + ' lost the first reply')
   }
   if (kind.startsWith('usage-')) {
@@ -209,19 +220,37 @@ async function submit(id, kind = 'normal', text = 'Synthetic local test. Do not 
   if (kind === 'reasoning') assert.ok(stream.some(row => row.type === 'reasoning-chunks'))
   if (kind === 'burst-eof') assert.equal(stream.flatMap(row => row.texts ?? []).join(''), burst.join(''))
   if (kind === 'tool-args') assert.ok(stream.some(row => row.type === 'tool-call-chunks'))
-  assert.equal(ofType('tool/call').length, kind === 'after-write' ? 1 : 0, id)
-  assert.equal(ofType('tool/result').length, kind === 'after-write' ? 1 : 0, id)
-  if (kind === 'after-write') {
+  assert.equal(ofType('tool/call').length, write ? 1 : 0, id)
+  assert.equal(ofType('tool/result').length, write ? 1 : 0, id)
+  if (write) {
     assert.equal(ofType('tool/result')[0].message.isError, false)
     assert.ok(attempts[1].toolResult)
     assert.notEqual(attempts[0].digest, attempts[1].digest)
     writes++
   }
+  if (kind === 'reason-stop' || kind === 'space-stop') {
+    assert.match(outcome.error?.message ?? '', /可显示的正文/u)
+    assert.equal(ofType('assistant/message').length, 0, id)
+  }
   if (!cancel && !error) {
     const messages = ofType('assistant/message')
     assert.equal(messages.length, 1, id)
     const result = messages[0].message.content.map(block => block.text ?? '').join('')
-    if (kind === 'slow') assert.equal(result, Array.from({ length: 12 }, (_, i) => '连续片段 ' + i).join('\n') + '\n')
+    if (capped) {
+      const last = messages[0].stream.at(-1)?.chunk
+      assert.equal(last?.reason?.kind, 'max-tokens', id)
+      assert.ok(last.reason.maxTokens > 0 && last.reason.maxTokens < profile.models[0].maxTokens, id)
+      sample.outputCap = last.reason.maxTokens
+      assert.equal(ofType('assistant/attempt').length, 0, id)
+      if (kind === 'cap-text') assert.equal(result, partial, id)
+      if (kind === 'cap-usage') assert.equal(messages[0].usage.outputTokens, 7, id)
+      if (kind === 'cap-reasoning') assert.ok(messages[0].message.content.some(block => block.type === 'reasoning'), id)
+      if (kind === 'cap-tool') assert.equal(messages[0].message.content.some(block => block.type === 'tool-call'), false, id)
+    } else if (kind === 'thought-text') {
+      assert.deepEqual(messages[0].message.content.map(block => [block.type, block.text]), [
+        ['reasoning', 'Synthetic reasoning'], ['text', 'Completed ' + id],
+      ], id)
+    } else if (kind === 'slow') assert.equal(result, Array.from({ length: 12 }, (_, i) => '连续片段 ' + i).join('\n') + '\n')
     else if (kind === 'burst') assert.equal(result, burst.join(''))
     else if (kind === 'segmented') assert.equal(result, '分段传输')
     else if (kind === 'same-id') assert.equal(result, 'One user message')

@@ -312,6 +312,24 @@ describe('SchedulerService.tick', () => {
     expect(h.applied).toHaveLength(1)
   })
 
+  it('does not overwrite a newer page or probe the next task when dispatch returns after disposal', async () => {
+    let finish!: (accepted: boolean) => void
+    const probes: string[] = []
+    const h = makeHarness({
+      canRunTask: task => { probes.push(task.id); return true },
+      runTask: () => new Promise(resolve => { finish = resolve }),
+    })
+    const due = at(2026, 1, 1, 10, 0)
+    h.setTasks([scheduledTask('a', '* * * * *', due), scheduledTask('b', '* * * * *', due)])
+    const tick = h.scheduler.tick()
+    await Promise.resolve()
+    h.scheduler.dispose()
+    finish(true)
+    await tick
+    expect(h.applied).toEqual([])
+    expect(probes).toEqual(['t-a'])
+  })
+
   it('stops triggering after dispose', async () => {
     const h = makeHarness()
     h.setTasks([scheduledTask('a', '* * * * *', at(2026, 1, 1, 10, 0, 0))])

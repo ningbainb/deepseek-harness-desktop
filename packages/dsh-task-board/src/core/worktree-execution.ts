@@ -68,15 +68,14 @@ export interface WorktreeExecutionResult {
 }
 
 export interface WorktreeExecutionObserver {
-  /** Fired after the provider Session is subscribed and before prompting it. */
-  onStarted?(run: TaskRunReference): void
+  /** The controller may decline or supersede the start while persisting the Session. */
+  onStarted?(run: TaskRunReference): unknown
 }
 
 interface ActiveRun {
-  input: WorktreeExecutionInput
-  session: ProviderSession
-  worktree: WorktreeRef
-  evidence?: WorktreeExecutionResult
+  result: Promise<WorktreeExecutionResult>
+  cancelled?: boolean
+  cancel?: () => Promise<boolean>
 }
 
 function capabilityEvidence(snapshot: ProviderCapabilitySnapshot): RuntimeProviderEvidence {
@@ -157,9 +156,6 @@ async function inspectWorktree(worktrees: WorktreeExecutionFace, worktreeId: str
  */
 export class WorktreeExecutionCoordinator {
   private readonly active = new Map<string, ActiveRun>()
-  private readonly pendingCancels = new Set<string>()
-  /** Bounded insertion-ordered memory of recently settled run ids. */
-  private readonly settledRuns = new Map<string, true>()
   private readonly now: () => number
 
   constructor(
@@ -171,7 +167,22 @@ export class WorktreeExecutionCoordinator {
     this.now = now
   }
 
-  async run(input: WorktreeExecutionInput, observer?: WorktreeExecutionObserver): Promise<WorktreeExecutionResult> {
+  run(input: WorktreeExecutionInput, observer?: WorktreeExecutionObserver): Promise<WorktreeExecutionResult> {
+    return this.active.get(input.runId)?.result ?? this.track(input.runId, () => this.runOnce(input, observer))
+  }
+
+  /** Claim before setup starts and release after Evidence is saved, including failures. */
+  private track(runId: string, execute: () => Promise<WorktreeExecutionResult>): Promise<WorktreeExecutionResult> {
+    const result = Promise.resolve().then(execute).then((value): WorktreeExecutionResult => {
+      if (value.mode !== 'shared-workspace-fallback' || !this.active.get(runId)?.cancelled) return value
+      // A cancelled setup cannot authorize execution in a different workspace.
+      return { ...value, mode: 'blocked', resultStatus: 'cancelled', run: { ...value.run, resultStatus: 'cancelled' } }
+    }).finally(() => { this.active.delete(runId) })
+    this.active.set(runId, { result })
+    return result
+  }
+
+  private async runOnce(input: WorktreeExecutionInput, observer?: WorktreeExecutionObserver): Promise<WorktreeExecutionResult> {
     let snapshot: ProviderCapabilitySnapshot
     try {
       snapshot = this.provider.probe()
@@ -266,47 +277,9 @@ export class WorktreeExecutionCoordinator {
       startedAt: input.startedAt ?? this.now(),
       runtimeProviderEvidence: evidenceWithCwd,
     })
-    const active: ActiveRun = { input, session, worktree }
-    this.active.set(input.runId, active)
-    let finalStatus: TaskRunResultStatus = 'awaiting-review'
-    let finalError: string | undefined
-    let unsubscribe = (): void => {}
-    let finishSession: (event: ProviderSessionEvent) => void = () => {}
-    const settled = new Promise<void>((resolve) => {
-      let done = false
-      const finish = (event: ProviderSessionEvent): void => {
-        if (done) return
-        if (!['completed', 'failed', 'cancelled', 'error'].includes(event.type)) return
-        done = true
-        if (event.resultStatus === 'failed' || event.type === 'failed' || event.type === 'error') finalStatus = 'failed'
-        else if (event.resultStatus === 'cancelled' || event.type === 'cancelled') finalStatus = 'cancelled'
-        finalError = event.error
-        resolve()
-      }
-      finishSession = finish
-      try {
-        unsubscribe = session.subscribe(finish)
-        observer?.onStarted?.(run)
-        void session.prompt(input.task.prompt).then((accepted) => {
-          if (!accepted.ok) finish({ type: 'failed', resultStatus: 'failed', error: errorText(accepted.error) })
-        }).catch(error => finish({ type: 'failed', resultStatus: 'failed', error: errorText(error) }))
-      } catch (error) {
-        finish({ type: 'failed', resultStatus: 'failed', error: `Provider Session observation failed: ${errorText(error)}` })
-      }
-      // A provider is allowed to emit completion synchronously from prompt;
-      // the listener is installed before prompt. No event payload is copied
-      // into Evidence.
-    })
-    if (this.pendingCancels.delete(input.runId)) {
-      if (typeof session.cancel === 'function') {
-        void session.cancel().catch(error => finishSession({ type: 'failed', resultStatus: 'failed', error: `Provider Session cancellation failed: ${errorText(error)}` }))
-      } else {
-        finishSession({ type: 'failed', resultStatus: 'failed', error: 'Provider Session does not support cancellation' })
-      }
-    }
-    await settled
-    unsubscribe()
-    return this.finalizeRun(input, worktree, session, run, evidenceWithCwd, finalStatus, finalError)
+    const outcome = await this.observeSession(run, session, { prompt: input.task.prompt, observer })
+      .catch(error => ({ status: 'failed' as const, error: `Provider Session observation failed: ${errorText(error)}` }))
+    return this.finalizeRun(input, worktree, session, run, evidenceWithCwd, outcome.status, outcome.error)
   }
 
   /**
@@ -323,7 +296,11 @@ export class WorktreeExecutionCoordinator {
     const run = task.runs?.find(candidate => candidate.runId === runId)
     if (run === undefined || run.resultStatus !== 'running' || run.worktreeId === undefined) return undefined
     if (this.active.has(runId)) return undefined
+    return this.track(runId, () => this.resume(task, run, project))
+  }
 
+  private async resume(task: TaskRecord, run: TaskRunReference, project?: Project): Promise<WorktreeExecutionResult> {
+    const { runId } = run
     const workspaceId = project?.workspaceId ?? run.workspaceId
     let listed: Awaited<ReturnType<WorktreeExecutionFace['listWorktrees']>>
     try {
@@ -371,32 +348,64 @@ export class WorktreeExecutionCoordinator {
       return this.blockedAfterWorktree(input, worktree, providerEvidence, 'Recovered Provider session CWD does not equal Worktree path', session.sessionId)
     }
 
-    this.active.set(runId, { input, session, worktree })
-    let finalStatus: TaskRunResultStatus = 'awaiting-review'
-    let finalError: string | undefined
+    let outcome
+    try {
+      outcome = await this.observeSession(run, session)
+    } catch (error) {
+      return this.cancelMissingRecovery(run, project, `Provider Session observation failed during recovery: ${errorText(error)}`)
+    }
+    return this.finalizeRun(input, worktree, session, run, providerEvidence, outcome.status, outcome.error)
+  }
+
+  /** Recovery only observes. A new run must still be authorized after its Session write. */
+  private async observeSession(
+    run: TaskRunReference, session: ProviderSession, start?: { prompt: string; observer?: WorktreeExecutionObserver },
+  ): Promise<{ status: TaskRunResultStatus; error?: string }> {
+    const active = this.active.get(run.runId)!
     let unsubscribe = (): void => {}
     try {
-      await new Promise<void>((resolve, reject) => {
+      return await new Promise(resolve => {
         let done = false
         const finish = (event: ProviderSessionEvent): void => {
           if (done || !['completed', 'failed', 'cancelled', 'error'].includes(event.type)) return
           done = true
-          if (event.resultStatus === 'failed' || event.type === 'failed' || event.type === 'error') finalStatus = 'failed'
-          else if (event.resultStatus === 'cancelled' || event.type === 'cancelled') finalStatus = 'cancelled'
-          finalError = event.error
-          resolve()
+          const status = event.resultStatus === 'failed' || event.type === 'failed' || event.type === 'error' ? 'failed'
+            : event.resultStatus === 'cancelled' || event.type === 'cancelled' ? 'cancelled' : 'awaiting-review'
+          resolve({ status, error: event.error })
         }
-        try {
-          unsubscribe = session.subscribe(finish)
-        } catch (error) {
-          reject(error)
+        const cancel = () => finish({ type: 'cancelled' })
+        const fail = (error: unknown) => finish({ type: 'failed', error: errorText(error) })
+        let submitted = !start
+        active.cancel = async () => {
+          if (done) return false
+          if (!submitted) cancel()
+          else if (session.cancel) await session.cancel()
+          else return false
+          return true
+        }
+        unsubscribe = session.subscribe(finish)
+        if (done) return
+        if (active.cancelled) {
+          void active.cancel().then(accepted => {
+            if (!accepted) fail('Provider Session does not support cancellation')
+          }, fail)
+        } else if (start) {
+          const submit = async () => {
+            const admitted = await start.observer?.onStarted?.(run)
+            if (done) return
+            if (admitted === 'superseded') return cancel()
+            if (admitted === false) return fail('task execution session was not saved')
+            submitted = true
+            const accepted = await session.prompt(start.prompt)
+            if (!accepted.ok) fail(accepted.error)
+          }
+          void submit().catch(fail)
         }
       })
-    } catch (error) {
-      return this.cancelMissingRecovery(run, project, `Provider Session observation failed during recovery: ${errorText(error)}`)
+    } finally {
+      active.cancel = async () => false
+      unsubscribe()
     }
-    unsubscribe()
-    return this.finalizeRun(input, worktree, session, run, providerEvidence, finalStatus, finalError)
   }
 
   private async finalizeRun(
@@ -434,12 +443,7 @@ export class WorktreeExecutionCoordinator {
       evidenceId: evidence.evidenceId,
       runtimeProviderEvidence,
     }
-    const response: WorktreeExecutionResult = { mode: 'git-worktree', run: completedRun, evidenceId: evidence.evidenceId, capabilityEvidence: runtimeProviderEvidence, sessionId: session.sessionId, resultStatus: finalStatus }
-    const active = this.active.get(input.runId)
-    if (active !== undefined) active.evidence = response
-    this.active.delete(input.runId)
-    this.markSettled(input.runId)
-    return response
+    return { mode: 'git-worktree', run: completedRun, evidenceId: evidence.evidenceId, capabilityEvidence: runtimeProviderEvidence, sessionId: session.sessionId, resultStatus: finalStatus }
   }
 
   /** Adapter face consumed by BoardController; it emits only compact events. */
@@ -447,7 +451,7 @@ export class WorktreeExecutionCoordinator {
     task: TaskRecord,
     execution: ExecutionRecord,
     project: Project | undefined,
-    onEvent: (event: ExecutionEvent) => void,
+    onEvent: (event: ExecutionEvent) => unknown,
   ): Promise<WorktreeExecutionResult> {
     const result = await this.run({
       task,
@@ -458,7 +462,7 @@ export class WorktreeExecutionCoordinator {
     }, {
       onStarted: run => {
         if (run.sessionId === undefined) return
-        onEvent({ kind: 'started', taskId: task.id, executionId: execution.id, sessionId: run.sessionId, workspaceId: run.workspaceId })
+        return onEvent({ kind: 'started', taskId: task.id, executionId: execution.id, sessionId: run.sessionId, workspaceId: run.workspaceId })
       },
     })
     if (result.mode === 'git-worktree' && result.sessionId !== undefined) {
@@ -470,31 +474,10 @@ export class WorktreeExecutionCoordinator {
 
   async cancel(runId: string): Promise<boolean> {
     const active = this.active.get(runId)
-    if (active === undefined) {
-      if (this.settledRuns.has(runId)) return false
-      // The run may still be starting (Worktree/Session setup happens before
-      // it registers as active); queue the cancellation for that handoff.
-      this.pendingCancels.add(runId)
-      return true
-    }
-    if (typeof active.session.cancel !== 'function') return false
-    await active.session.cancel()
-    // Cancellation deliberately does not call removeWorktree; review owns it.
+    if (!active) return false
+    if (active.cancel) return active.cancel()
+    active.cancelled = true
     return true
-  }
-
-  /**
-   * Record a settled run: drop any queued cancellation that arrived too late
-   * (it must never cancel a later retry of the same run id) and remember the
-   * id in a bounded window so cancel() can answer false honestly.
-   */
-  private markSettled(runId: string): void {
-    this.pendingCancels.delete(runId)
-    this.settledRuns.set(runId, true)
-    if (this.settledRuns.size > 512) {
-      const oldest = this.settledRuns.keys().next().value
-      if (oldest !== undefined) this.settledRuns.delete(oldest)
-    }
   }
 
   /** Persist a failed Evidence record whenever isolation already owns a Worktree. */
@@ -539,7 +522,6 @@ export class WorktreeExecutionCoordinator {
       evidenceId: evidence.evidenceId,
       fallbackReason: reason.slice(0, 500),
     }
-    this.markSettled(input.runId)
     return { mode: 'blocked', run, evidenceId: evidence.evidenceId, fallbackReason: reason, capabilityEvidence: providerEvidence, ...(sessionId === undefined ? {} : { sessionId }), resultStatus: 'failed' }
   }
 
@@ -578,8 +560,6 @@ export class WorktreeExecutionCoordinator {
       fallbackReason: reason.slice(0, 500),
       runtimeProviderEvidence: providerEvidence,
     }
-    this.active.delete(run.runId)
-    this.markSettled(run.runId)
     return {
       mode: 'blocked',
       run: completedRun,

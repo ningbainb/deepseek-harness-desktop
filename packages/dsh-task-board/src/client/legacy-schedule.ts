@@ -1,17 +1,18 @@
 import type { BoardController } from '../core/controller.ts'
 import type { SchedulerDeps } from '../core/scheduler.ts'
 import { normalizeTaskRecord, type TaskStore } from '../core/store.ts'
+import { browserClaimForSlot } from '../core/tasks.ts'
 
 /** Only for V2/local ledgers, which replace the document without a revision check. */
 export function legacyScheduledRun(
   controller: Pick<BoardController, 'getSnapshot' | 'waitForPersistence' | 'runTask'>,
-  store: Pick<TaskStore, 'load' | 'loadChecked'>,
+  store: Pick<TaskStore, 'load' | 'loadChecked' | 'subscribeExternal'>,
 ): SchedulerDeps['runTask'] {
   return async (id, canStart) => {
     const task = controller.getSnapshot().tasks.find(row => row.id === id)
     const due = task?.schedule?.nextRunAt
-    if (!canStart || !task?.pinnedWorkspace || task.personalRoutineOwner !== undefined
-      || !task.schedule?.enabled || due === undefined) return controller.runTask(id, canStart)
+    if (!canStart || !task?.schedule?.enabled || due === undefined || task.personalRoutineOwner !== undefined
+      || (!task.pinnedWorkspace && !store.subscribeExternal)) return controller.runTask(id, canStart)
     if (!canStart() || !await controller.waitForPersistence()) return false
 
     const admit = async () => {
@@ -24,7 +25,7 @@ export function legacyScheduledRun(
       if (!canStart() || snapshot.persistence !== 'saved' || !latest || latest.status === 'running'
         || latest.personalRoutineOwner !== undefined || latest.pinnedWorkspace !== task.pinnedWorkspace
         || !latest.schedule?.enabled || latest.schedule.nextRunAt !== due
-        || latest.executions.some(run => run.browserScheduledAt === due)) return false
+        || browserClaimForSlot(latest, due)) return false
 
       // These stores write all rows. Do not overwrite unrelated edits while
       // waiting for the existing storage/SSE subscription to catch up.

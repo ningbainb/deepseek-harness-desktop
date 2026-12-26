@@ -186,6 +186,103 @@ describe('WorktreeExecutionCoordinator', () => {
     expect(inspectionEvidence.get('ev-run-inspect-fail')?.runtimeProviderEvidence.note).toContain('diff unavailable')
   })
 
+  it.each(['setup', 'handoff', 'replayed cancellation', 'superseded', 'save failed'])(
+    'does not submit a worktree prompt after cancellation or failed admission (%s)', async phase => {
+      const { provider, worktrees, session, events } = fixture()
+      const prompt = vi.spyOn(session, 'prompt')
+      const coordinator = new WorktreeExecutionCoordinator(provider, worktrees, new InMemoryEvidenceStore())
+      const id = 'run-admission'
+      if (phase === 'replayed cancellation') {
+        const subscribe = session.subscribe
+        session.subscribe = listener => {
+          const dispose = subscribe(listener)
+          listener({ type: 'cancelled' })
+          return dispose
+        }
+      }
+      let started!: () => void
+      const handoff = new Promise<void>(resolve => { started = resolve })
+      let admit!: (value: boolean) => void
+      const decision = new Promise<boolean>(resolve => { admit = resolve })
+      const result = coordinator.runTask(task, {
+        id, sessionId: undefined, startedAt: 1, endedAt: undefined, result: undefined, error: undefined,
+      }, project, event => {
+        if (event.kind !== 'started') return
+        started()
+        if (phase === 'handoff') return decision
+        if (phase === 'save failed') return Promise.resolve(false)
+        if (phase === 'superseded') return Promise.resolve('superseded')
+      })
+      if (phase === 'setup') expect(await coordinator.cancel(id)).toBe(true)
+      if (phase === 'handoff') {
+        await handoff
+        expect(await coordinator.cancel(id)).toBe(true)
+        admit(true)
+      }
+      const settled = await result
+      expect(prompt).not.toHaveBeenCalled()
+      expect(settled.run.resultStatus).toBe(phase === 'save failed' ? 'failed' : 'cancelled')
+      expect(settled.run.worktreeId).toBe('wt-1')
+      expect(events.size).toBe(0)
+      expect(await coordinator.cancel(id)).toBe(false)
+    },
+  )
+
+  it('shares one in-flight worktree setup and prompt for the same run, then permits a later retry', async () => {
+    const { provider, worktrees, session } = fixture()
+    const create = vi.spyOn(worktrees, 'createWorktree')
+    const prompt = vi.spyOn(session, 'prompt')
+    const coordinator = new WorktreeExecutionCoordinator(provider, worktrees, new InMemoryEvidenceStore())
+    const input = { task, project, runId: 'same-run', startedAt: 1 }
+    const [first, second] = await Promise.all([coordinator.run(input), coordinator.run(input)])
+    expect(prompt).toHaveBeenCalledOnce()
+    expect(create).toHaveBeenCalledOnce()
+    expect(first).toEqual(second)
+    await coordinator.run({ ...input, startedAt: 2 })
+    expect(prompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not fall back to a shared prompt after a cancelled worktree setup fails', async () => {
+    const { provider, worktrees } = fixture()
+    worktrees.createWorktree = async () => { throw new Error('worktree unavailable') }
+    const coordinator = new WorktreeExecutionCoordinator(provider, worktrees, new InMemoryEvidenceStore())
+    const pending = coordinator.run({ task, project, runId: 'cancel-setup' })
+    expect(await coordinator.cancel('cancel-setup')).toBe(true)
+    expect(await pending).toMatchObject({ mode: 'blocked', resultStatus: 'cancelled', run: { resultStatus: 'cancelled' } })
+    expect(await coordinator.cancel('cancel-setup')).toBe(false)
+  })
+
+  it('does not carry an unknown cancellation into a future run', async () => {
+    const { provider, worktrees, session } = fixture()
+    const prompt = vi.spyOn(session, 'prompt')
+    const coordinator = new WorktreeExecutionCoordinator(provider, worktrees, new InMemoryEvidenceStore())
+    expect(await coordinator.cancel('future')).toBe(false)
+    await coordinator.run({ task, project, runId: 'future' })
+    expect(prompt).toHaveBeenCalledOnce()
+  })
+
+  it('claims a recovered Session before asynchronous lookup and forwards an early cancellation once', async () => {
+    const { provider, worktrees, session, emit } = fixture({ complete: false })
+    const cancel = vi.spyOn(session, 'cancel')
+    const getSession = vi.fn(async () => session)
+    const coordinator = new WorktreeExecutionCoordinator({ ...provider, getSession }, worktrees, new InMemoryEvidenceStore())
+    const run: TaskRunReference = {
+      runId: 'recovered', sessionId: session.sessionId, workspaceId: project.workspaceId, worktreeId: 'wt-1',
+      startedAt: 1, resultStatus: 'running', runtimeProviderEvidence: {},
+    }
+    const recover = () => coordinator.reconcileTask({ ...task, status: 'running', runs: [run] },
+      { id: run.runId, sessionId: session.sessionId, startedAt: 1, endedAt: undefined, result: undefined, error: undefined }, project)
+    const pending = recover()
+    const sibling = recover()
+    expect(await coordinator.cancel(run.runId)).toBe(true)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    emit({ type: 'completed' })
+    expect((await pending)?.resultStatus).toBe('cancelled')
+    expect(await sibling).toBeUndefined()
+    expect(getSession).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('cancels only the Session and leaves Worktree cleanup to review', async () => {
     const { provider, worktrees } = fixture({ complete: false })
     const evidence = new InMemoryEvidenceStore()

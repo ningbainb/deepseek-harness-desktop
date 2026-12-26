@@ -10,13 +10,15 @@ import { notifyDesktopExecutionSettled } from '../src/client/desktop-notificatio
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { ExecutionService, type ExecutionEnvironment, type ExecutionEvent, type ExecutionHistoryEvent, type SessionDriver } from '../src/core/execution.ts'
-import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
+import { createTask, settleExecution, startExecution, withSchedule } from '../src/core/tasks.ts'
+import { SchedulerService } from '../src/core/scheduler.ts'
 
 const NOW = 1_700_000_000_000
 
 class FakeEventSource {
   private entries: Array<{ event: ExecutionHistoryEvent }> = []
   private listeners = new Set<() => void>()
+  get listenerCount(): number { return this.listeners.size }
 
   getSnapshot(): { entries: readonly { event: ExecutionHistoryEvent }[] } {
     return { entries: this.entries }
@@ -49,6 +51,7 @@ class FakeDriver implements SessionDriver {
     turnEnds: new Map(),
   }
   private listeners = new Set<() => void>()
+  get listenerCount(): number { return this.listeners.size }
 
   async rename(title: string): Promise<unknown> {
     this.renameCalls.push(title)
@@ -123,6 +126,51 @@ function sampleTask() {
 }
 
 describe('ExecutionService.run', () => {
+  it.each([undefined, 'ws-1'])('does not replay a browser prompt after losing the cursor write (pinned=%s)', async pinnedWorkspace => {
+    const due = Math.floor(NOW / 60_000) * 60_000
+    let now = due + 500
+    let saved = [withSchedule({ ...sampleTask(), pinnedWorkspace }, { enabled: true, cron: '* * * * *', nextRunAt: due }, due)]
+    const { env, drivers, summaries } = makeEnv()
+    env.sessions.create = async () => {
+      const id = 'session-' + (drivers.size + 1)
+      drivers.set(id, new FakeDriver())
+      summaries.set(id, { running: false })
+      return id
+    }
+    const page = () => new BoardController({
+      store: { clear: () => {}, load: () => structuredClone(saved), save: tasks => { saved = structuredClone([...tasks]) } },
+      sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
+      exec: new ExecutionService(env), now: () => now,
+    })
+    const first = page()
+    await first.start()
+    try {
+      // The browser has submitted the prompt but its scheduler did not get
+      // to persist applyScheduleNextRun before the page closed.
+      expect(await first.runTask(saved[0].id, () => true)).toBe(true)
+      drivers.get('session-1')!.setSnapshot({ running: false, turns: 1, reason: 'completed' })
+      await first.waitForPersistence()
+      expect(saved[0]).toMatchObject({ status: 'done', schedule: { nextRunAt: due } })
+    } finally { first.dispose() }
+    const restored = page()
+    await restored.start()
+    const scheduler = new SchedulerService({
+      tasks: () => restored.getSnapshot().tasks, now: () => now,
+      runTask: (id, canStart) => restored.runTask(id, canStart),
+      applySchedule: (...args) => restored.applyScheduleNextRun(...args),
+    })
+    try {
+      await scheduler.tick()
+      await restored.waitForPersistence()
+      expect([...drivers.values()].flatMap(driver => driver.promptCalls)).toHaveLength(1)
+      expect(saved[0].schedule).toMatchObject({ nextRunAt: due + 60_000, lastTriggeredAt: due + 500 })
+      now += 60_000
+      await scheduler.tick()
+      expect([...drivers.values()].flatMap(driver => driver.promptCalls)).toHaveLength(2)
+      drivers.get('session-2')!.setSnapshot({ running: false, turns: 1, reason: 'completed' })
+    } finally { scheduler.dispose(); restored.dispose() }
+  })
+
   it('uses the original workspace for a handoff and refuses to substitute the active one', async () => {
     const task = { ...sampleTask(), pinnedWorkspace: 'original' }
     for (const present of [true, false]) {
@@ -269,6 +317,144 @@ describe('ExecutionService.run', () => {
         expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: 'cancelled' }))
       } else expect(notify).not.toHaveBeenCalled()
     } finally { board.dispose() }
+  })
+
+  it.each(['accepted', 'waiting for receipt'])('detaches only the disposed board from a shared live session (%s)', async phase => {
+    const { env, drivers } = makeEnv()
+    const release = vi.fn()
+    const mainView = vi.fn()
+    const oldNotice = vi.fn()
+    const reopenedNotice = vi.fn()
+    let submitted!: () => void
+    let acknowledge!: () => void
+    const sent = new Promise<void>(resolve => { submitted = resolve })
+    const receipt = new Promise<void>(resolve => { acknowledge = resolve })
+    const prompt = vi.fn<SessionDriver['prompt']>(async () => {
+      submitted()
+      if (phase === 'waiting for receipt') await receipt
+      return { ok: true }
+    })
+    env.sessions.acquire = id => {
+      const driver = drivers.get(id)!
+      driver.prompt = prompt
+      driver.subscribe(mainView)
+      driver.eventSource.subscribe(mainView)
+      return { binding: env.sessions.binding(id)!, ready: Promise.resolve(), release }
+    }
+    let saved = [sampleTask()]
+    const save = vi.fn((tasks: readonly typeof saved[number][]) => { saved = structuredClone([...tasks]) })
+    const page = (notice: typeof oldNotice) => new BoardController({
+      store: { load: () => structuredClone(saved), save, clear: () => {} },
+      sessions: { list: { getSnapshot: () => ({ current: 's-1' }), subscribe: () => () => {} }, open() {} },
+      exec: new ExecutionService(env), uuid: () => 'issued', onExecutionSettled: notice,
+    })
+    const board = page(oldNotice)
+    await board.start()
+    const launch = board.runTask(saved[0].id)
+    await sent
+    if (phase === 'accepted') await launch
+    const driver = drivers.get('s-1')!
+    const before = save.mock.calls.length
+    board.dispose()
+    board.dispose()
+    const releasedAtClose = release.mock.calls.length
+    acknowledge()
+    await launch
+    expect(prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: saved[0].prompt }], 'queue', undefined, 'issued')
+    expect([driver.listenerCount, driver.eventSource.listenerCount]).toEqual([1, 1])
+    expect(releasedAtClose).toBe(1)
+    expect(release).toHaveBeenCalledOnce()
+    driver.setSnapshot({ running: false, turns: 1, reason: 'completed' })
+    expect(mainView).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenCalledTimes(before)
+    expect(oldNotice).not.toHaveBeenCalled()
+    const reopened = page(reopenedNotice)
+    try {
+      await reopened.start()
+      await vi.waitFor(() => expect(saved[0].status).toBe('done'))
+      expect(reopenedNotice).toHaveBeenCalledOnce()
+      expect(prompt).toHaveBeenCalledOnce()
+    } finally { reopened.dispose() }
+  })
+
+  it.each(['opening', 'saving session', 'deleted', 'renamed', 'replaced', 'bound elsewhere', 'failed edit'])(
+    'retires only an unsubmitted manual start owned by this board (%s)', async phase => {
+      const { env, drivers } = makeEnv()
+      let saved = [sampleTask()]
+      let enter!: () => void
+      let resume!: () => void
+      const blocked = new Promise<void>(resolve => { enter = resolve })
+      const pending = new Promise<void>(resolve => { resume = resolve })
+      let rejectEdit = false
+      env.sessions.create = async workspace => {
+        if (phase !== 'saving session') { enter(); await pending }
+        return env.workspaces.connectWorkspace(workspace)
+      }
+      const board = new BoardController({
+        store: {
+          load: () => structuredClone(saved), clear: () => {},
+          save: async tasks => {
+            if (rejectEdit) throw new Error('edit failed')
+            if (phase === 'saving session' && tasks[0]?.executions[0]?.sessionId) { enter(); await pending }
+            saved = structuredClone([...tasks])
+          },
+        },
+        sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
+        exec: new ExecutionService(env), uuid: () => 'mine',
+      })
+      await board.start()
+      const launch = board.runTask(saved[0].id)
+      await blocked
+      if (phase === 'deleted') saved = []
+      if (phase === 'renamed') saved = [withSchedule({ ...saved[0], pinnedWorkspace: 'ws-1', title: 'New title' },
+        { enabled: true, cron: '* * * * *', nextRunAt: NOW + 60_000 }, NOW)]
+      if (phase === 'replaced') saved = [startExecution(sampleTask(), NOW, 'other').task]
+      if (phase === 'bound elsewhere') saved[0].executions[0].sessionId = 'another'
+      if (phase === 'failed edit') {
+        rejectEdit = true
+        board.updateTask(saved[0].id, { title: 'Unsaved title' })
+        expect(await board.waitForPersistence()).toBe(false)
+        rejectEdit = false
+      }
+      board.dispose()
+      resume()
+      await launch
+      await board.waitForPersistence()
+      expect(drivers.get('s-1')!.promptCalls).toEqual([])
+      if (phase === 'deleted') expect(saved).toEqual([])
+      else if (phase === 'replaced') expect(saved[0]).toMatchObject({ status: 'running', executions: [{ id: 'other' }] })
+      else if (phase === 'bound elsewhere') expect(saved[0]).toMatchObject({ status: 'running', executions: [{ id: 'mine', sessionId: 'another' }] })
+      else {
+        expect(saved[0]).toMatchObject({ status: 'todo', executions: [{ id: 'mine', result: 'cancelled' }] })
+        if (phase === 'renamed') expect(saved[0]).toMatchObject({ title: 'New title', schedule: { enabled: true, nextRunAt: NOW + 60_000 } })
+        if (phase === 'failed edit') expect(saved[0].title).toBe(sampleTask().title)
+      }
+    },
+  )
+
+  it('releases a pending history read when its board is disposed', async () => {
+    const { env, summaries } = makeEnv()
+    const { task, execution } = startExecution(sampleTask(), NOW, 'background')
+    execution.sessionId = 's-1'
+    summaries.set('s-1', { running: false })
+    let opened!: () => void
+    const ready = new Promise<void>(resolve => { opened = resolve })
+    const release = vi.fn()
+    env.sessions.acquire = () => ({ binding: { session: new FakeDriver() }, ready, release })
+    const save = vi.fn()
+    const board = new BoardController({
+      store: { load: () => [task], save, clear: () => {} },
+      sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
+      exec: new ExecutionService(env),
+    })
+    await board.start()
+    board.dispose()
+    const releasedAtClose = release.mock.calls.length
+    opened()
+    await Promise.resolve()
+    expect(releasedAtClose).toBe(1)
+    expect(release).toHaveBeenCalledOnce()
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('retains a background Session until the turn settles, then releases it', async () => {

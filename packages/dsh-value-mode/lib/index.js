@@ -1059,6 +1059,9 @@ function createConsultExpertTool(ctx, getConfig, getTurn = () => void 0) {
 //#region src/subagent-budget.ts
 const VALUE_MODE_SUBAGENT_REQUEST_LIMIT = "VALUE_MODE_SUBAGENT_REQUEST_LIMIT";
 const VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE = "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE";
+function isSubagentBudgetDenial(reason) {
+	return (reason.kind === "error" || reason.kind === "aborted") && (reason.failure.code === "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" || reason.failure.code === "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE");
+}
 const SPAWN_TOOLS = /* @__PURE__ */ new Set([
 	"subagent",
 	"subagent_fork",
@@ -1372,9 +1375,7 @@ function installSubagentRequestBudget(ctx, limitForController, resolveLedger, on
 		}
 	}, { global: true });
 	ctx.on("agent/request-finish", async (attempt, next) => {
-		const { reason } = attempt;
-		if (reason.kind !== "error" && reason.kind !== "aborted") return next();
-		if (reason.failure.code !== "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" && reason.failure.code !== "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return next();
+		if (!isSubagentBudgetDenial(attempt.reason)) return next();
 		onBlocked?.(attempt);
 	}, { prepend: true });
 }
@@ -2457,7 +2458,9 @@ function apply(ctx, initialConfig = {}) {
 		else if (event.type === "step/end") {
 			const key = requestKey(session.id, event.data);
 			const attempt = pendingAttempt(key, session);
-			if (key !== void 0 && attempt && attempt.attemptId === void 0) settleRoute(key, attempt, "undispatched");
+			if (key === void 0 || !attempt) return;
+			if (attempt.attemptId === void 0) settleRoute(key, attempt, "undispatched");
+			else if (attempt.awaitingFinish) settleRoute(key, attempt, attempt.signal.aborted ? "cancelled" : "unknown");
 		} else if (event.type === "turn/end") {
 			if (liveExpertTurns.get(session) === event.data.turn) liveExpertTurns.delete(session);
 			complexityBySessionId.delete(String(session.id));
@@ -2720,7 +2723,10 @@ function apply(ctx, initialConfig = {}) {
 			if (frame.chunk.type === "finish") {
 				const { reason } = frame.chunk;
 				if (reason.kind === "error" || reason.kind === "aborted") {
-					if (reason.failure.code === "VALUE_MODE_SUBAGENT_REQUEST_LIMIT" || reason.failure.code === "VALUE_MODE_SUBAGENT_BUDGET_UNAVAILABLE") return;
+					if (active.attempt.params.role === "subagent" && isSubagentBudgetDenial(reason)) {
+						streams.delete(stream);
+						return settleRoute(active.key, active.attempt, "undispatched");
+					}
 					active.terminal = reason.kind === "aborted" ? "cancelled" : routeErrorType(reason.failure);
 				} else active.terminal = "none";
 			}
@@ -2730,7 +2736,8 @@ function apply(ctx, initialConfig = {}) {
 		const { key, attempt, terminal } = active;
 		if (attempt.signal.aborted || frame.outcome.kind === "abandoned") return settleRoute(key, attempt, "cancelled");
 		if (frame.outcome.eventType === "assistant/message") return settleRoute(key, attempt, terminal ?? "none");
-		if (terminal !== void 0) settleRoute(key, attempt, terminal === "none" ? "cancelled" : terminal);
+		if (terminal !== void 0) return settleRoute(key, attempt, terminal === "none" ? "cancelled" : terminal);
+		attempt.awaitingFinish = true;
 	});
 }
 //#endregion

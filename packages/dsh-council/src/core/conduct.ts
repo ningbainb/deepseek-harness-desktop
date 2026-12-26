@@ -1,5 +1,5 @@
 import {
-  jsonObject, memberLimit, routeKey, statementList,
+  jsonObject, routeKey, seatsFor, statementList,
   type CouncilInput, type CouncilPhase, type CouncilProposal, type CouncilResult, type CouncilReview,
   type CouncilRole, type ModelRoute, type ProposalId,
 } from './protocol.ts'
@@ -93,7 +93,7 @@ export async function conductCouncil(
   signal: AbortSignal,
   timeout = roundTimeoutMs,
 ): Promise<CouncilResult | undefined> {
-  const members = routes.slice(0, input.mode === 'debate' ? 2 : memberLimit)
+  const members = routes.slice(0, seatsFor(input.mode))
   if (members.length === 0) return undefined
   const seats = input.mode === 'debate' && members.length === 1 ? [members[0]!, members[0]!] : members
   const participants: Participant[] = seats.map((route, index) => ({

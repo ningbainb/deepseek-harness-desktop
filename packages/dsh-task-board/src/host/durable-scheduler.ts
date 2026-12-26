@@ -20,7 +20,7 @@ import {
   type HostSchedulerStatus,
   type HostSchedulerTaskOwnership,
 } from '../core/scheduler-authority.ts'
-import { settleExecution, startExecution, withSchedule, type ExecutionRecord, type ScheduleFailure, type ScheduleLease, type TaskRecord } from '../core/tasks.ts'
+import { browserClaimForSlot, settleExecution, startExecution, withSchedule, type ExecutionRecord, type ScheduleFailure, type ScheduleLease, type TaskRecord } from '../core/tasks.ts'
 import type { TaskExecutionOutcome } from '../core/task-scheduler-contract.ts'
 import type { TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { ScheduledGrowthReceipt, ScheduledGrowthScope } from './scheduled-growth-sqlite.ts'
@@ -536,9 +536,11 @@ export class HostDurableScheduler {
   ): { result: Claim; changed: boolean } {
     const task = document.tasks[index]
     const executionKey = scheduledExecutionKey(task.id, scheduledAt)
-    if (hasExecutionKey(task, executionKey)) {
+    const browserClaim = browserClaimForSlot(task, scheduledAt)
+    if (browserClaim || hasExecutionKey(task, executionKey)) {
       document.tasks[index] = withSchedule(task, {
         ...patch,
+        ...(browserClaim ? { lastTriggeredAt: browserClaim.startedAt } : {}),
         ...(fromQueue ? { queuedAt: undefined } : {}),
       }, now)
       return { result: { kind: 'none' }, changed: true }

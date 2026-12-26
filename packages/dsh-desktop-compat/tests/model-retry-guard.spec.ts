@@ -7,12 +7,15 @@ function fixture(provider = 'local') {
   const selected = { provider, model: 'alpha' }
   const original = { ...selected }
   const controller = new AbortController()
-  const agent = { id: 'session', model: { current: () => selected } }
+  const surface = { replaceGeneration: 1 }
+  const agent = { id: 'session', model: { current: () => selected }, session: { surface } }
   installModelRetryGuard({
     on(name: string, handle: unknown) { handlers.set(name, handle) },
     get(name: string) { if (name === 'agents') return { get: (id: string) => id === agent.id ? agent : undefined } },
   } as unknown as Context)
   const input = { turn: 1, step: 1, signal: controller.signal, config: original, agent }
+  const prepare = (next: () => Promise<unknown>, step = 1, turn = 1) =>
+    handlers.get('agent/pre-step')({ ...input, turn, step, modelSelection: selected }, next)
   let attemptId = 0
   const stream = (frame: object) => handlers.get('agent/assistant-stream')({ agent, frame: { attemptId, ...frame } })
   const start = (step = 1) => {
@@ -27,14 +30,22 @@ function fixture(provider = 'local') {
     return transport(metadata, new Headers(), send)
   }
   const rotate = (ref = 'PROJECT_RELAY_API_KEY') => handlers.get('credentials/reference-updated')(ref)
-  const request = (step = 1, resolved = step === 1 ? original : selected) => handlers.get('agent/request')({ ...input, step }, async () => resolved)
+  const summary = async (provider: string, chunks: object[]) => {
+    const options = { provider, sessionId: agent.id, model: 'summary', purpose: 'compaction' }
+    const stream = handlers.get('llm/stream')(options, async function* () {
+      headers(undefined, options)
+      yield* chunks
+    })
+    for await (const _chunk of stream) { /* exhaust the SDK waterfall */ }
+  }
+  const request = (step = 1, resolved = step === 1 ? original : selected, turn = 1) => handlers.get('agent/request')({ ...input, step, turn }, async () => resolved)
   const finish = (reason: unknown, next: () => Promise<unknown>, mode?: 'normal' | 'always') =>
     handlers.get('agent/request-finish')({ ...input, attemptId, reason, retryPolicy: mode && { mode } }, next)
   const fail = (next: () => Promise<unknown>) => finish({ kind: 'error', failure: { code: 'TIMEOUT' } }, next)
   const rateLimit = (next: () => Promise<unknown>) =>
     finish({ kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, message: 'busy' } }, next, 'normal')
   const chunk = (chunk: object) => stream({ type: 'chunk', chunk })
-  return { request, fail, rateLimit, finish, selected, controller, start, end, chunk, headers, rotate, send }
+  return { prepare, request, fail, rateLimit, finish, selected, controller, start, end, chunk, headers, rotate, send, surface, summary }
 }
 
 it('passes a successful finish through once and never schedules a retry itself', async () => {
@@ -135,6 +146,34 @@ it('keeps the first submission on its original account while preparing the reque
   expect(resolving.send).toHaveBeenCalledOnce()
 })
 
+it('does not send a pressure summary or its pending user message after an account rotation', async () => {
+  const f = fixture('project-relay')
+  await f.prepare(async () => {
+    f.rotate()
+    expect(() => f.headers(undefined, { purpose: 'compaction' })).toThrow('凭据')
+  })
+  await expect(f.request()).rejects.toThrow('凭据')
+  expect(f.send).not.toHaveBeenCalled()
+  await f.prepare(async () => {}, 1, 2)
+  await expect(f.request(1, f.selected, 2)).resolves.toEqual(f.selected)
+})
+
+it('accepts a same-account pressure summary without making a new step look like a retry', async () => {
+  const f = fixture('project-relay')
+  await f.prepare(async () => { f.headers(undefined, { purpose: 'compaction' }) })
+  await f.request()
+  f.start()
+  f.headers()
+  expect(f.send).toHaveBeenCalledTimes(2)
+  f.chunk({ type: 'block-end', index: 0, block: { type: 'tool-call', id: 'checked', name: 'read', arguments: '{}' } })
+  await f.finish({ kind: 'tool-calls' }, async () => undefined)
+  f.end()
+  f.rotate()
+  await f.prepare(async () => { expect(() => f.headers(undefined, { purpose: 'compaction' })).toThrow('凭据') }, 2)
+  await expect(f.request(2)).rejects.toThrow('凭据')
+  expect(f.send).toHaveBeenCalledTimes(2)
+})
+
 it('does not confuse unrelated credentials or other providers with an account change at admission', async () => {
   for (const provider of ['project-relay', 'local']) {
     const current = fixture(provider)
@@ -166,6 +205,39 @@ it('stops a failed relay request when its credential changes in flight or during
     f.start(2)
     f.headers()
     expect(f.send).toHaveBeenCalledTimes(2)
+  }
+})
+
+it.each(['tool-calls', 'stop'])('does not send tool results to a different relay account during a %s continuation', async kind => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  f.headers()
+  f.chunk({ type: 'block-end', index: 0, block: { type: 'tool-call', id: 'accepted', name: 'read', arguments: '{}' } })
+  await f.finish({ kind }, async () => undefined, 'normal')
+  f.end()
+  f.rotate()
+  await expect(f.request(2)).rejects.toThrow('凭据')
+  expect(f.send).toHaveBeenCalledOnce()
+  await expect(f.request(1, f.selected, 2)).resolves.toEqual(f.selected)
+})
+
+it('checks the relay address after tools, but does not pin the model for the next step', async () => {
+  for (const changed of [false, true]) {
+    const f = fixture('project-relay')
+    await f.request()
+    f.start()
+    f.headers()
+    f.chunk({ type: 'block-end', index: 0, block: { type: 'tool-call', id: 'read-1', name: 'read', arguments: '{}' } })
+    await f.finish({ kind: 'tool-calls' }, async () => undefined, 'normal')
+    f.end()
+    f.selected.model = 'another'
+    await f.request(2)
+    f.start(2)
+    const send = () => f.headers(changed ? 'http://127.0.0.1/other' : undefined, { model: f.selected.model })
+    if (changed) expect(send).toThrow('地址')
+    else expect(send).not.toThrow()
+    expect(f.send).toHaveBeenCalledTimes(changed ? 1 : 2)
   }
 })
 
@@ -313,6 +385,20 @@ it.each([
   { code: 'SERVER', message: 'Gateway Timeout', status: 504 },
   { code: 'SERVER', message: 'Origin read timeout', status: 524 },
   ...['504 Gateway Timeout', 'Web server returned 524: A timeout occurred', 'Bad gateway (502)', 'error code: 522',
+    '[502] Bad Gateway', '<title>524 A Timeout Occurred</title>', '<h1>502 Bad Gateway</h1>',
+    '中转站上游响应超时，错误码 504', 'Cloudflare: 524 A timeout occurred', 'upstream connection closed (HTTP_CODE=504)',
+    '错误码504：上游未响应', '中转站返回状态码524，请稍后再试', '500: 上游响应超时', '读取上游响应时超时',
+    '500 Internal Server Error: 上游连接已断开', '500 upstream read timeout', '500 Response body timeout',
+    '500 upstream stream timed out', '500 upstream idle timeout on response stream',
+    '500 upstream stream interrupted: unexpected EOF', 'upstream stream ended unexpectedly, no [DONE] event',
+    '500 upstream reset before response headers. reset reason: connection termination',
+    'request failed: 502 (Bad Gateway)', 'upstream request failed: 504 Gateway Timeout',
+    '500 Internal Server Error: upstream timed out while reading response header from upstream',
+    '500 Internal Server Error: upstream SSE stream failed', 'upstream disconnected before response. retriable status=500',
+    'request timed out after 504 milliseconds',
+    '500: upstream prematurely closed connection while reading response header from upstream',
+    '500 Internal Server Error: unexpected EOF from upstream stream', 'upstream: [502] gateway error',
+    'upstream request exceeded 524 milliseconds',
     '520 Unknown Error', '{"status":504,"message":"Gateway timeout"}'].map(message => ({ code: 'SERVER', message })),
   ...[408, 499, 520, 522, 598, 599].map(status => ({ code: status >= 500 ? 'SERVER' : 'PI_AI_ERROR', message: 'Synthetic response', status })),
 ])('stops an unconfirmed normal relay retry before the first token for %j', async failure => {
@@ -347,6 +433,18 @@ it.each([
   { code: 'SERVER', message: '500 Internal Server Error' },
   { code: 'SERVER', status: 503, message: 'Gateway timeout (504) in a quoted error' },
   { code: 'SERVER', message: 'overloaded, request id 524' },
+  { code: 'SERVER', message: 'queue length exceeded 524 entries' },
+  { code: 'SERVER', message: 'worker returned 524 bytes' },
+  { code: 'SERVER', message: 'trace [524] after 3 attempts' },
+  { code: 'SERVER', message: 'upstream request exceeded 524 tokens' },
+  { code: 'SERVER', message: '500 no upstream timeout, model overloaded' },
+  { code: 'SERVER', message: '500 upstream timeout configured to 524 milliseconds' },
+  { code: 'SERVER', message: '500 unable to connect: upstream connect timeout' },
+  { code: 'SERVER', message: '503 服务忙，上游请求超时，请在 524 秒后重试' },
+  { code: 'SERVER', message: '500 内部异常，读取了 524 字节' },
+  { code: 'SERVER', message: 'HTTP 500: worker code 504 bytes of output' },
+  { code: 'SERVER', message: '503 Service Unavailable, next retry after 524 seconds' },
+  { code: 'RATE_LIMIT', message: '429 Too many requests, retry in 524ms' },
   { code: 'EMPTY_RESPONSE', message: 'model returned a completed response with no content' },
 ])('delegates confirmed pre-connect failures and explicit responses to the provider ($code, $message)', async failure => {
   const f = fixture('project-relay')
@@ -361,6 +459,184 @@ it.each([
   f.start()
   f.headers()
   expect(f.send).toHaveBeenCalledTimes(2)
+})
+
+const cut = { kind: 'max-tokens', maxTokens: 1024 }
+
+it.each([
+  { type: 'text-delta', text: '  \n' },
+  { type: 'reasoning-delta', text: 'private' },
+  { type: 'block-end', block: { type: 'reasoning', text: 'private' } },
+  { type: 'block-end', block: { type: 'text', text: ' \t ' } },
+  { type: 'usage', usage: { inputTokens: 42, outputTokens: 9 } },
+])('does not report empty success or resend when the relay ends after only $type', async chunk => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  f.chunk(chunk)
+  const retry = vi.fn(async () => ({ kind: 'retry' }))
+  await expect(f.finish({ kind: 'stop' }, retry, 'normal')).rejects.toMatchObject({
+    failure: { code: 'INVALID_RESPONSE', message: expect.stringContaining('可显示的正文') },
+  })
+  expect(retry).not.toHaveBeenCalled()
+  await expect(f.request()).rejects.toThrow('可显示的正文')
+})
+
+it.each([
+  { type: 'text-delta', text: 'answer' },
+  { type: 'block-end', block: { type: 'text', text: 'answer' } },
+  { type: 'block-end', block: { type: 'tool-call', id: 'one', name: 'read', arguments: '{}' } },
+  { type: 'block-end', block: { type: 'image', data: 'test' } },
+])('accepts a real response alongside reasoning and usage (%#)', async chunk => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  f.chunk({ type: 'reasoning-delta', text: 'private' })
+  f.chunk(chunk)
+  f.chunk({ type: 'text-delta', text: '\n' })
+  f.chunk({ type: 'usage', usage: { outputTokens: 7 } })
+  const settle = vi.fn(async () => undefined)
+  await expect(f.finish({ kind: 'stop' }, settle, 'normal')).resolves.toBeUndefined()
+  expect(settle).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { type: 'text-delta', text: 'keep this prefix' },
+  { type: 'reasoning-delta', text: 'thinking' },
+  { type: 'block-start', blockType: 'tool-call' },
+  { type: 'usage', usage: { inputTokens: 20, outputTokens: 7 } },
+])('retains a capped relay response instead of regenerating after $type', async chunk => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  f.chunk(chunk)
+  f.chunk({ type: 'finish', reason: cut })
+  const recover = vi.fn(async () => ({ kind: 'retry', beforeResend: vi.fn() }))
+  expect(await f.finish(cut, recover, 'normal')).toBeUndefined()
+  expect(recover).not.toHaveBeenCalled()
+  f.end()
+  await expect(f.request()).rejects.toThrow('已收到')
+})
+
+it('requires real compaction progress before replaying a capped relay attempt with no output', async () => {
+  for (const progress of [true, false]) {
+    const f = fixture('project-relay')
+    await f.request()
+    f.start()
+    const compact = vi.fn(async () => { if (progress) f.surface.replaceGeneration++ })
+    const decision = await f.finish(cut, async () => ({ kind: 'retry', beforeResend: compact }), 'normal')
+    expect(decision.kind).toBe('retry')
+    f.end()
+    if (progress) {
+      await decision.beforeResend()
+      await expect(f.request()).resolves.toEqual(f.selected)
+    } else {
+      await expect(decision.beforeResend()).rejects.toThrow('压缩')
+      await expect(f.request()).rejects.toThrow('压缩')
+    }
+    expect(compact).toHaveBeenCalledOnce()
+  }
+})
+
+it.each(['overflow', 'cut'])('checks the identity before a %s summary leaves the adapter', async timing => {
+  for (const change of ['none', 'credential', 'endpoint']) {
+    const f = fixture('project-relay')
+    await f.request()
+    f.start()
+    f.headers()
+    f.end()
+    const summarize = async () => {
+      if (change === 'credential') f.rotate()
+      f.headers(change === 'endpoint' ? 'http://127.0.0.1/other' : undefined, { purpose: 'compaction', model: 'summary' })
+      f.surface.replaceGeneration++
+    }
+    const recover = async () => {
+      if (timing === 'overflow') {
+        await f.finish({ kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } }, summarize, 'normal')
+      } else {
+        const decision = await f.finish(cut, async () => ({ kind: 'retry', beforeResend: summarize }), 'normal')
+        await decision.beforeResend()
+      }
+    }
+    if (change === 'none') await recover()
+    else await expect(recover()).rejects.toThrow(change === 'endpoint' ? '地址' : '凭据')
+    expect(f.send).toHaveBeenCalledTimes(change === 'none' ? 2 : 1)
+    // A later, independently requested summary must not inherit this step.
+    f.headers('http://127.0.0.1/other', { purpose: 'compaction' })
+    expect(f.send).toHaveBeenCalledTimes(change === 'none' ? 3 : 2)
+  }
+})
+
+it.each(['project-relay', 'local'])('blocks uncertain summary fallback after a cold switch to %s', async selected => {
+  const finish = (code: string, message: string) => ({ type: 'finish', reason: { kind: 'error', failure: { code, message } } })
+  for (const failed of [
+    [finish('TIMEOUT', 'idle timeout')],
+    [finish('SERVER', 'upstream read timeout')],
+    [{ type: 'text-delta', text: 'partial' }, finish('SERVER', 'overloaded')],
+    [{ type: 'usage', usage: { outputTokens: 3 } }, finish('RATE_LIMIT', 'busy')],
+    [{ type: 'reasoning-delta', text: 'private' }, { type: 'finish', reason: { kind: 'stop' } }],
+    [{ type: 'text-delta', text: 'partial' }],
+  ]) {
+    const f = fixture(selected)
+    await f.prepare(async () => {
+      await f.summary('project-relay', failed)
+      await expect(f.summary(selected, [])).rejects.toThrow('摘要')
+      expect(f.send).toHaveBeenCalledOnce()
+    })
+    await f.summary(selected, [])
+    expect(f.send).toHaveBeenCalledTimes(2)
+  }
+})
+
+it('does not escape a rejected summary by switching providers inside the same pre-step', async () => {
+  const f = fixture('local')
+  await f.prepare(async () => {
+    f.rotate()
+    await expect(f.summary('project-relay', [])).rejects.toThrow('凭据')
+    await expect(f.summary('local', [])).rejects.toThrow('凭据')
+    expect(f.send).not.toHaveBeenCalled()
+  })
+  await expect(f.request()).resolves.toEqual(f.selected)
+})
+
+it.each(['model', 'credential'])('rechecks a %s change after a relay summary is rejected and before provider fallback', async change => {
+  const f = fixture('local')
+  await f.prepare(async () => {
+    await f.summary('project-relay', [{ type: 'finish', reason: { kind: 'error',
+      failure: { code: 'RATE_LIMIT', status: 429, message: 'busy' } } }])
+    if (change === 'model') f.selected.model = 'different'
+    else f.rotate()
+    await expect(f.summary('local', [])).rejects.toThrow(change === 'model' ? '模型已切换' : '凭据')
+    expect(f.send).toHaveBeenCalledOnce()
+  })
+})
+
+it('allows summary fallback after a definite rejection and leaves unrelated providers alone', async () => {
+  for (const [provider, code, message] of [
+    ['project-relay', 'TRANSPORT', 'connect ECONNREFUSED 127.0.0.1:9'],
+    ['project-relay', 'RATE_LIMIT', '429 Busy'],
+    ['local', 'TIMEOUT', 'idle timeout'],
+  ]) {
+    const f = fixture('local')
+    await f.prepare(async () => {
+      await f.summary(provider!, [{ type: 'finish', reason: { kind: 'error', failure: { code, message } } }])
+      await f.summary('local', [])
+      expect(f.send).toHaveBeenCalledTimes(2)
+    })
+  }
+})
+
+it('preserves non-relay recovery and a genuinely empty overflow without affecting other errors', async () => {
+  for (const provider of ['project-relay', 'local']) {
+    const f = fixture(provider)
+    await f.request()
+    f.start()
+    if (provider === 'local') f.chunk({ type: 'text-delta', text: 'keep provider policy' })
+    const overflow = { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } }
+    const recover = vi.fn(async () => ({ kind: 'retry' }))
+    expect(await f.finish(provider === 'local' ? cut : overflow, recover, 'normal')).toEqual({ kind: 'retry' })
+    expect(recover).toHaveBeenCalledOnce()
+  }
 })
 
 it('never replays reported completion usage, including an empty response in always mode', async () => {
