@@ -138,6 +138,14 @@ try {
   await chooseDialog.waitFor()
   await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
 
+  // The compact rail mounts the workspace tree only when expanded. Exercise
+  // the same list at either size, then restore the initial panel geometry.
+  const expandLeftSidebar = page.getByRole('button', { name: /^(打开侧边栏|Open sidebar)$/iu })
+  const collapseLeftSidebar = page.getByRole('button', { name: /^(收起侧边栏|Collapse sidebar)$/iu })
+  await chooseDialog.waitFor({ state: 'hidden' })
+  const startedCollapsed = await expandLeftSidebar.isVisible()
+  if (startedCollapsed) await expandLeftSidebar.click()
+  await collapseLeftSidebar.waitFor({ state: 'visible' })
   const scope = page.locator('button[data-dsh-project-scope]')
   assert.equal(await scope.count(), 0, 'a short project list needs no extra action')
   const group = '[data-sidebar-list-area] [role="treeitem"][data-row-key^="workspace:"]'
@@ -165,6 +173,11 @@ try {
   assert.equal(await results.count(), 1)
   assert.ok((await results.first().textContent()).includes(older.trim()))
   await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
+  if (startedCollapsed) {
+    await chooseDialog.waitFor({ state: 'hidden' })
+    if (await collapseLeftSidebar.isVisible()) await collapseLeftSidebar.click()
+    await expandLeftSidebar.waitFor({ state: 'visible' })
+  }
   console.log('verified recent projects, full list and search across older workspaces')
   await addWorkspace.dispatchEvent('click')
 
@@ -307,7 +320,6 @@ try {
   assert.equal(await page.locator('[aria-label="待发送文件"]').count(), 1)
   await page.locator('[data-composer-seat]').screenshot({ path: resolve(appDir, '../../.tmp/interaction-qa/file-attachments.png') })
   // The native sidebar is the single normal tool entry surface.
-  const expandLeftSidebar = page.getByRole('button', { name: /^(打开侧边栏|Open sidebar)$/iu })
   if (await expandLeftSidebar.count()) await expandLeftSidebar.click()
   await nativeReturn.click()
   const nativeDock = page.locator('[data-sidebar-right-panel]')
