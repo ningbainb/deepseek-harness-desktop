@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { normalizeProjectPath, ProjectDialog } from '../src/client/ProjectDialog.tsx'
 import { installBrowserClose, installProjectDialog } from '../src/client/desktop-interactions.tsx'
@@ -322,6 +322,42 @@ it('does not create a workspace or blank while the host is still loading the cat
   expect(api.workspaces.create).not.toHaveBeenCalled()
   expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
   expect(screen.getByRole('alert')).toBeTruthy()
+})
+
+it.each(['workspaces', 'sessions'] as const)('keeps the chosen folder until the first %s list arrives and admits one explicit create', async owner => {
+  const api = services()
+  const store = api[owner].list
+  const ready = store.getSnapshot()
+  let current = { ...ready, phase: 'pending' }
+  let refresh!: () => void
+  Object.assign(store, {
+    getSnapshot: () => current,
+    subscribe(listener: () => void) { refresh = listener; return () => {} },
+  })
+  const close = vi.fn()
+  render(<ProjectDialog services={api as never} onClose={close} />)
+  fireEvent.click(screen.getByRole('button', { name: /点击选择/ }))
+  const name = screen.getByLabelText('项目名称') as HTMLInputElement
+  await waitFor(() => expect(name.value).toBe('example'))
+  fireEvent.change(name, { target: { value: 'Keep this name' } })
+  const submit = screen.getByRole('button', { name: '创建项目' }) as HTMLButtonElement
+  expect(submit.disabled).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('加载')
+  fireEvent.submit(submit.form!)
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+  act(() => { current = ready; refresh() })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(submit.disabled).toBe(false)
+  expect(name.value).toBe('Keep this name')
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  fireEvent.click(submit)
+  fireEvent.click(submit)
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(api.workspaces.create).toHaveBeenCalledExactlyOnceWith({ path: 'D:\\example' })
+  expect(api.workspaces.rename).toHaveBeenCalledExactlyOnceWith('w', 'Keep this name')
+  expect(api.uiWorkspace.connectWorkspace).toHaveBeenCalledExactlyOnceWith('w')
+  expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('session')
 })
 
 it('does not rename an already registered workspace resolved by the host through an alias', async () => {

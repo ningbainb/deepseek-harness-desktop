@@ -16,8 +16,8 @@ export const projectCopy = {
 }
 
 const projectSearchCopy = {
-  zh: { idle: '闲置项目', idleHint: IDLE_PROJECT_DAYS + ' 天内无活动', search: '搜索项目名称或路径', empty: '没有匹配的项目', changed: '项目已移动或移除，请重新选择。', enter: '按 Enter 打开', recent: '最近使用', unavailable: '项目列表暂不可用，请稍后重试。' },
-  en: { idle: 'Inactive', idleHint: 'No activity for ' + IDLE_PROJECT_DAYS + ' days', search: 'Search projects by name or path', empty: 'No matching projects', changed: 'Project moved or removed. Choose again.', enter: 'Enter to open', recent: 'Recent projects', unavailable: 'Projects are temporarily unavailable. Please retry.' },
+  zh: { loading: '正在加载项目和会话…', idle: '闲置项目', idleHint: IDLE_PROJECT_DAYS + ' 天内无活动', search: '搜索项目名称或路径', empty: '没有匹配的项目', changed: '项目已移动或移除，请重新选择。', enter: '按 Enter 打开', recent: '最近使用', unavailable: '项目列表暂不可用，请稍后重试。' },
+  en: { loading: 'Loading projects and conversations…', idle: 'Inactive', idleHint: 'No activity for ' + IDLE_PROJECT_DAYS + ' days', search: 'Search projects by name or path', empty: 'No matching projects', changed: 'Project moved or removed. Choose again.', enter: 'Enter to open', recent: 'Recent projects', unavailable: 'Projects are temporarily unavailable. Please retry.' },
 }
 
 export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, chooseExisting = false }: { services: ProjectServices; onClose: () => void; language?: 'zh' | 'en'; chooseExisting?: boolean; pickFolder?: () => Promise<string | null | undefined> }) {
@@ -58,6 +58,9 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
   const [duplicate, setDuplicate] = useState<NonNullable<typeof created.current>>()
   const uniqueHit = query.trim() && results.length === 1 ? results[0] : undefined
   const open = duplicate ?? (!path && !name.trim() ? uniqueHit : undefined)
+  const pending = snapshot.phase === 'pending' || catalog.phase === 'pending'
+  const blocked = snapshot.state === 'error' ? copy.unavailable : pending ? copy.loading : ''
+  const notice = error || ((open || path) && blocked)
   const changeSearch = (value: string) => {
     setQuery(value)
     // Never open a previous selection now hidden by the search. Keep any
@@ -99,7 +102,7 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
     finally { lock.current = false; if (mounted.current) setPicking(false) }
   }
   const submit = async (existing = duplicate) => {
-    if (lock.current || (!existing && (!path || !name.trim()))) return
+    if (lock.current || picking || blocked || (!existing && (!path || !name.trim()))) return
     lock.current = true; setBusy(true); setError('')
     const detail = existing ? 'connect' : 'create'
     let attempted = false
@@ -214,8 +217,8 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
         </button>
         {path && <div className={css.folderActions}><button type="button" disabled={busy || picking} onClick={() => void pick()}>{t.change}</button><button type="button" disabled={busy || picking} onClick={() => { setPath(''); setDuplicate(undefined); created.current = undefined }}>{t.remove}</button></div>}
         {duplicate && <p role="status">{t.exists}：{duplicate.title || duplicate.path}</p>}
-        {error && <p role="alert" className={css.error}>{error}</p>}
-        <footer><button type="button" disabled={busy || picking} onClick={onClose}>{t.cancel}</button><button className={css.primary} type="submit" disabled={busy || picking || (!open && (!name.trim() || !path))}>{busy ? t.busy : open ? t.open : t.title}</button></footer>
+        {notice && <p role="alert" className={error || snapshot.state === 'error' ? css.error : undefined}>{notice}</p>}
+        <footer><button type="button" disabled={busy || picking} onClick={onClose}>{t.cancel}</button><button className={css.primary} type="submit" disabled={busy || picking || !!blocked || (!open && (!name.trim() || !path))}>{busy ? t.busy : open ? t.open : t.title}</button></footer>
       </form>
     </div>
   </div>

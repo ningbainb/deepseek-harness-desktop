@@ -1463,16 +1463,27 @@ async function verifyWorkspaceNavigation(relaunch) {
     assert.deepEqual((await events(first.sessionId)).filter(event => event.type === 'user/message' || event.type === 'assistant/message'),
       source.filter(event => event.type === 'user/message' || event.type === 'assistant/message'))
     assert.equal(modelTurns, calls, 'navigation and branching must not send a model turn')
-    await editor(first.sessionId).fill('')
+    // Exercise the editor's own deletion path. Changing a contenteditable's DOM
+    // alone can leave its selection and the SDK's saved draft untouched.
+    const input = editor(first.sessionId)
+    await input.click({ timeout })
+    await input.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
+    await input.press('Backspace')
+    await checkDraft(first.sessionId, '')
     console.log('PASS historical prompt creates one exact branch, keeps the original and makes zero extra model calls')
   } finally { page.off('request', watch) }
 
   // The hero offers a single-click return even when there is no draft in its own project.
   const blank = await createSessionInWorkspace(page, first.workspaceId)
   await checkDraft(blank, '')
+  await page.waitForFunction(id => {
+    const draft = JSON.parse(localStorage.getItem('dsh.conversation.' + id) ?? 'null')?.draft
+    return draft === '' || draft?.text === ''
+  }, first.sessionId, { timeout })
   const restore = page.locator('[data-dsh-restore-work]')
   await restore.waitFor({ timeout })
   assert.ok((await restore.getAttribute('aria-label')).includes(first.name))
+  assert.equal(await page.locator('[data-dsh-resume-draft]').count(), 0, 'no phantom draft hides the return action')
   const withBlank = await sessionIds()
   await page.screenshot({ path: join(temporary, 'resume.png') })
   await restore.click({ timeout })
