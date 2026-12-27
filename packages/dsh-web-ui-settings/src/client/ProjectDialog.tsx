@@ -1,48 +1,47 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { Context } from './settings-sdk-adapter.ts'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import css from './desktop-interactions.module.css'
 import { reportFeatureEvent } from './feature-telemetry.ts'
-import { matchesProjectFolder, normalizeProjectPath, projectSession, recentProjects, RECENT_PROJECT_LIMIT } from './project-list.ts'
+import { currentProject, idleProjects, IDLE_PROJECT_DAYS, normalizeProjectPath, openProject, projectFolders, projectMatches, readVisits, recentProjects, RECENT_PROJECT_LIMIT, type ProjectServices } from './project-list.ts'
 
 export { normalizeProjectPath }
 
-export type ProjectServices = Pick<ClientContext, 'workspaces' | 'sessions' | 'uiWorkspace'>
+export type { ProjectServices }
 export const projectCopy = {
   zh: { showRecent: '只看最近', showAll: '全部项目', recentShort: '最近', allShort: '全部', chooseTitle: '选择工作区', existingGroup: '已有项目', title: '创建项目', name: '项目名称', folder: '源文件夹', pick: '点击选择项目文件夹', hint: '将此文件夹作为项目的工作目录', change: '更换', remove: '移除', cancel: '取消', close: '关闭', busy: '正在创建…', picking: '正在选择…', failed: '项目操作失败，请重试。', exists: '该文件夹已属于项目', open: '打开已有项目' },
   en: { showRecent: 'Show recent only', showAll: 'All projects', recentShort: 'Less', allShort: 'All', chooseTitle: 'Choose workspace', existingGroup: 'Existing projects', title: 'Create project', name: 'Project name', folder: 'Source folder', pick: 'Choose a project folder', hint: 'Use this folder as the project working directory', change: 'Change', remove: 'Remove', cancel: 'Cancel', close: 'Close', busy: 'Creating…', picking: 'Choosing…', failed: 'Project operation failed. Please retry.', exists: 'This folder already belongs to a project', open: 'Open existing project' },
 }
 
 const projectSearchCopy = {
-  zh: { search: '搜索项目名称或路径', empty: '没有匹配的项目', changed: '项目已移动或移除，请重新选择。', enter: '按 Enter 打开', recent: '最近使用', unavailable: '项目列表暂不可用，请稍后重试。' },
-  en: { search: 'Search projects by name or path', empty: 'No matching projects', changed: 'Project moved or removed. Choose again.', enter: 'Enter to open', recent: 'Recent projects', unavailable: 'Projects are temporarily unavailable. Please retry.' },
+  zh: { idle: '闲置项目', idleHint: IDLE_PROJECT_DAYS + ' 天内无活动', search: '搜索项目名称或路径', empty: '没有匹配的项目', changed: '项目已移动或移除，请重新选择。', enter: '按 Enter 打开', recent: '最近使用', unavailable: '项目列表暂不可用，请稍后重试。' },
+  en: { idle: 'Inactive', idleHint: 'No activity for ' + IDLE_PROJECT_DAYS + ' days', search: 'Search projects by name or path', empty: 'No matching projects', changed: 'Project moved or removed. Choose again.', enter: 'Enter to open', recent: 'Recent projects', unavailable: 'Projects are temporarily unavailable. Please retry.' },
 }
 
 export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, chooseExisting = false }: { services: ProjectServices; onClose: () => void; language?: 'zh' | 'en'; chooseExisting?: boolean; pickFolder?: () => Promise<string | null | undefined> }) {
   const t = projectCopy[language]
   const copy = projectSearchCopy[language]
   const [query, setQuery] = useState('')
-  const [showAll, setShowAll] = useState(false)
+  const [group, setGroup] = useState<'recent' | 'all' | 'idle'>('recent')
   const registry = services.workspaces.list
   const snapshot = useSyncExternalStore(listener => registry.subscribe(listener), () => registry.getSnapshot())
-  // The SDK updates the environment before the matching workspace row.
-  const mainFolders = (items = registry.getSnapshot().items) => {
-    const paths = new Map(services.workspaces.environments?.getSnapshot().map(env => [env.environmentId, env.resources[0]?.path]))
-    return items.map(item => {
-      const path = paths.get(item.defaultEnvironmentId)
-      return path && path !== item.path ? { ...item, path } : item
-    })
-  }
-  const projects = chooseExisting ? mainFolders(snapshot.items) : []
+  const sessions = services.sessions.list
+  const catalog = useSyncExternalStore(listener => sessions.subscribe(listener), () => sessions.getSnapshot())
+  // The picker also runs on clients without the optional status provider.
+  const status = services.get?.('uiSession:sessionStatus', false) as Context['uiSession']['sessionStatus'] | undefined
+  const statuses = useSyncExternalStore(listener => status?.subscribe(listener) ?? (() => {}), () => status?.getSnapshot())
+  const projects = chooseExisting ? projectFolders(services, snapshot.items) : []
   const largeList = projects.length > RECENT_PROJECT_LIMIT
-  const compact = largeList && !query.trim()
-  const terms = query.toLowerCase().replaceAll('\\', '/').trim().split(/\s+/)
-  const results = compact && !showAll ? recentProjects({ ...snapshot, items: projects }, services.sessions.list.getSnapshot()) : !query.trim() ? projects : projects.filter(item => {
-    const value = [item.title, item.path].join(' ').toLowerCase().replaceAll('\\', '/')
-    return terms.every(term => value.includes(term))
-  })
+  const registryView = { ...snapshot, items: projects }
+  const [visits] = useState(readVisits)
+  const idle = chooseExisting ? idleProjects(registryView, catalog, statuses, visits) : []
+  const showIdle = group === 'idle' && idle.length > 0
+  const showAll = group === 'all' || (!largeList && !showIdle)
+  const terms = query.normalize('NFKC').toLowerCase().replaceAll('\\', '/').trim().split(/\s+/)
+  const results = query.trim() ? projects.filter(item => projectMatches(item, terms))
+    : showIdle ? idle : showAll ? projects : recentProjects(registryView, catalog)
   const search = useRef<HTMLInputElement>(null)
   const matches = useRef<HTMLDivElement>(null)
   const [name, setName] = useState('')
@@ -71,10 +70,12 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
   }
   const registeredFolder = (folder: string) => {
     const key = normalizeProjectPath(folder)
-    return mainFolders().find(item => normalizeProjectPath(item.path) === key)
+    return projectFolders(services).find(item => normalizeProjectPath(item.path) === key)
   }
-  const currentProject = (target: NonNullable<typeof created.current>) => mainFolders().find(item =>
-    item.workspaceId === target.workspaceId && normalizeProjectPath(item.path) === normalizeProjectPath(target.path))
+  const selectGroup = (next: typeof group) => {
+    setGroup(next)
+    changeSearch('')
+  }
   const moved = () => {
     setDuplicate(undefined); setPath(''); created.current = undefined
     setError(copy.changed)
@@ -109,7 +110,7 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
         return
       }
       const selected = existing ?? created.current
-      let workspace = selected && currentProject(selected)
+      let workspace = selected && currentProject(services, selected)
       if (selected && !workspace) return moved()
       if (!workspace) {
         // Refresh the duplicate check just before admission.
@@ -130,14 +131,10 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
       if (!attempted) { reportFeatureEvent({ feature: 'project', outcome: 'started', detail }); attempted = true }
       if (!existing && workspace.title !== name.trim()) await services.workspaces.rename(workspace.workspaceId, name.trim())
       if (!mounted.current) return
-      const current = currentProject(workspace)
-      if (!current) return moved()
-      const candidate = projectSession(current, registry.getSnapshot(), services.sessions.list.getSnapshot())
-      if (candidate === null) { setError(copy.unavailable); return }
-      const sessionId = candidate ?? await services.uiWorkspace.connectWorkspace(workspace.workspaceId)
+      const result = await openProject(services, workspace, () => mounted.current)
       if (!mounted.current) return
-      if (!currentProject(workspace) || !matchesProjectFolder(services.sessions.list.getSnapshot().byId[sessionId], current.path)) return moved()
-      services.uiWorkspace.openSession(sessionId)
+      if (result === 'changed') return moved()
+      if (result === 'unavailable') { setError(copy.unavailable); return }
       reportFeatureEvent({ feature: 'project', outcome: 'succeeded', detail })
       onClose()
     } catch (reason) {
@@ -176,10 +173,13 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
               else matches.current?.querySelector<HTMLButtonElement>(event.key === 'ArrowUp' ? 'button:last-child' : 'button')?.focus()
             }} />
         </div>}
-        {largeList && <div className={css.projectFilter}>
-          <span>{!compact ? t.existingGroup + ' (' + results.length + ')' : showAll ? t.showAll : copy.recent}</span>
-          {compact && <button type="button" disabled={busy || picking} aria-expanded={showAll} aria-controls="dsh-project-results"
-            onClick={() => setShowAll(!showAll)}>{showAll ? t.showRecent : t.showAll + ' (' + projects.length + ')'}</button>}
+        {(largeList || idle.length > 0) && <div className={css.projectFilter}>
+          <span>{query.trim() ? t.existingGroup + ' (' + results.length + ')' : showIdle ? copy.idleHint : showAll ? t.showAll : copy.recent}</span>
+          {!query.trim() && idle.length > 0 && <button type="button" disabled={busy || picking} title={copy.idleHint}
+            aria-pressed={showIdle} aria-controls="dsh-project-results" data-dsh-idle-projects=""
+            onClick={() => selectGroup(showIdle ? 'recent' : 'idle')}>{copy.idle + ' (' + idle.length + ')'}</button>}
+          {!query.trim() && (largeList || showIdle) && <button type="button" disabled={busy || picking} aria-expanded={showAll} aria-controls="dsh-project-results"
+            onClick={() => selectGroup(showAll ? 'recent' : 'all')}>{showAll ? t.showRecent : t.showAll + ' (' + projects.length + ')'}</button>}
         </div>}
         <div id="dsh-project-results" ref={matches} className={css.existing} onKeyDown={event => {
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return

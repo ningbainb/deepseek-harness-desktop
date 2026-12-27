@@ -22,6 +22,25 @@ import { StarPromptStore } from '../src/star-prompt.mjs'
 const require = createRequire(new URL('../../../packages/dsh-web-ui-settings/package.json', import.meta.url))
 const { JSDOM } = require('jsdom')
 
+test('the current guide explains how to find and resume work without promoting a provider', () => {
+  const guide = getReleaseGuide(RELEASE_GUIDE_VERSION)
+  for (const [lang, words] of [
+    ['zh', ['草稿箱', '工作区', '闲置项目', '恢复上次工作', '创建分支']],
+    ['en', ['Drafts', 'workspace', 'Inactive', 'Resume previous work', 'Branch from this message']],
+  ]) {
+    const current = guide[lang]
+    assert.match(current.subtitle, /Ctrl\+K/u)
+    assert.doesNotMatch(current.subtitle, /中转|bai|relay/iu)
+    const entries = current.groups.flatMap(group => group.entries)
+    const ids = ['search', 'desktop-drafts', 'project-activity', 'resume-work', 'branch-message']
+    const added = entries.filter(entry => ids.includes(entry.id))
+    assert.deepEqual(added.map(item => item.id).sort(), ids.sort())
+    const text = added.map(item => item.title + ' ' + item.description).join(' ')
+    for (const word of words) assert.ok(text.includes(word), word)
+    assert.match(text, /30/u)
+  }
+})
+
 test('both version prompts retain the latest 32 strings before deduplication and retry failed reads', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-prompt-history-'))
   t.after(() => rm(directory, { recursive: true, force: true }))

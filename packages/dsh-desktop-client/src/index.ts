@@ -9,7 +9,9 @@ export const DESKTOP_CLIENT_API_VERSION = '1.2.0'
 export type DesktopSurface = 'extensions' | 'updates'
 export type DesktopDockSetting = 'control-center' | 'value-mode' | 'models' | 'usage' | 'plugin-options' | 'prompt-customizer'
 export type DesktopDockTab = 'plugins' | 'market' | 'skills' | 'work-packs'
-export type DesktopSurfaceOpenOptions = Readonly<{ setting?: DesktopDockSetting; tab?: DesktopDockTab; plugin?: string }>
+export type DesktopSurfaceOpenOptions = Readonly<{ setting?: DesktopDockSetting; tab?: DesktopDockTab; plugin?: string; destination?: string }>
+export type DesktopDockDestination = Readonly<{ key: string; title: string; english: string; aliases: string }>
+const destinationId = /^[a-z][a-z0-9-]{0,79}$/u
 export type DesktopAvailability = { available: false; reason: 'unavailable' }
 export type DockDismissReason = 'close' | 'escape' | 'clicked'
 export type DockEntryState = { available: true; showNudge: boolean } | DesktopAvailability
@@ -108,6 +110,7 @@ type Bridge = {
   onDeepLink?: (listener: (value: unknown) => void) => Unsubscribe
   toolAction?: (action: 'extensions') => Promise<unknown>
   getDockEntryState?: () => Promise<unknown>
+  listDockDestinations?: () => Promise<unknown>
   dismissDockNudge?: (reason: DockDismissReason) => Promise<unknown>
   openExtensionDock?: (options?: DesktopSurfaceOpenOptions) => Promise<unknown>
   helpAction?: (action: 'updates') => Promise<unknown>
@@ -134,6 +137,7 @@ export type DesktopClient = Readonly<{
   subscribeDeepLinks: (handler: (link: string) => void) => Unsubscribe
   openDesktopSurface: (surface: DesktopSurface, options?: DesktopSurfaceOpenOptions) => Promise<boolean>
   getDockEntryState: () => Promise<DockEntryState>
+  listDockDestinations: () => Promise<readonly DesktopDockDestination[]>
   dismissDockNudge: (reason: DockDismissReason) => Promise<boolean>
   openWorkspaceFile: (request: WorkspaceFileOpenRequest) => Promise<WorkspaceFileOpenResult>
   /**
@@ -374,6 +378,10 @@ export function createDesktopClient({ globalObject = globalThis }: { globalObjec
     },
     async openDesktopSurface(surface, options) {
       if (surface === 'extensions' && typeof bridge?.openExtensionDock === 'function') {
+        if (options?.destination !== undefined && (typeof options.destination !== 'string'
+          || !destinationId.test(options.destination) || Object.keys(options).length !== 1)) {
+          throw new DesktopClientError('desktop-invalid-argument', 'Invalid Extension Dock destination')
+        }
         if (options?.setting !== undefined && !['control-center', 'value-mode', 'models', 'usage', 'plugin-options', 'prompt-customizer'].includes(options.setting)) {
           throw new DesktopClientError('desktop-invalid-argument', 'Unsupported Extension Dock setting')
         }
@@ -398,6 +406,18 @@ export function createDesktopClient({ globalObject = globalThis }: { globalObjec
         return true
       }
       return false
+    },
+    async listDockDestinations() {
+      if (typeof bridge?.listDockDestinations !== 'function' || !await hasBridgeCapability('extensions.open')) return []
+      const entries = await bridge.listDockDestinations()
+      if (!Array.isArray(entries)) return []
+      return entries.flatMap(value => {
+        const item = asRecord(value)
+        if (!item || typeof item.key !== 'string' || !destinationId.test(item.key)
+          || typeof item.title !== 'string' || typeof item.english !== 'string' || typeof item.aliases !== 'string') return []
+        const { key, title, english, aliases } = item
+        return [Object.freeze({ key, title, english, aliases })]
+      })
     },
     async getDockEntryState() {
       if (typeof bridge?.getDockEntryState !== 'function') return unavailable()
@@ -466,6 +486,7 @@ export const showNotification = defaultClient.showNotification
 export const subscribeDeepLinks = defaultClient.subscribeDeepLinks
 export const openDesktopSurface = defaultClient.openDesktopSurface
 export const getDockEntryState = defaultClient.getDockEntryState
+export const listDockDestinations = defaultClient.listDockDestinations
 export const dismissDockNudge = defaultClient.dismissDockNudge
 export const openWorkspaceFile = defaultClient.openWorkspaceFile
 export const requestPluginInstall = defaultClient.requestPluginInstall

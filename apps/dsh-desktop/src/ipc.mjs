@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
+import { dockDestinations } from './ui/dock-search.mjs'
 
 import {
   DESKTOP_ERROR_CODES,
@@ -414,6 +415,11 @@ export function normalizeDesktopDockOpenOptions(value) {
     throw new TypeError('invalid Extension Dock navigation options')
   }
   const keys = Object.keys(value)
+  if (Object.hasOwn(value, 'destination')) {
+    const item = dockDestinations.find(entry => entry.key === value.destination)
+    if (!item || keys.length !== 1) throw new TypeError('invalid Extension Dock destination')
+    return Object.freeze({ destination: item.key })
+  }
   if (
     keys.some(key => key !== 'setting' && key !== 'tab' && key !== 'plugin')
     || (value.setting !== undefined && !['control-center', 'win-control', 'fast-ops', 'im-hub', 'value-mode', 'models', 'usage', 'plugin-options', 'prompt-customizer', 'agent-inbox'].includes(value.setting))
@@ -566,6 +572,7 @@ export function registerDesktopIpc({
     'desktop:help-action',
     'desktop:tool-action',
     'desktop:dock-entry-state',
+    'desktop:dock-destinations',
     'desktop:dock-nudge-dismiss',
     'desktop:dock-open',
     'desktop:open-extensions',
@@ -707,6 +714,7 @@ export function registerDesktopIpc({
     available: true,
     showNudge: await claimDockEntry() === true,
   }))
+  handle('desktop:dock-destinations', main, () => dockDestinations)
   handle('desktop:dock-nudge-dismiss', main, async (_event, _surface, rawReason) => ({
     dismissed: await dismissDockNudge(normalizeDockDismissReason(rawReason)) === true,
   }))

@@ -46,8 +46,23 @@ const cumulativeTopics = [
       },
       {
         id: 'desktop-drafts',
-        zh: ['暂存旁问，保留办公草稿', '侧栏会标记有草稿的会话。在空白新会话点「继续草稿」，回到当前工作区上次编辑的会话。旁问关闭后在本窗口保留 20 分钟，可随时清空。办公模板追加到已有草稿前会先请你确认。'],
-        en: ['Keep an unsent question or office draft', 'Look for Draft in the sidebar or choose Resume draft in a blank chat to reopen the last draft in this workspace. Side questions stay in this window for 20 minutes after you close them. You can clear them at any time. Office templates ask before adding text to your draft.'],
+        zh: ['打开草稿箱，回到原对话接着写', '按 Ctrl+K 打开「草稿箱」，按项目或会话名找回文字草稿。侧栏会标记草稿，空白页的「继续草稿」优先打开当前工作区的草稿。旁问关闭后在本窗口保留 20 分钟，可随时清空。办公模板追加前会先请你确认。'],
+        en: ['Find an unfinished message in Drafts', 'Press Ctrl+K and choose Drafts to find a text draft by project or conversation. Look for Draft in the sidebar or choose Resume draft for this workspace. Side questions stay in this window for 20 minutes after closing and can be cleared at any time. Office templates ask before appending.'],
+      },
+      {
+        id: 'project-activity',
+        zh: ['单独查看闲置项目', '「选择工作区」会把 30 天没有活动的项目归入「闲置项目」。当前项目、置顶会话所在的项目，以及有任务运行或等待确认的项目会保留。分组不会移动文件或归档会话。'],
+        en: ['Find inactive projects', 'In the workspace picker, select Inactive to see projects with no activity for 30 days. Current projects and those with pinned chats, running tasks or pending requests stay active. Grouping leaves files and conversations in place.'],
+      },
+      {
+        id: 'resume-work',
+        zh: ['恢复上次工作', '在空白页或 Ctrl+K 搜索框下点「恢复上次工作」，回到上次查看的项目、对话和页签。后台任务的更新时间不会改变你的浏览顺序。'],
+        en: ['Resume previous work', 'Select Resume previous work in a blank conversation or press Ctrl+K and choose Resume work. This reopens the previous project, chat and tab. Background updates do not change your viewing order.'],
+      },
+      {
+        id: 'branch-message',
+        zh: ['从历史消息创建分支', '在已发送的问题旁点「从这条消息创建分支」，或从已完成的回复继续。原会话保留，新分支不会自动重发问题，也不会撤销已发生的文件改动。'],
+        en: ['Branch from a message', 'Select Branch from this message next to a sent prompt or branch from a completed reply. The original chat stays intact. Branching does not resend the prompt or undo file changes.'],
       },
       {
         id: 'asides',
@@ -120,8 +135,8 @@ const cumulativeTopics = [
     entries: [
       {
         id: 'search',
-        zh: ['Ctrl+K 全局搜索对话、文档与记忆', '按 Ctrl+K（macOS 用 Cmd+K）秒搜历史对话、项目文档与可访问记忆，支持中英文及代码标识符并一键跳回来源。'],
-        en: ['Ctrl+K global search across chats & docs', 'Press Ctrl+K (Cmd+K on macOS) to search chat history, project docs and memories in Chinese, English or code symbols and jump straight to the source.'],
+        zh: ['Ctrl+K 搜索项目、对话和功能', '输入项目名、路径、对话标题或功能名，用方向键选择，按回车打开。也可以搜索中英文和代码标识符，查找历史消息、项目文档和可访问的记忆。macOS 使用 Cmd+K。'],
+        en: ['Ctrl+K for projects, conversations and features', 'Find a project by name or path, a conversation by title or a feature by name. Use the arrow keys and Enter to open it. Search history, documents and accessible memories with Chinese, English or code identifiers. On macOS use Cmd+K.'],
       },
       {
         id: 'knowledge-import',

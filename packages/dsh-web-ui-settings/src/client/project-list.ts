@@ -7,6 +7,137 @@ type Session = SessionSnapshot['byId'][keyof SessionSnapshot['byId']]
 
 export const RECENT_PROJECT_LIMIT = 5
 
+export type ProjectServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspace'> & Partial<Pick<Context, 'get'>>
+type Statuses = ReturnType<Context['uiSession']['sessionStatus']['getSnapshot']>
+export const IDLE_PROJECT_DAYS = 30
+
+/** The environment may already have moved while the workspace row still names its old root. */
+export function projectFolders(services: ProjectServices, items = services.workspaces.list.getSnapshot().items) {
+  const paths = new Map(services.workspaces.environments?.getSnapshot().map(env => [env.environmentId, env.resources[0]?.path]))
+  return items.map(item => {
+    const path = paths.get(item.defaultEnvironmentId)
+    return path && path !== item.path ? { ...item, path } : item
+  })
+}
+
+export function currentProject(services: ProjectServices, target: Project) {
+  return projectFolders(services).find(item => item.workspaceId === target.workspaceId
+    && item.defaultEnvironmentId === target.defaultEnvironmentId
+    && normalizeProjectPath(item.path) === normalizeProjectPath(target.path))
+}
+
+/** Project picker and quick search must resolve the same exact checkout, including after connection. */
+export async function openProject(services: ProjectServices, target: Project, active: () => boolean) {
+  const project = currentProject(services, target)
+  if (!project) return 'changed'
+  const registry = services.workspaces.list.getSnapshot()
+  if (!active() || registry.phase !== 'ready' || registry.state === 'error') return 'unavailable'
+  const candidate = projectSession(project, registry, services.sessions.list.getSnapshot())
+  if (candidate === null) return 'unavailable'
+  const id = candidate ?? await services.uiWorkspace.connectWorkspace(project.workspaceId)
+  if (!active() || !currentProject(services, target)) return 'changed'
+  const fresh = services.workspaces.list.getSnapshot()
+  const catalog = services.sessions.list.getSnapshot()
+  if (fresh.phase !== 'ready' || fresh.state === 'error' || catalog.phase !== 'ready') return 'unavailable'
+  if (fresh.archivedSessionIds.includes(id)
+    || fresh.items.some(item => item.workspaceId !== project.workspaceId && item.sessionIds?.includes(id))
+    || !matchesProjectFolder(catalog.byId[id], project.path)) return 'changed'
+  services.uiWorkspace.openSession(id)
+  return 'opened'
+}
+
+export type WorkspaceSession = { row: Session; project: Project }
+
+function identifiableProject({ workspaceId: id }: Project) {
+  return typeof id === 'string' && !!id.trim() && id.length <= 256 && id !== 'shared' && id !== 'legacy'
+}
+
+/** Resolve only conversations with one live owner. Never acquire another Session to populate a list. */
+export function workspaceSessions(services: ProjectServices) {
+  const catalog = services.sessions.list.getSnapshot()
+  const registry = services.workspaces.list.getSnapshot()
+  if (catalog.phase !== 'ready' || registry.phase !== 'ready' || registry.state !== 'idle') return
+  const projects = projectFolders(services, registry.items)
+  const sessions = new Map<Session['id'], WorkspaceSession>()
+  const excluded = new Set(registry.archivedSessionIds)
+  const listed = new Set(catalog.ids)
+  const owners = new Set<Session['id']>()
+  for (const project of projects) {
+    const known = identifiableProject(project)
+    for (const id of project.sessionIds ?? []) {
+      if (owners.has(id)) {
+        sessions.delete(id)
+        continue
+      }
+      owners.add(id)
+      const row = catalog.byId[id]
+      if (!known || !listed.has(id) || excluded.has(id) || !row || row.id !== id || row.origin === 'subagent'
+        || row.origin === 'side' || !matchesProjectFolder(row, project.path)) continue
+      sessions.set(id, { project, row })
+    }
+  }
+  const main = Object.values(catalog.byId).filter(row => row.retainedBy?.mainView)
+  return { projects: projects.filter(identifiableProject), sessions, main: main.length === 1 ? sessions.get(main[0].id) : undefined, catalog }
+}
+
+export function projectMatches(item: Project, terms: string[]) {
+  const value = [item.title, item.path].join(' ').normalize('NFKC').toLowerCase().replaceAll('\\', '/')
+  return terms.every(term => value.includes(term))
+}
+
+/** Use the same exceptions for the sidebar and the inactive-project filter. */
+export function protectedProjects(registry: WorkspaceSnapshot, catalog: SessionSnapshot, statuses?: Statuses) {
+  const pinned = new Set(registry.pinnedSessionIds)
+  const needsAttention = (id: Session['id']) => {
+    const status = statuses?.get(id)
+    return status?.pendingInteraction || (status?.running ?? catalog.byId[id]?.running)
+  }
+  return new Set(registry.items.filter(project => project.sessionIds?.some(id =>
+    pinned.has(id) || catalog.byId[id]?.retainedBy.mainView || needsAttention(id)
+    || catalog.projectionsBySession?.[id]?.values.subagentCatalog?.some(child => needsAttention(child.id))))
+    .map(project => project.workspaceId))
+}
+
+type Visit = { id: Session['id']; owner: Project['workspaceId']; environment: Project['defaultEnvironmentId']; at: number }
+const visitKey = 'dsh.workspace.visits.v1'
+const maxVisits = 64
+
+/** Session identities only. Titles, paths, chat, draft and view state stay with their SDK owners. */
+export function readVisits(): Visit[] {
+  try {
+    const all = JSON.parse(localStorage.getItem(visitKey) ?? '[]')
+    if (Array.isArray(all)) return all.slice(0, maxVisits).flatMap(item =>
+      typeof item?.id === 'string' && typeof item.owner === 'string'
+        && (item.environment === undefined || typeof item.environment === 'string')
+        && Number.isSafeInteger(item.at) && item.at > 0 && item.at <= Date.now()
+        ? [{ id: item.id, owner: item.owner, environment: item.environment, at: item.at }] : [])
+  } catch { /* Browsing still works with storage disabled. */ }
+  return []
+}
+
+export function recordVisit(visits: Visit[], { row, project }: WorkspaceSession) {
+  const next = { id: row.id, owner: project.workspaceId, environment: project.defaultEnvironmentId, at: Date.now() }
+  const updated = [next, ...visits.filter(item => item.id !== row.id)].slice(0, maxVisits)
+  try { localStorage.setItem(visitKey, JSON.stringify(updated)) } catch { /* Keep the window-local list. */ }
+  return updated
+}
+
+export function sameVisit(visit: Visit, project: Project) {
+  return visit.owner === project.workspaceId && visit.environment === project.defaultEnvironmentId && project.sessionIds.includes(visit.id)
+}
+
+export function idleProjects(registry: WorkspaceSnapshot, catalog: SessionSnapshot, statuses?: Statuses, visits: Visit[] = [], now = Date.now()) {
+  if (registry.phase !== 'ready' || catalog.phase !== 'ready') return []
+  const protectedIds = protectedProjects(registry, catalog, statuses)
+  const cutoff = now - IDLE_PROJECT_DAYS * 86400_000
+  return registry.items.filter(project => {
+    if (protectedIds.has(project.workspaceId) || visits.some(visit => visit.at > cutoff && sameVisit(visit, project))) return false
+    let latest = Math.max(Date.parse(project.createdAt) || 0, Date.parse(project.updatedAt) || 0)
+    for (const id of project.sessionIds ?? []) latest = Math.max(latest, catalog.byId[id]?.updatedAt ?? 0)
+    return latest > 0 && latest <= cutoff
+  })
+}
+
 /** Compare complete directories, preserving Windows roots and POSIX filename case. */
 export function normalizeProjectPath(path: string): string {
   const slashes = path.startsWith('/') && !path.startsWith('//') ? path

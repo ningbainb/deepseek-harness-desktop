@@ -71,6 +71,7 @@ if (previousDesktopPath !== undefined && (!previousDesktopPath || !verifyConvers
   throw new Error('--previous-desktop=PATH requires --verify-conversation-memory-review')
 }
 const useGrowthModelFixture = verifyConversationGrowth || verifyConversationGrowthRecovery || verifyConversationMemoryReview
+const packagedExecutable = useGrowthModelFixture ? undefined : process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const growthPath = '/api/dsh-memory/growth-observations'
 const growthMemoryReviewPath = '/api/dsh-memory/growth-memory-review'
 const growthTurns = {
@@ -105,6 +106,7 @@ const timeout = 60_000
 const launchTimeout = 600_000
 const modelErrors = []
 let knowledgeFound = false
+let modelTurns = 0
 let app, page, settings, memoryReviewStage
 
 function toolPayload(message) {
@@ -123,24 +125,12 @@ const model = createServer(async (request, response) => {
     const parts = []
     for await (const part of request) parts.push(part)
     const body = JSON.parse(Buffer.concat(parts).toString('utf8'))
-    const userText = body.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content)).join('\n')
+    if (body.tools?.length) modelTurns++
     const completion = { id: 'local-search-fixture-response', model: 'local-search-fixture' }
-    const latestUser = body.messages.findLast(message => message.role === 'user')
-    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(observedPreference)) {
-      return writeFixtureCompletion(response, completion, { role: 'assistant', content: preferenceReply }, 'stop')
-    }
-    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(dismissedPreference)) {
-      return writeFixtureCompletion(response, completion, { role: 'assistant', content: dismissedReply }, 'stop')
-    }
-    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(quotedPreference)) {
-      return writeFixtureCompletion(response, completion, { role: 'assistant', content: quotedReply }, 'stop')
-    }
-    const latestText = typeof latestUser?.content === 'string' ? latestUser.content
-      : latestUser?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
+    const contentText = ({ content }) => Array.isArray(content)
+      ? content.filter(part => part.type === 'text').map(part => part.text) : [content]
+    const userInputs = body.messages.filter(message => message.role === 'user').flatMap(contentText)
     if (useGrowthModelFixture) {
-      const contentText = ({ content }) => Array.isArray(content)
-        ? content.filter(part => part.type === 'text').map(part => part.text) : [content]
-      const userInputs = body.messages.filter(message => message.role === 'user').flatMap(contentText)
       const instructions = body.messages.filter(message => message.role === 'system' || message.role === 'developer').flatMap(contentText)
       const titlePrefix = 'Generate the session title from this JSON array of human messages:\n'
       const titleInput = userInputs.find(value => typeof value === 'string' && value.startsWith(titlePrefix))
@@ -170,12 +160,22 @@ const model = createServer(async (request, response) => {
       }
       return writeFixtureCompletion(response, { ...completion, id: randomUUID() }, { role: 'assistant', content: turn.reply }, 'stop')
     }
-    const literal = body.tools?.length && literalSamples.find(sample => latestText?.includes(sample.marker))
-    if (literal) {
-      assert.equal(latestText, literal.prompt, 'the native Host preserves the underlying formatting example')
-      return writeFixtureCompletion(response, completion, { role: 'assistant', content: literal.reply }, 'stop')
+    // A reopened session can append a user-role runtime reminder after the human's
+    // message. Require the exact test input from this turn, never one in prior history.
+    const lastReply = body.messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length)
+    const prompts = body.messages.slice(lastReply + 1).filter(message => message.role === 'user').flatMap(contentText)
+    const examples = [
+      { prompt: observedPreference, reply: preferenceReply }, { prompt: dismissedPreference, reply: dismissedReply },
+      { prompt: quotedPreference, reply: quotedReply }, ...literalSamples,
+    ]
+    const known = [knowledgePrompt, ...workspaces.map(item => item.prompt), ...examples.map(item => item.prompt)]
+    const latestText = prompts.findLast(input => known.includes(input))
+    const sample = body.tools?.length && examples.find(item => item.prompt === latestText)
+    if (sample) {
+      assert.equal(latestText, sample.prompt, 'the native Host preserves the exact fixture input')
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: sample.reply }, 'stop')
     }
-    if (body.tools?.length && userText.includes(knowledgePrompt)) {
+    if (body.tools?.length && latestText === knowledgePrompt) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
       const search = toolMessage(knowledgeCallId)
       if (!search) {
@@ -205,7 +205,7 @@ const model = createServer(async (request, response) => {
         }
       }
     } else {
-      const workspace = body.tools?.length && workspaces.find(item => userText.includes(item.prompt))
+      const workspace = body.tools?.length && workspaces.find(item => latestText === item.prompt)
       return writeFixtureCompletion(response, completion, { role: 'assistant', content: workspace?.answer ?? 'Local search fixture' }, 'stop')
     }
   } catch (error) {
@@ -1171,7 +1171,7 @@ async function verifyInterruptedConversationGrowth(launch, interruptedMainPid) {
 }
 
 try {
-  const isolateProfile = previousDesktopPath !== undefined || verifyConversationGrowthRecovery
+  const isolateProfile = !!packagedExecutable || previousDesktopPath !== undefined || verifyConversationGrowthRecovery
   await Promise.all([home, userData, ...workspaces.map(workspace => workspace.path)].map(path => mkdir(path)))
   if (isolateProfile) {
     for (const directory of ['profile', 'roaming', 'local', 'documents', 'scratch']) {
@@ -1229,8 +1229,19 @@ try {
     const sourceEntry = join(appDir, 'src/main.mjs')
     let recoveryMainPid
     app = await electron.launch({
-      executablePath: electronPath, args: [sourceEntry], cwd: appDir, timeout: launchTimeout, env: launchEnvironment,
+      executablePath: packagedExecutable || electronPath, args: packagedExecutable ? [] : [sourceEntry],
+      cwd: appDir, timeout: launchTimeout, env: launchEnvironment,
     })
+    if (packagedExecutable) {
+      const proof = await app.evaluate(({ app }) => ({
+        packaged: app.isPackaged, executable: process.execPath, userData: app.getPath('userData'), home: process.env.DSH_HOME,
+      }))
+      assert.equal(proof.packaged, true)
+      assert.equal(await realpath(proof.executable), await realpath(packagedExecutable))
+      assert.equal(await realpath(proof.userData), await realpath(userData))
+      assert.equal(await realpath(proof.home), await realpath(home))
+      console.log('PASS isolated packaged desktop executable, profile and workspace storage')
+    }
     if (roundTrip || verifyConversationGrowthRecovery) {
       const proof = await app.evaluate(({ app }) => ({
         version: app.getVersion(), packaged: app.isPackaged, appPath: app.getAppPath(), executablePath: process.execPath,
@@ -1288,6 +1299,188 @@ try {
     model.closeAllConnections()
     await new Promise(resolve => model.close(resolve))
   }
+}
+
+/** Exercise the two existing synthetic workspaces without another server or model turn. */
+async function verifyWorkspaceNavigation(relaunch) {
+  const [first, second] = workspaces
+  const calls = modelTurns
+  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
+  const chat = id => page.locator(`[data-conversation-content][data-conversation-session="${id}"]`)
+  const editor = id => chat(id).locator('[data-composer-card]').getByRole('textbox')
+  const draftA = 'Unsent lemon note 728'
+  const draftB = 'Unsent coral note 934'
+  const checkDraft = async (id, text) => {
+    await editor(id).waitFor({ timeout })
+    await page.waitForFunction(({ id, text }) => {
+      const node = document.querySelector(`[data-conversation-content][data-conversation-session="${id}"] [data-composer-card] :is([contenteditable="true"],textarea)`)
+      return node && (node.value ?? node.textContent).trim() === text
+    }, { id, text }, { timeout })
+  }
+  const open = async () => {
+    await page.keyboard.press(shortcut)
+    const dialog = page.locator('[data-dsh-quick-search-dialog]')
+    await dialog.waitFor({ timeout })
+    assert.equal(await page.locator('[data-dsh-quick-search-dialog]').count(), 1)
+    return dialog
+  }
+  const draftList = async () => {
+    const dialog = await open()
+    await dialog.getByRole('button', { name: '草稿箱', exact: true }).click({ timeout })
+    const drafts = dialog.locator('[data-dsh-quick-result="draft"]')
+    await drafts.nth(1).waitFor({ timeout })
+    assert.equal(await drafts.count(), 2)
+    assert.doesNotMatch(await dialog.innerText(), /Unsent lemon|Unsent coral/u)
+    return { dialog, drafts }
+  }
+  const sessionIds = async () => (await rpc(page, 'session.list', {})).items.map(row => row.id ?? row.sessionId).sort()
+  const before = await sessionIds()
+  const title = '珊瑚资料校对'
+  await rpc(page, 'session/rename', { sessionId: first.sessionId, title: '文档索引核对' })
+  await rpc(page, 'session/rename', { sessionId: second.sessionId, title })
+  await editor(first.sessionId).fill(draftA)
+  const tab = name => page.locator('[data-conversation-tabs]').getByRole('tab', { name, exact: true })
+  await tab('轨迹').click({ timeout })
+  await page.locator('[data-conversation-tabs] [role="tab"][aria-selected="true"]').filter({ hasText: '轨迹' }).waitFor({ timeout })
+  let dialog = await open()
+  await dialog.getByRole('searchbox').fill(second.path.replaceAll('\\', '/'))
+  const match = dialog.locator('[data-dsh-quick-result="project"]')
+  await match.waitFor({ timeout })
+  assert.ok((await match.innerText()).includes(second.name))
+  await dialog.getByRole('searchbox').press('ArrowDown')
+  assert.equal(await match.evaluate(node => node === document.activeElement), true)
+  await page.keyboard.press('Enter')
+  await editor(second.sessionId).waitFor({ timeout })
+  await editor(second.sessionId).fill(draftB)
+  dialog = await open()
+  const previous = dialog.locator('[data-dsh-quick-result="restore"]')
+  await dialog.screenshot({ path: join(temporary, 'previous-work.png') })
+  await previous.filter({ hasText: first.name }).click({ timeout })
+  await page.locator('[data-conversation-tabs] [role="tab"][aria-selected="true"]').filter({ hasText: '轨迹' }).waitFor({ timeout })
+  await tab('对话').click({ timeout })
+  await checkDraft(first.sessionId, draftA)
+  dialog = await open()
+  await dialog.getByRole('searchbox').fill(title)
+  await dialog.locator('[data-dsh-quick-result]').filter({ hasText: title }).first().waitFor({ timeout })
+  await dialog.getByRole('searchbox').press('Enter')
+  await checkDraft(second.sessionId, draftB)
+  dialog = await open()
+  await dialog.locator('[data-dsh-quick-result="restore"]').filter({ hasText: first.name }).click({ timeout })
+  await checkDraft(first.sessionId, draftA)
+  assert.deepEqual(await sessionIds(), before)
+  console.log('PASS Ctrl+K project path and previous work reuse the original sessions and unsent input')
+
+  const shown = await draftList()
+  const terms = []
+  const record = request => {
+    if (/\/api\/dsh-local-search\/(sessions|knowledge)$/u.test(request.url())) terms.push(request.postDataJSON().query)
+  }
+  page.on('request', record)
+  try {
+    const search = shown.dialog.getByRole('searchbox')
+    await search.fill('private draft filter')
+    await shown.dialog.getByRole('status').waitFor({ timeout })
+    await delay(250)
+    assert.deepEqual(terms, [], 'draft filters must stay out of the full-text and knowledge queries')
+    await search.fill('')
+    const select = shown.dialog.getByRole('combobox')
+    await select.selectOption(second.workspaceId, { timeout })
+    assert.equal(await shown.drafts.count(), 1)
+    assert.ok((await shown.drafts.innerText()).includes(second.name))
+    await select.selectOption('', { timeout })
+    await shown.drafts.nth(1).waitFor({ timeout })
+    await shown.dialog.screenshot({ path: join(temporary, 'drafts.png') })
+    await shown.drafts.filter({ hasText: second.name }).click({ timeout })
+    await checkDraft(second.sessionId, draftB)
+  } finally { page.off('request', record) }
+
+  dialog = await open()
+  await dialog.getByRole('searchbox').fill('插件设置')
+  const feature = dialog.locator('[data-dsh-quick-result="feature"]').filter({ hasText: '插件设置' })
+  await feature.waitFor({ timeout })
+  await dialog.screenshot({ path: join(temporary, 'quick-access.png') })
+  await feature.click({ timeout })
+  await dialog.waitFor({ state: 'hidden', timeout })
+  const dock = app.windows().find(window => window.url().includes('/extensions.html'))
+  assert.ok(dock, 'the original Dock handles the function result')
+  await dock.locator('#plugin-settings-tab[aria-selected="true"]').waitFor({ timeout })
+  await closeIsolatedElectron(app, { child: app.process() })
+  settings = undefined
+  await relaunch()
+  await checkDraft(second.sessionId, draftB)
+  const after = await draftList()
+  await after.drafts.filter({ hasText: first.name }).click({ timeout })
+  await checkDraft(first.sessionId, draftA)
+  assert.deepEqual(await sessionIds(), before)
+  console.log('PASS scoped draft drawer survives a real restart and the selected function opens the existing Dock page')
+
+  const events = async sessionId => {
+    const { cursor } = await rpc(page, 'session/state', { sessionId })
+    const result = await rpc(page, 'session/events', { address: { kind: 'session', sessionId }, throughSeq: cursor, maxMessages: 80 })
+    return result.records.map(row => row.event)
+  }
+  const source = await events(first.sessionId)
+  const initial = source.find(event => event.type === 'user/message' && event.data.source.kind === 'user')
+  assert.ok(initial && source.some(event => event.type === 'turn/end' && event.seq > initial.seq))
+  const branch = chat(first.sessionId).locator('[data-dsh-message-branch]').first()
+  await branch.waitFor({ timeout })
+  assert.ok(await chat(first.sessionId).getByRole('button', { name: '在新对话中分支' }).count() > 0,
+    'the SDK reply actions must remain mounted')
+  const forks = []
+  const watch = request => {
+    if (new URL(request.url()).pathname === '/api/session/fork') forks.push(request.postDataJSON().payload.args.request)
+  }
+  page.on('request', watch)
+  try {
+    await branch.focus()
+    await branch.press('Enter')
+    const child = page.locator(`[data-conversation-content]:not([data-conversation-session="${first.sessionId}"])`)
+      .filter({ hasText: first.name + '路标' })
+    await child.waitFor({ timeout })
+    await page.screenshot({ path: join(temporary, 'branch.png') })
+    const id = await child.getAttribute('data-conversation-session')
+    assert.ok(id && !before.includes(id), 'the child is a new session')
+    assert.equal(forks.length, 1)
+    assert.equal(forks[0].sessionId, first.sessionId)
+    assert.equal(forks[0].atSeq, initial.seq)
+    const inherited = await events(id)
+    assert.ok(inherited.some(event => event.type === 'user/message' && event.data.id === initial.data.id))
+    assert.ok(!inherited.some(event => event.type === 'assistant/message' || event.type === 'tool/call'))
+    assert.equal(await child.getByText(first.answer, { exact: true }).count(), 0)
+    assert.deepEqual((await sessionIds()).filter(value => !before.includes(value)), [id])
+    const branchIds = await waitForAsyncPageFunction(page, async ({ query, parent, child, workspaceId }) => {
+      const response = await fetch('/api/dsh-local-search/sessions', { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-dsh-local-search': '1' },
+        body: JSON.stringify({ query, workspaceId, limit: 10 }) })
+      if (!response.ok) throw new Error('Branch history search failed')
+      const hits = (await response.json()).hits.map(item => item.sessionId)
+      if (hits.includes(parent) && hits.includes(child)) return hits.sort()
+    }, { query, parent: first.sessionId, child: id, workspaceId: first.workspaceId }, { timeout, polling: 400 })
+    assert.deepEqual(branchIds, [first.sessionId, id].sort(), 'the inherited message is indexed once for each distinct conversation')
+    await page.locator(`[data-row-key="session:${first.sessionId}"]`).click({ timeout })
+    await checkDraft(first.sessionId, draftA)
+    await chat(first.sessionId).getByText(knowledgeAnswer, { exact: true }).waitFor({ timeout })
+    assert.deepEqual((await events(first.sessionId)).filter(event => event.type === 'user/message' || event.type === 'assistant/message'),
+      source.filter(event => event.type === 'user/message' || event.type === 'assistant/message'))
+    assert.equal(modelTurns, calls, 'navigation and branching must not send a model turn')
+    await editor(first.sessionId).fill('')
+    console.log('PASS historical prompt creates one exact branch, keeps the original and makes zero extra model calls')
+  } finally { page.off('request', watch) }
+
+  // The hero offers a single-click return even when there is no draft in its own project.
+  const blank = await createSessionInWorkspace(page, first.workspaceId)
+  await checkDraft(blank, '')
+  const restore = page.locator('[data-dsh-restore-work]')
+  await restore.waitFor({ timeout })
+  assert.ok((await restore.getAttribute('aria-label')).includes(first.name))
+  const withBlank = await sessionIds()
+  await page.screenshot({ path: join(temporary, 'resume.png') })
+  await restore.click({ timeout })
+  await checkDraft(first.sessionId, '')
+  await chat(first.sessionId).getByText(knowledgeAnswer, { exact: true }).waitFor({ timeout })
+  assert.deepEqual(await sessionIds(), withBlank)
+  assert.equal(modelTurns, calls)
+  console.log('PASS title search, previous conversation view and blank-page resume without another blank or model call')
 }
 
 async function verifySearchAndMemory(launch) {
@@ -1432,4 +1625,8 @@ async function verifySearchAndMemory(launch) {
   await history.getByText(primary.name + '路标', { exact: false }).waitFor({ timeout })
 
   console.log('PASS local search, workspace scope, request authorization, Markdown retrieval, Dock search filters and confirmed local turn memory')
+  // The original single-hit assertions above must run before the same message also belongs to a branch.
+  await page.bringToFront()
+  await verifyWorkspaceNavigation(launch)
+  assert.deepEqual(modelErrors, [])
 }

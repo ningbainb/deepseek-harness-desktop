@@ -455,6 +455,13 @@ test('Extension Dock deep links accept only the collaboration settings and plugi
   assert.deepEqual(normalizeDesktopDockOpenOptions({ tab: 'market' }), { tab: 'market' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ tab: 'plugins' }), { tab: 'plugins' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ tab: 'skills' }), { tab: 'skills' })
+  assert.deepEqual(normalizeDesktopDockOpenOptions({ destination: 'memory' }), { destination: 'memory' })
+  for (const destination of [false, {}, 'constructor', 'not-listed', '#models-tab', '../memory']) {
+    assert.throws(() => normalizeDesktopDockOpenOptions({ destination }), /Dock/u)
+  }
+  for (const extra of [{ tab: 'skills' }, { setting: 'models' }, { plugin: 'example' }, { query: 'private' }]) {
+    assert.throws(() => normalizeDesktopDockOpenOptions({ destination: 'memory', ...extra }), /Dock/u)
+  }
   for (const value of [null, 'value-mode', { setting: 'plugins' }, { tab: 'settings' }, { setting: 'value-mode', tab: 'market' }, { setting: 'value-mode', url: 'https://example.com' }]) {
     assert.throws(() => normalizeDesktopDockOpenOptions(value), /Dock/u)
   }
@@ -604,6 +611,14 @@ test('window action IPC returns a clone-safe acknowledgement instead of BrowserW
     available: true,
     showNudge: true,
   })
+  const destinations = await handlers.get('desktop:dock-destinations')({ sender })
+  assert.ok(destinations.length > 25)
+  assert.equal(new Set(destinations.map(item => item.key)).size, destinations.length)
+  assert.ok(destinations.some(item => item.key === 'memory' && item.title === '记忆' && item.english === 'Memory'))
+  for (const item of destinations) {
+    assert.deepEqual(Object.keys(item).sort(), ['aliases', 'english', 'key', 'title'])
+    assert.equal(normalizeDesktopDockOpenOptions({ destination: item.key }).destination, item.key)
+  }
   assert.deepEqual(await handlers.get('desktop:dock-nudge-dismiss')({ sender }, 'close'), {
     dismissed: true,
   })

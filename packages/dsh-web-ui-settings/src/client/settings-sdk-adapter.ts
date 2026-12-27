@@ -17,6 +17,7 @@ export type { Context }
 export {
   Button,
   IconAlarmClockOutlineRegular,
+  IconBranchOutlineRegular,
   IconChevronDownOutlineRegular,
   IconCloseOutlineRegular,
   IconDeliverDocRegular,

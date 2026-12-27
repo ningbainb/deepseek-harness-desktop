@@ -1012,7 +1012,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 2 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-legacy-trust-revocation.mjs | 1 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-local-search.mjs | 2 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-local-search.mjs | 3 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-mcp-apps.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-mouse-history.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-native-plugin-pages.mjs | 1 | DSH_HOME |
@@ -1421,6 +1421,11 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-user-scope/src/index.ts | 1 | list |
 | session | packages/dsh-utility-kit/src/index.ts | 1 | get |
 | session | packages/dsh-value-mode/src/core/state.ts | 2 | get |
+| session | packages/dsh-web-ui-settings/src/client/MessageBranch.tsx | 1 | get |
+| session | packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx | 1 | subscribe |
+| session | packages/dsh-web-ui-settings/src/client/SessionDraftIndicator.tsx | 1 | get |
+| session | packages/dsh-web-ui-settings/src/client/project-list.ts | 1 | get |
+| session | packages/dsh-web-ui-settings/src/client/workspace-navigation.ts | 2 | get |
 | session | scripts/dsh-candidate-execution.mjs | 1 | get |
 | session | scripts/dsh-candidate-execution.mjs | 1 | prompt |
 | session | scripts/dsh-candidate-execution.mjs | 1 | subscribe |
@@ -1492,6 +1497,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 1 | conversation.input.dock |
 | slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 1 | conversation.input.right |
 | slot | packages/dsh-web-ui-settings/src/client/EncryptedSyncCard.tsx | 1 | conversation.input.dock |
+| slot | packages/dsh-web-ui-settings/src/client/MessageBranch.tsx | 1 | conversation.chat.user-actions |
 | slot | packages/dsh-web-ui-settings/src/client/SessionDraftIndicator.tsx | 1 | conversation.hero.options |
 | slot | packages/dsh-web-ui-settings/src/client/SessionDraftIndicator.tsx | 1 | conversation.input.dock |
 | slot | packages/dsh-web-ui-settings/src/client/SessionDraftIndicator.tsx | 1 | sidebar.session.row.hover |

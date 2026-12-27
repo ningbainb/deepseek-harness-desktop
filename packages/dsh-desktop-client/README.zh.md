@@ -13,6 +13,7 @@
 - 提供窄权限 `extensions.open` 和受限的前三次启动拓展坞提示状态，但不会向主页面授予扩展管理权限。
 - 通过 Desktop 验证器和系统默认应用打开工作区相对文件。
 - 通过 `lan-gateway.manage` capability 读取、配置和订阅需主动启用的本地局域网网关。
+- 调用 `listDockDestinations()` 读取拓展坞公开目录，将返回的一个标识传给 `openDesktopSurface('extensions', { destination: key })`。搜索词留在页面内。宿主只接受目录中存在的单个标识，不允许混用其它导航参数。
 
 ## 安装
 

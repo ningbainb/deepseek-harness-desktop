@@ -1,5 +1,5 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { postLocalSearch } from "./local-search-api.js";
 import styles from './memory.module.css';
 let dialogOpen = false;
@@ -10,6 +10,10 @@ function subscribe(listener) {
 }
 function setDialogOpen(next) {
     if (dialogOpen === next)
+        return;
+    if (next && typeof document !== 'undefined'
+        && Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]'))
+            .some(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden'))
         return;
     dialogOpen = next;
     for (const listener of listeners)
@@ -72,42 +76,113 @@ function KnowledgeResults({ t, workspaceId, query }) {
         return _jsx("p", { className: styles.muted, children: t('search.knowledgeEmpty') });
     return (_jsxs("details", { className: styles.knowledgeGroup, open: true, children: [_jsxs("summary", { children: [t('search.kbSectionTitle'), " \u00B7 ", hits.length] }), _jsx("ul", { className: styles.searchHits, "aria-label": t('search.kbSectionTitle'), children: hits.map(hit => _jsx(KnowledgeExcerpt, { hit: hit, t: t }, hit.id)) })] }));
 }
-export function QuickSearchDialog({ t, onOpenSession }) {
+const noSubscribe = () => () => { };
+const noVersion = () => 0;
+const destinationKeys = {
+    project: 'search.project', session: 'search.session', feature: 'search.feature',
+    draft: 'search.draft', restore: 'search.restore',
+};
+export function QuickSearchDialog({ t, onOpenSession, getWorkspaceSearch }) {
     const open = useSyncExternalStore(subscribe, () => dialogOpen, () => false);
+    if (!open)
+        return null;
+    return _jsx(SearchPanel, { t: t, onOpenSession: onOpenSession, navigation: getWorkspaceSearch?.() });
+}
+function SearchPanel({ t, onOpenSession, navigation }) {
+    const revision = useSyncExternalStore(navigation?.subscribe ?? noSubscribe, navigation?.getSnapshot ?? noVersion);
     const dialog = useRef(null);
     const inputRef = useRef(null);
+    const results = useRef(null);
+    const pending = useRef(false);
+    const selection = useRef(0);
     const [query, setQuery] = useState('');
     const [workspaceId, setWorkspaceId] = useState('');
+    const [drafts, setDrafts] = useState(false);
+    const [openError, setOpenError] = useState(false);
     const [status, setStatus] = useState();
     const [hits, setHits] = useState();
     const [progress, setProgress] = useState('idle');
     const [error, setError] = useState(false);
+    const destinations = useMemo(() => navigation?.find(query, workspaceId, drafts) ?? [], [navigation, query, workspaceId, drafts, revision]);
+    const choices = destinations.filter(choice => choice.kind !== 'session' || !hits?.some(hit => hit.sessionId === choice.id));
     useEffect(() => {
         const node = dialog.current;
-        if (!node)
+        if (!node || node.open)
             return;
-        if (open && !node.open) {
-            node.showModal();
-            inputRef.current?.focus();
+        const previous = document.activeElement;
+        node.showModal();
+        inputRef.current?.focus();
+        return () => {
+            if (previous instanceof HTMLElement && previous.isConnected && document.activeElement === document.body) {
+                previous.focus({ preventScroll: true });
+            }
+        };
+    }, []);
+    function clearResults() {
+        selection.current++;
+        setOpenError(false);
+        setHits(undefined);
+        if (results.current)
+            results.current.scrollTop = 0;
+    }
+    async function choose(item) {
+        if (pending.current)
+            return;
+        const node = dialog.current;
+        const token = selection.current;
+        const active = () => token === selection.current && !!node?.isConnected && node.open && dialogOpen;
+        if (!active())
+            return;
+        pending.current = true;
+        setOpenError(false);
+        try {
+            const opened = await item.open(active);
+            if (!active())
+                return;
+            if (opened)
+                setDialogOpen(false);
+            else
+                setOpenError(true);
         }
-        else if (!open && node.open) {
-            node.close();
+        catch {
+            if (active())
+                setOpenError(true);
         }
-    }, [open]);
+        finally {
+            pending.current = false;
+        }
+    }
+    function navigate(event) {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+            || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
+        const input = event.target === inputRef.current;
+        if (event.key === 'Enter' && input && (drafts || query.trim())) {
+            event.preventDefault();
+            results.current?.querySelector('[data-dsh-quick-result]')?.click();
+            return;
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
+            return;
+        const rows = Array.from(results.current?.querySelectorAll('[data-dsh-quick-result]') ?? []);
+        const index = rows.indexOf(event.target);
+        if (!rows.length || (!input && index < 0))
+            return;
+        event.preventDefault();
+        const next = event.key === 'ArrowDown' ? index + 1 : input ? rows.length - 1 : index - 1;
+        const target = rows[next] ?? inputRef.current;
+        target?.focus();
+    }
     useEffect(() => {
-        if (!open)
-            return;
         const controller = new AbortController();
         void postLocalSearch('status', { workspaceId: workspaceId || undefined }, controller.signal)
             .then(next => { if (!controller.signal.aborted)
             setStatus(next); })
             .catch(() => { });
         return () => controller.abort();
-    }, [open, workspaceId]);
+    }, [workspaceId]);
     useEffect(() => {
-        if (!open)
-            return;
-        const trimmed = query.trim();
+        const trimmed = drafts ? '' : query.trim();
         setHits(undefined);
         setError(false);
         setProgress(trimmed ? 'loading' : 'idle');
@@ -151,15 +226,18 @@ export function QuickSearchDialog({ t, onOpenSession }) {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [open, query, workspaceId]);
-    if (!open)
-        return null;
-    return (_jsxs("dialog", { ref: dialog, className: styles.quickDialog, "data-dsh-quick-search-dialog": "true", "aria-label": t('search.quickOpen'), onClose: () => setDialogOpen(false), onClick: event => {
+    }, [drafts, query, workspaceId]);
+    return (_jsxs("dialog", { ref: dialog, className: styles.quickDialog, "data-dsh-quick-search-dialog": "true", "aria-label": t('search.quickOpen'), onKeyDown: navigate, onClose: () => setDialogOpen(false), onClick: event => {
             if (event.target === event.currentTarget)
                 setDialogOpen(false);
-        }, children: [_jsxs("header", { className: styles.quickHeader, children: [_jsxs("div", { className: styles.quickSearchBox, children: [_jsx(SearchGlyph, {}), _jsx("input", { ref: inputRef, type: "search", value: query, maxLength: 1200, "aria-label": t('search.history'), placeholder: t('search.quickPlaceholder'), onChange: event => setQuery(event.target.value) })] }), _jsx("button", { type: "button", className: styles.button, onClick: () => setDialogOpen(false), children: t('search.close') })] }), _jsxs("div", { className: styles.quickControls, children: [_jsxs("select", { "aria-label": t('settings.workspace'), value: workspaceId, onChange: event => setWorkspaceId(event.target.value), children: [_jsx("option", { value: "", children: t('search.allWorkspaces') }), status?.workspaces.map(ws => _jsx("option", { value: ws.id, children: ws.title }, ws.id))] }), status && (_jsxs("div", { className: styles.searchStatus, children: [_jsx("span", { children: status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25' }), _jsxs("span", { children: [t('search.sessionCount'), " ", status.status.counts.sessions] }), _jsxs("span", { children: [t('search.chunkCount'), " ", status.status.counts.knowledge] })] }))] }), _jsxs("div", { className: styles.quickResults, children: [error && _jsx("p", { className: styles.error, role: "alert", children: t('search.unavailable') }), !query.trim() && _jsx("p", { className: styles.muted, children: t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint') }), query.trim() && (workspaceId
+        }, children: [_jsxs("header", { className: styles.quickHeader, children: [_jsxs("div", { className: styles.quickSearchBox, children: [_jsx(SearchGlyph, {}), _jsx("input", { ref: inputRef, type: "search", value: query, maxLength: 1200, "aria-label": t(drafts ? 'search.drafts' : 'search.history'), placeholder: t(drafts ? 'search.draftPlaceholder' : navigation ? 'search.allPlaceholder' : 'search.quickPlaceholder'), onChange: event => { clearResults(); setQuery(event.target.value); } })] }), _jsx("button", { type: "button", className: styles.button, onClick: () => setDialogOpen(false), children: t('search.close') })] }), _jsxs("div", { className: styles.quickControls, children: [_jsxs("select", { "aria-label": t('settings.workspace'), value: workspaceId, onChange: event => { clearResults(); setWorkspaceId(event.target.value); }, children: [_jsx("option", { value: "", children: t('search.allWorkspaces') }), status?.workspaces.map(ws => _jsx("option", { value: ws.id, children: ws.title }, ws.id))] }), navigation && _jsx("button", { type: "button", className: styles.draftFilter, "data-dsh-quick-drafts": "", "aria-pressed": drafts, onClick: () => {
+                            setDrafts(!drafts);
+                            clearResults();
+                            setQuery('');
+                            inputRef.current?.focus();
+                        }, children: t('search.drafts') }), !drafts && status && (_jsxs("div", { className: styles.searchStatus, children: [_jsx("span", { children: status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25' }), _jsxs("span", { children: [t('search.sessionCount'), " ", status.status.counts.sessions] }), _jsxs("span", { children: [t('search.chunkCount'), " ", status.status.counts.knowledge] })] }))] }), _jsxs("div", { ref: results, className: styles.quickResults, children: [openError && _jsx("p", { className: styles.error, role: "alert", children: t('search.openFailed') }), choices.length > 0 && _jsx("div", { className: styles.destinations, role: "group", "aria-label": t('search.shortcuts'), children: choices.map(item => _jsxs("button", { type: "button", "data-dsh-quick-result": item.kind, className: styles.destination, onClick: () => { void choose(item); }, children: [item.kind !== 'draft' && _jsx("span", { className: styles.destinationLabel, children: t(destinationKeys[item.kind]) }), _jsxs("span", { className: styles.destinationText, children: [_jsx("strong", { children: item.title || t('search.untitled') }), item.detail && item.detail !== item.title && _jsx("small", { children: item.detail })] })] }, item.kind + ':' + item.id)) }), drafts && !choices.length && _jsx("p", { className: styles.muted, role: "status", children: t(query.trim() ? 'search.noMatches' : 'search.emptyDrafts') }), !drafts && error && _jsx("p", { className: styles.error, role: "alert", children: t('search.unavailable') }), !drafts && !choices.length && !query.trim() && _jsx("p", { className: styles.muted, children: t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint') }), !drafts && query.trim() && (workspaceId
                         ? _jsx(KnowledgeResults, { t: t, workspaceId: workspaceId, query: query.trim() }, JSON.stringify([workspaceId, query.trim()]))
-                        : _jsx("p", { className: styles.muted, children: t('search.quickScope') })), progress !== 'idle' && _jsx("p", { className: styles.muted, role: "status", children: t(progress === 'indexing' ? 'search.indexing' : 'settings.loading') }), progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (_jsx("p", { className: styles.muted, role: "status", children: t('search.noMatches') })), hits && hits.length > 0 && (_jsx("ul", { className: styles.searchHits, "aria-label": t('search.history'), children: hits.map(hit => (_jsx("li", { children: _jsxs("button", { type: "button", className: styles.quickHitBtn, onClick: () => {
+                        : !choices.length && _jsx("p", { className: styles.muted, children: t('search.quickScope') })), !drafts && progress !== 'idle' && _jsx("p", { className: styles.muted, role: "status", children: t(progress === 'indexing' ? 'search.indexing' : 'settings.loading') }), !drafts && !choices.length && progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (_jsx("p", { className: styles.muted, role: "status", children: t('search.noMatches') })), !drafts && hits && hits.length > 0 && (_jsx("ul", { className: styles.searchHits, "aria-label": t('search.history'), children: hits.map(hit => (_jsx("li", { children: _jsxs("button", { type: "button", "data-dsh-quick-result": "history", className: styles.quickHitBtn, onClick: () => {
                                     onOpenSession?.(hit.sessionId);
                                     setDialogOpen(false);
                                 }, children: [_jsxs("div", { className: styles.quickHitHead, children: [_jsx("strong", { children: hit.title || hit.sessionId }), _jsxs("span", { className: styles.muted, children: [t('search.turn'), " ", hit.turn] })] }), _jsx("p", { className: styles.quickHitExcerpt, children: hit.excerpt }), _jsx("div", { className: styles.searchStatus, children: hit.reasons.map(reason => (_jsx("span", { children: t(('search.reason.' + reason)) }, reason))) })] }) }, `${hit.sessionId}:${hit.seq}:${hit.excerpt}`))) }))] })] }));

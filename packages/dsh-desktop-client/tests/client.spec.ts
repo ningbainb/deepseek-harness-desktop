@@ -12,6 +12,23 @@ describe('Desktop Client SDK v1', () => {
     expect(DESKTOP_CLIENT_API_VERSION).toBe('1.2.0')
   })
 
+  it('lists only valid search destinations and opens one target without passing search text to Desktop', async () => {
+    const item = { key: 'memory', title: '记忆', english: 'Memory', aliases: '知识库' }
+    const bridge = {
+      getContract: async () => ({ apiVersion: '1.5.0', surface: 'main', capabilities: ['extensions.open'] }),
+      listDockDestinations: vi.fn(async () => [{ ...item, debug: true }, {}, { ...item, key: '#invalid' }, null]),
+      openExtensionDock: vi.fn(async () => ({ opened: true })),
+    }
+    const client = createDesktopClient({ globalObject: { dshDesktop: bridge } })
+    expect(await client.listDockDestinations()).toEqual([item])
+    expect(bridge.listDockDestinations).toHaveBeenCalledWith()
+    expect(await client.openDesktopSurface('extensions', { destination: item.key })).toBe(true)
+    expect(bridge.openExtensionDock).toHaveBeenCalledExactlyOnceWith({ destination: 'memory' })
+    await expect(client.openDesktopSurface('extensions', { destination: 'memory', tab: 'skills' })).rejects.toThrow()
+    await expect(client.openDesktopSurface('extensions', { destination: '#invalid' })).rejects.toThrow()
+    expect(bridge.openExtensionDock).toHaveBeenCalledTimes(1)
+  })
+
   it('is a quiet unavailable facade in ordinary DSH web', async () => {
     const client = createDesktopClient({ globalObject: {} })
     expect(await client.getDesktopInfo()).toEqual({ available: false, reason: 'unavailable' })
@@ -19,6 +36,7 @@ describe('Desktop Client SDK v1', () => {
     expect(await client.getRuntimeStatus()).toEqual({ available: false, reason: 'unavailable' })
     expect(await client.showNotification({ category: 'task', id: 'task:ordinary-web', title: 'Done', body: 'No desktop' })).toEqual({ available: false, reason: 'unavailable' })
     expect(await client.openDesktopSurface('extensions')).toBe(false)
+    expect(await client.listDockDestinations()).toEqual([])
     expect(await client.getDockEntryState()).toEqual({ available: false, reason: 'unavailable' })
     expect(await client.dismissDockNudge('close')).toBe(false)
     expect(await client.openWorkspaceFile({ root: '/workspace', path: 'README.md' })).toEqual({ available: false, reason: 'unavailable' })

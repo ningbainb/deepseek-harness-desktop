@@ -12,6 +12,7 @@ Owner-isolated local memory for DeepSeek Harness. Each principal has a separate 
 - Models search for L1 summaries, request one L2 record by ID and version, or suggest a memory. Confirm suggestions as new items or replacements within the same scope. Repeated suggestions coalesce and duplicate content is reported.
 - Access memory through Personal preferences / Memory in the Dock, without a main conversation button. The memory page retains recently prepared context, match reasons, editing, deletion and session-only ignoring; collapsing preserves editing drafts. Tags, pinning and expiry expand on demand.
 - Open **Memory and knowledge** to inspect the local index, select workspace sources, search owned conversation history, or ask for a pending observation from a completed turn.
+- Press Ctrl+K to search history. Select a workspace to include its knowledge sources. On Desktop the same search also opens projects, conversations and Dock features. Use the arrow keys and Enter to select a result. The Drafts filter works locally on project and conversation names and never submits a history or knowledge search.
 
 ## Install
 

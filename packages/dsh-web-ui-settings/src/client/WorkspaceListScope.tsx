@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from './settings-sdk-adapter.ts'
-import { recentProjects, RECENT_PROJECT_LIMIT } from './project-list.ts'
+import { protectedProjects, recentProjects, RECENT_PROJECT_LIMIT } from './project-list.ts'
 import css from './desktop-interactions.module.css'
 
 type ScopeProps = PropsLocale<'desktop-project'> & PropsRuntime<'sidebar.workspaces.header.action'>
@@ -25,16 +25,10 @@ export function WorkspaceListScope({ useWorkspaces, useSessions, useSessionStatu
     const area = button.current?.closest('[data-slot="sidebar.workspaces"]')?.querySelector('[data-sidebar-list-area]')
     if (!area || !enabled) return
     const visible = new Set(recentProjects(registry, catalog).map(row => row.workspaceId))
-    const pinned = new Set(registry.pinnedSessionIds)
-    const needsAttention = (id: typeof catalog.ids[number]) => {
-      const status = statuses.get(id)
-      return status?.pendingInteraction || (status?.running ?? catalog.byId[id]?.running)
-    }
+    const protectedIds = protectedProjects(registry, catalog, statuses)
     const fold = new Set<string>()
     for (const project of registry.items) {
-      if (!visible.has(project.workspaceId) && !project.sessionIds?.some(id =>
-        pinned.has(id) || catalog.byId[id]?.retainedBy.mainView || needsAttention(id)
-        || catalog.projectionsBySession[id]?.values.subagentCatalog?.some(child => needsAttention(child.id)))) {
+      if (!visible.has(project.workspaceId) && !protectedIds.has(project.workspaceId)) {
         fold.add('workspace:' + project.workspaceId)
       }
     }

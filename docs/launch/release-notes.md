@@ -4,9 +4,11 @@
 
 ### 本次亮点
 
-- **bai 中转站 Windows 系统代理支持** 修复开启 Windows 系统代理（未开 TUN、未设置代理环境变量）时浏览器验证通过但桌面端直连超时的登录失败。运行时动态遵循系统 HTTP/HTTPS 代理并保留回环与绕过规则，开关代理无需重启。
-- **一键登录错误原因透出** 浏览器回调失败时不再统一显示「连接未完成」。回调页、设置卡片和登录弹窗按安全错误码提示网络/代理不可达、Key 被拒、限流、无可用模型或本地写入失败，并仅记录不含 Key 的诊断元数据。
-- **严格离线模式前置识别** 隐私护盾开启严格离线模式且未放行 `api.1521003.xyz` 时，明确提示关闭严格离线模式或添加允许域名，避免合成 204 响应导致模糊报错。
+- **用一个快捷键找项目、对话和功能。** 按 Ctrl+K，输入项目名、文件夹路径、对话标题或功能名，用方向键选择，按回车打开。
+- **从草稿箱接着写。** 在 Ctrl+K 里点「草稿箱」，按项目或会话名称筛选。打开一行就能继续编辑原来的消息，重启后也能找回已保存的文字草稿。
+- **从历史消息试另一种思路。** 在发过的问题旁创建分支，或从已完成的回答继续。原对话保留，问题不会自动重发。
+- **单独查看闲置项目。** 「选择工作区」会把 30 天没有活动的项目归组。当前项目、置顶或仍有任务在处理的项目会保留，文件位置不变。
+- **回到上次停下的地方。** 在空白页或 Ctrl+K 里点「恢复上次工作」，回到上次查看的项目、对话和页签。
 
 #### 8.0.3 修复回顾
 
@@ -79,7 +81,10 @@
 - **切换性价比模式，查看实际用量与缓存** 在空白会话切换性价比模式后下一条请求即刻生效；底部用量卡片与悬停明细可查看消费、Token 及缓存命中/写入。
 - **运行中随时插话或排队** 空闲时直接发送；Agent 运行中可把补充要求插入后续步骤，或排入下一轮自动执行，也可随时停止检查队列。
 - **处理待确认事项后回到原会话** 当前工作区有其他会话等你处理时，点击会话上方的「待确认」。多条请求可用方向键选择，按 Esc 关闭。处理完点击「返回原会话」，接着编辑草稿。
-- **暂存旁问，保留办公草稿** 侧栏会标记有草稿的会话。在空白新会话点「继续草稿」，回到当前工作区上次编辑的会话。旁问关闭后在本窗口保留 20 分钟，可随时清空。办公模板追加到已有草稿前会先请你确认。
+- **打开草稿箱，回到原对话接着写** 按 Ctrl+K 打开「草稿箱」，按项目或会话名找回文字草稿。侧栏会标记草稿，空白页的「继续草稿」优先打开当前工作区的草稿。旁问关闭后在本窗口保留 20 分钟，可随时清空。办公模板追加前会先请你确认。
+- **单独查看闲置项目** 「选择工作区」会把 30 天没有活动的项目归入「闲置项目」。当前项目、置顶会话所在的项目，以及有任务运行或等待确认的项目会保留。分组不会移动文件或归档会话。
+- **恢复上次工作** 在空白页或 Ctrl+K 搜索框下点「恢复上次工作」，回到上次查看的项目、对话和页签。后台任务的更新时间不会改变你的浏览顺序。
+- **从历史消息创建分支** 在已发送的问题旁点「从这条消息创建分支」，或从已完成的回复继续。原会话保留，新分支不会自动重发问题，也不会撤销已发生的文件改动。
 - **主任务旁独立提问（/side 与 /btw）** 从输入栏旁问菜单或指令发起 /side 多轮旁问、/btw 单次快问，只读可见上下文而不打断主任务执行。
 - **选中文字直接「问这段」** 选中任意消息片段点击「问这段」，可在桌面输入框旁或手机底部面板补充追问、移除引用并随时返回主对话。
 - **专业模式 / 办公模式与八款办公连接器** 侧边栏一键切换专业模式与办公模式；办公模式可连接飞书、钉钉、企微等八款办公应用，工具栏按模式精简显示。
@@ -97,7 +102,7 @@
 
 #### 资料、产物与文件恢复
 
-- **Ctrl+K 全局搜索对话、文档与记忆** 按 Ctrl+K（macOS 用 Cmd+K）秒搜历史对话、项目文档与可访问记忆，支持中英文及代码标识符并一键跳回来源。
+- **Ctrl+K 搜索项目、对话和功能** 输入项目名、路径、对话标题或功能名，用方向键选择，按回车打开。也可以搜索中英文和代码标识符，查找历史消息、项目文档和可访问的记忆。macOS 使用 Cmd+K。
 - **自主可控的项目知识库** 从工作区文件列表勾选需要纳入知识库的资料，检索按工作区与权限隔离，支持随时审查或移除已收录内容。
 - **拖入 Office / PDF 直读与网页提取** 拖入 Word、Excel、PPT 或 PDF 可按章节、工作表或页码提取；办公模式支持逐次确认转写最多 4 页扫描 PDF，并可授权读取公开网页。
 - **工作区检查点：差异对比与安全还原** 每轮文件修改自动生成独立检查点（不污染项目 Git 历史），支持分栏差异对比、单文件或整轮预览还原及撤销恢复。
@@ -168,11 +173,13 @@
 
 ### 验证
 
-Windows 升级验收覆盖从已安装的 8.0.3 客户端下载候选版本、安装、重启和读取原有会话与 SSH 主机。新增单元测试覆盖 Windows 注册表系统代理解析、旁路规则、TTL 热刷新、隐私护盾组合以及一键登录安全错误码透出，并通过隔离环境下的 bai 端到端登录验收。
+Windows 本地测试使用两个隔离工作区和模拟模型。实际重启应用后可找回两份文字草稿。从旧问题创建分支只新增一条会话，原有回复与草稿保留，未触发新的模型对话。模拟 31 天无活动后，分组前后的项目登记文件逐字节一致。
 
 正式发布须通过 Windows x64、macOS arm64 和 Linux x64 的原生构建、启动检查与发布资产校验。可在[三端发布工作流](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml)查看各平台记录。
 
 ### 下载与校验
+
+本文介绍当前社区预览构建。以下渠道用于正式发布，已发布的同版本安装包可能与本次预览不同。
 
 - **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 8.0.4 安装包。无需先卸载。
 - **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。本次 Linux 提供 x64 deb 包。
@@ -181,7 +188,7 @@ Windows 升级验收覆盖从已安装的 8.0.3 客户端下载候选版本、�
 
 ### 说明
 
-桌面版 8.0.4 使用官方 DSH 候选内核 `0.3.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+本次 8.0.4 社区预览使用官方 DSH 内核 `0.4.0-alpha.1`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
 
 启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
@@ -189,9 +196,11 @@ Windows 升级验收覆盖从已安装的 8.0.3 客户端下载候选版本、�
 
 ### Highlights
 
-- **Windows system proxy support for bai relay** Fixed one-click sign-in failures on Windows when using a system HTTP/HTTPS proxy without TUN mode or proxy environment variables. The Runtime dynamically follows the active system proxy while respecting loopback and bypass rules, without needing a restart when toggled.
-- **Actionable sign-in error codes** Browser callback failures now surface closed-set, secret-free error codes on the callback page, Settings card, and sign-in dialog (network/proxy unreachable, rejected key, rate limit, no models, local storage errors) and log only sanitized diagnostic metadata.
-- **Strict offline mode detection** When Privacy Shield strict offline mode is enabled without allowing `api.1521003.xyz`, bai onboarding reports `offline-mode` directly instead of failing with a vague parse error on a synthetic HTTP 204 response.
+- **Find projects, chats and features in one place.** Press Ctrl+K or Cmd+K on macOS, enter a project name, folder path, conversation title or feature, then use the arrow keys and Enter to open it.
+- **Keep writing in Drafts.** Choose Drafts in quick search, filter by project or chat name and open the original editor. Saved text drafts survive a restart.
+- **Try another approach.** Branch from a sent question or a completed answer. The original conversation stays intact and the question is never resent automatically.
+- **See inactive projects together.** The workspace picker groups projects with no activity for 30 days. Current projects and those with pinned conversations, running tasks or pending requests stay active. Files stay in their original folders.
+- **Return to your last task.** Use the resume action in a blank chat or quick search to return to the project, conversation and tab you last viewed.
 
 #### Fixes in 8.0.3
 
@@ -264,7 +273,10 @@ The following sections recap the 8.0 feature set.
 - **Switch Value Mode and inspect usage & cache** Switch Value Mode in a blank chat so the next turn follows the preset. Inspect spend, tokens, and cache read/write breakdowns in usage surfaces.
 - **Steer a running task or queue the next one** Send immediately when idle. While an agent works, add guidance to its next step or queue a separate turn, and inspect the queue anytime.
 - **Return to your draft after a review** Choose Needs review above a conversation to open a waiting chat in the same workspace. Use the arrow keys to choose from several chats or Esc to dismiss the list. Choose Back to chat to continue editing.
-- **Keep an unsent question or office draft** Look for Draft in the sidebar or choose Resume draft in a blank chat to reopen the last draft in this workspace. Side questions stay in this window for 20 minutes after you close them. You can clear them at any time. Office templates ask before adding text to your draft.
+- **Find an unfinished message in Drafts** Press Ctrl+K and choose Drafts to find a text draft by project or conversation. Look for Draft in the sidebar or choose Resume draft for this workspace. Side questions stay in this window for 20 minutes after closing and can be cleared at any time. Office templates ask before appending.
+- **Find inactive projects** In the workspace picker, select Inactive to see projects with no activity for 30 days. Current projects and those with pinned chats, running tasks or pending requests stay active. Grouping leaves files and conversations in place.
+- **Resume previous work** Select Resume previous work in a blank conversation or press Ctrl+K and choose Resume work. This reopens the previous project, chat and tab. Background updates do not change your viewing order.
+- **Branch from a message** Select Branch from this message next to a sent prompt or branch from a completed reply. The original chat stays intact. Branching does not resend the prompt or undo file changes.
 - **Ask alongside a running task (/side & /btw)** Use the composer aside menu or /side and /btw for quick side questions using visible chat context without interrupting the main task.
 - **Ask about selected text** Select text in any message and choose Ask about this to refine your follow-up beside the desktop composer or in the mobile sheet.
 - **Pro / Office modes & office app connectors** Switch between Pro and Office modes in the sidebar; connect Feishu and seven other office apps in Office mode while keeping the composer focused.
@@ -282,7 +294,7 @@ The following sections recap the 8.0 feature set.
 
 #### Knowledge, Artifacts & Recovery
 
-- **Ctrl+K global search across chats & docs** Press Ctrl+K (Cmd+K on macOS) to search chat history, project docs and memories in Chinese, English or code symbols and jump straight to the source.
+- **Ctrl+K for projects, conversations and features** Find a project by name or path, a conversation by title or a feature by name. Use the arrow keys and Enter to open it. Search history, documents and accessible memories with Chinese, English or code identifiers. On macOS use Cmd+K.
 - **User-controlled project knowledge sources** Select workspace files to index into project knowledge with workspace and permission scoping, plus full review and removal controls.
 - **Drop-in Office / PDF reading & web extraction** Drop Word, Excel, PowerPoint or PDF files to read sections, sheets or pages; transcribe up to four scanned PDF pages in Office mode after approval, or approve public web reads.
 - **Workspace checkpoints & safe restore** Every edited turn captures an isolated checkpoint without polluting Git history; preview side-by-side diffs, restore a file or whole turn, and undo restores.
@@ -353,11 +365,13 @@ The following sections recap the 8.0 feature set.
 
 ### Verification
 
-Windows acceptance covers the installed 8.0.3 client downloading and installing the candidate, then opening the existing sessions and SSH host after restart. Unit tests cover Windows registry proxy parsing, bypass rules, TTL hot refresh, Privacy Shield composition, and secret-free sign-in error codes, alongside isolated bai end-to-end onboarding verification.
+Windows tests used two isolated workspaces and a local model fixture. Both text drafts survived an application restart. Branching from a historical prompt created one new conversation, kept the original replies and draft, and triggered no new model turn. After simulating 31 days of inactivity, the workspace registry remained byte-for-byte identical.
 
 Publication requires native builds, launch checks and release asset verification for Windows x64, macOS arm64 and Linux x64. See the [three-platform release workflow](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for each platform's results.
 
 ### Download and verification
+
+These notes cover the current community preview. The channels below distribute public releases. Existing downloads with the same version number may differ from this preview.
 
 - **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 8.0.4 installer in the original folder without uninstalling first.
 - **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. The Linux download is an x64 deb package.
@@ -366,6 +380,6 @@ Publication requires native builds, launch checks and release asset verification
 
 ### Notice
 
-Desktop 8.0.4 uses the official DSH release candidate `0.3.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+This community preview of Desktop 8.0.4 uses the official DSH kernel `0.4.0-alpha.1` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
 
 With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

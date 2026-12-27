@@ -11,6 +11,13 @@ export type DesktopSurfaceOpenOptions = Readonly<{
     setting?: DesktopDockSetting;
     tab?: DesktopDockTab;
     plugin?: string;
+    destination?: string;
+}>;
+export type DesktopDockDestination = Readonly<{
+    key: string;
+    title: string;
+    english: string;
+    aliases: string;
 }>;
 export type DesktopAvailability = {
     available: false;
@@ -133,6 +140,7 @@ export type DesktopClient = Readonly<{
     subscribeDeepLinks: (handler: (link: string) => void) => Unsubscribe;
     openDesktopSurface: (surface: DesktopSurface, options?: DesktopSurfaceOpenOptions) => Promise<boolean>;
     getDockEntryState: () => Promise<DockEntryState>;
+    listDockDestinations: () => Promise<readonly DesktopDockDestination[]>;
     dismissDockNudge: (reason: DockDismissReason) => Promise<boolean>;
     openWorkspaceFile: (request: WorkspaceFileOpenRequest) => Promise<WorkspaceFileOpenResult>;
     /**
@@ -161,6 +169,7 @@ export declare const showNotification: (request: DesktopNotificationRequest) => 
 export declare const subscribeDeepLinks: (handler: (link: string) => void) => Unsubscribe;
 export declare const openDesktopSurface: (surface: DesktopSurface, options?: DesktopSurfaceOpenOptions) => Promise<boolean>;
 export declare const getDockEntryState: () => Promise<DockEntryState>;
+export declare const listDockDestinations: () => Promise<readonly DesktopDockDestination[]>;
 export declare const dismissDockNudge: (reason: DockDismissReason) => Promise<boolean>;
 export declare const openWorkspaceFile: (request: WorkspaceFileOpenRequest) => Promise<WorkspaceFileOpenResult>;
 export declare const requestPluginInstall: (request: {

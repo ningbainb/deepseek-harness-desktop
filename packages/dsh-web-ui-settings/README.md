@@ -34,6 +34,13 @@ While editing a native directory path, delayed composer autofocus cannot cancel 
 
 The docked native file-preview toolbar reserves space for the retained terminal/browser workbench controls, keeping both sets of actions directly accessible. Native fullscreen controls keep their own layout.
 
+## Pick up a conversation
+
+- Search by project name, folder or conversation title with Ctrl+K. The workspace picker groups projects inactive for 30 days. Current, pinned, running and pending work stays out of that group. Opening an item uses the existing folder and session.
+- Choose Drafts to return to an unsent message. Only session and project names appear. The editor owns the text and attachments. Text can survive a restart while temporary attachments and side chats cannot.
+- Resume previous work reopens the last conversation you viewed, including its saved view and draft. Up to 64 recent session and workspace identifiers, environment identifiers and visit times are kept locally. Empty sessions without a draft are skipped. Moving, archiving or removing a target can make it unavailable.
+- Use Branch from this message next to a sent prompt to keep the conversation through that prompt and continue separately. The original and its later replies stay in place. No prompt is resent. Completed replies retain the built-in branch action.
+
 ## Composer
 
 In 5.6.0, **Send options** beside the composer sends the current draft through the native input controller, including its ordered attachments. **Send now** starts an idle session. During a run, **Queue for next turn** leaves the draft with the Host inbox, and **Steer current task** delivers it at the next step boundary. To stop work, use the native Stop button, review the queue, then send a fresh draft once the Host shows the intended state. **Interrupt and prioritize** is unavailable because the SDK cannot atomically cancel and admit a priority replacement.

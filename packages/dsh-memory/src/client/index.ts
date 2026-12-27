@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { normalizeMemoryConfig, type MemoryConfig } from '../core/config.ts'
 import { MEMORY_SETTINGS_NAMESPACE } from '../core/schema.ts'
 import { MemorySettingsCard } from './MemorySettingsCard.tsx'
-import { QuickSearchDialog, openQuickSearch, toggleQuickSearch } from './QuickSearchDialog.tsx'
+import { QuickSearchDialog, openQuickSearch, toggleQuickSearch, type WorkspaceSearch } from './QuickSearchDialog.tsx'
 import { FilesTreeKnowledgeButton, WorkspaceKnowledgeCount, WorkspaceKnowledgeSection } from './WorkspaceKnowledgeSection.tsx'
 import { TurnReuseEvidence } from './TurnReuseEvidence.tsx'
 import { en, zh, type MemoryLocaleKey } from './locales.ts'
@@ -99,6 +99,7 @@ export function apply(ctx: ClientContext): void {
       locale: 'memory',
       inject: () => ({
         onOpenSession: ctx.get('uiWorkspace' as never, false) ? openSession : undefined,
+        getWorkspaceSearch: () => ctx.get('workspaceQuickSearch' as never, false) as WorkspaceSearch | undefined,
       }),
     }, QuickSearchDialog))
     scope.slots.inject('conversation.session.panel.section', () => scope.slots.register({
@@ -141,7 +142,7 @@ export function apply(ctx: ClientContext): void {
   if (typeof window !== 'undefined') {
     ctx.effect(() => {
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.defaultPrevented || event.altKey || event.shiftKey) return
+        if (event.defaultPrevented || event.altKey || event.shiftKey || event.repeat || event.isComposing) return
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
           event.preventDefault()
           toggleQuickSearch()

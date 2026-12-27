@@ -1,0 +1,20 @@
+.action {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: calc(28px + var(--dsh-content-font-delta, 0px));
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+.action svg {
+  width: calc(15px + var(--dsh-content-font-delta, 0px));
+  height: auto;
+}
+.action:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+.action[aria-disabled] { cursor: default; opacity: .5; }
+.status { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }

@@ -13,6 +13,7 @@ English | [中文](README.zh.md)
 - Exposes the narrow `extensions.open` surface plus the bounded first-three-launch Dock hint state; it never grants extension management authority to the main page.
 - Opens a workspace-relative file through the Desktop validator and the platform default application.
 - Reads, configures, and subscribes to the opt-in local LAN gateway through the `lan-gateway.manage` capability.
+- Use `listDockDestinations()` to read the public Dock directory and pass one returned key to `openDesktopSurface('extensions', { destination: key })`. Search terms stay in the renderer. The host accepts only a listed key, with no additional navigation options.
 
 ## Install
 

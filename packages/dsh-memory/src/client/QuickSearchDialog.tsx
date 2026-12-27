@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { postLocalSearch, type IndexStatus, type KnowledgeMatch, type SessionMatch } from './local-search-api.ts'
 import type { MemoryLocaleKey } from './locales.ts'
 import styles from './memory.module.css'
@@ -15,6 +15,9 @@ function subscribe(listener: () => void): () => void {
 
 function setDialogOpen(next: boolean): void {
   if (dialogOpen === next) return
+  if (next && typeof document !== 'undefined'
+    && Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]'))
+      .some(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')) return
   dialogOpen = next
   for (const listener of listeners) listener()
 }
@@ -97,43 +100,130 @@ function KnowledgeResults({ t, workspaceId, query }: { t: Translate; workspaceId
   )
 }
 
-export function QuickSearchDialog({ t, onOpenSession }: {
+type Destination = {
+  kind: 'project' | 'session' | 'feature' | 'draft' | 'restore'
+  id: string
+  title: string
+  detail: string
+  open(active: () => boolean): Promise<boolean>
+}
+
+/** Optional Cordis service. The memory plugin still works without the desktop workspace UI. */
+export interface WorkspaceSearch {
+  find(query: string, workspaceId: string, draftsOnly: boolean): Destination[]
+  getSnapshot(): number
+  subscribe(listener: () => void): () => void
+}
+
+const noSubscribe = () => () => {}
+const noVersion = () => 0
+const destinationKeys = {
+  project: 'search.project', session: 'search.session', feature: 'search.feature',
+  draft: 'search.draft', restore: 'search.restore',
+} as const
+
+export function QuickSearchDialog({ t, onOpenSession, getWorkspaceSearch }: {
   t: Translate
   onOpenSession?: (sessionId: string) => void
+  getWorkspaceSearch?: () => WorkspaceSearch | undefined
 }) {
   const open = useSyncExternalStore(subscribe, () => dialogOpen, () => false)
+  if (!open) return null
+  return <SearchPanel t={t} onOpenSession={onOpenSession} navigation={getWorkspaceSearch?.()} />
+}
+
+function SearchPanel({ t, onOpenSession, navigation }: {
+  t: Translate
+  onOpenSession?: (sessionId: string) => void
+  navigation?: WorkspaceSearch
+}) {
+  const revision = useSyncExternalStore(navigation?.subscribe ?? noSubscribe, navigation?.getSnapshot ?? noVersion)
   const dialog = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const results = useRef<HTMLDivElement>(null)
+  const pending = useRef(false)
+  const selection = useRef(0)
   const [query, setQuery] = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
+  const [drafts, setDrafts] = useState(false)
+  const [openError, setOpenError] = useState(false)
   const [status, setStatus] = useState<IndexStatus>()
   const [hits, setHits] = useState<SessionMatch[]>()
   const [progress, setProgress] = useState<'idle' | 'loading' | 'indexing'>('idle')
   const [error, setError] = useState(false)
+  const destinations = useMemo(() => navigation?.find(query, workspaceId, drafts) ?? [],
+    [navigation, query, workspaceId, drafts, revision])
+  const choices = destinations.filter(choice => choice.kind !== 'session' || !hits?.some(hit => hit.sessionId === choice.id))
 
   useEffect(() => {
     const node = dialog.current
-    if (!node) return
-    if (open && !node.open) {
-      node.showModal()
-      inputRef.current?.focus()
-    } else if (!open && node.open) {
-      node.close()
+    if (!node || node.open) return
+    const previous = document.activeElement
+    node.showModal()
+    inputRef.current?.focus()
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected && document.activeElement === document.body) {
+        previous.focus({ preventScroll: true })
+      }
     }
-  }, [open])
+  }, [])
+
+  function clearResults() {
+    selection.current++
+    setOpenError(false)
+    setHits(undefined)
+    if (results.current) results.current.scrollTop = 0
+  }
+
+  async function choose(item: Destination) {
+    if (pending.current) return
+    const node = dialog.current
+    const token = selection.current
+    const active = () => token === selection.current && !!node?.isConnected && node.open && dialogOpen
+    if (!active()) return
+    pending.current = true
+    setOpenError(false)
+    try {
+      const opened = await item.open(active)
+      if (!active()) return
+      if (opened) setDialogOpen(false)
+      else setOpenError(true)
+    } catch {
+      if (active()) setOpenError(true)
+    } finally {
+      pending.current = false
+    }
+  }
+
+  function navigate(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const input = event.target === inputRef.current
+    if (event.key === 'Enter' && input && (drafts || query.trim())) {
+      event.preventDefault()
+      results.current?.querySelector<HTMLButtonElement>('[data-dsh-quick-result]')?.click()
+      return
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const rows = Array.from(results.current?.querySelectorAll<HTMLButtonElement>('[data-dsh-quick-result]') ?? [])
+    const index = rows.indexOf(event.target as HTMLButtonElement)
+    if (!rows.length || (!input && index < 0)) return
+    event.preventDefault()
+    const next = event.key === 'ArrowDown' ? index + 1 : input ? rows.length - 1 : index - 1
+    const target = rows[next] ?? inputRef.current
+    target?.focus()
+  }
 
   useEffect(() => {
-    if (!open) return
     const controller = new AbortController()
     void postLocalSearch<IndexStatus>('status', { workspaceId: workspaceId || undefined }, controller.signal)
       .then(next => { if (!controller.signal.aborted) setStatus(next) })
       .catch(() => {})
     return () => controller.abort()
-  }, [open, workspaceId])
+  }, [workspaceId])
 
   useEffect(() => {
-    if (!open) return
-    const trimmed = query.trim()
+    const trimmed = drafts ? '' : query.trim()
     setHits(undefined)
     setError(false)
     setProgress(trimmed ? 'loading' : 'idle')
@@ -171,9 +261,7 @@ export function QuickSearchDialog({ t, onOpenSession }: {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [open, query, workspaceId])
-
-  if (!open) return null
+  }, [drafts, query, workspaceId])
 
   return (
     <dialog
@@ -181,6 +269,7 @@ export function QuickSearchDialog({ t, onOpenSession }: {
       className={styles.quickDialog}
       data-dsh-quick-search-dialog="true"
       aria-label={t('search.quickOpen')}
+      onKeyDown={navigate}
       onClose={() => setDialogOpen(false)}
       onClick={event => {
         if (event.target === event.currentTarget) setDialogOpen(false)
@@ -194,9 +283,9 @@ export function QuickSearchDialog({ t, onOpenSession }: {
             type="search"
             value={query}
             maxLength={1200}
-            aria-label={t('search.history')}
-            placeholder={t('search.quickPlaceholder')}
-            onChange={event => setQuery(event.target.value)}
+            aria-label={t(drafts ? 'search.drafts' : 'search.history')}
+            placeholder={t(drafts ? 'search.draftPlaceholder' : navigation ? 'search.allPlaceholder' : 'search.quickPlaceholder')}
+            onChange={event => { clearResults(); setQuery(event.target.value) }}
           />
         </div>
         <button type="button" className={styles.button} onClick={() => setDialogOpen(false)}>
@@ -207,12 +296,19 @@ export function QuickSearchDialog({ t, onOpenSession }: {
         <select
           aria-label={t('settings.workspace')}
           value={workspaceId}
-          onChange={event => setWorkspaceId(event.target.value)}
+          onChange={event => { clearResults(); setWorkspaceId(event.target.value) }}
         >
           <option value="">{t('search.allWorkspaces')}</option>
           {status?.workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.title}</option>)}
         </select>
-        {status && (
+        {navigation && <button type="button" className={styles.draftFilter} data-dsh-quick-drafts=""
+          aria-pressed={drafts} onClick={() => {
+            setDrafts(!drafts)
+            clearResults()
+            setQuery('')
+            inputRef.current?.focus()
+          }}>{t('search.drafts')}</button>}
+        {!drafts && status && (
           <div className={styles.searchStatus}>
             <span>{status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25'}</span>
             <span>{t('search.sessionCount')} {status.status.counts.sessions}</span>
@@ -220,22 +316,36 @@ export function QuickSearchDialog({ t, onOpenSession }: {
           </div>
         )}
       </div>
-      <div className={styles.quickResults}>
-        {error && <p className={styles.error} role="alert">{t('search.unavailable')}</p>}
-        {!query.trim() && <p className={styles.muted}>{t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint')}</p>}
-        {query.trim() && (workspaceId
+      <div ref={results} className={styles.quickResults}>
+        {openError && <p className={styles.error} role="alert">{t('search.openFailed')}</p>}
+        {choices.length > 0 && <div className={styles.destinations} role="group" aria-label={t('search.shortcuts')}>
+          {choices.map(item => <button type="button" key={item.kind + ':' + item.id}
+            data-dsh-quick-result={item.kind} className={styles.destination}
+            onClick={() => { void choose(item) }}>
+            {item.kind !== 'draft' && <span className={styles.destinationLabel}>{t(destinationKeys[item.kind])}</span>}
+            <span className={styles.destinationText}>
+              <strong>{item.title || t('search.untitled')}</strong>
+              {item.detail && item.detail !== item.title && <small>{item.detail}</small>}
+            </span>
+          </button>)}
+        </div>}
+        {drafts && !choices.length && <p className={styles.muted} role="status">{t(query.trim() ? 'search.noMatches' : 'search.emptyDrafts')}</p>}
+        {!drafts && error && <p className={styles.error} role="alert">{t('search.unavailable')}</p>}
+        {!drafts && !choices.length && !query.trim() && <p className={styles.muted}>{t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint')}</p>}
+        {!drafts && query.trim() && (workspaceId
           ? <KnowledgeResults key={JSON.stringify([workspaceId, query.trim()])} t={t} workspaceId={workspaceId} query={query.trim()} />
-          : <p className={styles.muted}>{t('search.quickScope')}</p>)}
-        {progress !== 'idle' && <p className={styles.muted} role="status">{t(progress === 'indexing' ? 'search.indexing' : 'settings.loading')}</p>}
-        {progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (
+          : !choices.length && <p className={styles.muted}>{t('search.quickScope')}</p>)}
+        {!drafts && progress !== 'idle' && <p className={styles.muted} role="status">{t(progress === 'indexing' ? 'search.indexing' : 'settings.loading')}</p>}
+        {!drafts && !choices.length && progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (
           <p className={styles.muted} role="status">{t('search.noMatches')}</p>
         )}
-        {hits && hits.length > 0 && (
+        {!drafts && hits && hits.length > 0 && (
           <ul className={styles.searchHits} aria-label={t('search.history')}>
             {hits.map(hit => (
               <li key={`${hit.sessionId}:${hit.seq}:${hit.excerpt}`}>
                 <button
                   type="button"
+                  data-dsh-quick-result="history"
                   className={styles.quickHitBtn}
                   onClick={() => {
                     onOpenSession?.(hit.sessionId)

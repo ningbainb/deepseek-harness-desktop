@@ -1,4 +1,5 @@
 import { createExtensionOperationQueue } from './extension-operation-queue.mjs'
+import { dockSearchEntries } from './dock-search.mjs'
 import { bindWorkbenchSuite, workbenchText } from './workbench-suite.mjs'
 import { presetExportFailureMessage } from './preset-export-view.mjs'
 import {
@@ -1739,43 +1740,7 @@ for (const button of document.querySelectorAll('[data-open-dock-tab], [data-open
     })
   })
 }
-const searchEntries = [
-  ['社区工作包', '工作包 场景工作包 开发者 办公 学习研究 内容创作 发布前变更审阅 费用明细核对 来源证据笔记 可发布内容审稿 操作剧本 小应用 模板 场景', 'work-packs-tab'],
-  ['本机成长中心', '成长 成长中心 本机成长概览 成长报告 复盘 记忆复盘 任务复盘 技能草案 30天 趋势 失败归因', 'personal-prompt-tab', 'personal-prompt'],
-  ['皮肤与壁纸', '外观 试穿 配色 背景 Wallpaper 主题 15套皮肤 赛博 二次元', 'skins-page-tab'],
-  ['模型与能力', '模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 聚合中转 Model Relay Claude GPT Gemini DeepSeek 一键接入 一键登录 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
-  ['用量与余额', '统计 token 额度 套餐 费用 供应商 缓存命中 消费 省流 对话缓存 重复操作防护 死循环 效率 委派费用', 'usage-tab'],
-  ['会话管理', '聊天历史 搜索 归档 恢复 清理 检查点 导出 回放', 'sessions-tab'],
-  ['共享浏览器', '独立组件 下载 取消 重试 浏览器权限 网页抓取', 'shared-browser-tab'],
-  ['ningbaiuse', '智能操控 Smart Control Browser Use Computer Use 浏览器 电脑 Playwright Cua 网页操控 填表', 'control-page-tab'],
-  ['Windows 桌面操控', 'Windows-MCP Win Control 桌面自动化 截屏 工具门控 窗口操控', 'win-control-tab'],
-  ['nbfast', 'fastops fast-ops Fast Ops 省 Token 省token 批量操作 Token-Efficient Batch Toolkit 批量读取 搜索 CAS 编辑 表格 结果缓存 仓库地图 代码大纲', 'fast-ops-tab'],
-  ['IM 远程通道中心', 'IM Hub 飞书 钉钉 企业微信 企微 Webhook 双端审批 通知 手机远程', 'im-hub-tab'],
-  ['团队功能开关', 'Agent Team 协作 多智能体 团队', 'agent-team-tab'],
-  ['任务看板', '任务 管理 进度 Task Board Kanban 定时 自动化 工作流 自动工作流 主动工作流 文件监听 网页监控 联动触发 验收 复盘 Pilot', 'task-board-tool'],
-  ['SSH 远程开发', '服务器 连接 终端 Remote 主机 OpenSSH', 'ssh-tool'],
-  ['模型高级 (Value Mode)', '模型协作 性价比模式 Value Mode 主控 执行模型 成本 策略 提示词定制', 'value-mode-tab'],
-  ['回复偏好', '个人偏好 Prompt 提示词 全局 工作区 办公模式 专业模式', 'personal-prompt-tab', 'personal-prompt'],
-  ['记忆', '个人偏好 本地记忆 待确认建议 全局 项目 会话 Memory 知识库 复盘', 'personal-prompt-tab', 'memory'],
-  ['图像理解', '视觉模型 图片 端点 截屏 框选截图 扫描 PDF', 'describe-image-tab'],
-  ['已安装插件', '社区扩展 更新 卸载 本地目录 办公连接器 隐私防护 私人小应用', 'plugins-tab'],
-  ['创意工坊', '创意工坊 插件市场 社区 群友作品 发现', 'market-tab'],
-  ['插件设置', '自动更新 未知兼容 开发者 内置能力 维护', 'plugin-settings-tab'],
-  ['插件自带配置', '插件选项 参数 原生设置 隐私 桌宠 鲸鱼 桌面宠物 大肥鱼 鲸屿 捉虫 图鉴 衣橱 3D 工作室 智能下一句', 'plugin-options-tab'],
-  ['本地技能', '技能中心 导入技能 Skill 工作包', 'skills-local-tab'],
-  ['技能市场', 'Skills MCP Hooks 套件 来源', 'skill-market-tab'],
-  ['QQ 机器人', '绑定 扫码 私聊 群聊', 'qqbot-tab'],
-  ['外观与动效', '鲸鱼粒子 主题 粒子背景 动效', 'particle-theme-tab'],
-  ['环境预设', '备份与迁移 导入 导出 Preset dshpack 场景套装 社区工作包', 'presets-tab'],
-  ['对话导入', 'Claude Codex 历史 导入', 'conversation-tab'],
-  ['旧配置迁移', 'Web Profile 网页版 迁移 旧配置', 'migration-tab'],
-  ['诊断与恢复', '故障 隔离 网络 检查 重置 快照 隐私自检', 'recovery-tab'],
-  ['数据目录迁移', '迁移 数据目录 缓存 磁盘 Data Location', 'data-location-tab'],
-  ['审批收件箱', '多 Agent 待审批 工具调用 Git Diff 工作区变更 Approval Inbox 任务动态', 'agent-inbox-tab'],
-  ['Antigravity CLI (Gemini)', '模型 Google Gemini 订阅 agy 供应商 本地助手', 'llm-antigravity-tab'],
-  ['截屏快捷键', '框选截屏 截图 全局快捷键 自定义快捷键 Alt+Shift+S Alt+X F1 shortcut screenshot', 'models-tab', undefined, 'desktop-shortcuts-section'],
-  ['存储位置', '程序目录 安装路径 数据 缓存 文件夹', 'desktop-storage-locations'],
-]
+const searchEntries = dockSearchEntries
 const dockSearch = document.querySelector('#dock-search')
 const searchResults = document.querySelector('#dock-search-results')
 const searchItems = document.querySelector('#dock-search-items')
@@ -1801,6 +1766,27 @@ function searchRank(title, keywords, query, terms) {
   return Infinity
 }
 
+function openFeatureDestination({ id, setting, scrollTargetId, nativeDestination }) {
+  const target = document.getElementById(id)
+  if (!target || target.disabled) return
+  resetFeatureSearch()
+  if (target.dataset.desktopTool) {
+    dockSearch.focus()
+    target.click()
+  } else if (id === 'desktop-storage-locations') {
+    activateTab(document.getElementById('models-tab'))
+    target.open = true
+    target.querySelector('summary')?.focus()
+  } else {
+    void Promise.resolve(activateTab(target, true, setting, undefined, true, nativeDestination)).then(() => {
+      if (!scrollTargetId) return
+      setTimeout(() => {
+        document.getElementById(scrollTargetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 80)
+    })
+  }
+}
+
 function renderFeatureSearch() {
   const query = dockSearch.value.normalize('NFKC').trim().toLowerCase()
   searchItems.replaceChildren()
@@ -1810,22 +1796,24 @@ function renderFeatureSearch() {
   if (!query) return
   const terms = query.split(/\s+/u)
   const matches = []
-  for (const [title, aliases, id, setting, scrollTargetId] of searchEntries) {
+  for (const entry of searchEntries) {
+    const { title, aliases, english, id, setting } = entry
     const target = document.getElementById(id)
     if (!target) continue
     const group = target.dataset.group ?? target.closest('[data-tab-group]')?.dataset.tabGroup ?? 'desktop-settings'
     const path = setting === 'memory'
       ? `${groupTitles[group][1]} › 个人偏好`
       : groupTitles[group][1]
-    const score = searchRank(title.toLowerCase(), `${path} ${aliases}`.toLowerCase(), query, terms)
-    if (Number.isFinite(score)) matches.push({ title, id, setting, scrollTargetId, target, path, score })
+    const score = searchRank(title.toLowerCase(), `${path} ${english} ${aliases}`.toLowerCase(), query, terms)
+    if (Number.isFinite(score)) matches.push({ entry, path, score })
   }
   matches.sort((left, right) => left.score - right.score)
-  for (const { title, id, setting, scrollTargetId, target, path } of matches) {
+  for (const { entry, path } of matches) {
+    const { title, id, nativeDestination, setting, scrollTargetId } = entry
     const button = document.createElement('button')
     button.type = 'button'
     const label = document.createElement('span')
-    label.id = `dock-result-${id}-${setting ?? scrollTargetId ?? 'page'}`
+    label.id = `dock-result-${id}-${nativeDestination ?? setting ?? scrollTargetId ?? 'page'}`
     label.textContent = title
     const location = document.createElement('small')
     location.id = `${label.id}-location`
@@ -1833,25 +1821,7 @@ function renderFeatureSearch() {
     button.setAttribute('aria-labelledby', label.id)
     button.setAttribute('aria-describedby', location.id)
     button.append(label, location)
-    button.addEventListener('click', () => {
-      if (target.disabled) return
-      resetFeatureSearch()
-      if (target.dataset.desktopTool) {
-        dockSearch.focus()
-        target.click()
-      } else if (id === 'desktop-storage-locations') {
-        activateTab(document.getElementById('models-tab'))
-        target.open = true
-        target.querySelector('summary')?.focus()
-      } else {
-        void Promise.resolve(activateTab(target, true, setting, undefined, true)).then(() => {
-          if (!scrollTargetId) return
-          setTimeout(() => {
-            document.getElementById(scrollTargetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }, 80)
-        })
-      }
-    })
+    button.addEventListener('click', () => openFeatureDestination(entry))
     searchItems.append(button)
   }
   searchStatus.classList.toggle('sr-only', matches.length > 0)
@@ -1902,6 +1872,11 @@ document.querySelectorAll('.native-chip').forEach((chip) => {
 })
 
 const removeNavigationListener = window.dshDesktop.onExtensionNavigate((payload) => {
+  if (payload?.destination !== undefined) {
+    const entry = searchEntries.find(item => item.key === payload.destination)
+    if (entry) openFeatureDestination(entry)
+    return
+  }
   if (payload?.setting === 'prompt-customizer') {
     resetFeatureSearch()
     void activateTab(document.getElementById('value-mode-tab'), false, 'prompt-customizer')

@@ -66,6 +66,65 @@ it('shows five current and recent projects, restores host order on demand, and s
   expect(api.workspaces.create).not.toHaveBeenCalled()
 })
 
+it('collects inactive projects without moving folders, hiding live work, or changing the All list', async () => {
+  const now = Date.now()
+  const old = now - 31 * 86400_000
+  const names = ['Quiet', 'Selected', 'Pinned', 'Waiting', 'Child', 'Running', 'Fresh', 'New', 'Unknown']
+  const items = names.map(title => ({
+    workspaceId: title, title, path: 'D:/work/' + title, sessionIds: [title],
+    createdAt: title === 'Unknown' ? '' : new Date(title === 'New' ? now : old).toISOString(),
+  }))
+  const api = services(items, names.map(id => session(id, id === 'Unknown' ? 0 : id === 'Fresh' ? now : old, { active: id === 'Selected' })))
+  Object.assign(api.workspaces.list.getSnapshot(), { pinnedSessionIds: ['Pinned'] })
+  Object.assign(api.sessions.list.getSnapshot(), { projectionsBySession: { Child: { values: { subagentCatalog: [{ id: 'child' }] } } } })
+  const statuses = new Map<string, unknown>([['Waiting', { pendingInteraction: {} }], ['child', { running: true }], ['Running', { running: true }]])
+  const status = { getSnapshot: () => statuses, subscribe: () => () => {} }
+  Object.assign(api, { get: (name: string) => name === 'uiSession:sessionStatus' ? status : undefined })
+  Object.defineProperty(api, 'uiSession', { get: () => { throw new Error('uiSession was not injected') } })
+  const close = vi.fn()
+  render(<ProjectDialog services={api as never} chooseExisting onClose={close} />)
+  const region = within(screen.getByRole('region', { name: '已有项目' }))
+  fireEvent.click(region.getByRole('button', { name: /闲置项目.*1/ }))
+  expect(region.getAllByText(/^D:\/work\//).map(row => row.textContent)).toEqual(['D:/work/Quiet'])
+  fireEvent.click(region.getByRole('button', { name: /全部项目.*9/ }))
+  expect(region.getAllByText(/^D:\/work\//).map(row => row.textContent)).toEqual(items.map(x => x.path))
+  fireEvent.click(region.getByRole('button', { name: /闲置项目.*1/ }))
+  fireEvent.click(region.getByText('Quiet'))
+  fireEvent.click(screen.getByRole('button', { name: '打开已有项目' }))
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(api.uiWorkspace.openSession).toHaveBeenCalledExactlyOnceWith('Quiet')
+  expect(api.uiWorkspace.connectWorkspace).not.toHaveBeenCalled()
+  expect(api.workspaces.create).not.toHaveBeenCalled()
+  expect(api.workspaces.rename).not.toHaveBeenCalled()
+})
+
+it('never opens a stale selection after changing project groups', () => {
+  const old = Date.now() - 32 * 86400_000
+  const items = ['Old project', 'New project'].map(title => ({
+    workspaceId: title, title, path: 'D:/work/' + title, sessionIds: [title],
+  }))
+  const api = services(items, [session('Old project', old), session('New project', Date.now())])
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByText('New project'))
+  fireEvent.click(screen.getByRole('button', { name: /闲置项目.*1/ }))
+  expect(screen.queryByText('New project')).toBeNull()
+  expect(screen.queryByRole('button', { name: '打开已有项目' })).toBeNull()
+  expect(api.uiWorkspace.openSession).not.toHaveBeenCalled()
+})
+
+it('rejects a connection already owned by another workspace even if both folders have the same path', async () => {
+  const items = [
+    { workspaceId: 'own', title: 'Chosen', path: 'D:/repo', sessionIds: [] },
+    { workspaceId: 'another', title: 'Other', path: 'D:/repo', sessionIds: ['session'] },
+  ]
+  const api = services(items, [session('session', Date.now(), { cwd: 'D:/repo' })])
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByText('Chosen'))
+  fireEvent.click(screen.getByRole('button', { name: '打开已有项目' }))
+  await screen.findByText('项目已移动或移除，请重新选择。')
+  expect(api.uiWorkspace.openSession).not.toHaveBeenCalled()
+})
+
 it('opens the unique search hit from the primary button without acting on an older hidden selection', async () => {
   const items = Array.from({ length: 8 }, (_, i) => ({ workspaceId: 'w' + i, title: 'Example ' + i, path: 'D:/ex-' + i }))
   const api = services(items)

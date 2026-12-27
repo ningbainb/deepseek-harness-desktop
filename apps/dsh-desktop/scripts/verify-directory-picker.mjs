@@ -135,7 +135,12 @@ try {
   const homeWorkspace = page.getByRole('button', { name: /^(选择工作区|Choose workspace)$/iu }).first()
   await homeWorkspace.click()
   const chooseDialog = page.getByRole('dialog', { name: /^(选择工作区|Choose workspace)$/iu })
-  await chooseDialog.waitFor()
+  try {
+    await chooseDialog.waitFor()
+  } catch (error) {
+    console.error('workspace chooser renderer events', JSON.stringify(rendererEvents.slice(-15)))
+    throw error
+  }
   await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
 
   // The compact rail mounts the workspace tree only when expanded. Exercise
@@ -169,10 +174,42 @@ try {
   const results = chooseDialog.locator('#dsh-project-results > button')
   await results.first().waitFor()
   assert.equal(await results.count(), 5)
+  assert.equal(await chooseDialog.locator('[data-dsh-idle-projects]').count(), 0)
   await chooseDialog.getByRole('searchbox').fill(older.trim())
   assert.equal(await results.count(), 1)
   assert.ok((await results.first().textContent()).includes(older.trim()))
   await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
+  // Advance the isolated renderer's clock for the picker only. The Host registry,
+  // the seven real fixture folders and their timestamps must be left untouched.
+  const registryPath = resolve(dshHome, 'storages', 'workspace.json')
+  const registryBefore = await readFile(registryPath)
+  assert.ok(registryBefore.includes('recent-fixture-6'), 'all fixture projects must be durable before classifying')
+  await page.evaluate(() => {
+    window.fixtureProjectNow = Date.now
+    Date.now = () => window.fixtureProjectNow() + 31 * 86400_000
+  })
+  try {
+    await homeWorkspace.click()
+    await chooseDialog.getByRole('searchbox').press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    assert.equal(await page.locator('[data-dsh-quick-search-dialog]').count(), 0, 'Ctrl+K must not stack a second dialog')
+    const idle = chooseDialog.locator('[data-dsh-idle-projects]')
+    await idle.click()
+    assert.equal(await idle.getAttribute('aria-pressed'), 'true')
+    assert.equal(await results.filter({ hasText: 'recent-fixture-' }).count(), 7)
+    assert.equal(await results.count(), 7, 'the currently open workspace is never idle')
+    await chooseDialog.screenshot({ path: resolve(temporary, 'inactive-projects.png') })
+    await chooseDialog.getByRole('button', { name: /全部项目|All projects/iu }).click()
+    assert.equal(await results.count(), initial + 7)
+    await chooseDialog.getByRole('button', { name: /^(取消|Cancel)$/iu }).click()
+    await chooseDialog.waitFor({ state: 'hidden' })
+  } finally {
+    await page.evaluate(() => {
+      Date.now = window.fixtureProjectNow
+      delete window.fixtureProjectNow
+    })
+  }
+  assert.deepEqual(await readFile(registryPath), registryBefore, 'idle grouping must not edit or archive any workspace')
+  console.log('verified 30-day idle grouping, active workspace protection and unmodified registry')
   if (startedCollapsed) {
     await chooseDialog.waitFor({ state: 'hidden' })
     if (await collapseLeftSidebar.isVisible()) await collapseLeftSidebar.click()

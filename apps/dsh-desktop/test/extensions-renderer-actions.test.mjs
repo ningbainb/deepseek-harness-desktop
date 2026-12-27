@@ -7,6 +7,7 @@ import vm from 'node:vm'
 
 import { assertNativeDockDestination } from '../src/dock-pages.mjs'
 import { createExtensionOperationQueue } from '../src/ui/extension-operation-queue.mjs'
+import { dockSearchEntries } from '../src/ui/dock-search.mjs'
 import { bindWorkbenchSuite, workbenchText } from '../src/ui/workbench-suite.mjs'
 import { createCommunityMarketService } from '../src/extensions/community-market.mjs'
 import * as marketViewHelpers from '../src/ui/community-market-view.mjs'
@@ -639,8 +640,29 @@ test('legacy shortcut and settings-open requests select their new containing gro
   })
   vm.runInContext(section('let settingsRequest = 0', "document.querySelector('#dock-settings-retry').addEventListener"), context)
   vm.runInContext(section('for (const tab of tabs)', 'const searchEntries ='), context)
+  context.dockSearchEntries = dockSearchEntries
   vm.runInContext(section('const searchEntries =', "nativePluginGrid?.addEventListener('click'"), context)
   vm.runInContext(section('const removeNavigationListener =', 'const removePresetPreviewListener ='), context)
+  assert.ok(dockSearchEntries.every(entry => document.getElementById(entry.id)), 'every destination has an existing control')
+  navigate({ destination: 'memory' })
+  await tick()
+  assert.deepEqual(selected, ['memory'])
+  navigate({ destination: 'not-listed' })
+  await tick()
+  assert.deepEqual(selected, ['memory'])
+  const destinations = []
+  context.window.dshDesktop.openNativePage = async id => {
+    assertNativeDockDestination(id)
+    destinations.push(id)
+    return true
+  }
+  for (const title of ['本机成长中心', '回复偏好', '记忆']) {
+    const item = dockSearchEntries.find(entry => entry.title === title)
+    navigate({ destination: item.key })
+    await tick()
+  }
+  assert.deepEqual(destinations, ['growth-center', 'personal-prompt', 'memory'])
+  delete context.window.dshDesktop.openNativePage
   for (const [setting, root] of [['value-mode', 'models'], ['control-center', 'control-center'], ['models', 'models'], ['usage', 'models'], ['plugin-options', 'plugins-hub']]) {
     const previousCalls = selected.length
     navigate({ setting })
@@ -663,6 +685,7 @@ test('feature search hides every navigation and restores only the primary plus s
   })
   vm.runInContext(section('let settingsRequest = 0', "document.querySelector('#dock-settings-retry').addEventListener"), context)
   await vm.runInContext("activateTab(document.getElementById('models-tab'))", context)
+  context.dockSearchEntries = dockSearchEntries
   vm.runInContext(section('const searchEntries =', "nativePluginGrid?.addEventListener('click'"), context)
   const search = document.querySelector('#dock-search')
   for (const query of ['bai', '聚合中转', '连接聚合中转', '中转站', 'Claude', 'Model Relay']) {
@@ -705,6 +728,7 @@ test('Dock search shows category paths and opens exact settings and tools with t
     window: { dshDesktop: { selectDockSetting: async setting => settings.push(setting), openDesktopTool: async tool => tools.push(tool) } },
   })
   vm.runInContext(section('let settingsRequest = 0', 'const searchEntries ='), context)
+  context.dockSearchEntries = dockSearchEntries
   vm.runInContext(section('const searchEntries =', "nativePluginGrid?.addEventListener('click'"), context)
   const input = document.querySelector('#dock-search')
   const results = document.querySelector('#dock-search-results')
@@ -751,6 +775,7 @@ test('retry after opening memory from Dock search preserves the exact setting', 
     } } },
   })
   vm.runInContext(section('let settingsRequest = 0', 'const searchEntries ='), context)
+  context.dockSearchEntries = dockSearchEntries
   vm.runInContext(section('const searchEntries =', "nativePluginGrid?.addEventListener('click'"), context)
   const input = document.querySelector('#dock-search')
   input.value = '记忆'

@@ -2425,7 +2425,8 @@ export async function startElectronApp(metadata) {
       } catch {}
       try {
         const window = await createExtensionWindow()
-        if (options.setting) window.webContents.send('extensions:navigate', {
+        if (options.destination) window.webContents.send('extensions:navigate', { destination: options.destination })
+        else if (options.setting) window.webContents.send('extensions:navigate', {
           setting: options.setting, ...(options.plugin === undefined ? {} : { plugin: options.plugin }),
         })
         else if (options.tab) window.webContents.send('extensions:navigate', { tab: options.tab })

@@ -26,7 +26,9 @@
 :global(body:has([data-dsh-panel-host]) [data-sidebar-right-panel="fullscreen"] [data-sidebar-right-toggle]) { margin-right: 76px; }
 @media (max-width: 600px) { .dialog { padding: 20px; } }
 
-.projectFilter { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -10px 0 4px; font-size: 13px; color: var(--dsw-alias-label-secondary, #657080); }
+.projectFilter { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: -10px 0 4px; font-size: 13px; color: var(--dsw-alias-label-secondary, #657080); }
+.projectFilter span { margin-inline-end: auto; }
+.projectFilter button[aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); }
 .projectFilter button { padding: 5px 8px; color: var(--dsw-alias-brand-primary, #416bd4); }
 .existing { display: grid; gap: 2px; max-height: min(32dvh, 260px); overflow: auto; margin-bottom: 12px; }
 .existing button { display: grid; min-width: 0; text-align: left; gap: 2px; padding: 6px 10px; }
@@ -45,7 +47,7 @@
 .dialog[data-has-projects] .folder svg { width: 19px; height: 19px; }
 .dialog[data-has-projects] footer { margin-top: 16px; }
 .dialog[data-has-projects] .existing { max-height: min(40dvh, 274px); }
-.dialog[data-has-projects] .projectFilter { margin-top: 0; height: 32px; }
+.dialog[data-has-projects] .projectFilter { margin-top: 0; min-height: 32px; }
 .projectFilter + .existing { height: min(40dvh, 258px); align-content: start; }
 @media (min-width: 560px) {
   .dialog[data-has-projects] form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); column-gap: 14px; border-top: 1px solid var(--dsw-alias-border-l2, #dce1e8); padding-top: 16px; }

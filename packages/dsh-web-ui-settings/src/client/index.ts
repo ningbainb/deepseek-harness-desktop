@@ -26,6 +26,7 @@ import { ChatGptAuthSection } from './ChatGptAuthSection.tsx'
 import { WebUIPluginsSection } from './WebUIPluginsCard.tsx'
 import { registerComposerDelivery } from './ComposerDeliveryMenu.tsx'
 import { installSessionDraftIndicator } from './SessionDraftIndicator.tsx'
+import { installMessageBranches } from './MessageBranch.tsx'
 import { registerSessionAsideCommands } from './session-aside-commands.ts'
 import { ModelAdvancedEntry } from './ModelAdvancedEntry.tsx'
 import { installDesktopNativeSettings, openDesktopNativeSettings } from './desktop-native-settings.tsx'
@@ -190,6 +191,9 @@ export function apply(ctx: ClientContext): void {
   }
   ctx.effect(() => ctx.locale.register('desktop-project', projectCopy), 'web-ui-settings: project dictionaries')
   ctx.effect(() => ctx.locale.register('web-ui-plugins', { zh, en }), 'web-ui-settings: dictionaries')
+  if (!dockSetting) ctx.inject(['sessions', 'workspaces', 'uiWorkspace'], scope => {
+    scope.effect(() => installMessageBranches(scope), 'web-ui-settings: branch from a user message')
+  })
   if (!dockSetting) ctx.inject(['conversation', 'sessions'], scope => {
     scope.effect(() => registerComposerDelivery(scope), 'web-ui-settings: composer actions and transient side drafts')
     scope.effect(() => installSessionDraftIndicator(scope), 'web-ui-settings: show unsent drafts in the session list')

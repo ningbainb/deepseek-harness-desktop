@@ -8552,7 +8552,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-local-search.mjs",
       "operation": "DSH_HOME",
-      "count": 2
+      "count": 3
     },
     {
       "category": "profile-home",
@@ -11004,6 +11004,36 @@
     },
     {
       "category": "session",
+      "path": "packages/dsh-web-ui-settings/src/client/MessageBranch.tsx",
+      "operation": "get",
+      "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx",
+      "operation": "subscribe",
+      "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-web-ui-settings/src/client/SessionDraftIndicator.tsx",
+      "operation": "get",
+      "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-web-ui-settings/src/client/project-list.ts",
+      "operation": "get",
+      "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-web-ui-settings/src/client/workspace-navigation.ts",
+      "operation": "get",
+      "count": 2
+    },
+    {
+      "category": "session",
       "path": "scripts/dsh-candidate-execution.mjs",
       "operation": "get",
       "count": 1
@@ -11426,6 +11456,12 @@
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/EncryptedSyncCard.tsx",
       "operation": "conversation.input.dock",
+      "count": 1
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-web-ui-settings/src/client/MessageBranch.tsx",
+      "operation": "conversation.chat.user-actions",
       "count": 1
     },
     {

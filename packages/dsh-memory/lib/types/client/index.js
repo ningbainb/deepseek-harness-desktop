@@ -53,6 +53,7 @@ export function apply(ctx) {
             locale: 'memory',
             inject: () => ({
                 onOpenSession: ctx.get('uiWorkspace', false) ? openSession : undefined,
+                getWorkspaceSearch: () => ctx.get('workspaceQuickSearch', false),
             }),
         }, QuickSearchDialog));
         scope.slots.inject('conversation.session.panel.section', () => scope.slots.register({
@@ -96,7 +97,7 @@ export function apply(ctx) {
     if (typeof window !== 'undefined') {
         ctx.effect(() => {
             const onKeyDown = (event) => {
-                if (event.defaultPrevented || event.altKey || event.shiftKey)
+                if (event.defaultPrevented || event.altKey || event.shiftKey || event.repeat || event.isComposing)
                     return;
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
                     event.preventDefault();

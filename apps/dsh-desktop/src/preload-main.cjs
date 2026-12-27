@@ -593,6 +593,7 @@ const api = Object.freeze({
   helpAction: (action) => ipcRenderer.invoke('desktop:help-action', action),
   toolAction: (action) => ipcRenderer.invoke('desktop:tool-action', action),
   getDockEntryState: () => ipcRenderer.invoke('desktop:dock-entry-state'),
+  listDockDestinations: () => ipcRenderer.invoke('desktop:dock-destinations'),
   dismissDockNudge: (reason) => ipcRenderer.invoke('desktop:dock-nudge-dismiss', reason),
   getGrowthShortcutPinned: () => ipcRenderer.invoke('desktop:growth-shortcut-get'),
   setGrowthShortcutPinned: pinned => ipcRenderer.invoke('desktop:growth-shortcut-set', pinned),

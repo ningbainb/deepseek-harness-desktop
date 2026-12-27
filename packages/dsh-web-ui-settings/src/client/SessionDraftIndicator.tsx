@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react'
-import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from './settings-sdk-adapter.ts'
+import type { Context, PropsRuntime } from './settings-sdk-adapter.ts'
+import { workspaceSessions } from './project-list.ts'
 import type { WebUIPluginsKey } from './locales.ts'
+import { workspaceNavigation } from './workspace-navigation.ts'
 import css from './session-draft-indicator.module.css'
 
 type Dock = PropsRuntime<'conversation.input.dock'>
@@ -27,6 +28,7 @@ export function installSessionDraftIndicator(ctx: Context) {
   let revision = 0
   let nextKey = 0
   let disposed = false
+  let navigation: ReturnType<typeof workspaceNavigation> | undefined
 
   function updateHero() {
     revision++
@@ -53,7 +55,10 @@ export function installSessionDraftIndicator(ctx: Context) {
   }
 
   function refresh() {
-    if (!drafts.size) return
+    if (!drafts.size) {
+      if (hero.size) updateHero()
+      return
+    }
     const { phase, byId } = ctx.sessions.list.getSnapshot()
     for (const [id, entry] of drafts) {
       const session = byId[id]
@@ -109,6 +114,10 @@ export function installSessionDraftIndicator(ctx: Context) {
   function ObserveDraft({ sessionId, useInput }: Pick<Dock, 'sessionId' | 'useInput'>) {
     const present = useInput(hasDraft)
     useLayoutEffect(() => {
+      navigation?.visit(sessionId as SessionId)
+      updateHero()
+    }, [sessionId])
+    useLayoutEffect(() => {
       if (present) return remember(sessionId as SessionId)
       forget(sessionId as SessionId)
     }, [sessionId, present])
@@ -145,31 +154,19 @@ export function installSessionDraftIndicator(ctx: Context) {
   // Only offer local drafts while the current input is empty.
   // Map order is the last local editing order, independent of remote activity.
   function recent(from: SessionId) {
-    if (disposed || !drafts.size || drafts.has(from)) return
-    const catalog = ctx.sessions.list.getSnapshot()
-    const registry = ctx.get('workspaces', false)?.list.getSnapshot()
-    const origin = catalog.byId[from]
-    if (catalog.phase !== 'ready' || !origin?.retainedBy.mainView || origin.id !== from || origin.origin === 'subagent'
-      || registry?.phase !== 'ready' || registry.state !== 'idle' || registry.archivedSessionIds.includes(from)
-      || !catalog.ids.includes(from) || Object.values(catalog.byId).some(row => row.id !== from && row.retainedBy.mainView)) return
-    const projects = registry.items.filter(item => item.sessionIds.includes(from))
-    const project = projects.length === 1 ? projects[0] : undefined
-    const owner = project?.workspaceId
-    if (!project || !owner?.trim() || owner.length > 256 || owner === 'shared' || owner === 'legacy'
-      || !ctx.get('uiWorkspace', false)) return
-    const eligible = new Set(project.sessionIds.filter(id => drafts.has(id)))
-    if (!eligible.size) return
-    for (const id of registry.archivedSessionIds) eligible.delete(id)
-    for (const item of registry.items) {
-      if (item !== project) for (const id of item.sessionIds) eligible.delete(id)
-    }
+    if (disposed || drafts.has(from) || (!drafts.size && !navigation)) return
+    const workspaces = ctx.get('workspaces', false)
+    const uiWorkspace = ctx.get('uiWorkspace', false)
+    if (!workspaces || !uiWorkspace) return
+    const index = workspaceSessions({ sessions: ctx.sessions, workspaces, uiWorkspace })
+    if (index?.main?.row.id !== from) return
+    const workspace = index.main.project.workspaceId
     const candidates = []
-    const listed = new Set(catalog.ids)
     for (const [id, entry] of drafts) {
-      const row = catalog.byId[id]
-      if (!entry.visible || !row || row.id !== id || row.origin === 'subagent' || !listed.has(id) || !eligible.has(id)) continue
-      const title = row.title?.trim()
-      candidates.push({ id, entry, workspace: project.workspaceId, title: title && title !== id ? title.slice(0, 120) : '' })
+      const item = index.sessions.get(id)
+      if (!entry.visible || item?.project.workspaceId !== workspace) continue
+      const title = item.row.title?.trim()
+      candidates.push({ id, entry, workspace, title: title && title !== id ? title.slice(0, 120) : '' })
     }
     return candidates.reverse()
   }
@@ -178,7 +175,24 @@ export function installSessionDraftIndicator(ctx: Context) {
     useSyncExternalStore(subscribeHero, () => revision)
     const choices = recent(sessionId)
     const target = choices?.[0]
-    if (!target) return null
+    if (!target) {
+      const previous = choices && navigation?.find('', '', false)[0]
+      if (!previous || drafts.has(sessionId)) return null
+      const label = t('restoreWork')
+      const title = [label, previous.detail, previous.title].filter(Boolean).join(' · ')
+      return <button type="button" className={css.resume} data-dsh-restore-work="" title={title}
+        aria-label={title} onClick={() => {
+          const scope = ctx.sessions.scope(sessionId)
+          if (!scope || hasDraft(ctx.conversation.input.for(scope).state.getSnapshot())) return
+          void previous.open().catch(updateHero)
+        }}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 3v4h4M2.2 6.6A6 6 0 1 1 3 11M8 5v3l2 1" />
+        </svg>
+        <span>{label}</span>
+      </button>
+    }
     const title = target.title
     const label = t('resumeDraft')
     function open(choice: NonNullable<typeof target>, latest = false) {
@@ -213,6 +227,27 @@ export function installSessionDraftIndicator(ctx: Context) {
     </div>
   }
 
+  // The optional search consumer shares this exact window's draft markers.
+  // Neither the search extension nor a sidebar row needs to retain another session.
+  ctx.inject?.(['workspaces', 'uiWorkspace'], scope => {
+    const index = workspaceNavigation(scope, drafts, () => scope.locale.getSnapshot().active.startsWith('en'))
+    navigation = index
+    scope.provide('workspaceQuickSearch', {
+      find: index.find,
+      getSnapshot: () => revision,
+      subscribe(listener: () => void) {
+        const off = subscribeHero(listener)
+        void index.prepare().then(() => { if (hero.has(listener)) updateHero() })
+        const sync = () => { index.clear(); updateHero() }
+        window.addEventListener('storage', sync)
+        return () => { window.removeEventListener('storage', sync); index.clear(); off() }
+      },
+    })
+    scope.effect(() => () => {
+      index.dispose()
+      if (navigation === index) navigation = undefined
+    })
+  })
   const stopList = ctx.sessions.list.subscribe(refresh)
   const resume = ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
     name: 'conversation.hero.options', id: 'session-resume-draft', order: 89, locale: 'web-ui-plugins',
@@ -231,6 +266,7 @@ export function installSessionDraftIndicator(ctx: Context) {
   return () => {
     if (disposed) return
     disposed = true
+    navigation?.dispose()
     stopList()
     for (const id of drafts.keys()) forget(id)
     listeners.clear()

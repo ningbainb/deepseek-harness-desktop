@@ -754,9 +754,9 @@ export const RELEASE_GUIDES = Object.freeze({
   ...PREVIOUS_RELEASE_GUIDES,
   '8.0.4': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.4',
-      subtitle: '修复聚合模型中转（bai）一键登录在 Windows 系统代理下的连接失败，透出具体错误原因并识别隐私护盾严格离线模式。' }),
+      subtitle: '按 Ctrl+K 查找项目、对话和功能，找回草稿或恢复上次工作。从历史消息创建分支，原对话仍保留。使用 Windows 系统代理时，登录错误提示更清晰。' }),
     en: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en, title: 'DeepSeek Harness Desktop 8.0.4',
-      subtitle: 'Supports Windows system proxies during bai relay sign-in and runtime requests, surfaces actionable sign-in error feedback, and detects Privacy Shield strict offline mode.' }),
+      subtitle: 'Press Ctrl+K to find a project, chat, feature or draft and resume work. Branch from a message without changing the original chat. Sign-in errors are clearer when using a Windows system proxy.' }),
   }),
   '8.0.3': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.3',

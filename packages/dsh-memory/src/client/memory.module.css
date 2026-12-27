@@ -1010,12 +1010,55 @@
 .quickControls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
 }
 
+.quickControls .searchStatus { margin-inline-start: auto; font-size: 12px; }
+.quickControls .searchStatus > span { padding: 0; background: transparent; }
+.draftFilter {
+  padding: 0 10px;
+  height: 30px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.draftFilter[aria-pressed="true"] {
+  color: var(--dsw-alias-brand-primary);
+  border-color: currentColor;
+}
+
+.destinations { display: grid; gap: 2px; }
+.destination {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.destinationLabel { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.destinationText { display: grid; min-width: 0; gap: 3px; }
+.destinationText > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.destinationText strong { font-weight: 500; }
+.destinationText small { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.destination:hover, .destination:focus-visible, .draftFilter:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.quickResults button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+
 .quickControls select {
+  min-width: 0;
   max-width: 100%;
   height: 30px;
   padding: 0 8px;
