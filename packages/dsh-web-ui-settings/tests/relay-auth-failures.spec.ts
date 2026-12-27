@@ -2,7 +2,7 @@
 import type { ISessions, SessionBinding, SessionEventSource, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import { MutableSessionEventSource } from './settings-sdk-adapter.ts'
 import { afterEach, expect, it, vi } from 'vitest'
-import { installRelayAuthFailures, watchRelayAuthFailures } from '../src/client/relay-auth-failures.ts'
+import { installRelayAuthFailures, subscribeSessionTurnErrors, watchRelayAuthFailures } from '../src/client/relay-auth-failures.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from '../src/client/relay-send-guard.ts'
 
 const disposers: Array<() => void> = []
@@ -40,6 +40,31 @@ it('opens bai reauthorization for a newly returned AUTH and exposes no server me
   test.changed()
   expect(test.required).toHaveBeenCalledTimes(1)
   expect((test.required.mock.calls[0]![0] as CustomEvent).detail).toEqual({ reason: 'relay-auth' })
+})
+
+it.each([
+  '403: {"message":"Insufficient user quota (request id: 20261227101812345678AbcDef)","code":"insufficient_user_quota"}',
+  '403: {"code":"insufficient_token_quota"}',
+  '用户额度不足',
+  '令牌额度不足',
+  '403: {"code":"access_denied"}',
+  'Model access forbidden',
+])('never asks a connected user to log in again for %s', message => {
+  const test = fixture()
+  const failure = test.failure(1, 'AUTH', 403)
+  failure.event.data.reason.error.message = message
+  test.entries.push(failure)
+  test.changed()
+  expect(test.required).not.toHaveBeenCalled()
+})
+
+it.each([401, 403])('still asks for a new key on HTTP %s with an invalid token', status => {
+  const test = fixture()
+  const failure = test.failure(1, 'AUTH', status)
+  failure.event.data.reason.error.message = 'Invalid token'
+  test.entries.push(failure)
+  test.changed()
+  expect(test.required).toHaveBeenCalledOnce()
 })
 
 it('keeps live authentication failures attributable when pagination omits a reused header', () => {
@@ -209,6 +234,41 @@ it('borrows retained bindings, replaces generations and disposes removed session
   dispose()
   expect(unsubscribe).toHaveBeenCalledOnce()
   disposers.pop()
+})
+
+it('keeps sibling observers running after sync and async failures and disposes every source', async () => {
+  const feed = new MutableSessionEventSource()
+  const test = fixture()
+  feed.replace(test.entries as SessionEventLikeEntry[], false)
+  const fault = () => { throw new Error('private listener error') }
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  disposers.push(() => warn.mockRestore())
+  const stop = vi.fn()
+  const binding = { sessionId: 'one', eventSource: {
+    getSnapshot: () => feed.getSnapshot(),
+    subscribe: (listener: () => void) => {
+      const off = feed.subscribe(listener)
+      return () => { off(); stop() }
+    },
+  } }
+  const sessions = {
+    binding: () => binding,
+    list: { getSnapshot: () => ({ byId: { one: { id: 'one' } } }), subscribe: () => fault },
+  } as unknown as ISessions
+  const detach = subscribeSessionTurnErrors(sessions, { onError: fault, onRelease: async () => fault() })
+  const healthy = { onError: vi.fn(), onRelease: vi.fn() }
+  const close = subscribeSessionTurnErrors(sessions, healthy)
+  feed.append(test.failure(1) as SessionEventLikeEntry)
+  feed.replace(test.entries as SessionEventLikeEntry[], false)
+  await Promise.resolve()
+  expect(healthy.onError).toHaveBeenCalledOnce()
+  expect(healthy.onRelease).toHaveBeenCalledOnce()
+  detach()
+  feed.append(test.failure(2) as SessionEventLikeEntry)
+  expect(healthy.onError).toHaveBeenCalledTimes(2)
+  close()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain('private listener error')
 })
 
 it('unsubscribes active session bindings when the client is unloaded', () => {

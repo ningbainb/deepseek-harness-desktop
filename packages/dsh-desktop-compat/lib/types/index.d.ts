@@ -6,6 +6,7 @@ import { type WorkflowTriggerCoordinator } from './workflow-triggers.ts';
 import { type ContextBudgetService } from './context-budget.ts';
 import { type CacheOptimizerService } from './cache-optimizer.ts';
 import { type LoopGuardService } from './loop-guard.ts';
+import { installRelayDiagnostics } from './relay-diagnostics.ts';
 export declare const name = "desktop-compat";
 export declare const inject: string[];
 declare module '@deepseek-ai/cordis' {
@@ -22,6 +23,7 @@ declare module '@deepseek-ai/cordis' {
         contextBudget?: ContextBudgetService;
         cacheOptimizer?: CacheOptimizerService;
         loopGuard?: LoopGuardService;
+        desktopRelayHistory?: ReturnType<typeof installRelayDiagnostics>;
     }
 }
 /** Install Desktop-only compatibility behavior through public DSH hooks. */

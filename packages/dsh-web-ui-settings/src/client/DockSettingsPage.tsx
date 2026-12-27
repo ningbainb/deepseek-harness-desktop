@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
 import type { DesktopPalette } from './desktop-appearance.ts'
 import type { PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { GrowthSummaryWithShortcut } from './growth-shortcut.tsx'
-import { SafePluginBoundary } from './SafePluginBoundary.tsx'
+import { SettingsPanel } from './SafePluginBoundary.tsx'
 import { BrowserComponentCard } from './BrowserComponentCard.tsx'
 import { AgentTeamSettingsCard } from './AgentTeamSettingsCard.tsx'
 import { PromptCustomizerSettingsCard } from './PromptCustomizerSettingsCard.tsx'
@@ -190,19 +190,27 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
     </div>}
     {selected === 'models' && <details className={css.modelDiscoveryHint} data-dock-connection-details><summary>{t('dockConnectionDetails')}</summary><p>bai 登录或填写 Key 后会自动同步可用模型，模型 ID 就是显示名称。其他自定义供应商可在提供方卡片中填写端点后使用“获取可用模型”；显示名称可留空，默认使用模型 ID。</p></details>}
     {visited.map(id => <section key={id} id={`dock-form-${id}`} hidden={id !== selected} className={css.content} role={id === 'memory' || id === 'personal-prompt' ? 'tabpanel' : undefined} aria-labelledby={id === 'memory' || id === 'personal-prompt' ? `${id}-tab` : undefined}>
-      <SafePluginBoundary pluginName={id} fallback={<p role="alert">{t('dockSettingUnavailable')}</p>}>
-        {id === 'shared-browser' && <BrowserComponentCard active={id === selected} />}
-        {id === 'control-center' && <ControlCenterSettingsCard intro={t('controlIntro')} />}
-        {id === 'agent-team' && <AgentTeamSettingsCard detailsLabel={t('dockDetails')} cautionLabel={t('dockAgentTeamCaution')} />}
-        {(id === 'value-mode' || id === 'prompt-customizer') && <PromptCustomizerSettingsCard />}
-        {id === 'usage' && id === selected && renderSlot('desktop.usage.delegated-cost', {})}
-        {id === 'plugin-options' ? <DockPluginOptions directory={pluginOptions} plugin={plugin} renderSlot={renderSlot} t={t} /> : id === 'shared-browser' || id === 'control-center' || id === 'agent-team' || id === 'prompt-customizer' ? null : sectionFor(id)
-          ? <>{id === 'models' && renderSlot('web-ui.plugin.item', {}, { only: 'relay', fallback: <p role="status">{t('dockSettingUnavailable')}</p> })}
-            {id === 'appearance'
-              ? renderSlot('settings.section', { close: () => {} }, { only: 'skin-center', fallback: renderSlot('web-ui.plugin.item', {}, { only: 'skins', fallback: <p role="status">{t('dockSettingUnavailable')}</p> }) })
-              : renderSlot('settings.section', { close: () => {} }, { only: sectionFor(id), fallback: <p role="status">{t('dockSettingUnavailable')}</p> })}</>
-          : renderSlot('web-ui.plugin.item', {}, { only: id, fallback: <p role="status">{t('dockSettingUnavailable')}</p> })}
-      </SafePluginBoundary>
+      {id === 'usage' && id === selected && <SettingsPanel id="delegated-cost" t={t}>
+        {() => renderSlot('desktop.usage.delegated-cost', {})}
+      </SettingsPanel>}
+      {id === 'models' && <SettingsPanel id="relay" t={t}>
+        {() => renderSlot('web-ui.plugin.item', {}, { only: 'relay', fallback: <p role="status">{t('dockSettingUnavailable')}</p> })}
+      </SettingsPanel>}
+      {id === 'value-mode' && <SettingsPanel id="prompt-customizer" t={t}><PromptCustomizerSettingsCard /></SettingsPanel>}
+      <SettingsPanel id={id} t={t}>{() => {
+        if (id === 'shared-browser') return <BrowserComponentCard active={id === selected} />
+        if (id === 'control-center') return <ControlCenterSettingsCard intro={t('controlIntro')} />
+        if (id === 'agent-team') return <AgentTeamSettingsCard detailsLabel={t('dockDetails')} cautionLabel={t('dockAgentTeamCaution')} />
+        if (id === 'prompt-customizer') return <PromptCustomizerSettingsCard />
+        if (id === 'plugin-options') return <DockPluginOptions directory={pluginOptions} plugin={plugin} renderSlot={renderSlot} t={t} />
+        const section = sectionFor(id)
+        const missing = <p role="status">{t('dockSettingUnavailable')}</p>
+        if (!section) return renderSlot('web-ui.plugin.item', {}, { only: id, fallback: missing })
+        const fallback = id === 'appearance' ? <SettingsPanel id="skins" t={t}>
+          {() => renderSlot('web-ui.plugin.item', {}, { only: 'skins', fallback: missing })}
+        </SettingsPanel> : missing
+        return renderSlot('settings.section', { close: () => {} }, { only: section, fallback })
+      }}</SettingsPanel>
     </section>)}
   </main>
 }

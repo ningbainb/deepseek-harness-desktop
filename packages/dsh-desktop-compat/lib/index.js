@@ -26,6 +26,7 @@ import { ReadonlyArraySessionData } from "@deepseek-ai/dsh-session-data";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { AsyncLocalStorage } from "node:async_hooks";
 //#region src/task-scheduler-contract.ts
 /** The task execution fields and decision shared by Host and browser scheduling. */
 const EFFECTIVE_ISOLATION_MODES = ["shared-workspace", "git-worktree"];
@@ -4643,6 +4644,69 @@ var DesktopSkinStateService = class extends Service {
 	}
 };
 //#endregion
+//#region src/relay-delivery.ts
+const uncertainStatus = /* @__PURE__ */ new Set([
+	408,
+	499,
+	502,
+	504,
+	520,
+	522,
+	524,
+	598,
+	599
+]);
+function isUpstreamId(value) {
+	return typeof value === "string" && /^(?:20\d{12}[a-z0-9]{6,36}|req[_-][a-f0-9]{16,48})$/iu.test(value);
+}
+/** The adapter maps both invalid credentials and a valid, unfunded account
+* to AUTH. Some gateways also wrap the same rejection in 429, 5xx or SSE. */
+function relayRejection(failure) {
+	const { code, status } = failure;
+	if (status === 401) return "auth";
+	const detail = typeof failure.message === "string" ? failure.message.slice(0, 4096) : "";
+	const message = (typeof code === "string" ? code.slice(0, 80) : "") + " " + detail;
+	if (/\binsufficient[ _-](?:token|(?:api[ _-]?)?key)[ _-]quota\b|(?:令牌|密钥)额度(?:不足|已用尽)/iu.test(message)) return "key-quota";
+	if (status === 402 || code === "QUOTA" || /\binsufficient[ _-](?:user[ _-]|account[ _-])?(?:quota|balance|credits?)\b|(?:额度|余额)(?:不足|已用尽)/iu.test(message)) return "account-quota";
+	if (status === 403 && /\b(?:access[ _-]denied|forbidden|insufficient[ _-]permissions?)\b|无权访问|没有权限/iu.test(message)) return "permission";
+	if (code === "AUTH") return "auth";
+}
+function isQuantity(message, match) {
+	return /^\s*(?:(?:ms|milliseconds?|seconds?|bytes?|tokens?)\b|毫秒|秒|字节|个?令牌)/iu.test(message.slice(match.index + match[0].length));
+}
+/** Successful HTTP responses can carry a gateway failure in an SSE event.
+* Prefer an explicit HTTP status. Ignore arbitrary digits in delays and IDs. */
+function gatewayStatus(message) {
+	const match = /^\s*\[?([45]\d\d)\b/u.exec(message) ?? /(?:\b(?:http(?:\/[\d.]+)?|status|code|error|returned|cloudflare)(?:[_ -]?code)?["']?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)["']?([45]\d\d)\b/iu.exec(message) ?? /(?:<(?:title|h1)>|\()\s*([45]\d\d)\b/iu.exec(message) ?? /\b([45]\d\d)\]?\s+\(?(?:bad gateway|gateway (?:timeout|error)|a timeout occurred|connection timed out)\b/iu.exec(message);
+	if (!match || isQuantity(message, match)) return;
+	return Number(match[1]);
+}
+function wrappedGatewayFailure(message) {
+	for (const match of message.matchAll(/(?:\b(?:http(?:\/[\d.]+)?|status)(?:[_ -]?code)?(?:\\?["'])?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)(?:\\?["'])?([45]\d\d)\b/giu)) if (uncertainStatus.has(Number(match[1])) && !isQuantity(message, match)) return true;
+	return false;
+}
+function upstreamInterrupted(message) {
+	return /(?<!\bno )\b(?:upstream(?: (?:read|idle|stream))?|gateway|request|response body) (?:timed? out|timeout)\b(?! (?:configured|set|disabled)\b)/iu.test(message) || /(?:上游(?:响应|请求|读取)?|读取上游响应时?|网关)超时|上游连接已?断开/u.test(message) || /\bupstream (?:reset before response headers|stream (?:interrupted|ended unexpectedly))\b/iu.test(message) || /\bupstream[ _-](?:sse[ _-]stream[ _-]failed|disconnected|connection closed|prematurely closed connection)\b/iu.test(message) || /\b(?:unexpected EOF from upstream|upstream request exceeded \d+\s*(?:ms|milliseconds?|seconds?))\b/iu.test(message) || /\b(?:read (?:upstream )?response body failed|failed to read (?:upstream )?response body):\s*(?:unexpected EOF|i\/o timeout|context deadline exceeded)\b/iu.test(message) || /\b(?:Client\.Timeout exceeded while awaiting headers|timeout awaiting response headers)\b/iu.test(message);
+}
+/** Some relays emit output accounting even when they lose the text stream. */
+function reportedOutput(usage) {
+	return (usage.outputTokens ?? 0) > 0 || (usage.reasoningTokens ?? 0) > 0;
+}
+/** A failed request can still have reached the upstream model. Keep the
+* retry decision and the interrupted message warning on the same evidence. */
+function deliveryUncertain(failure) {
+	const message = failure.message ?? "";
+	const status = failure.status ?? gatewayStatus(message);
+	if (status !== void 0 && uncertainStatus.has(status)) return true;
+	if (failure.code === "STREAM_CLOSED") return true;
+	if (status === 429 || status === 503) return false;
+	if (failure.code === "SERVER") return upstreamInterrupted(message) || status === 500 && wrappedGatewayFailure(message);
+	if (failure.code !== "TRANSPORT" && failure.code !== "TIMEOUT") return false;
+	if (failure.status !== void 0 || failure.requestId !== void 0 || failure.traceId !== void 0) return true;
+	const cause = message.replace(/^(?:Connection error\.|Request timed out\.): /u, "");
+	return !(/^getaddrinfo (?:EAI_AGAIN|ENOTFOUND)(?: \S+)?$/u.test(cause) || /^connect (?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT)(?: \S+)?(?: - Local \([^()\r\n]+\))?$/u.test(cause) || /^AggregateError \((?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH)\)$/u.test(cause) || /^Connect Timeout Error(?: \([^()\r\n]+\))? \(UND_ERR_CONNECT_TIMEOUT\)$/u.test(cause));
+}
+//#endregion
 //#region src/tool-call-normalization.ts
 const ARTIFACT_ARGUMENT_PREFIX = /^\s*\{\s*"(?:title|kind|mode|html|height|description)"\s*:/u;
 function isJsonObject(value) {
@@ -4896,11 +4960,29 @@ function repeatsToolResult(options, replay, calls) {
 }
 /** Use the SDK's terminal-block precedence and delta assembly rules on the
 * normalized tool stream. Do not copy text or reasoning into a second buffer. */
-async function* guardRelayTools(options, source) {
+async function* guardRelayStream(options, source) {
 	let tools;
 	const closed = /* @__PURE__ */ new Set();
 	let invalidCall = false;
 	for await (const chunk of source) {
+		if (chunk.type === "finish" && chunk.reason.kind === "error") {
+			const { failure } = chunk.reason;
+			const reason = relayRejection(failure);
+			if (reason && reason !== "auth") {
+				const code = reason === "permission" ? "HTTP_403" : "QUOTA";
+				yield {
+					...chunk,
+					reason: {
+						...chunk.reason,
+						failure: {
+							...failure,
+							code
+						}
+					}
+				};
+				continue;
+			}
+		}
 		if (chunk.type === "tool-call-delta" || chunk.type === "block-start" && chunk.blockType === "tool-call" || chunk.type === "block-end" && chunk.block.type === "tool-call") {
 			tools ??= new BlockAssembler();
 			if (chunk.type === "block-end") {
@@ -4945,7 +5027,7 @@ async function* guardRelayTools(options, source) {
 */
 function normalizeToolCallArgumentStream(options, source, diagnostic, permissionMode = process.env.DSH_PERMISSION_MODE) {
 	const normalized = normalizeArguments(options, source, diagnostic, permissionMode);
-	return options.provider === "project-relay" ? guardRelayTools(options, normalized) : normalized;
+	return options.provider === "project-relay" ? guardRelayStream(options, normalized) : normalized;
 }
 async function* normalizeArguments(options, source, diagnostic, permissionMode) {
 	const lookup = buildToolSchemaLookup(options.tools);
@@ -16703,54 +16785,6 @@ function installLoopGuard(ctx) {
 	};
 }
 //#endregion
-//#region src/relay-delivery.ts
-const uncertainStatus = /* @__PURE__ */ new Set([
-	408,
-	499,
-	502,
-	504,
-	520,
-	522,
-	524,
-	598,
-	599
-]);
-function isQuantity(message, match) {
-	return /^\s*(?:(?:ms|milliseconds?|seconds?|bytes?|tokens?)\b|毫秒|秒|字节|个?令牌)/iu.test(message.slice(match.index + match[0].length));
-}
-/** Successful HTTP responses can carry a gateway failure in an SSE event.
-* Prefer an explicit HTTP status. Ignore arbitrary digits in delays and IDs. */
-function gatewayStatus(message) {
-	const match = /^\s*\[?([45]\d\d)\b/u.exec(message) ?? /(?:\b(?:http(?:\/[\d.]+)?|status|code|error|returned|cloudflare)(?:[_ -]?code)?["']?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)["']?([45]\d\d)\b/iu.exec(message) ?? /(?:<(?:title|h1)>|\()\s*([45]\d\d)\b/iu.exec(message) ?? /\b([45]\d\d)\]?\s+\(?(?:bad gateway|gateway (?:timeout|error)|a timeout occurred|connection timed out)\b/iu.exec(message);
-	if (!match || isQuantity(message, match)) return;
-	return Number(match[1]);
-}
-function wrappedGatewayFailure(message) {
-	for (const match of message.matchAll(/(?:\b(?:http(?:\/[\d.]+)?|status)(?:[_ -]?code)?(?:\\?["'])?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)(?:\\?["'])?([45]\d\d)\b/giu)) if (uncertainStatus.has(Number(match[1])) && !isQuantity(message, match)) return true;
-	return false;
-}
-function upstreamInterrupted(message) {
-	return /(?<!\bno )\b(?:upstream(?: (?:read|idle|stream))?|gateway|request|response body) (?:timed? out|timeout)\b(?! (?:configured|set|disabled)\b)/iu.test(message) || /(?:上游(?:响应|请求|读取)?|读取上游响应时?|网关)超时|上游连接已?断开/u.test(message) || /\bupstream (?:reset before response headers|stream (?:interrupted|ended unexpectedly))\b/iu.test(message) || /\bupstream[ _-](?:sse[ _-]stream[ _-]failed|disconnected|connection closed|prematurely closed connection)\b/iu.test(message) || /\b(?:unexpected EOF from upstream|upstream request exceeded \d+\s*(?:ms|milliseconds?|seconds?))\b/iu.test(message) || /\b(?:read (?:upstream )?response body failed|failed to read (?:upstream )?response body):\s*(?:unexpected EOF|i\/o timeout|context deadline exceeded)\b/iu.test(message) || /\b(?:Client\.Timeout exceeded while awaiting headers|timeout awaiting response headers)\b/iu.test(message);
-}
-/** Some relays emit output accounting even when they lose the text stream. */
-function reportedOutput(usage) {
-	return (usage.outputTokens ?? 0) > 0 || (usage.reasoningTokens ?? 0) > 0;
-}
-/** A failed request can still have reached the upstream model. Keep the
-* retry decision and the interrupted message warning on the same evidence. */
-function deliveryUncertain(failure) {
-	const message = failure.message ?? "";
-	const status = failure.status ?? gatewayStatus(message);
-	if (status !== void 0 && uncertainStatus.has(status)) return true;
-	if (failure.code === "STREAM_CLOSED") return true;
-	if (status === 429 || status === 503) return false;
-	if (failure.code === "SERVER") return upstreamInterrupted(message) || status === 500 && wrappedGatewayFailure(message);
-	if (failure.code !== "TRANSPORT" && failure.code !== "TIMEOUT") return false;
-	if (failure.status !== void 0 || failure.requestId !== void 0 || failure.traceId !== void 0) return true;
-	const cause = message.replace(/^(?:Connection error\.|Request timed out\.): /u, "");
-	return !(/^getaddrinfo (?:EAI_AGAIN|ENOTFOUND)(?: \S+)?$/u.test(cause) || /^connect (?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT)(?: \S+)?(?: - Local \([^()\r\n]+\))?$/u.test(cause) || /^AggregateError \((?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH)\)$/u.test(cause) || /^Connect Timeout Error(?: \([^()\r\n]+\))? \(UND_ERR_CONNECT_TIMEOUT\)$/u.test(cause));
-}
-//#endregion
 //#region src/model-retry-guard.ts
 const routeChanged = "模型已切换，已停止旧模型的自动重试。请确认新模型后点击重试。";
 const credentialChanged = "中转站凭据已更改，已停止自动重试。请确认账户后手动重试。";
@@ -16762,6 +16796,7 @@ const missingTool = "中转站声明了工具调用，但未返回完整的工�
 const unchangedContext = "会话压缩未能缩短上下文，已停止重复发送。请检查本轮结果后再试。";
 const missingAnswer = "中转站已结束生成，但没有返回可显示的正文。请先核对用量，再决定是否重试。";
 const summaryUnknown = "无法确认中转站摘要是否完成，已停止自动切换模型重发。请核对本轮用量后再试。";
+const relayRejected = "中转站已拒绝请求，已停止自动重试。请核对账户额度和 Key 权限。";
 function recordOutput(relay, chunk) {
 	if (relay.output === "tool") return;
 	const part = chunk.type === "block-end" ? chunk.block : chunk;
@@ -16774,8 +16809,9 @@ function recordOutput(relay, chunk) {
 	} else if (part.type === "image" || part.type === "file") relay.output = "visible";
 	else if (part.type === "tool-call-delta" || part.type === "block-start" && part.blockType === "tool-call" || part.type === "usage" && reportedOutput(part.usage)) relay.output = "partial";
 }
-function protectPartialReply(relay, reason) {
+function protectReply(relay, reason) {
 	if (relay.output && (reason.kind === "error" || reason.kind === "aborted" || reason.kind === "max-tokens")) relay.blocked = partialOutput;
+	else if (reason.kind === "error" && relayRejection(reason.failure)) relay.blocked = relayRejected;
 }
 async function* observeSummary(window, next) {
 	const evidence = {};
@@ -16787,6 +16823,7 @@ async function* observeSummary(window, next) {
 				const reason = chunk.reason;
 				if (reason.kind === "error" || reason.kind === "aborted") {
 					if (evidence.output || deliveryUncertain(reason.failure)) window.stopped = summaryUnknown;
+					else if (relayRejection(reason.failure)) window.stopped = relayRejected;
 				} else if (reason.kind !== "stop" || evidence.output !== "visible") window.stopped = summaryUnknown;
 			} else recordOutput(evidence, chunk);
 			yield chunk;
@@ -16794,6 +16831,7 @@ async function* observeSummary(window, next) {
 		if (!finished) window.stopped = summaryUnknown;
 	} catch (error) {
 		if (evidence.output || error instanceof LlmError && deliveryUncertain(error.failure)) window.stopped = summaryUnknown;
+		else if (error instanceof LlmError && relayRejection(error.failure)) window.stopped = relayRejected;
 		throw error;
 	}
 }
@@ -16827,7 +16865,8 @@ function installModelRetryGuard(ctx) {
 		return {
 			credentialRevision: source?.credentialRevision ?? credentialRevision,
 			endpoint: source?.endpoint,
-			resend
+			resend,
+			group: resend ? source?.group : void 0
 		};
 	}
 	ctx.on("agent/pre-step", ({ agent, turn, step, modelSelection: { provider, model } }, next) => {
@@ -16877,7 +16916,7 @@ function installModelRetryGuard(ctx) {
 			relay.id = frame.attemptId;
 			relay.open = true;
 		} else if (relay.open && frame.attemptId === relay.id) if (frame.type === "end") relay.open = false;
-		else if (frame.chunk.type === "finish") protectPartialReply(relay, frame.chunk.reason);
+		else if (frame.chunk.type === "finish") protectReply(relay, frame.chunk.reason);
 		else recordOutput(relay, frame.chunk);
 	});
 	ctx.on("llm/stream", (request, next) => {
@@ -16930,7 +16969,7 @@ function installModelRetryGuard(ctx) {
 				if (reason.kind === "stop") throw new LlmError(relay.blocked, "INVALID_RESPONSE");
 				throw new Error(relay.blocked);
 			}
-			protectPartialReply(relay, reason);
+			protectReply(relay, reason);
 			if (!relay.blocked && retryPolicy?.mode === "normal" && reason.kind === "error" && deliveryUncertain(reason.failure)) relay.blocked = deliveryUnknown;
 		}
 		const stale = () => signal.aborted || routes.get(agent) !== route || blocked(agent, route) !== void 0;
@@ -16959,6 +16998,166 @@ function installModelRetryGuard(ctx) {
 			}
 		};
 	}, { prepend: true });
+	return (request) => {
+		if (request.purpose || request.sessionId === void 0) return;
+		const agent = ctx.get("agents", false)?.get(request.sessionId);
+		const route = agent && routes.get(agent);
+		if (!route?.relay?.open || route.model !== request.model || route.provider !== request.provider) return;
+		return route.relay.group ??= {};
+	};
+}
+//#endregion
+//#region src/relay-diagnostics.ts
+const lifetime = 30 * 6e4;
+const header = "x-client-request-id";
+function failureResult(trace, failure) {
+	const { status, code, requestId, message } = failure;
+	if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) trace.status = status;
+	if (isUpstreamId(requestId)) trace.upstreamId = requestId;
+	else if (typeof message === "string") {
+		const match = /\(request id:\s*(20\d{12}[a-z0-9]{6,36})\)/iu.exec(message.slice(0, 4096));
+		if (match) trace.upstreamId = match[1];
+	}
+	if (trace.firstOutputMs !== void 0) return "interrupted";
+	const rejection = relayRejection(failure);
+	if (rejection) return rejection;
+	if (code === "TIMEOUT" || status === 408 || status === 504 || status === 524) return "timeout";
+	if (code === "RATE_LIMIT" || status === 429) return "rate-limit";
+	if (deliveryUncertain(failure)) return "interrupted";
+	if (code === "TRANSPORT") return "transport";
+	if (code === "SERVER" || (trace.status ?? 0) >= 500) return "server";
+	if (code === "INVALID_RESPONSE") return "invalid";
+	return "other";
+}
+function observe(trace, chunk) {
+	if (chunk.type !== "finish") {
+		if (trace.firstOutputMs === void 0 && (chunk.type === "text-delta" || chunk.type === "reasoning-delta" || chunk.type === "tool-call-delta" || chunk.type === "block-end")) trace.firstOutputMs = Math.max(0, Date.now() - trace.startedAt);
+		return;
+	}
+	const { reason } = chunk;
+	switch (reason.kind) {
+		case "error":
+			trace.result = failureResult(trace, reason.failure);
+			break;
+		case "stop":
+			trace.result = "completed";
+			break;
+		case "tool-calls":
+			trace.result = "tools";
+			break;
+		case "max-tokens":
+			trace.result = "length";
+			break;
+		case "aborted":
+			trace.result = "cancelled";
+			break;
+		default: trace.result = "other";
+	}
+}
+/** Keep only a small in-memory projection of relay attempts. Never use
+* diagnostic metadata to decide whether or how to send an inference. */
+function installRelayDiagnostics(ctx, stepGroup) {
+	const current = new AsyncLocalStorage();
+	let groups = /* @__PURE__ */ new WeakMap();
+	const recent = [];
+	let disposed = false;
+	const clear = () => {
+		recent.length = 0;
+		groups = /* @__PURE__ */ new WeakMap();
+	};
+	ctx.on("credentials/reference-updated", (ref) => {
+		if (ref === "PROJECT_RELAY_API_KEY") clear();
+	});
+	const prune = () => {
+		const cutoff = Date.now() - lifetime;
+		while (recent.length && recent[recent.length - 1].startedAt <= cutoff) recent.pop();
+	};
+	ctx.effect(() => () => {
+		disposed = true;
+		clear();
+		current.disable();
+	}, "dsh-desktop-compat: release relay diagnostics");
+	ctx.on("llm-pi-ai/request-headers", (request, _headers, next) => {
+		const headers = next();
+		if (request.provider !== "project-relay") return headers;
+		const trace = current.getStore();
+		if (!trace || trace.attached || !recent.includes(trace)) return headers;
+		try {
+			if (!headers.has(header)) {
+				headers.set(header, trace.id);
+				trace.attached = true;
+			}
+		} catch {}
+		return headers;
+	});
+	function begin(request) {
+		const id = randomUUID();
+		const key = stepGroup(request);
+		const group = key && groups.get(key);
+		const trace = {
+			id,
+			attached: false,
+			startedAt: Date.now(),
+			result: "running",
+			purpose: request.purpose === "compaction" ? "compaction" : key ? "chat" : "other",
+			attempt: group ? ++group.count : 1
+		};
+		if (group) trace.firstId = group.firstId;
+		else if (key) groups.set(key, {
+			firstId: id,
+			count: 1
+		});
+		prune();
+		recent.unshift(trace);
+		if (recent.length > 32) recent.pop();
+		return trace;
+	}
+	async function* track(request, next) {
+		let trace;
+		try {
+			trace = begin(request);
+		} catch {
+			yield* next();
+			return;
+		}
+		let iterator;
+		let done = false;
+		try {
+			iterator = current.run(trace, () => next()[Symbol.asyncIterator]());
+			while (true) {
+				const result = await (trace.attached ? iterator.next() : current.run(trace, () => iterator.next()));
+				if (result.done) {
+					done = true;
+					break;
+				}
+				try {
+					observe(trace, result.value);
+				} catch {
+					trace.result = "other";
+				}
+				yield result.value;
+			}
+		} catch (error) {
+			try {
+				trace.result = request.signal?.aborted ? "cancelled" : error instanceof LlmError ? failureResult(trace, error.failure) : "other";
+			} catch {
+				trace.result = "other";
+			}
+			throw error;
+		} finally {
+			if (trace.result === "running") trace.result = request.signal?.aborted ? "cancelled" : "interrupted";
+			trace.durationMs = Math.max(0, Date.now() - trace.startedAt);
+			if (!done) await iterator?.return?.();
+		}
+	}
+	ctx.on("llm/stream", (request, next) => !disposed && request.provider === "project-relay" ? track(request, next) : next());
+	return {
+		clear,
+		read: () => {
+			prune();
+			return recent.map((item) => ({ ...item }));
+		}
+	};
 }
 //#endregion
 //#region src/efficiency-route.ts
@@ -17324,7 +17523,8 @@ function apply(ctx) {
 	ctx.effect(() => registerAcpRoutes(ctx, acpManager), "dsh-desktop-compat: ACP HTTP routes");
 	installToolCallArgumentNormalization(ctx);
 	installTranscriptBalanceGuard(ctx);
-	installModelRetryGuard(ctx);
+	const stepGroup = installModelRetryGuard(ctx);
+	ctx.provide("desktopRelayHistory", installRelayDiagnostics(ctx, stepGroup));
 	installSessionCheckpointRecovery(ctx);
 	installSessionTitleCheckpoint(ctx);
 	installControlToolApproval(ctx, { lookupConnectorRisk: (name) => connectorRegistry.matchToolRisk(name) });

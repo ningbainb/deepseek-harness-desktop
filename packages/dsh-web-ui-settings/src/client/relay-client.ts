@@ -1,5 +1,5 @@
 import {
-  RELAY_CONNECT_CANCEL_PATH, RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_HOME_URL, RELAY_STATUS_PATH,
+  RELAY_CONNECT_CANCEL_PATH, RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_HOME_URL, RELAY_PROVIDER_ID, RELAY_STATUS_PATH,
   type RelayConnection, type RelayResponse,
 } from '../relay-protocol.ts'
 
@@ -74,13 +74,31 @@ export async function postRelay<T extends RelayResponse>(path: string, body: unk
   }
 }
 
+const modelUpdate = 'dsh-relay-models-updated'
+const modelChannel = 'dsh-model-selection-confirmed-v1'
+
+export function watchRelayChanges(clear: () => void): () => void {
+  window.addEventListener(modelUpdate, clear)
+  let channel: BroadcastChannel | undefined
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      channel = new BroadcastChannel(modelChannel)
+      channel.onmessage = event => { if (event.data?.provider === RELAY_PROVIDER_ID) clear() }
+    }
+  } catch { /* A restricted browser may only allow same-window events. */ }
+  return () => {
+    window.removeEventListener(modelUpdate, clear)
+    channel?.close()
+  }
+}
+
 export function announceRelayModels(source?: 'browser', receipt?: string): void {
   if (source === 'browser' && receipt) notifyDesktopReturn(receipt)
-  window.dispatchEvent(new Event('dsh-relay-models-updated'))
+  window.dispatchEvent(new Event(modelUpdate))
   if (typeof BroadcastChannel !== 'function') return
   try {
-    const channel = new BroadcastChannel('dsh-model-selection-confirmed-v1')
-    channel.postMessage({ provider: 'project-relay' })
+    const channel = new BroadcastChannel(modelChannel)
+    channel.postMessage({ provider: RELAY_PROVIDER_ID })
     channel.close()
   } catch {}
 }

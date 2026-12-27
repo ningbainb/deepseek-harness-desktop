@@ -1,7 +1,7 @@
 import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ConversationController } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { RELAY_PROVIDER_ID, RELAY_STATUS_PATH, type RelayStatusResponse } from '../relay-protocol.ts'
+import { relayAuthenticated, RELAY_PROVIDER_ID, RELAY_STATUS_PATH, type RelayStatusResponse } from '../relay-protocol.ts'
 import { postRelay, relayConfigurationChanged } from './relay-client.ts'
 
 export const RELAY_SIGN_IN_REQUIRED_EVENT = 'dsh-relay-sign-in-required'
@@ -67,7 +67,7 @@ export function installRelaySendGuard(
           try {
             const status = await Promise.race([readStatus(check), stopped])
             if (status && !check.aborted) {
-              if (!status.configured || status.sync?.error === 'relay-auth') notice = 'notSignedIn'
+              if (!relayAuthenticated(status)) notice = 'notSignedIn'
               // Only a complete, nonempty local profile can establish removal.
               else if (Array.isArray(status.models) && status.models.length > 0 && status.models.length === status.modelCount
                 && status.models.every(model => typeof model?.id === 'string' && model.id.trim())) catalog = status.models

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import { SafePluginBoundary } from './SafePluginBoundary.tsx'
+import { SettingsPanel } from './SafePluginBoundary.tsx'
 import { nativePluginSettingsSection, type PluginOptionsDirectory } from './plugin-options-directory.ts'
 import type { SchemaPage } from './plugin-schema-options.ts'
 import css from './dock-settings.module.css'
@@ -46,13 +46,15 @@ export function DockPluginOptions({ directory, plugin, renderSlot, t }: {
         </select>
       </label>
       {visited.filter(key => keys.includes(key)).map(key => <section key={key} hidden={key !== active} className={css.pluginOptionsPanel} data-dsh-plugin-options={key}>
-        <SafePluginBoundary pluginName={key} fallback={<p role="alert">{t('dockSettingUnavailable')}</p>}>
-          {key.includes('#schema:') && directory?.schema?.(key)
-            ? <SchemaOptions page={directory.schema(key)} t={t} />
-            : nativePluginSettingsSection(key)
-            ? renderSlot('settings.section', { close: () => {} }, { only: nativePluginSettingsSection(key), fallback: <p role="status">{t('pluginOptionsUnavailable')}</p> })
-            : renderSlot('plugins.row.config', { view: 'page' }, { entryKey: key, fallback: <p role="status">{t('pluginOptionsUnavailable')}</p> })}
-        </SafePluginBoundary>
+        <SettingsPanel id={key} t={t}>{() => {
+          const page = key.includes('#schema:') && directory?.schema?.(key)
+          if (page) return <SchemaOptions page={page} t={t} />
+          const section = nativePluginSettingsSection(key)
+          const fallback = <p role="status">{t('pluginOptionsUnavailable')}</p>
+          return section
+            ? renderSlot('settings.section', { close: () => {} }, { only: section, fallback })
+            : renderSlot('plugins.row.config', { view: 'page' }, { entryKey: key, fallback })
+        }}</SettingsPanel>
       </section>)}
     </>}
   </div>

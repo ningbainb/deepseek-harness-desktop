@@ -23,6 +23,12 @@ function failurePageMessage(code: string | undefined): string {
       return '本机软件暂时无法访问中转站接口（请检查代理设置或开启 TUN 模式后重试，或使用手动接入）。 / Desktop could not reach the relay API. Check proxy settings or retry with an API Key.'
     case 'relay-auth':
       return '中转站拒绝了所选 Key，请重新选择或新建 Key 后重试。 / The relay rejected this Key. Select or create another Key and retry.'
+    case 'relay-account-quota':
+      return '中转站账户额度不足，请检查钱包余额。 / Insufficient account credit. Check your wallet balance.'
+    case 'relay-key-quota':
+      return '所选 Key 额度不足，请检查其限额。 / Check the spending limit for the selected Key.'
+    case 'relay-permission':
+      return '中转站拒绝访问，请检查所选 Key 的模型权限。 / Check model permissions for the selected Key.'
     case 'relay-rate-limit':
       return '中转站暂时限流，请稍后返回软件重试。 / The relay is temporarily rate-limiting requests. Retry in Desktop shortly.'
     case 'no-models':
@@ -155,7 +161,7 @@ export class RelayConnectionController {
     try {
       await this.configure(body.get('apiKey'))
       this.current = { phase: 'connected', returnReceipt: createHash('sha256').update(state).digest('hex') }
-      this.respond(response, 200, '已连接，请返回桌面软件选择模型。 / Connected. Return to Desktop to choose a model.')
+      this.respond(response, 200, '已连接，请返回桌面软件选择模型。首次调用前请确认账户余额。 / Connected. Return to Desktop to choose a model. Check your balance before your first request.')
     } catch (error) {
       const code = safeErrorCode(this.options?.codeOf?.(error))
       try { this.options?.onError?.(code, error) } catch {}

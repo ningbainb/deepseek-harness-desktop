@@ -3,7 +3,8 @@ import type { SessionEventLikeEntry } from '../src/client/settings-sdk-adapter.t
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { relayEn, relayZh, type RelayLocaleKey } from '../src/client/locales.ts'
-import { RelayReplyPanel, readRelayInterruption } from '../src/client/RelayInterruptedReply.tsx'
+import { RelayInterruptedReply, RelayReplyPanel, readRelayInterruption } from '../src/client/RelayInterruptedReply.tsx'
+import { RELAY_KEYS_URL, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
 
 const relay = 'project-relay'
 const finish = { type: 'chunk', chunk: { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT' } } } }
@@ -26,6 +27,31 @@ const attempt = event(7, 'assistant/attempt', { turn: 2, step: 1, stream })
 
 describe('relay response recovery', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it('recovers from a failed session projection inside the chat slot without resending the turn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    let broken = true
+    const binding = () => {
+      if (broken) throw new Error('private projection error')
+      return { eventSource: { getSnapshot: () => ({ entries: [header(1, relay), attempt] }) } }
+    }
+    try {
+      render(<RelayInterruptedReply {...({
+        sessionId: 'session', sessions: { binding }, turn: { turn: 2, end: { seq: 9, data: { reason: { kind: 'error' } } } },
+        t: (key: RelayLocaleKey) => relayZh[key],
+      } as unknown as React.ComponentProps<typeof RelayInterruptedReply>)} />)
+      broken = false
+      fireEvent.click(screen.getByRole('button', { name: relayZh.retryPanel }))
+      expect(screen.getByText(relayZh.interruptedCaution)).toBeTruthy()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      log.mockRestore()
+    }
+  })
 
   it('retains just visible text from the terminal attempt, even after reconnecting and switching models', () => {
     const history = [
@@ -66,6 +92,29 @@ describe('relay response recovery', () => {
       { type: 'chunk', chunk: { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH' } } } },
     ] })
     expect(readRelayInterruption([header(1, relay), auth], 2, 9)).toBeUndefined()
+  })
+
+  it.each([
+    ['insufficient_user_quota', 'account-quota', RELAY_WALLET_URL, relayZh.accountQuota],
+    ['insufficient_token_quota', 'key-quota', RELAY_KEYS_URL, relayZh.keyQuota],
+    ['access_denied', 'permission', RELAY_KEYS_URL, relayZh.keyPermission],
+  ])('shows a safe user-initiated remedy for %s only on the original relay turn', (code, rejection, url, label) => {
+    const openExternalUrl = vi.fn(async () => true)
+    vi.stubGlobal('dshDesktop', { openExternalUrl })
+    const failure = { code: 'AUTH', status: 403, message: '403: {"code":"' + code + '","message":"private details"}' }
+    const row = event(7, 'assistant/attempt', { turn: 2, stream: [
+      { type: 'chunk', chunk: { type: 'finish', reason: { kind: 'error', failure } } },
+    ] })
+    expect(readRelayInterruption([header(1, 'other'), row], 2, 9)).toBeUndefined()
+    const reply = readRelayInterruption([header(1, relay), row], 2, 9)
+    expect(reply).toEqual({ text: '', rejection })
+    render(<RelayReplyPanel {...reply!} t={key => relayZh[key]} />)
+    expect(screen.getByText(label)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('private details')
+    expect(document.body.textContent).not.toContain(relayZh.interruptedUnknown)
+    expect(openExternalUrl).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button'))
+    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(url)
   })
 
   it('reports uncertain delivery without exposing thinking or tools when no text arrived', () => {

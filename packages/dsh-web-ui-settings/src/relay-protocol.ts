@@ -3,6 +3,8 @@
  * browser card. API keys never appear in this protocol's response types.
  */
 
+import type { RelayTrace } from './core/relay-delivery.ts'
+
 /** Stable internal route id; keep it for migration of existing local profiles. */
 export const RELAY_PROVIDER_ID = 'project-relay'
 
@@ -52,6 +54,7 @@ export const RELAY_BASE_URL = 'https://api.1521003.xyz/v1'
 /** Local loopback API prefix; every operation is POST and guarded. */
 export const RELAY_API_PREFIX = '/api/dsh-relay'
 export const RELAY_STATUS_PATH = RELAY_API_PREFIX + '/status'
+export const RELAY_DIAGNOSTICS_PATH = RELAY_API_PREFIX + '/diagnostics'
 export const RELAY_CONFIGURE_PATH = RELAY_API_PREFIX + '/configure'
 export const RELAY_REFRESH_PATH = RELAY_API_PREFIX + '/refresh'
 export const RELAY_REMOVE_PATH = RELAY_API_PREFIX + '/remove'
@@ -143,6 +146,7 @@ export interface RelayConnection {
   errorCode?: string
 }
 export type RelayConnectResponse = { ok: true; connection: RelayConnection }
+export type RelayDiagnosticsResponse = { ok: true; traces: readonly RelayTrace[] }
 
 /** User-facing relay destinations. No key is placed in any URL. */
 export const RELAY_HOME_URL = 'https://api.1521003.xyz/'
@@ -172,6 +176,15 @@ export interface RelayStatusResponse {
   sync?: { phase: 'idle' | 'refreshing' | 'ready' | 'failed'; updatedAt?: number; error?: string }
 }
 
+export function isRelayConnecting(phase: RelayConnection['phase']): boolean {
+  return phase === 'starting' || phase === 'pending' || phase === 'connecting'
+}
+
+/** A cached catalog does not confirm sufficient credit for generation. */
+export function relayAuthenticated(status?: RelayStatusResponse | null): status is RelayStatusResponse & { configured: true } {
+  return status?.configured === true && status.sync?.error !== 'relay-auth'
+}
+
 export interface RelayConfigureResponse {
   ok: true
   modelCount: number
@@ -188,6 +201,7 @@ export type RelayResponse =
   | RelayConfigureResponse
   | RelayErrorResponse
   | RelayConnectResponse
+  | RelayDiagnosticsResponse
   | RelayDesktopOverviewResponse
 
 function safeModelId(value: unknown): string | undefined {

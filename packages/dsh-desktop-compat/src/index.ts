@@ -55,6 +55,7 @@ import { installContextBudgetService, type ContextBudgetService } from './contex
 import { installCacheOptimizer, type CacheOptimizerService } from './cache-optimizer.ts'
 import { installLoopGuard, type LoopGuardService } from './loop-guard.ts'
 import { installModelRetryGuard } from './model-retry-guard.ts'
+import { installRelayDiagnostics } from './relay-diagnostics.ts'
 import { registerEfficiencyStatsRoute } from './efficiency-route.ts'
 
 export const name = 'desktop-compat'
@@ -78,6 +79,7 @@ declare module '@deepseek-ai/cordis' {
     contextBudget?: ContextBudgetService
     cacheOptimizer?: CacheOptimizerService
     loopGuard?: LoopGuardService
+    desktopRelayHistory?: ReturnType<typeof installRelayDiagnostics>
   }
 }
 
@@ -116,7 +118,8 @@ export function apply(ctx: Context): void {
   ctx.effect(() => registerAcpRoutes(ctx, acpManager), 'dsh-desktop-compat: ACP HTTP routes')
   installToolCallArgumentNormalization(ctx)
   installTranscriptBalanceGuard(ctx)
-  installModelRetryGuard(ctx)
+  const stepGroup = installModelRetryGuard(ctx)
+  ctx.provide('desktopRelayHistory', installRelayDiagnostics(ctx, stepGroup))
   installSessionCheckpointRecovery(ctx)
   installSessionTitleCheckpoint(ctx)
   installControlToolApproval(ctx, { lookupConnectorRisk: name => connectorRegistry.matchToolRisk(name) })

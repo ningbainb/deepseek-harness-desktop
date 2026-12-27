@@ -25,6 +25,7 @@ import { ChatGptAuthorizationController } from './chatgpt-auth.ts'
 import { readLocalCodexAuth } from './local-codex-auth.ts'
 import { mountOnce } from './mount-once.ts'
 import { makeRelayRoutes, type RelayDefaultModel } from './relay-routes.ts'
+import type { RelayHistory } from './core/relay-delivery.ts'
 import { RELAY_CREDENTIAL_REF } from './relay-protocol.ts'
 import { initializeRelayDefaultOnReady } from './relay-default-on-ready.ts'
 import { makeCustomProviderKeyPreflight } from './custom-provider-key-sdk-adapter.ts'
@@ -141,6 +142,7 @@ function applyImpl(ctx: Context, config: WebUiSettingsConfig = {}): void {
       const routes = makeRelayRoutes({
         settings: relayCtx.settings,
         credentials: relayCtx.credentials,
+        get diagnostics() { return relayCtx.get('desktopRelayHistory' as never, false) as RelayHistory | undefined },
         get defaultModel() { return relayCtx.get('agentDefaultModel') as RelayDefaultModel | undefined },
         get officialAccount() { return relayCtx.get('deepseekAccount') as { getState(): Promise<{ status: 'signed-out' | 'credential-stored' }> } | undefined },
         get privacyPolicy() {

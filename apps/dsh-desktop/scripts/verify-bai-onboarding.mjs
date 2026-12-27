@@ -297,7 +297,10 @@ try {
   await dialog.getByRole('button', { name: /取消连接|Cancel connection/u }).click()
   await dialog.getByRole('button', { name: /关闭|Close/u }).click()
   evidence.runtimeAuth = { mockedHttp401: true, loginOpened: true, credentialRetained: true }
+  const authRecords = (await probe('diagnostics')).body.traces
+  assert.equal(authRecords.filter(item => item.result === 'auth' && item.status === 401).length, 2)
   assert.equal((await probe('revoke')).status, 200, 'simulate logout through the official credential service, retaining the catalog')
+  assert.deepEqual((await probe('diagnostics')).body.traces, [], 'account changes clear recent request metadata')
   const signedOut = await page.evaluate(async () => (await fetch('/api/dsh-relay/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json())
   assert.equal(signedOut.configured, false)
   assert.equal(signedOut.credentialConfigured, false)
@@ -427,6 +430,72 @@ try {
   assert.equal((await probe('metrics')).body.interruptionRequests, 2)
   assert.equal(await application.evaluate(() => globalThis.baiBrowserLinks.length), 1, 'a transport interruption never opens sign-in')
   evidence.interruptedReply = { recoveredAfterReload: true, automaticReplays: 0, manualRetries: 1, originalRetained: true }
+
+  // A single conversation can include discovery, title generation and a
+  // legitimate retry. Match individual model POSTs against the host trace.
+  const submit = async kind => {
+    await composer.fill('bai-verified-' + kind + '-fixture')
+    await composer.press('Enter')
+  }
+  await submit('retry')
+  await page.getByText('Recovered after rate limit', { exact: true }).first().waitFor({ timeout: 60_000 })
+  const invalidKey = page.getByText(/^(?:API 密钥无效|Invalid API key|API key is invalid|AUTH)$/u)
+  const historicErrors = await invalidKey.count()
+  await submit('quota')
+  const quota = page.locator('[data-dsh-relay-rejection="account-quota"]').last()
+  await quota.getByRole('button', { name: /查看账户余额|Check account balance/u }).waitFor({ timeout: 30_000 })
+  await quota.screenshot({ path: join(temporary, 'relay-unfunded.png') })
+  await page.screenshot({ path: join(temporary, 'relay-unfunded-window.png') })
+  assert.equal(await invalidKey.count(), historicErrors, 'a valid unfunded key must not receive an invalid-key label')
+  await page.getByText('QUOTA', { exact: true }).last().waitFor({ timeout: 10_000 })
+  assert.equal(await restoredAccess.count(), 0, 'an unfunded account must not open login')
+  await submit('token')
+  const token = page.locator('[data-dsh-relay-rejection="key-quota"]').last()
+  await token.getByRole('button', { name: /管理 API Key|Manage API keys/u }).waitFor({ timeout: 30_000 })
+  assert.equal(await restoredAccess.count(), 0, 'a key spending limit must not open login')
+  const { attempts } = (await probe('metrics')).body
+  assert.equal(attempts.retry.length, 2, 'one automatic retry for HTTP 429')
+  assert.equal(attempts.quota.length, 1, 'no replay for 403 insufficient_user_quota')
+  assert.equal(attempts.token.length, 1, 'no replay for insufficient_token_quota wrapped in HTTP 500')
+  const ids = Object.values(attempts).flat()
+  assert.equal(new Set(ids).size, 4)
+  const traces = (await probe('diagnostics')).body.traces
+  const find = id => traces.find(row => row.id === id)
+  for (const id of ids) {
+    assert.match(id, /^[0-9a-f-]{36}$/u)
+    assert.equal(find(id)?.attached, true)
+    assert.equal(find(id)?.purpose, 'chat')
+  }
+  assert.equal(find(attempts.retry[0]).result, 'rate-limit')
+  assert.equal(find(attempts.retry[1]).result, 'completed')
+  assert.equal(find(attempts.retry[1]).attempt, 2)
+  assert.equal(find(attempts.retry[1]).firstId, attempts.retry[0])
+  assert.equal(find(attempts.quota[0]).result, 'account-quota')
+  assert.equal(find(attempts.quota[0]).upstreamId, '20261227101812345678AbcDef')
+  assert.equal(find(attempts.token[0]).result, 'key-quota')
+  assert.ok(traces.some(item => item.result === 'interrupted' && item.firstOutputMs !== undefined))
+  assert.doesNotMatch(JSON.stringify(traces), /synthetic-bai|bai-verified|Insufficient|Partial reply|Bearer/u)
+  await restoredPicker.click()
+  await page.getByRole('menuitem', { name: /^(模型|Model)/u }).click()
+  await restoredEntry.click()
+  const diagnostics = restoredAccess.locator('[data-dsh-relay-diagnostics]')
+  await diagnostics.locator('summary').click()
+  await diagnostics.getByText(attempts.token[0], { exact: true }).first().waitFor({ timeout: 15_000 })
+  await restoredAccess.screenshot({ path: join(temporary, 'relay-diagnostics.png') })
+  await diagnostics.locator('summary').click()
+  const countBeforeQuota = (await probe('status')).body.modelCount
+  await writeFile(catalogPath, JSON.stringify({ status: 403, body: { error: { code: 'insufficient_user_quota' } } }))
+  await restoredAccess.getByRole('button', { name: /^(?:立即更新模型|Refresh models now)$/u }).click()
+  await restoredAccess.getByText(/查看余额后再同步模型|Check your balance before syncing models/u).first().waitFor()
+  const retained = (await probe('status')).body
+  assert.equal(retained.configured, true)
+  assert.equal(retained.modelCount, countBeforeQuota)
+  assert.equal(retained.sync.error, 'relay-account-quota')
+  await restoredAccess.screenshot({ path: join(temporary, 'relay-catalog-quota.png') })
+  assert.deepEqual((await probe('metrics')).body.attempts, attempts, 'reading diagnostics does not start any inference')
+  assert.equal(await application.evaluate(() => globalThis.baiBrowserLinks.length), 1, 'no extra tabs for quota or diagnostics')
+  evidence.relayDiagnostics = { userQuota: 1, maskedTokenQuota: 1, rateLimitAttempts: 2,
+    matchedClientIds: ids.length, accountReset: true, noImplicitBrowser: true, noSensitivePayloads: true, catalogPreserved: true }
 
   await writeFile(join(temporary, 'evidence.json'), JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence, null, 2))

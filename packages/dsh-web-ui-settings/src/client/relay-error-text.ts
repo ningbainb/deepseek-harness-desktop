@@ -10,6 +10,9 @@ export function relayErrorText(
     case 'invalid-key': return t('errorInvalidKey')
     case 'offline-mode': return t('errorOfflineMode')
     case 'relay-auth': return t('errorRelayAuth')
+    case 'relay-account-quota': return t('errorRelayCredit')
+    case 'relay-key-quota': return t('keyQuota')
+    case 'relay-permission': return t('keyPermission')
     case 'relay-rate-limit': return t('errorRelayRateLimit')
     case 'configuration-changed': return t('errorRelayChanged')
     case 'relay-malformed-response':

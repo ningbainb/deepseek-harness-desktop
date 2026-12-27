@@ -5,8 +5,8 @@ import type { PropsRenderSlots } from './settings-sdk-adapter.ts'
 import { mirrorDockSlot } from './dock-slot-mirror.tsx'
 import { GrowthSummaryWithShortcut } from './growth-shortcut.tsx'
 import { growthShortcutCopy } from './growth-shortcut-copy.ts'
-import { localGrowthCopy } from './locales.ts'
-import { SafePluginBoundary } from './SafePluginBoundary.tsx'
+import { localGrowthCopy, panelCopy } from './locales.ts'
+import { SettingsPanel } from './SafePluginBoundary.tsx'
 import css from './desktop-native-settings.module.css'
 
 export const PERSONAL_SECTION = 'desktop-personal-preferences'
@@ -52,6 +52,7 @@ type SettingsActions = { openSection?: OpenSection }
 const copy = {
   zh: {
     ...localGrowthCopy.zh,
+    ...panelCopy.zh,
     ...growthShortcutCopy.zh,
     'data-location': '数据目录迁移', 'agent-inbox': '审批收件箱', 'llm-antigravity': 'Antigravity CLI (Gemini)',
     'win-control': 'Windows 桌面操控', 'fast-ops': 'nbfast', 'im-hub': 'IM 远程通道中心',
@@ -61,6 +62,7 @@ const copy = {
   },
   en: {
     ...localGrowthCopy.en,
+    ...panelCopy.en,
     ...growthShortcutCopy.en,
     'data-location': 'Data directory migration', 'agent-inbox': 'Approval inbox', 'llm-antigravity': 'Antigravity CLI (Gemini)',
     'win-control': 'Windows Control', 'fast-ops': 'nbfast', 'im-hub': 'IM Hub',
@@ -175,10 +177,12 @@ function PersonalPreferences({ t, renderSlot }: SettingsCopy & PropsRenderSlots<
     </div>
     <GrowthSummaryWithShortcut t={t} revealRevision={growth ? revision : undefined} />
     {personalTabs.map(id => <section key={id} id={`desktop-native-${id}`} role="tabpanel" aria-labelledby={`desktop-native-${id}-tab`} hidden={id !== active}>
-      {(id === active || visited.includes(id)) && <SafePluginBoundary pluginName={id}>
-        {renderSlot('desktop-native.settings.personal', {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}
-        {id === 'personal-prompt' && <AdvancedPrompt t={t} />}
-      </SafePluginBoundary>}
+      {(id === active || visited.includes(id)) && <>
+        <SettingsPanel id={id} t={t}>
+          {() => renderSlot('desktop-native.settings.personal', {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}
+        </SettingsPanel>
+        {id === 'personal-prompt' && <SettingsPanel id="advanced-prompt" t={t}><AdvancedPrompt t={t} /></SettingsPanel>}
+      </>}
     </section>)}
   </section>
 }
@@ -211,9 +215,9 @@ function AdvancedModels({ t, renderSlot }: SettingsCopy & PropsRenderSlots<'desk
     pane.open = true
     pane.scrollIntoView?.({ block: 'nearest' })
   }, [model, revision])
-  const renderItem = (id: ModelPane) => <SafePluginBoundary pluginName={id}>
-    {renderSlot('desktop-native.settings.models', {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}
-  </SafePluginBoundary>
+  const renderItem = (id: ModelPane) => <SettingsPanel id={id} t={t}>
+    {() => renderSlot('desktop-native.settings.models', {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}
+  </SettingsPanel>
   return <section className={css.section} data-model-advanced-entry>
     <h2 className={css.title}>{t('advancedModels')}</h2>
     <details ref={valueMode} className={css.advancedItem} data-dsh-native-model-pane="value-mode">
@@ -243,9 +247,9 @@ function ModelPaneContent({ render }: { render: () => ReactNode }) {
 
 function BuiltinSettings({ id, t, renderSlot }: SettingsCopy & { id: BuiltinCard } & PropsRenderSlots<BuiltinSlot>) {
   return <div className={css.section} data-dsh-native-settings={id}>
-    <SafePluginBoundary pluginName={id}>
-      {renderSlot(builtinSlots[id], {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}
-    </SafePluginBoundary>
+    <SettingsPanel id={id} t={t}>
+      {() => renderSlot(builtinSlots[id], {}, { only: id, fallback: <p role="status">{t('unavailable')}</p> })}
+    </SettingsPanel>
   </div>
 }
 

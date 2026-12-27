@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { getDockEntryState, openDesktopSurface } from '@ningbainb/dsh-desktop-client'
-import { SafePluginBoundary } from './SafePluginBoundary.tsx'
+import { SettingsPanel } from './SafePluginBoundary.tsx'
 import { RepairStatusCard } from './RepairStatusCard.tsx'
 import type { WebUIPluginsKey } from './locales.ts'
 import css from './web-ui-settings.module.css'
@@ -75,13 +75,13 @@ export function WebUIPluginsSection(props: WebUIPluginsSectionProps): ReactNode 
       {desktop === true
         ? <p className={css.desktopRuntimeNotice}>{t('desktopPluginCenterNotice')}</p>
         : desktop === false ? <>
-          <SafePluginBoundary pluginName="repair-status-card">
+          <SettingsPanel id="repair-status-card" t={t}>
             <RepairStatusCard t={t} />
-          </SafePluginBoundary>
+          </SettingsPanel>
           <ul className={css.subcards}>
-            <SafePluginBoundary pluginName="web-ui-plugin-items">
-              {renderSlot('web-ui.plugin.item', {})}
-            </SafePluginBoundary>
+            <SettingsPanel id="web-ui-plugin-items" t={t}>
+              {() => renderSlot('web-ui.plugin.item', {})}
+            </SettingsPanel>
           </ul>
         </> : null}
     </div>

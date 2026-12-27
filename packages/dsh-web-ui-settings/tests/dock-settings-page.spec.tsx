@@ -11,6 +11,26 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
+it('keeps the native model form mounted if the relay slot fails to render', () => {
+  window.history.replaceState({}, '', '/?desktop-dock-setting=models')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  let broken = true
+  const slot = (_slot: string, _owner: unknown, opts: { only: string }) => {
+    if (opts.only !== 'relay') return <input aria-label="native model" />
+    if (broken) throw new Error('fixture failure')
+    return <p>Relay back</p>
+  }
+  render(<DockSettingsPage renderSlot={slot as never} t={key => key} />)
+  const input = screen.getByLabelText('native model') as HTMLInputElement
+  fireEvent.change(input, { target: { value: 'pending' } })
+  broken = false
+  fireEvent.click(screen.getByRole('button', { name: 'retryPanel' }))
+  expect(screen.getByText('Relay back')).toBeTruthy()
+  expect(screen.getByLabelText('native model')).toBe(input)
+  expect(input.value).toBe('pending')
+})
+
 it('keeps one model advanced page title and makes all explanatory text expandable without moving settings controls', () => {
   window.history.replaceState({}, '', '/?desktop-dock-setting=value-mode')
   render(<DockSettingsPage renderSlot={(() => <button>Original settings</button>) as never} t={key => key} />)

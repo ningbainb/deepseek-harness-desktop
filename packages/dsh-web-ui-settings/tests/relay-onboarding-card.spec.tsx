@@ -16,6 +16,89 @@ afterEach(() => {
 const t = (key: string): string => relayEn[key as RelayLocaleKey] ?? key
 
 describe('RelayOnboardingCard external links', () => {
+  it('reads request diagnostics only on demand and copies no key, raw error or message', async () => {
+    let notify!: (data: unknown) => void
+    const closed = vi.fn()
+    vi.stubGlobal('BroadcastChannel', class {
+      onmessage?: (event: { data: unknown }) => void
+      constructor(name: string) {
+        if (name === 'dsh-model-selection-confirmed-v1') notify = data => this.onmessage?.({ data })
+      }
+      close = closed
+    })
+    const id = '2af40a56-59c4-48cf-80ec-8e0622525669'
+    const firstId = '5fe2758d-7771-44ee-b4eb-b48d487295d7'
+    const upstreamId = '20261227101812345678AbcDef'
+    const writeText = vi.fn(async (_text: string) => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const inspect = vi.fn(() => Response.json({ ok: true, traces: [
+      { id, firstId, upstreamId, purpose: 'chat', attached: true, attempt: 2, startedAt: Date.now(), result: 'account-quota',
+        durationMs: 271, status: 403, message: 'private body', session: 'private session', key: 'sk-private' },
+      { id: 'sk-private', result: 'private result' },
+    ] }))
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path.endsWith('/connect/status')) return Response.json({ ok: true, connection: { phase: 'idle' } })
+      if (path.endsWith('/diagnostics')) return inspect()
+      if (path === RELAY_DESKTOP_OVERVIEW_PATH) return Response.json({ ok: true, state: 'unavailable' })
+      if (path === RELAY_STATUS_PATH) return Response.json({ ok: true, configured: true, writable: true, modelCount: 0, models: [] })
+      throw new Error('unexpected network activity')
+    })
+    vi.stubGlobal('dshDesktop', { openExternalUrl: vi.fn() })
+    render(<RelayOnboardingCard t={t} compact />)
+    await screen.findByText(t('statusReady'))
+    expect(inspect).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: t('expandRelay') }))
+    fireEvent.click(screen.getByText(t('diagnosticsTitle')))
+    await screen.findByText(id)
+    expect(inspect).toHaveBeenCalledOnce()
+    expect(document.body.textContent).not.toContain('private body')
+    expect(document.body.textContent).not.toContain('sk-private')
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: t('diagnosticsCopy') }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+    const copied = String(writeText.mock.calls[0]?.[0])
+    for (const value of [id, firstId, upstreamId, '403', '271', 'account-quota']) expect(copied).toContain(value)
+    expect(copied).not.toMatch(/private|sk-|prompt|message|credential/u)
+    act(() => notify({ provider: 'other' }))
+    expect(screen.getByText(id)).toBeTruthy()
+    act(() => notify({ provider: 'project-relay' }))
+    expect(screen.queryByText(id)).toBeNull()
+    expect(inspect).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: t('diagnosticsRefresh') }))
+    await screen.findByText(id)
+    fireEvent.click(screen.getByText(t('diagnosticsTitle')))
+    await waitFor(() => expect(screen.queryByText(id)).toBeNull())
+    expect(closed).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { balances: ['0'], stale: false, warn: true },
+    { balances: ['0'], stale: true, warn: false },
+    { balances: [], stale: false, warn: false },
+    { balances: ['0', '1'], stale: false, warn: false },
+  ])('offers a wallet shortcut only for a fresh all-zero balance ($balances, stale $stale)', async ({ balances, stale, warn }) => {
+    const openExternalUrl = vi.fn(async () => true)
+    vi.stubGlobal('dshDesktop', { openExternalUrl })
+    const calls = vi.fn(async (path: string) => {
+      if (path.endsWith('/connect/status')) return Response.json({ ok: true, connection: { phase: 'idle' } })
+      if (path === RELAY_DESKTOP_OVERVIEW_PATH) return Response.json({ ok: true, state: 'available', stale,
+        balances: balances.map((availableMinor, i) => ({ currency: ['USD', 'CNY'][i], availableMinor, formattedAvailable: availableMinor })) })
+      return Response.json({ ok: true, configured: true, writable: true, modelCount: 0, models: [] })
+    })
+    vi.stubGlobal('fetch', calls)
+    render(<RelayOnboardingCard t={t} compact />)
+    await screen.findByText(t('statusReady'))
+    expect(calls.mock.calls.filter(([path]) => path === RELAY_DESKTOP_OVERVIEW_PATH)).toHaveLength(1)
+    expect(openExternalUrl).not.toHaveBeenCalled()
+    const button = screen.queryByRole('button', { name: t('checkBalance') })
+    expect(!!button).toBe(warn)
+    if (warn) {
+      expect(screen.getByText(t('zeroBalance'))).toBeTruthy()
+      fireEvent.click(button!)
+      expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(RELAY_WALLET_URL)
+    }
+  })
+
   it('offers sign-in again when the host invalidates a stored key but keeps its previous models', async () => {
     const status = { ok: true, configured: false, writable: true, credentialConfigured: true, profileConfigured: true,
       sync: { phase: 'failed', error: 'relay-auth' }, modelCount: 1, models: [{ id: 'one', name: 'One' }] }
@@ -249,6 +332,58 @@ describe('RelayOnboardingCard external links', () => {
     expect(screen.getByRole('button', { name: t('cancelConnect') })).toBeTruthy()
   })
 
+  it('handles an immediate connection without opening another browser or waiting for a poll', async () => {
+    let completed = false
+    const openExternalUrl = vi.fn(async () => true)
+    vi.stubGlobal('dshDesktop', { openExternalUrl })
+    const requests = vi.fn(async (path: string) => {
+      if (path.endsWith('/connect/status')) return Response.json({ ok: true, connection: { phase: 'idle' } })
+      if (path.endsWith('/connect')) {
+        completed = true
+        return Response.json({ ok: true, connection: { phase: 'connected' } })
+      }
+      if (path === RELAY_DESKTOP_OVERVIEW_PATH) return Response.json({ ok: true, state: 'unavailable' })
+      return Response.json({ ok: true, configured: completed, writable: true, modelCount: 0, models: [] })
+    })
+    vi.stubGlobal('fetch', requests)
+    render(<RelayOnboardingCard t={t} />)
+    const button = await screen.findByRole('button', { name: t('connect') }) as HTMLButtonElement
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await screen.findByText(t('connected'))
+    expect(screen.getByText(t('statusReady'))).toBeTruthy()
+    expect(requests.mock.calls.filter(([path]) => path.endsWith('/connect'))).toHaveLength(1)
+    expect(openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  it('opens a delayed URL once for a user-initiated connection and releases an outstanding poll on close', async () => {
+    const openExternalUrl = vi.fn(async () => true)
+    vi.stubGlobal('dshDesktop', { openExternalUrl })
+    const url = RELAY_HOME_URL.replace(/\/$/u, '') + '/dsh-desktop-connect.html#state=example'
+    let signal: AbortSignal | undefined
+    const poll = vi.fn()
+      .mockImplementationOnce(() => Response.json({ ok: true, connection: { phase: 'idle' } }))
+      .mockImplementationOnce(() => Response.json({ ok: true, connection: { phase: 'pending', url } }))
+      .mockImplementation((init: RequestInit) => { signal = init.signal ?? undefined; return new Promise(() => {}) })
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (path.endsWith('/connect/status')) return poll(init)
+      if (path.endsWith('/connect')) return Response.json({ ok: true, connection: { phase: 'pending' } })
+      return Response.json({ ok: true, configured: false, writable: true, modelCount: 0, models: [] })
+    })
+    const view = render(<RelayOnboardingCard t={t} />)
+    const button = await screen.findByRole('button', { name: t('connect') }) as HTMLButtonElement
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: t('cancelConnect') })
+    fireEvent.focus(window)
+    await screen.findByRole('button', { name: t('continueBrowser') })
+    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(url)
+    fireEvent.focus(window)
+    expect(signal?.aborted).toBe(false)
+    view.unmount()
+    expect(signal?.aborted).toBe(true)
+  })
+
   it('refreshes account status when browser authorization finishes before cancellation', async () => {
     let completed = false
     const readAccount = vi.fn(() => Response.json({ ok: true, configured: completed, writable: true, modelCount: 0, models: [] }))
@@ -287,6 +422,30 @@ describe('RelayOnboardingCard external links', () => {
     await act(async () => finish(Response.json({ ok: true, connection: { phase: 'pending' } })))
     expect(status).toHaveBeenCalledTimes(3)
     expect(screen.getByRole('button', { name: t('connect') })).toBeTruthy()
+  })
+
+  it('cannot revert to a pending browser handoff when an earlier poll settles during credential sync', async () => {
+    let finish!: (response: Response) => void
+    const read = vi.fn()
+      .mockImplementationOnce(() => Response.json({ ok: true, connection: { phase: 'pending' } }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+      .mockImplementation(() => Response.json({ ok: true, connection: { phase: 'connected' } }))
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path.endsWith('/connect/status')) return read()
+      if (path.endsWith('/connect/cancel')) return Response.json({ ok: true, connection: { phase: 'connecting' } })
+      return Response.json({ ok: true, configured: false, writable: true, modelCount: 0, models: [] })
+    })
+    render(<RelayOnboardingCard t={t} />)
+    const cancel = await screen.findByRole('button', { name: t('cancelConnect') })
+    fireEvent.focus(window)
+    fireEvent.click(cancel)
+    await screen.findByText(t('syncingModels'))
+    await act(async () => finish(Response.json({ ok: true, connection: { phase: 'pending' } })))
+    expect(screen.queryByRole('button', { name: t('cancelConnect') })).toBeNull()
+    expect(screen.getByText(t('syncingModels'))).toBeTruthy()
+    fireEvent.focus(window)
+    await screen.findByText(t('connected'))
+    expect(read).toHaveBeenCalledTimes(3)
   })
 
   it('ignores a delayed cancel response after polling sees cancellation and the user retries', async () => {

@@ -1,8 +1,9 @@
 import type { ISessions, SessionBinding, SessionEventLikeEntry, SessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import { RELAY_PROVIDER_ID } from '../relay-protocol.ts'
+import { relayRejection, type RelayFailure } from '../core/relay-delivery.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
+import { notifyObserver } from './optional-observer.ts'
 
-type TurnError = { code?: string; status?: number; message?: string }
 type SessionRow = ReturnType<ISessions['list']['getSnapshot']>['byId'][SessionBinding['sessionId']]
 
 // Recent views keep receiving live events even after navigation. Only the
@@ -16,7 +17,7 @@ export function isMainSession(row: SessionRow | undefined): boolean {
 function subscribeUntilDisposed(source: Pick<SessionEventSource, 'subscribe'>, listener: () => void) {
   let active = true
   const stop = source.subscribe(() => { if (active) listener() })
-  return () => { active = false; stop() }
+  return () => { active = false; notifyObserver(stop) }
 }
 
 // In 0.4 an unchanged request header may precede the entire loaded page.
@@ -39,7 +40,7 @@ export function lastUsedProvider(binding: SessionBinding): string | undefined {
  * then follow the SDK's deltas even during long assistant streams. */
 export function watchSessionTurnErrors(
   source: SessionEventSource,
-  onError: (provider: string, error: TurnError) => void,
+  onError: (provider: string, error: RelayFailure) => void,
   lastUsed?: () => string | undefined,
   clearError?: () => void,
 ): () => void {
@@ -83,7 +84,7 @@ export function watchSessionTurnErrors(
 }
 
 interface TurnErrorListener {
-  onError(provider: string, error: TurnError, binding: SessionBinding): void
+  onError(provider: string, error: RelayFailure, binding: SessionBinding): void
   /** The displayed failure no longer owns this view or turn. */
   onRelease?(binding: SessionBinding): void
 }
@@ -95,7 +96,7 @@ const observers = new WeakMap<ISessions['list'], ReturnType<typeof observeSessio
 function observeSessions(sessions: ISessions) {
   const listeners = new Set<TurnErrorListener>()
   const clear = (binding: SessionBinding) => {
-    for (const listener of listeners) listener.onRelease?.(binding)
+    for (const listener of listeners) notifyObserver(() => listener.onRelease?.(binding))
   }
   const watching = new Map<SessionBinding['sessionId'], { binding: SessionBinding; dispose(): void }>()
   const reconcile = () => {
@@ -113,7 +114,7 @@ function observeSessions(sessions: ISessions) {
       if (!binding) continue
       const dispose = watchSessionTurnErrors(binding.eventSource, (provider, error) => {
         if (sessions.binding(id) !== binding || !isMainSession(sessions.list.getSnapshot().byId[id])) return
-        for (const listener of listeners) listener.onError(provider, error, binding)
+        for (const listener of listeners) notifyObserver(() => listener.onError(provider, error, binding))
       }, () => lastUsedProvider(binding), () => clear(binding))
       watching.set(id, { binding, dispose })
     }
@@ -140,8 +141,8 @@ export function subscribeSessionTurnErrors(sessions: ISessions, listener: TurnEr
 }
 
 function authFailures(doc: Document) {
-  return (provider: string, error: TurnError) => {
-    if (provider === RELAY_PROVIDER_ID && (error.code === 'AUTH' || error.status === 401)) {
+  return (provider: string, error: RelayFailure) => {
+    if (provider === RELAY_PROVIDER_ID && relayRejection(error) === 'auth') {
       doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { reason: 'relay-auth' } }))
     }
   }

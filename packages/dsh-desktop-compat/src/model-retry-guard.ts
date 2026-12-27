@@ -2,18 +2,19 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { LlmError, type FinishReason, type GenerateOptions, type LlmAttemptId, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { deliveryUncertain, reportedOutput } from './relay-delivery.ts'
+import { deliveryUncertain, relayRejection, reportedOutput } from './relay-delivery.ts'
 
 // The optional pi-ai adapter exposes this metadata after resolving credentials
 // and immediately before inference. It does not expose the resolved key.
 type HeaderRequest = Readonly<Pick<GenerateOptions<string>, 'provider' | 'model' | 'sessionId'> & { baseURL: string; purpose?: string }>
-interface PiAiEvents {
+export interface PiAiEvents {
   on(name: 'llm-pi-ai/request-headers', listener: (request: HeaderRequest, headers: Headers, next: () => Headers) => Headers): void
 }
 
 interface RelayAttempt {
   credentialRevision: number
   resend: boolean
+  group?: object
   endpoint?: string
   id?: LlmAttemptId
   open?: boolean
@@ -47,6 +48,7 @@ const missingTool = '中转站声明了工具调用，但未返回完整的工�
 const unchangedContext = '会话压缩未能缩短上下文，已停止重复发送。请检查本轮结果后再试。'
 const missingAnswer = '中转站已结束生成，但没有返回可显示的正文。请先核对用量，再决定是否重试。'
 const summaryUnknown = '无法确认中转站摘要是否完成，已停止自动切换模型重发。请核对本轮用量后再试。'
+const relayRejected = '中转站已拒绝请求，已停止自动重试。请核对账户额度和 Key 权限。'
 
 // Keep just the strongest evidence, never a second copy of the stream.
 function recordOutput(relay: Pick<RelayAttempt, 'output'>, chunk: StreamChunk): void {
@@ -63,9 +65,11 @@ function recordOutput(relay: Pick<RelayAttempt, 'output'>, chunk: StreamChunk): 
     || (part.type === 'usage' && reportedOutput(part.usage))) relay.output = 'partial'
 }
 
-function protectPartialReply(relay: RelayAttempt, reason: FinishReason): void {
+function protectReply(relay: RelayAttempt, reason: FinishReason): void {
   if (relay.output && (reason.kind === 'error' || reason.kind === 'aborted' || reason.kind === 'max-tokens')) {
     relay.blocked = partialOutput
+  } else if (reason.kind === 'error' && relayRejection(reason.failure)) {
+    relay.blocked = relayRejected
   }
 }
 
@@ -81,6 +85,7 @@ async function* observeSummary(window: SummaryWindow, next: () => AsyncIterable<
         const reason = chunk.reason
         if (reason.kind === 'error' || reason.kind === 'aborted') {
           if (evidence.output || deliveryUncertain(reason.failure)) window.stopped = summaryUnknown
+          else if (relayRejection(reason.failure)) window.stopped = relayRejected
         } else if (reason.kind !== 'stop' || evidence.output !== 'visible') window.stopped = summaryUnknown
       } else recordOutput(evidence, chunk)
       yield chunk
@@ -88,13 +93,14 @@ async function* observeSummary(window: SummaryWindow, next: () => AsyncIterable<
     if (!finished) window.stopped = summaryUnknown
   } catch (error) {
     if (evidence.output || (error instanceof LlmError && deliveryUncertain(error.failure))) window.stopped = summaryUnknown
+    else if (error instanceof LlmError && relayRejection(error.failure)) window.stopped = relayRejected
     throw error
   }
 }
 
 /** The SDK freezes the route per step. Never replay a failed step on a stale
  * route, or silently resubmit its input to a different provider. */
-export function installModelRetryGuard(ctx: Context): void {
+export function installModelRetryGuard(ctx: Context) {
   const routes = new WeakMap<Agent, StepRoute>()
   let credentialRevision = 0
   ctx.on('credentials/reference-updated', ref => {
@@ -123,7 +129,8 @@ export function installModelRetryGuard(ctx: Context): void {
     const sameAccount = prior?.turn === turn && (prior.step === step
       || (prior.step < step && prior.relay?.output !== undefined && !prior.relay.blocked))
     const source = sameAccount ? prior.relay : undefined
-    return { credentialRevision: source?.credentialRevision ?? credentialRevision, endpoint: source?.endpoint, resend }
+    return { credentialRevision: source?.credentialRevision ?? credentialRevision, endpoint: source?.endpoint, resend,
+      group: resend ? source?.group : undefined }
   }
 
   ctx.on('agent/pre-step', ({ agent, turn, step, modelSelection: { provider, model } }, next) => {
@@ -170,7 +177,7 @@ export function installModelRetryGuard(ctx: Context): void {
       // Failed streams close before request-finish. Mark the terminal chunk
       // too, in case another recovery listener bypasses that waterfall.
       if (frame.type === 'end') relay.open = false
-      else if (frame.chunk.type === 'finish') protectPartialReply(relay, frame.chunk.reason)
+      else if (frame.chunk.type === 'finish') protectReply(relay, frame.chunk.reason)
       else recordOutput(relay, frame.chunk)
     }
   })
@@ -236,7 +243,7 @@ export function installModelRetryGuard(ctx: Context): void {
         if (reason.kind === 'stop') throw new LlmError(relay.blocked, 'INVALID_RESPONSE')
         throw new Error(relay.blocked)
       }
-      protectPartialReply(relay, reason)
+      protectReply(relay, reason)
       if (!relay.blocked && retryPolicy?.mode === 'normal' && reason.kind === 'error' && deliveryUncertain(reason.failure)) {
         relay.blocked = deliveryUnknown
       }
@@ -272,4 +279,14 @@ export function installModelRetryGuard(ctx: Context): void {
       }
     } }
   }, { prepend: true })
+
+  // Only the open model step can own a retry. Use an opaque, local object so
+  // diagnostics need no transcript, session id, model name or credential.
+  return (request: GenerateOptions<string>) => {
+    if (request.purpose || request.sessionId === undefined) return
+    const agent = ctx.get('agents', false)?.get(request.sessionId)
+    const route = agent && routes.get(agent)
+    if (!route?.relay?.open || route.model !== request.model || route.provider !== request.provider) return
+    return route.relay.group ??= {}
+  }
 }

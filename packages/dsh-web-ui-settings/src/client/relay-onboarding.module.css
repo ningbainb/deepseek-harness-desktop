@@ -998,3 +998,21 @@ select.input { height: auto; }
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 6px;
 }
+
+.traceList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(42vh, 420px);
+  overflow: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.traceList li { padding: 10px 2px; border-block-start: 1px solid var(--dsw-alias-border-l2); }
+.traceList code { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; user-select: all; }
+.traceHead { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.traceHead strong { color: var(--dsw-alias-label-primary); }
+.traceHead button { margin-inline-start: auto; }

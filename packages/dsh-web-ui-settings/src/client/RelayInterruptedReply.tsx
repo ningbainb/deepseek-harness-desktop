@@ -1,17 +1,21 @@
 import { memo, useMemo, useState } from 'react'
 import type { ISessions, PropsLocale, PropsRuntime, SessionEventLikeEntry } from './settings-sdk-adapter.ts'
-import { RELAY_PROVIDER_ID } from '../relay-protocol.ts'
-import { deliveryUncertain, reportedOutput } from '../core/relay-delivery.ts'
+import { RELAY_KEYS_URL, RELAY_PROVIDER_ID, RELAY_WALLET_URL } from '../relay-protocol.ts'
+import { deliveryUncertain, relayRejection, reportedOutput, type RelayRejection } from '../core/relay-delivery.ts'
 import type { RelayLocaleKey } from './locales.ts'
 import { lastUsedProvider, recordedProvider } from './relay-auth-failures.ts'
+import { useRelayBrowser } from './use-relay-browser.ts'
+import { SettingsPanel } from './SafePluginBoundary.tsx'
 import css from './relay-onboarding.module.css'
+
+type Reply = { text: string; reported?: boolean; rejection?: Exclude<RelayRejection, 'auth'> }
 
 /** The live bubble is retired on failure. Only recover the last failed
  * attempt from the local log, never reasoning, tools or a discarded retry. */
 export function readRelayInterruption(
   entries: readonly SessionEventLikeEntry[], turn: number, endSeq: number, lastUsed?: string,
-): { text: string; reported?: boolean } | undefined {
-  let reply: { text: string; reported?: boolean } | undefined
+): Reply | undefined {
+  let reply: Reply | undefined
   for (let i = entries.length - 1; i >= 0; i--) {
     const { event } = entries[i]
     if (event.seq >= endSeq) {
@@ -49,7 +53,12 @@ export function readRelayInterruption(
     const text = parts.join('')
     if (text.trim()) reply = { text }
     else if (reported) reply = { text: '', reported }
-    else if (reason.kind === 'error' && deliveryUncertain(reason.failure)) reply = { text: '' }
+    else if (reason.kind === 'error') {
+      const rejection = relayRejection(reason.failure)
+      if (rejection && rejection !== 'auth') reply = { text: '', rejection }
+      else if (deliveryUncertain(reason.failure)) reply = { text: '' }
+      else return
+    }
     else return
   }
   if (lastUsed === RELAY_PROVIDER_ID) return reply
@@ -59,19 +68,39 @@ type ReplyProps = PropsRuntime<'conversation.chat.turnTail'> & PropsLocale<'rela
   sessions: Pick<ISessions, 'binding'>
 }
 
-export const RelayInterruptedReply = memo(function RelayInterruptedReply({ sessionId, sessions, turn, t }: ReplyProps) {
+export const RelayInterruptedReply = memo(function RelayInterruptedReply(props: ReplyProps) {
+  const end = props.turn.end
+  if (end?.data.reason.kind !== 'error') return null
+  return <SettingsPanel id="relay-interrupted-reply" key={props.sessionId + ':' + end.seq} t={props.t}>
+    <FailedAttempt {...props} />
+  </SettingsPanel>
+})
+
+function FailedAttempt({ sessionId, sessions, turn, t }: ReplyProps) {
   const end = turn.end
-  const binding = end?.data.reason.kind === 'error' ? sessions.binding(sessionId) : undefined
+  const binding = sessions.binding(sessionId)
   const reply = useMemo(() => {
     if (!binding || !end) return
     const window = binding.eventSource.getSnapshot()
     return readRelayInterruption(window.entries, turn.turn, end.seq, window.hasMore ? lastUsedProvider(binding) : undefined)
   }, [binding, turn.turn, end])
-  return reply && end ? <RelayReplyPanel key={sessionId + ':' + end.seq} {...reply} t={t} /> : null
-})
+  return reply ? <RelayReplyPanel {...reply} t={t} /> : null
+}
 
-export function RelayReplyPanel({ text, reported, t }: { text: string; reported?: boolean; t: (key: RelayLocaleKey) => string }) {
+export function RelayReplyPanel({ text, reported, rejection, t }: Reply & { t: (key: RelayLocaleKey) => string }) {
   const [feedback, setFeedback] = useState<RelayLocaleKey>()
+  const [error, setError] = useState<string>()
+  const openBrowser = useRelayBrowser(t('errorOpenBrowser'), setError)
+  if (rejection) {
+    const account = rejection === 'account-quota'
+    return <div className={css.interruption} data-dsh-relay-rejection={rejection} role="status">
+      <div>{t(account ? 'accountQuota' : rejection === 'key-quota' ? 'keyQuota' : 'keyPermission')}</div>
+      <button type="button" onClick={() => openBrowser(account ? RELAY_WALLET_URL : RELAY_KEYS_URL)}>
+        {t(account ? 'checkBalance' : 'manageKeys')}
+      </button>
+      {error && <span>{error}</span>}
+    </div>
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text)

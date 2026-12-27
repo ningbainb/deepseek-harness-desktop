@@ -16,6 +16,7 @@ export async function apply(ctx, config) {
   let modelRequests = 0
   let inferenceRequests = 0
   let interruptionRequests = 0
+  const attempts = { retry: [], quota: [], token: [] }
   const requestPaths = {}
   const inferenceCalls = []
   const logicalCalls = []
@@ -69,20 +70,33 @@ export async function apply(ctx, config) {
         inferenceRequests++
         const body = typeof options?.body === 'string' ? JSON.parse(options.body) : {}
         inferenceCalls.push({ model: body.model, maxTokens: body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens })
-        if (body.messages?.some(message => message.role === 'user'
+        const lastUser = JSON.stringify(body.messages?.findLast(message => message.role === 'user')?.content ?? '')
+        const scenario = /bai-verified-(retry|quota|token)-fixture/u.exec(lastUser)?.[1]
+        if (scenario && body.tools?.length) {
+          const trace = new Headers(options?.headers).get('x-client-request-id')
+          attempts[scenario].push(trace)
+          const rejection = (status, code, message) => Response.json({ error: {
+            code, type: 'new_api_error', message: message + ' (request id: 20261227101812345678AbcDef)',
+          } }, { status })
+          if (scenario === 'quota') return rejection(403, 'insufficient_user_quota', 'Insufficient user quota')
+          if (scenario === 'token') return rejection(500, 'insufficient_token_quota', 'Insufficient token quota')
+          if (attempts.retry.length === 1) return rejection(429, 'rate_limit', 'Rate limited')
+        }
+        if (scenario || body.messages?.some(message => message.role === 'user'
           && JSON.stringify(message.content)?.includes('bai-interrupted-response-fixture'))) {
           const conversation = !!body.tools?.length
-          if (conversation) interruptionRequests++
+          if (conversation && !scenario) interruptionRequests++
           const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({
             id: 'synthetic-stream', object: 'chat.completion.chunk', model: body.model, created: 0,
             choices: [{ index: 0, delta, finish_reason }],
           }) + '\n\n'
           // Close the first stream without a final choice. Only an explicit
           // retry should issue the second request and finish successfully.
-          const interrupted = conversation && interruptionRequests === 1
+          const interrupted = conversation && !scenario && interruptionRequests === 1
+          const complete = scenario ? 'Recovered after rate limit' : 'Explicit retry completed'
           const output = interrupted
             ? frame({ role: 'assistant', content: 'Partial reply before disconnect' })
-            : frame({ role: 'assistant', content: conversation ? 'Explicit retry completed' : 'Fixture title' }) + frame({}, 'stop')
+            : frame({ role: 'assistant', content: conversation ? complete : 'Fixture title' }) + frame({}, 'stop')
           return new Response(output + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
         }
       }
@@ -98,7 +112,7 @@ export async function apply(ctx, config) {
       handler: async (request, response) => {
         if (request.url === '/api/isolated-bai/metrics') {
           response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-          response.end(JSON.stringify({ modelRequests, inferenceRequests, interruptionRequests, inferenceCalls, logicalCalls, requestPaths, default: probeCtx.agentDefaultModel.currentSelection() }))
+          response.end(JSON.stringify({ modelRequests, inferenceRequests, interruptionRequests, attempts, inferenceCalls, logicalCalls, requestPaths, default: probeCtx.agentDefaultModel.currentSelection() }))
           return
         }
         if (request.url === '/api/isolated-bai/revoke') {

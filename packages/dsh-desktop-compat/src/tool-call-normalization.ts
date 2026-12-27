@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk, ToolCallBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { relayRejection } from './relay-delivery.ts'
 
 /**
  * A bounded, argument-free account of a compatibility decision. The raw tool
@@ -347,11 +348,22 @@ function repeatsToolResult(options: GenerateOptions, replay: unknown, calls: Map
 
 /** Use the SDK's terminal-block precedence and delta assembly rules on the
  * normalized tool stream. Do not copy text or reasoning into a second buffer. */
-async function* guardRelayTools(options: GenerateOptions, source: AsyncIterable<StreamChunk>): AsyncGenerator<StreamChunk> {
+async function* guardRelayStream(options: GenerateOptions, source: AsyncIterable<StreamChunk>): AsyncGenerator<StreamChunk> {
   let tools: BlockAssembler | undefined
   const closed = new Set<number>()
   let invalidCall = false
   for await (const chunk of source) {
+    // The native turn banner and the persisted attempt share this code.
+    // Preserve the actual HTTP status and metadata without mutating SDK data.
+    if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
+      const { failure } = chunk.reason
+      const reason = relayRejection(failure)
+      if (reason && reason !== 'auth') {
+        const code = reason === 'permission' ? 'HTTP_403' : 'QUOTA'
+        yield { ...chunk, reason: { ...chunk.reason, failure: { ...failure, code } } }
+        continue
+      }
+    }
     if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')
       || (chunk.type === 'block-end' && chunk.block.type === 'tool-call')) {
       tools ??= new BlockAssembler()
@@ -397,7 +409,7 @@ export function normalizeToolCallArgumentStream(
   permissionMode: string | undefined = process.env.DSH_PERMISSION_MODE,
 ): AsyncGenerator<StreamChunk> {
   const normalized = normalizeArguments(options, source, diagnostic, permissionMode)
-  return options.provider === 'project-relay' ? guardRelayTools(options, normalized) : normalized
+  return options.provider === 'project-relay' ? guardRelayStream(options, normalized) : normalized
 }
 
 async function* normalizeArguments(

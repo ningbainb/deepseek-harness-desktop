@@ -56,6 +56,32 @@ it('passes a successful finish through once and never schedules a retry itself',
   expect(next).toHaveBeenCalledTimes(1)
 })
 
+it.each([
+  { code: 'SERVER', status: 500, message: '500: {"code":"insufficient_user_quota"}' },
+  { code: 'SERVER', status: 503, message: 'Insufficient user quota' },
+  { code: 'RATE_LIMIT', status: 429, message: '令牌额度不足' },
+  { code: 'QUOTA', status: 429, message: 'Insufficient token quota' },
+  { code: 'PI_AI_ERROR', message: '用户额度不足' },
+  { code: 'PI_AI_ERROR', status: 402 },
+])('stops automatic replay after a permanent quota rejection ($code/$status)', async failure => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  const next = vi.fn(async () => ({ kind: 'retry' }))
+  await expect(f.finish({ kind: 'error', failure }, next, 'normal')).resolves.toBeUndefined()
+  expect(next).not.toHaveBeenCalled()
+  await expect(f.request()).rejects.toThrow('额度')
+  await expect(f.request(1, undefined, 2)).resolves.toMatchObject({ provider: 'project-relay' })
+})
+
+it.each(['Rate limit reached', 'quota service temporarily unavailable', 'insufficient server capacity'])('keeps normal backoff for %s', async message => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  await expect(f.finish({ kind: 'error', failure: { code: 'SERVER', status: 503, message } },
+    async () => ({ kind: 'retry' }), 'normal')).resolves.toEqual({ kind: 'retry' })
+})
+
 it('prevents a cancelled retry from reaching the provider after the countdown', async () => {
   const f = fixture()
   await f.request()

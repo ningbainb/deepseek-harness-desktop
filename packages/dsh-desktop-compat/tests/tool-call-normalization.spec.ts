@@ -175,6 +175,22 @@ describe('relay tool identity at stream settlement', () => {
   const relayStream = (chunks: StreamChunk[], messages: GenerateOptions['messages'] = []) =>
     collect(normalizeToolCallArgumentStream({ ...request([PWSH_SCHEMA, ARTIFACT_SCHEMA]), provider, messages }, stream(chunks)))
 
+  it.each([
+    ['AUTH', 403, 'insufficient_user_quota', 'QUOTA'],
+    ['SERVER', 500, 'insufficient_token_quota', 'QUOTA'],
+    ['RATE_LIMIT', 429, '用户额度不足', 'QUOTA'],
+    ['AUTH', 403, 'access_denied', 'HTTP_403'],
+    ['AUTH', 403, 'Invalid token', 'AUTH'],
+    ['AUTH', 401, 'Invalid key', 'AUTH'],
+    ['SERVER', 500, 'Server busy', 'SERVER'],
+  ] as const)('reports %s %s %s accurately in the native turn error', async (code, status, message, expected) => {
+    const failure = Object.freeze({ code, status, message })
+    const last: StreamChunk = { type: 'finish', reason: { kind: 'error', failure } }
+    expect(await relayStream([last])).toEqual([{ type: 'finish', reason: { kind: 'error', failure: { ...failure, code: expected } } }])
+    expect(await collect(normalizeToolCallArgumentStream({ ...request(), provider: 'other' }, stream([last])))).toEqual([last])
+    expect(failure.code).toBe(code)
+  })
+
   it.each(['stop', 'tool-calls'] as const)('rejects a mixed batch with an incomplete or duplicate open tool on %s', async kind => {
     const last: StreamChunk = { type: 'finish', reason: { kind } }
     for (const invalid of [

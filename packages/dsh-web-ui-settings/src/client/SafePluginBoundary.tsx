@@ -1,8 +1,10 @@
-import React, { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { notifyObserver } from './optional-observer.ts'
 
 export interface SafePluginBoundaryProps {
-  children?: ReactNode
+  children?: ReactNode | (() => ReactNode)
   pluginName?: string
+  retryLabel?: string
   fallback?: ReactNode | ((error: Error) => ReactNode)
   onError?: (error: Error, info: ErrorInfo) => void
 }
@@ -10,6 +12,23 @@ export interface SafePluginBoundaryProps {
 export interface SafePluginBoundaryState {
   hasError: boolean
   error?: Error
+  pluginName?: string
+}
+
+// Executing a slot in the parent's JSX evaluates it before React enters the
+// boundary. Keep a stable component type so healthy forms retain their state.
+function PluginContent({ render }: { render: () => ReactNode }) {
+  return render()
+}
+
+export function SettingsPanel({ id, t, children }: {
+  id: string
+  t: (key: 'panelFailed' | 'retryPanel') => string
+  children: SafePluginBoundaryProps['children']
+}) {
+  return <SafePluginBoundary pluginName={id} retryLabel={t('retryPanel')} fallback={<p role="alert">{t('panelFailed')}</p>}>
+    {children}
+  </SafePluginBoundary>
 }
 
 /**
@@ -21,25 +40,31 @@ export interface SafePluginBoundaryState {
 export class SafePluginBoundary extends Component<SafePluginBoundaryProps, SafePluginBoundaryState> {
   override state: SafePluginBoundaryState = { hasError: false }
 
+  static getDerivedStateFromProps({ pluginName }: SafePluginBoundaryProps, state: SafePluginBoundaryState) {
+    return pluginName === state.pluginName ? null : { pluginName, hasError: false, error: undefined }
+  }
+
   static getDerivedStateFromError(error: Error): SafePluginBoundaryState {
     return { hasError: true, error }
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.warn(`[plugin-boundary] Plugin ${this.props.pluginName ?? 'unknown'} threw during render:`, error, info)
-    this.props.onError?.(error, info)
+    console.warn('[plugin-boundary] Panel failed to render')
+    const { onError } = this.props
+    if (onError) notifyObserver(() => onError(error, info))
   }
 
   override render(): ReactNode {
-    if (this.state.hasError) {
-      if (typeof this.props.fallback === 'function') {
-        return this.props.fallback(this.state.error ?? new Error('Unknown plugin error'))
-      }
-      if (this.props.fallback !== undefined) {
-        return this.props.fallback
-      }
-      return null
-    }
-    return this.props.children
+    const { children, fallback, retryLabel } = this.props
+    if (!this.state.hasError) return typeof children === 'function' ? <PluginContent render={children} /> : children
+    if (fallback == null && !retryLabel) return null
+    return <>
+      {fallback != null && <SafePluginBoundary>
+        {typeof fallback === 'function' ? () => fallback(this.state.error ?? new Error('Unknown plugin error')) : fallback}
+      </SafePluginBoundary>}
+      {retryLabel && <button type="button" onClick={() => this.setState({ hasError: false, error: undefined })}>
+        {retryLabel}
+      </button>}
+    </>
   }
 }

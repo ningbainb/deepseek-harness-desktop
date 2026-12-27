@@ -12,6 +12,7 @@ import {
   RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH,
   type RelayConnectResponse,
   RELAY_CREDENTIAL_REF,
+  RELAY_DIAGNOSTICS_PATH,
   RELAY_DESKTOP_GROWTH_RESERVE_PATH,
   RELAY_DESKTOP_GROWTH_CANCEL_PATH,
   RELAY_DESKTOP_OVERVIEW_PATH,
@@ -146,6 +147,34 @@ describe('relay model normalization', () => {
 })
 
 describe('relay onboarding routes', () => {
+  it('only exposes local diagnostics through a guarded POST and forgets them on a credential change', async () => {
+    const settings = fakeSettings()
+    const credentials = fakeCredentials()
+    const fetchImpl = vi.fn(async () => Response.json({ data: [{ id: 'model' }] }))
+    const id = '26260f8e-02ab-4bc3-a688-ee79d4558e89'
+    const safe = { id, startedAt: Date.now(), attempt: 1, attached: true, purpose: 'chat', result: 'account-quota', status: 403 } as const
+    const read = vi.fn(() => [
+      { ...safe, message: 'private failure', upstreamId: 'sk-private-key', model: 'private model' },
+      { ...safe, id: 'private session' },
+    ])
+    const clear = vi.fn()
+    const routes = makeRelayRoutes({ settings: settings.seam, credentials: credentials.seam, fetchImpl, diagnostics: { read, clear } })
+    const inspect = (options?: Parameters<typeof relayRequest>[2]) =>
+      invoke(routes, RELAY_DIAGNOSTICS_PATH, relayRequest(RELAY_DIAGNOSTICS_PATH, {}, options))
+    try {
+      expect((await inspect({ method: 'GET' })).status).toBe(405)
+      expect((await inspect({ remoteAddress: '203.0.113.9' })).status).toBe(403)
+      expect((await inspect({ origin: 'https://outside.invalid' })).status).toBe(403)
+      expect(read).not.toHaveBeenCalled()
+      expect(await inspect()).toEqual({ status: 200, body: { ok: true, traces: [safe] } })
+      expect(fetchImpl).not.toHaveBeenCalled()
+      routes.invalidateCredential()
+      expect(clear).toHaveBeenCalledOnce()
+      read.mockImplementationOnce(() => { throw new Error('private observer error') })
+      expect(await inspect()).toEqual({ status: 200, body: { ok: true, traces: [] } })
+    } finally { routes.dispose() }
+  })
+
   it('refreshes models with the stored Key and preserves the old list on fetch failure', async () => {
     const settings = fakeSettings()
     const credentials = fakeCredentials()
@@ -355,6 +384,52 @@ describe('relay automatic model updates and first default', () => {
       expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'bad-key' })).status).toBe(502)
       expect(cancel).toHaveBeenCalledOnce()
       expect(fetchImpl).toHaveBeenCalledOnce()
+      expect(credentials.value()).toBeUndefined()
+    } finally { routes.dispose() }
+  })
+
+  it.each([
+    [403, 'insufficient_user_quota', 'relay-account-quota'],
+    [403, 'insufficient_token_quota', 'relay-key-quota'],
+    [403, 'access_denied', 'relay-permission'],
+    [402, 'payment_required', 'relay-account-quota'],
+    [429, 'insufficient_user_quota', 'relay-account-quota'],
+    [503, 'insufficient_token_quota', 'relay-key-quota'],
+  ] as const)('keeps the existing catalog and login after %s %s', async (status, code, expected) => {
+    const { routes, call, fetchImpl, credentials } = setup()
+    try {
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })).status).toBe(200)
+      fetchImpl.mockClear()
+      fetchImpl.mockResolvedValueOnce(Response.json({ error: { code, message: 'private error details' } }, { status }))
+      expect(await call(RELAY_REFRESH_PATH)).toEqual({ status: 502, body: { ok: false, code: expected } })
+      expect((await call(RELAY_STATUS_PATH)).body).toMatchObject({
+        configured: true, modelCount: 1, sync: { phase: 'failed', error: expected },
+      })
+      expect(credentials.value()).toBe('test-key')
+      expect(fetchImpl).toHaveBeenCalledOnce()
+    } finally { routes.dispose() }
+  })
+
+  it('recognizes a JSON quota refusal sent as plain text by a gateway', async () => {
+    const { routes, call, fetchImpl, credentials } = setup()
+    fetchImpl.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'insufficient_user_quota' } }), { status: 403 }))
+    try {
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })).body).toEqual({ ok: false, code: 'relay-account-quota' })
+      expect(credentials.value()).toBeUndefined()
+    } finally { routes.dispose() }
+  })
+
+  it('bounds a hanging JSON error body and still rejects an unverified key', async () => {
+    const { routes, call, fetchImpl, credentials } = setup()
+    const cancel = vi.fn()
+    fetchImpl.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), {
+      status: 403, headers: { 'content-type': 'application/json' },
+    }))
+    try {
+      const start = Date.now()
+      expect((await call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })).body).toEqual({ ok: false, code: 'relay-auth' })
+      expect(Date.now() - start).toBeLessThan(2_000)
+      expect(cancel).toHaveBeenCalledOnce()
       expect(credentials.value()).toBeUndefined()
     } finally { routes.dispose() }
   })

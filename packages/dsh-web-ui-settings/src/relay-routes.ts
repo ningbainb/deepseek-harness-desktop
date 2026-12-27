@@ -5,13 +5,14 @@
  * explicitly pasted it. The Host validates the key against the fixed relay's
  * `/models` endpoint, stores it through the official credential seam, and
  * updates only `llm-pi-ai.providers.project-relay` through path mutation.
- * Responses contain presence, model ids, and stable error codes only.
+ * Diagnostics expose only bounded, redacted request metadata.
  */
 
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from './host/private-json-response.ts'
+import { relayRejection, relayTraceView, type RelayFailure, type RelayHistory, type RelayTrace } from './core/relay-delivery.ts'
 import { discardRelayBody, fetchRelayResponse, readRelayJson, RelayBodyLimitError } from './core/relay-response.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { credentialKeyScope, credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -24,8 +25,9 @@ import {
   RELAY_API_PREFIX,
   RELAY_BASE_URL,
   RELAY_CONFIGURE_PATH,
-  RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
+  isRelayConnecting, RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
   RELAY_CREDENTIAL_REF,
+  RELAY_DIAGNOSTICS_PATH,
   RELAY_DESKTOP_GROWTH_CANCEL_PATH,
   RELAY_DESKTOP_GROWTH_RESERVE_PATH,
   RELAY_DESKTOP_OVERVIEW_PATH,
@@ -72,6 +74,7 @@ export interface RelayDefaultModel {
 export interface RelayRouteDeps {
   settings: SettingsFace
   credentials: CredentialsFace
+  readonly diagnostics?: RelayHistory
   fetchImpl?: typeof fetch
   defaultModel?: RelayDefaultModel
   officialAccount?: { getState(): Promise<{ status: 'signed-out' | 'credential-stored' }> }
@@ -228,6 +231,30 @@ const TRANSIENT_TRANSPORT_ERRORS = new Set([
   'ECONNRESET', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
 ])
 
+/** Read just enough of a gateway error to distinguish an unfunded
+ * account from an invalid key. Never wait out a stalled error response. */
+async function catalogFailure(response: Response, signal: AbortSignal): Promise<string> {
+  const { status } = response
+  const failure: RelayFailure = { status }
+  const readable = /^(?:application\/(?:[\w.-]+\+)?json|text\/plain)\b/iu.test(response.headers.get('content-type') ?? '')
+  if (!signal.aborted && status !== 401 && readable) {
+    try {
+      const body = await readRelayJson(response, 16_384, AbortSignal.any([signal, AbortSignal.timeout(500)]))
+      const detail = isRecord(body) && isRecord(body.error) ? body.error : body
+      if (isRecord(detail)) {
+        if (typeof detail.code === 'string') failure.code = detail.code
+        if (typeof detail.message === 'string') failure.message = detail.message
+      }
+    } catch { /* Keep the original HTTP status for an unreadable error. */ }
+  } else discardRelayBody(response)
+  signal.throwIfAborted()
+  const reason = relayRejection(failure)
+  if (reason) return 'relay-' + reason
+  if (status === 403) return 'relay-auth'
+  if (status === 429) return 'relay-rate-limit'
+  return status >= 500 ? 'relay-server' : 'relay-http'
+}
+
 async function relayModels(
   apiKey: string,
   deps: RelayRouteDeps,
@@ -252,12 +279,9 @@ async function relayModels(
           signal,
         })
         if (signal.aborted || !response.ok) {
-          discardRelayBody(response)
-          signal.throwIfAborted()
-          if (response.status === 401 || response.status === 403) throw new RelayRouteError('relay-auth')
-          if (response.status === 429) throw new RelayRouteError('relay-rate-limit')
-          if (!attempt && [502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) continue
-          throw new RelayRouteError(response.status >= 500 ? 'relay-server' : 'relay-http')
+          const code = await catalogFailure(response, signal)
+          if (code === 'relay-server' && !attempt && [502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) continue
+          throw new RelayRouteError(code)
         }
         if (response.status === 204 && deps.privacyPolicy?.network?.strictOfflineMode) throw new RelayRouteError('offline-mode')
         const payload = await readRelayJson(response, MAX_RELAY_RESPONSE_BYTES, signal)
@@ -349,7 +373,7 @@ function codeOf(error: unknown): string {
 
 function statusFor(code: string): number {
   if (code === 'offline-mode') return 403
-  if (code === 'relay-auth' || code === 'relay-rate-limit' || code === 'relay-http' || code === 'relay-server' || code === 'relay-unreachable' || code === 'relay-malformed-response' || code === 'relay-response-too-large') return 502
+  if (code.startsWith('relay-')) return 502
   if (['credential-save-failed', 'credential-rollback-failed', 'credential-delete-failed', 'credential-unavailable', 'settings-save-failed', 'default-save-failed'].includes(code)) return 503
   if (code === 'busy' || code === 'configuration-changed') return 409
   return 400
@@ -429,6 +453,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     sync = { phase: 'idle' }
     lastAttempt = 0
     desktopV1.clearCache()
+    try { deps.diagnostics?.clear() } catch { /* optional observer may have unloaded */ }
     pendingPrices = undefined
     lastPriceAttempt = undefined
   }
@@ -539,7 +564,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   const refresh = (): Promise<RelayConfigureResponse> => {
     if (pendingRefresh) return pendingRefresh
     const operation = (async (): Promise<RelayConfigureResponse> => {
-      if (disposed || configuring || ['starting', 'pending', 'connecting'].includes(connection.status().phase)) throw new RelayRouteError('busy')
+      if (disposed || configuring || isRelayConnecting(connection.status().phase)) throw new RelayRouteError('busy')
       configuring = true
       lastAttempt = Date.now()
       // A new catalog read does not reauthorize a previously rejected key.
@@ -621,11 +646,20 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       RELAY_DESKTOP_GROWTH_CANCEL_PATH,
     ]
     if (![
-      RELAY_STATUS_PATH, RELAY_CONFIGURE_PATH, RELAY_REMOVE_PATH, RELAY_REFRESH_PATH,
+      RELAY_STATUS_PATH, RELAY_DIAGNOSTICS_PATH, RELAY_CONFIGURE_PATH, RELAY_REMOVE_PATH, RELAY_REFRESH_PATH,
       RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_CONNECT_CANCEL_PATH,
       ...desktopV1Paths,
     ].includes(pathname)) {
       writeJson(response, 404, { ok: false, code: 'not-found' })
+      return
+    }
+
+    if (pathname === RELAY_DIAGNOSTICS_PATH) {
+      let traces: RelayTrace[] = []
+      if (!disposed) {
+        try { traces = relayTraceView(deps.diagnostics?.read()) } catch { /* optional service */ }
+      }
+      writeJson(response, 200, { ok: true, traces })
       return
     }
 
@@ -750,7 +784,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       return
     }
 
-    if (configuring || ['starting', 'pending', 'connecting'].includes(connection.status().phase)) {
+    if (configuring || isRelayConnecting(connection.status().phase)) {
       writeJson(response, 409, { ok: false, code: 'busy' })
       return
     }
