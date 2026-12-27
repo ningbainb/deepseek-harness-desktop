@@ -18,6 +18,8 @@ const gatewayErrors = {
   'inband-html': '<title>524 A Timeout Occurred</title>',
   'inband-cn': '上游响应超时，状态码：504',
   'inband-eof': '500 Internal Server Error: unexpected EOF from upstream stream',
+  'inband-wrapped': '500 upstream status code 504',
+  'inband-read': '500 read response body failed: unexpected EOF',
   'inband-delay': '503 service unavailable, retry in 504 ms',
   'inband-bytes': 'worker returned 524 bytes',
 }
@@ -103,9 +105,11 @@ export async function createRelayFixture(model) {
         res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '5' })
         return res.end(JSON.stringify({ error: { message: 'Wait before another request' } }))
       }
-      if (/^http-\d{3}$/u.test(kind)) {
-        res.writeHead(Number(kind.slice(5)), { 'content-type': 'application/json' })
-        return res.end(JSON.stringify({ error: { message: 'Synthetic response' } }))
+      if (/^http-\d{3}$/u.test(kind) || kind === 'http-wrapped') {
+        const wrapped = kind === 'http-wrapped'
+        res.writeHead(wrapped ? 500 : Number(kind.slice(5)), { 'content-type': 'application/json' })
+        const message = wrapped ? 'upstream HTTP 502 Bad Gateway' : 'Synthetic response'
+        return res.end(JSON.stringify({ error: { message } }))
       }
       if (kind === 'before-headers' || kind === 'cancel-pending') return
       if (kind === 'drop') return req.socket.destroy()

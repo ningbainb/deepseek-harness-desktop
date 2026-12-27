@@ -10,18 +10,21 @@ import { parseArgs } from 'node:util'
 import { fileName, line } from './evolution-network-effect-fixture.mjs'
 import { burst, createRelayFixture, marker, partial, testKey } from './relay-stream-fixture.mjs'
 import {
-  RELAY_PROVIDER_ID as provider, RELAY_PREFERRED_MODEL_ID as model, relayProviderProfile,
+  RELAY_PROVIDER_ID as provider, RELAY_PREFERRED_MODEL_ID, relayFlashModel, relayProviderProfile,
 } from '../packages/dsh-web-ui-settings/src/relay-protocol.ts'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     desktop: { type: 'string' }, turns: { type: 'string', default: '64' },
+    model: { type: 'string', default: RELAY_PREFERRED_MODEL_ID },
     rounds: { type: 'string', default: '1' }, 'idle-ms': { type: 'string', default: '6500' },
     'native-idle': { type: 'boolean' }, 'kernel-defaults': { type: 'boolean' }, 'context-limits': { type: 'boolean' },
   },
 })
-assert.equal(positionals.length, 1, 'Usage: pnpm relay:stream:check <new-directory> [--desktop <app.asar.unpacked>] [--turns 64] [--rounds 1] [--idle-ms 6500 | --native-idle | --context-limits] [--kernel-defaults]')
+assert.equal(positionals.length, 1, 'Usage: pnpm relay:stream:check <new-directory> [--desktop <app.asar.unpacked>] [--model <Flash ID>] [--turns 64] [--rounds 1] [--idle-ms 6500 | --native-idle | --context-limits] [--kernel-defaults]')
+const model = values.model
+assert.ok(relayFlashModel([{ id: model, name: model }]), 'Expected a known Flash model ID')
 const turns = Number(values.turns)
 const rounds = Number(values.rounds)
 const nativeIdle = values['native-idle']
@@ -87,19 +90,20 @@ const expectedError = new Map([
   ['burst-eof', 'TRANSPORT'], ['inband-gateway', 'SERVER'], ['usage-rate-limit', 'RATE_LIMIT'],
   ['usage-only', 'EMPTY_RESPONSE'], ['tool-missing', 'UNKNOWN'], ['tool-tail', 'UNKNOWN'],
   ['inband-bracket', 'SERVER'], ['inband-html', 'SERVER'], ['inband-cn', 'SERVER'], ['inband-eof', 'SERVER'],
+  ['inband-wrapped', 'SERVER'], ['inband-read', 'SERVER'], ['http-wrapped', 'SERVER'],
   ['tool-no-id', 'INVALID_TOOL_ARGUMENTS'], ['tool-mixed', 'INVALID_TOOL_ARGUMENTS'], ['tool-replay', 'INVALID_TOOL_ARGUMENTS'],
   ['reason-stop', 'INVALID_RESPONSE'], ['space-stop', 'INVALID_RESPONSE'],
 ])
 const recoverable = new Map([
   ['http-429', 'RATE_LIMIT'], ['http-503', 'SERVER'], ['empty', 'EMPTY_RESPONSE'], ['usage-zero', 'EMPTY_RESPONSE'],
-  ['inband-delay', 'SERVER'], ['inband-bytes', 'SERVER'],
+  ['inband-delay', 'SERVER'], ['inband-bytes', 'SERVER'], ['http-500', 'SERVER'],
 ])
 const scenarioIds = nativeIdle ? ['stall', 'slow'] : contextLimits ? ['cap-text', 'cap-reasoning', 'cap-tool', 'cap-usage'] : [
   ...expectedError.keys(), ...recoverable.keys(), 'slow', 'burst', 'segmented', 'same-id',
   'cancel-pending', 'cancel-stream', 'cancel-backoff', 'thought-text',
 ]
 const report = {
-  passed: false, startedAt: new Date().toISOString(), turns, rounds, idleMs, nativeIdle: !!nativeIdle,
+  passed: false, startedAt: new Date().toISOString(), model, turns, rounds, idleMs, nativeIdle: !!nativeIdle,
   contextLimits: !!contextLimits, policy: profile.retryPolicy ? 'desktop' : 'kernel', samples: [], auxiliary: fixture.auxiliary, calls: fixture.calls,
 }
 let sessionId

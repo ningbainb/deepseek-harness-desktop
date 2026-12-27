@@ -28,6 +28,17 @@ export const RELAY_FEATURED_MODELS: readonly RelayFeaturedModel[] = [
 export const RELAY_PENDING_MODEL_ID = '__bai_login_required__'
 export const RELAY_PREFERRED_MODEL_ID = 'deepseek-flash'
 
+/** Use only the account's advertised identifiers. A display name or a
+ * similarly named third-party model is not a route to the same model. */
+export function relayFlashModel(models: readonly RelayModelView[]): RelayModelView | undefined {
+  return models.find(model => model.id === RELAY_PREFERRED_MODEL_ID)
+    ?? models.find(model => model.id === 'deepseek-v4.1-flash')
+}
+
+export function preferredRelayModel(models: readonly RelayModelView[]): RelayModelView | undefined {
+  return relayFlashModel(models) ?? models[0]
+}
+
 export function isPendingBaiModel(route?: { provider?: unknown; model?: unknown } | null): boolean {
   return route?.provider === RELAY_PROVIDER_ID && route.model === RELAY_PENDING_MODEL_ID
 }

@@ -7,7 +7,7 @@ import { postRelay, relayConfigurationChanged } from './relay-client.ts'
 export const RELAY_SIGN_IN_REQUIRED_EVENT = 'dsh-relay-sign-in-required'
 
 type ConversationSender = Pick<ConversationController, 'sendSession'>
-type DraftNotice = 'notSignedIn' | 'errorRelayChanged'
+type DraftNotice = 'notSignedIn' | 'errorRelayChanged' | 'errorRelayModelUnavailable'
 
 // The host enforces authorization. Retain drafts on a known rejection or
 // account change so a retry stays under the user's control.
@@ -63,20 +63,28 @@ export function installRelaySendGuard(
       try {
         const selected = await Promise.race([readSelection(session), stopped])
         if (active && !check.aborted && selected?.provider === RELAY_PROVIDER_ID) {
+          let catalog: RelayStatusResponse['models'] | undefined
           try {
             const status = await Promise.race([readStatus(check), stopped])
-            if (status && (!status.configured || status.sync?.error === 'relay-auth') && !check.aborted) notice = 'notSignedIn'
+            if (status && !check.aborted) {
+              if (!status.configured || status.sync?.error === 'relay-auth') notice = 'notSignedIn'
+              // Only a complete, nonempty local profile can establish removal.
+              else if (Array.isArray(status.models) && status.models.length > 0 && status.models.length === status.modelCount
+                && status.models.every(model => typeof model?.id === 'string' && model.id.trim())) catalog = status.models
+            }
           } catch (error) {
             if (!check.aborted && relayConfigurationChanged(error)) notice = 'errorRelayChanged'
           }
-          if (notice) {
+          if (notice || catalog) {
             // A missing or stalled directory is not evidence of a switch.
+            let current = selected
             try {
               const latest = await Promise.race([readSelection(session), stopped])
-              if (!check.aborted && latest && latest.provider !== RELAY_PROVIDER_ID) notice = undefined
+              if (!check.aborted && latest) current = latest
             } finally {
-              const explicit = selectionOf(session)
-              if (explicit && explicit.provider !== RELAY_PROVIDER_ID) notice = undefined
+              current = selectionOf(session) ?? current
+              if (current.provider !== RELAY_PROVIDER_ID) notice = undefined
+              else if (catalog && !catalog.some(model => model.id === current.model)) notice = 'errorRelayModelUnavailable'
             }
           }
         }

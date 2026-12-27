@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { BlockAssembler, ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { BlockAssembler, LlmAdapter, ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 
@@ -169,6 +169,62 @@ describe('relay tool identity at stream settlement', () => {
     expect((await batch([first], next, history)).at(-1)).toEqual(next)
     expect((await batch([other], finish, history)).at(-1)).toEqual(finish)
     expect((await batch([{ ...first, name: 'read' }], finish, history)).at(-1)).toEqual(finish)
+  })
+
+  const delta: StreamChunk = { type: 'tool-call-delta', index: 7, id: first.id, name: first.name, argumentsDelta: first.arguments }
+  const relayStream = (chunks: StreamChunk[], messages: GenerateOptions['messages'] = []) =>
+    collect(normalizeToolCallArgumentStream({ ...request([PWSH_SCHEMA, ARTIFACT_SCHEMA]), provider, messages }, stream(chunks)))
+
+  it.each(['stop', 'tool-calls'] as const)('rejects a mixed batch with an incomplete or duplicate open tool on %s', async kind => {
+    const last: StreamChunk = { type: 'finish', reason: { kind } }
+    for (const invalid of [
+      { ...delta, id: ToolCallId('') },
+      { ...delta, id: ToolCallId('  ') },
+      { ...delta, name: undefined },
+      { ...delta, name: '  ' },
+      { ...delta, id: other.id },
+      { type: 'block-start' as const, index: 7, blockType: 'tool-call' as const },
+    ]) {
+      const parts: StreamChunk[] = [prefix, { type: 'block-end', index: 3, block: other }, usage, invalid]
+      const actual = await relayStream([...parts, last])
+      expect(actual.slice(0, -1)).toEqual(parts)
+      expect(actual.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS' } } })
+    }
+  })
+
+  it('compares delta-only replays after argument normalization, including live artifact previews', async () => {
+    const normalized = { ...first, arguments: JSON.stringify(VALID_PWSH_ARGUMENTS) }
+    const wrappedDelta = { ...delta, argumentsDelta: wrapped(VALID_PWSH_ARGUMENTS) }
+    const live = { ...first, name: 'render_artifact', arguments: '{"title":"fixture","kind":"html","html":"<h1>ok</h1>"}' }
+    for (const [block, parts] of [
+      [normalized, [wrappedDelta]],
+      [live, [{ ...delta, name: live.name, argumentsDelta: live.arguments.slice(0, 16) },
+        { ...delta, name: undefined, argumentsDelta: live.arguments.slice(16) }]],
+    ] as const) {
+      const events = [...parts, finish]
+      const history = [{ ...assistant, content: [block] }, result]
+      const failed = await relayStream(events, history)
+      expect(failed.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS' } } })
+      const fresh = await relayStream(events)
+      expect(fresh.at(-1)).toEqual(finish)
+      const assembled = new BlockAssembler()
+      for (const part of fresh) assembled.push(part)
+      expect(assembled.blocks()).toEqual([block])
+    }
+  })
+
+  it('uses the final call metadata, preserves sparse deltas and leaves a real stream failure intact', async () => {
+    const early = { ...delta, id: ToolCallId(''), argumentsDelta: '' }
+    const valid = [early, delta, { type: 'block-end' as const, index: 2, block: other }, finish]
+    const fresh = await relayStream(valid)
+    expect(fresh.at(-1)).toEqual(finish)
+    const assembled = new BlockAssembler()
+    for (const chunk of fresh) assembled.push(chunk)
+    expect(assembled.blocks()).toEqual([other, first])
+    const end: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT', message: 'original' } } }
+    expect(await relayStream([early, end])).toEqual([early, end])
+    const local = await collect(normalizeToolCallArgumentStream(request(), stream([early, finish])))
+    expect(local).toEqual([early, finish])
   })
 
   it('keeps a real error, truncation, cancellation, other providers and late valid metadata intact', async () => {
@@ -358,27 +414,17 @@ describe('schema-aware tool call argument recovery', () => {
     })])
   })
 
-  it('uses the public llm/stream waterfall, not a model-specific prompt workaround', async () => {
+  it.each(['fixture-provider', 'project-relay'])('uses the public llm/stream waterfall for %s', async provider => {
     const raw = wrapped(VALID_PWSH_ARGUMENTS)
     const ctx = new Context()
     try {
       await ctx.plugin(LlmRuntime)
       installToolCallArgumentNormalization(ctx)
-      ctx.llm.registerAdapter(['fixture-provider'], {
-        providerInfo(provider) {
-          return { id: provider, name: 'Fixture provider' }
-        },
-        providerRetryPolicy() { return undefined },
-        async listModels() { return [] },
-        async prepareCall(provider, model) {
-          return {
-            model: { provider, id: model, name: model },
-            stream: async function* () { yield* exactToolCallStream(raw) },
-          }
-        },
-      } as never)
+      ctx.llm.registerAdapter([provider], new class extends LlmAdapter {
+        async *stream() { yield* exactToolCallStream(raw) }
+      }())
 
-      const chunks = await collect(ctx.llm.stream(request()))
+      const chunks = await collect(ctx.llm.stream({ ...request(), provider }))
       const assembler = new BlockAssembler()
       for (const chunk of chunks) assembler.push(chunk)
       const [call] = assembler.blocks()
@@ -424,7 +470,7 @@ describe('schema-aware tool call argument recovery', () => {
     })])
   })
 
-  it('publishes canonical Artifact deltas while the provider awaits further output', async () => {
+  it.each(['fixture-provider', 'project-relay'])('publishes canonical Artifact deltas while %s awaits further output', async provider => {
     const id = ToolCallId('call-artifact')
     const beforePause: StreamChunk = {
       type: 'tool-call-delta', index: 0, id, name: 'render_artifact',
@@ -442,7 +488,7 @@ describe('schema-aware tool call argument recovery', () => {
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
     }
 
-    const output = normalizeToolCallArgumentStream(request([ARTIFACT_SCHEMA]), delayed())
+    const output = normalizeToolCallArgumentStream({ ...request([ARTIFACT_SCHEMA]), provider }, delayed())
     await output.next()
     const next = output.next()
     try {

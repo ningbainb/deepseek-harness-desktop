@@ -23,7 +23,8 @@ import { t } from './english-translation.ts'
 
 const neverHook = (): never => { throw new Error('shell must not read this hook') }
 const unusedStandardHooks: Omit<GlobalStandardProps, 'useWorkspaces'> = {
-  useContextMenu: neverHook,
+  useDocumentPortal: neverHook,
+  useDocumentViewport: neverHook,
   useSessions: neverHook,
   useRemoteAccess: neverHook,
   usePanelInfo: neverHook,

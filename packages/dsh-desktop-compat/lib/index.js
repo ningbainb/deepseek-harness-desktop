@@ -7,7 +7,7 @@ import { cpus, homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
-import { LlmError, MessageId, createUserMessage, freezeMessage, isAgentLoopRequest, markAgentLoopRequest } from "@deepseek-ai/dsh-llm";
+import { BlockAssembler, LlmError, MessageId, ToolCallId, createUserMessage, freezeMessage, isAgentLoopRequest, markAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { ToolCompositionError, ToolNotFoundError, ToolRegistryUnavailableError, defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -4894,19 +4894,64 @@ function repeatsToolResult(options, replay, calls) {
 	}
 	return false;
 }
+/** Use the SDK's terminal-block precedence and delta assembly rules on the
+* normalized tool stream. Do not copy text or reasoning into a second buffer. */
+async function* guardRelayTools(options, source) {
+	let tools;
+	const closed = /* @__PURE__ */ new Set();
+	let invalidCall = false;
+	for await (const chunk of source) {
+		if (chunk.type === "tool-call-delta" || chunk.type === "block-start" && chunk.blockType === "tool-call" || chunk.type === "block-end" && chunk.block.type === "tool-call") {
+			tools ??= new BlockAssembler();
+			if (chunk.type === "block-end") {
+				invalidCall ||= closed.has(chunk.index);
+				closed.add(chunk.index);
+			}
+			tools.push(chunk.type === "tool-call-delta" && chunk.id == null ? {
+				...chunk,
+				id: ToolCallId("")
+			} : chunk);
+		} else if (tools && chunk.type === "block-end") tools.push(chunk);
+		else if (tools && chunk.type === "finish" && (chunk.reason.kind === "tool-calls" || chunk.reason.kind === "stop")) {
+			tools.push(chunk);
+			const calls = /* @__PURE__ */ new Map();
+			for (const block of tools.blocks()) {
+				if (block.type !== "tool-call") continue;
+				invalidCall ||= typeof block.id !== "string" || !block.id.trim() || typeof block.name !== "string" || !block.name.trim() || calls.has(block.id);
+				calls.set(block.id, block);
+			}
+			if (invalidCall || repeatsToolResult(options, chunk.replayState, calls)) {
+				yield {
+					type: "finish",
+					reason: {
+						kind: "error",
+						failure: {
+							code: "INVALID_TOOL_ARGUMENTS",
+							message: invalidCall ? "中转站返回的工具名称或调用编号缺失，或编号重复。本批工具未执行。" : "中转站重复返回上一阶段已处理的工具调用。本批工具未再次执行，请先核对已有结果。"
+						}
+					}
+				};
+				return;
+			}
+		}
+		yield chunk;
+	}
+}
 /**
 * Normalize model tool-call payloads before dsh-agent-loop parses raw JSON.
 * Complete `block-end` calls are transformed in place. Delta-only calls are
 * held until they close for envelope recovery, while canonical Artifact
 * arguments stream live. Non-recovered deltas are preserved byte-for-byte.
 */
-async function* normalizeToolCallArgumentStream(options, source, diagnostic, permissionMode = process.env.DSH_PERMISSION_MODE) {
+function normalizeToolCallArgumentStream(options, source, diagnostic, permissionMode = process.env.DSH_PERMISSION_MODE) {
+	const normalized = normalizeArguments(options, source, diagnostic, permissionMode);
+	return options.provider === "project-relay" ? guardRelayTools(options, normalized) : normalized;
+}
+async function* normalizeArguments(options, source, diagnostic, permissionMode) {
 	const lookup = buildToolSchemaLookup(options.tools);
 	const buffered = /* @__PURE__ */ new Map();
 	const liveArtifacts = /* @__PURE__ */ new Set();
 	const artifactAvailable = lookup.get("render_artifact")?.kind === "found";
-	let relayCalls;
-	let invalidCall = false;
 	try {
 		for await (const chunk of source) {
 			if (chunk.type === "tool-call-delta") {
@@ -4927,18 +4972,12 @@ async function* normalizeToolCallArgumentStream(options, source, diagnostic, per
 				if (chunk.block.type === "tool-call") {
 					yield* flushRawBufferedToolCall(chunk.index, buffered);
 					const arguments_ = normalizeToolCall(chunk.block.arguments, chunk.block.name, String(chunk.block.id), "block-end", options, lookup, diagnostic, permissionMode);
-					const block = {
-						...chunk.block,
-						arguments: arguments_
-					};
-					if (options.provider === "project-relay") {
-						relayCalls ??= /* @__PURE__ */ new Map();
-						invalidCall ||= typeof block.id !== "string" || !block.id.trim() || typeof block.name !== "string" || !block.name.trim() || relayCalls.has(block.id);
-						relayCalls.set(block.id, block);
-					}
 					yield {
 						...chunk,
-						block
+						block: {
+							...chunk.block,
+							arguments: arguments_
+						}
 					};
 					continue;
 				}
@@ -4948,19 +4987,6 @@ async function* normalizeToolCallArgumentStream(options, source, diagnostic, per
 			}
 			if (chunk.type === "finish") {
 				for (const index of [...buffered.keys()]) yield* flushBufferedToolCall(index, buffered, options, lookup, diagnostic, permissionMode);
-				if (relayCalls && (chunk.reason.kind === "tool-calls" || chunk.reason.kind === "stop") && (invalidCall || repeatsToolResult(options, chunk.replayState, relayCalls))) {
-					yield {
-						type: "finish",
-						reason: {
-							kind: "error",
-							failure: {
-								code: "INVALID_TOOL_ARGUMENTS",
-								message: invalidCall ? "中转站返回的工具名称或调用编号缺失，或编号重复。本批工具未执行。" : "中转站重复返回上一阶段已处理的工具调用。本批工具未再次执行，请先核对已有结果。"
-							}
-						}
-					};
-					return;
-				}
 				yield chunk;
 				continue;
 			}
@@ -16689,15 +16715,22 @@ const uncertainStatus = /* @__PURE__ */ new Set([
 	598,
 	599
 ]);
+function isQuantity(message, match) {
+	return /^\s*(?:(?:ms|milliseconds?|seconds?|bytes?|tokens?)\b|毫秒|秒|字节|个?令牌)/iu.test(message.slice(match.index + match[0].length));
+}
 /** Successful HTTP responses can carry a gateway failure in an SSE event.
 * Prefer an explicit HTTP status. Ignore arbitrary digits in delays and IDs. */
 function gatewayStatus(message) {
 	const match = /^\s*\[?([45]\d\d)\b/u.exec(message) ?? /(?:\b(?:http(?:\/[\d.]+)?|status|code|error|returned|cloudflare)(?:[_ -]?code)?["']?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)["']?([45]\d\d)\b/iu.exec(message) ?? /(?:<(?:title|h1)>|\()\s*([45]\d\d)\b/iu.exec(message) ?? /\b([45]\d\d)\]?\s+\(?(?:bad gateway|gateway (?:timeout|error)|a timeout occurred|connection timed out)\b/iu.exec(message);
-	if (!match || /^\s*(?:ms|milliseconds?|seconds?|bytes?|tokens?)\b/iu.test(message.slice(match.index + match[0].length))) return;
+	if (!match || isQuantity(message, match)) return;
 	return Number(match[1]);
 }
+function wrappedGatewayFailure(message) {
+	for (const match of message.matchAll(/(?:\b(?:http(?:\/[\d.]+)?|status)(?:[_ -]?code)?(?:\\?["'])?[\s:：=(]+|(?:错误码|状态码)[\s:：=(]*)(?:\\?["'])?([45]\d\d)\b/giu)) if (uncertainStatus.has(Number(match[1])) && !isQuantity(message, match)) return true;
+	return false;
+}
 function upstreamInterrupted(message) {
-	return /(?<!\bno )\b(?:upstream(?: (?:read|idle|stream))?|gateway|request|response body) (?:timed? out|timeout)\b(?! (?:configured|set|disabled)\b)/iu.test(message) || /(?:上游(?:响应|请求|读取)?|读取上游响应时?|网关)超时|上游连接已?断开/u.test(message) || /\bupstream (?:reset before response headers|stream (?:interrupted|ended unexpectedly))\b/iu.test(message) || /\bupstream[ _-](?:sse[ _-]stream[ _-]failed|disconnected|connection closed|prematurely closed connection)\b/iu.test(message) || /\b(?:unexpected EOF from upstream|upstream request exceeded \d+\s*(?:ms|milliseconds?|seconds?))\b/iu.test(message);
+	return /(?<!\bno )\b(?:upstream(?: (?:read|idle|stream))?|gateway|request|response body) (?:timed? out|timeout)\b(?! (?:configured|set|disabled)\b)/iu.test(message) || /(?:上游(?:响应|请求|读取)?|读取上游响应时?|网关)超时|上游连接已?断开/u.test(message) || /\bupstream (?:reset before response headers|stream (?:interrupted|ended unexpectedly))\b/iu.test(message) || /\bupstream[ _-](?:sse[ _-]stream[ _-]failed|disconnected|connection closed|prematurely closed connection)\b/iu.test(message) || /\b(?:unexpected EOF from upstream|upstream request exceeded \d+\s*(?:ms|milliseconds?|seconds?))\b/iu.test(message) || /\b(?:read (?:upstream )?response body failed|failed to read (?:upstream )?response body):\s*(?:unexpected EOF|i\/o timeout|context deadline exceeded)\b/iu.test(message) || /\b(?:Client\.Timeout exceeded while awaiting headers|timeout awaiting response headers)\b/iu.test(message);
 }
 /** Some relays emit output accounting even when they lose the text stream. */
 function reportedOutput(usage) {
@@ -16711,7 +16744,7 @@ function deliveryUncertain(failure) {
 	if (status !== void 0 && uncertainStatus.has(status)) return true;
 	if (failure.code === "STREAM_CLOSED") return true;
 	if (status === 429 || status === 503) return false;
-	if (failure.code === "SERVER") return upstreamInterrupted(message);
+	if (failure.code === "SERVER") return upstreamInterrupted(message) || status === 500 && wrappedGatewayFailure(message);
 	if (failure.code !== "TRANSPORT" && failure.code !== "TIMEOUT") return false;
 	if (failure.status !== void 0 || failure.requestId !== void 0 || failure.traceId !== void 0) return true;
 	const cause = message.replace(/^(?:Connection error\.|Request timed out\.): /u, "");
@@ -16790,7 +16823,7 @@ function installModelRetryGuard(ctx) {
 		return relay?.blocked;
 	}
 	function beginRelay(prior, turn, step, resend = false) {
-		const source = prior?.turn === turn && (prior.step === step || prior.step < step && prior.relay?.output === "tool" && !prior.relay.blocked) ? prior.relay : void 0;
+		const source = prior?.turn === turn && (prior.step === step || prior.step < step && prior.relay?.output !== void 0 && !prior.relay.blocked) ? prior.relay : void 0;
 		return {
 			credentialRevision: source?.credentialRevision ?? credentialRevision,
 			endpoint: source?.endpoint,

@@ -222,6 +222,27 @@ it.each(['tool-calls', 'stop'])('does not send tool results to a different relay
   await expect(f.request(1, f.selected, 2)).resolves.toEqual(f.selected)
 })
 
+it.each(['account', 'endpoint'])('keeps the %s for tools assembled from deltas after visible text', async changed => {
+  const f = fixture('project-relay')
+  await f.request()
+  f.start()
+  f.headers()
+  f.chunk({ type: 'text-delta', index: 0, text: 'reading' })
+  f.chunk({ type: 'tool-call-delta', index: 1, id: 'read-1', name: 'read', argumentsDelta: '{}' })
+  await f.finish({ kind: 'stop' }, async () => undefined, 'normal')
+  f.end()
+  if (changed === 'account') f.rotate()
+  await f.prepare(async () => {}, 2)
+  if (changed === 'account') await expect(f.request(2)).rejects.toThrow('凭据')
+  else {
+    await f.request(2)
+    f.start(2)
+    expect(() => f.headers('http://127.0.0.1/changed')).toThrow('地址')
+  }
+  expect(f.send).toHaveBeenCalledOnce()
+  await expect(f.request(1, f.selected, 2)).resolves.toEqual(f.selected)
+})
+
 it('checks the relay address after tools, but does not pin the model for the next step', async () => {
   for (const changed of [false, true]) {
     const f = fixture('project-relay')
@@ -384,6 +405,15 @@ it.each([
   { code: 'SERVER', message: 'Bad Gateway', status: 502 },
   { code: 'SERVER', message: 'Gateway Timeout', status: 504 },
   { code: 'SERVER', message: 'Origin read timeout', status: 524 },
+  ...[
+    'upstream status code: 504', 'upstream HTTP 502 Bad Gateway', 'status_code=524',
+    'HTTP/1.1 500: upstream response status=504', '中转响应错误：上游状态码502',
+    JSON.stringify({ message: 'upstream error: {"status":504}', code: 'bad_response_status_code' }),
+    'read response body failed: unexpected EOF', 'failed to read upstream response body: unexpected EOF',
+    'Post request failed: context deadline exceeded (Client.Timeout exceeded while awaiting headers)',
+    'net/http: timeout awaiting response headers',
+  ].map(message => ({ code: 'SERVER', status: 500, message: '500: ' + message })),
+  { code: 'SERVER', message: '500 upstream status code 504', requestId: 'already-received' },
   ...['504 Gateway Timeout', 'Web server returned 524: A timeout occurred', 'Bad gateway (502)', 'error code: 522',
     '[502] Bad Gateway', '<title>524 A Timeout Occurred</title>', '<h1>502 Bad Gateway</h1>',
     '中转站上游响应超时，错误码 504', 'Cloudflare: 524 A timeout occurred', 'upstream connection closed (HTTP_CODE=504)',
@@ -443,6 +473,14 @@ it.each([
   { code: 'SERVER', message: '503 服务忙，上游请求超时，请在 524 秒后重试' },
   { code: 'SERVER', message: '500 内部异常，读取了 524 字节' },
   { code: 'SERVER', message: 'HTTP 500: worker code 504 bytes of output' },
+  ...[
+    'status code: 504 milliseconds', 'worker returned 502 bytes', 'read 524 tokens',
+    'upstream request id: 504', 'request id 502-abcdef', 'trace 524', 'status 524 字节',
+    'context deadline exceeded while connecting', 'read request body failed: unexpected EOF',
+    'timeout awaiting connection', 'response header timeout configured to 504 ms',
+  ].map(message => ({ code: 'SERVER', status: 500, message: '500: ' + message })),
+  { code: 'SERVER', status: 503, message: '503: upstream status code 504' },
+  { code: 'RATE_LIMIT', status: 429, message: '429: upstream HTTP 502' },
   { code: 'SERVER', message: '503 Service Unavailable, next retry after 524 seconds' },
   { code: 'RATE_LIMIT', message: '429 Too many requests, retry in 524ms' },
   { code: 'EMPTY_RESPONSE', message: 'model returned a completed response with no content' },

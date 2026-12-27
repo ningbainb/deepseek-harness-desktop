@@ -398,6 +398,21 @@ describe('relay error fallback', () => {
     expect(document.querySelector('[data-dsh-relay-fallback]')).toBeNull()
   })
 
+  it('selects the versioned Flash model when the legacy relay alias is missing, only after a user action', async () => {
+    const setup = setupSessions('deepseek-official')
+    const models = ['other-model', 'deepseek-v4.1-flash'].map(id => ({ id, name: id }))
+    const readStatus = async () => ({ ...configuredStatus, models, modelCount: models.length })
+    act(() => {
+      disposers.push(installRelayErrorFallback(setup.sessions, setup.modelDirectories, document, translate, readStatus))
+    })
+    setup.emitError(1, { status: 429 })
+    const button = await screen.findByRole('button', { name: translate('fallbackAction') })
+    expect(setup.select).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await screen.findByText(translate('fallbackSwitched'))
+    expect(setup.select).toHaveBeenCalledExactlyOnceWith({ provider: 'project-relay', model: 'deepseek-v4.1-flash' })
+  })
+
   it('switches directly to bai when already configured and hides on dismiss', async () => {
     const setup = setupSessions('deepseek-official')
     const signInEvents = vi.fn()

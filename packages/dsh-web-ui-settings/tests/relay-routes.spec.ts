@@ -25,6 +25,7 @@ import {
   RELAY_REFRESH_INTERVAL_MS,
   RELAY_STATUS_PATH,
   normalizeRelayModels,
+  relayProviderProfile,
 } from '../src/relay-protocol.ts'
 import { makeRelayRoutes } from '../src/relay-routes.ts'
 
@@ -847,6 +848,40 @@ describe('relay automatic model updates and first default', () => {
       expect(fixture.selection).toEqual({ provider: 'project-relay', model: 'deepseek-flash' })
       expect(fixture.saveSelection).toHaveBeenCalledTimes(2)
     } finally { fixture.routes.dispose() }
+  })
+
+  it.each([
+    [['other-model', 'deepseek-v4.1-flash'], 'deepseek-v4.1-flash'],
+    [['other-model', 'deepseek-v4.1-flash', 'deepseek-flash'], 'deepseek-flash'],
+    [['other-model', 'custom/deepseek-v4.1-flash', 'deepseek-v4.1-flash-test'], 'other-model'],
+  ] as const)('selects only an advertised Flash ID for initial connection and restart with %j', async (ids, expected) => {
+    const models = ids.map(id => ({ id, name: id }))
+    const connect = setup()
+    const restart = setup({ provider: RELAY_PROVIDER_ID, model: RELAY_PENDING_MODEL_ID }, 'saved')
+    connect.fetchImpl.mockResolvedValueOnce(new Response(JSON.stringify({ data: models })))
+    Object.assign(restart.settings.value.providers as object, { [RELAY_PROVIDER_ID]: relayProviderProfile(models) })
+    try {
+      const reply = await connect.call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })
+      expect(reply.body).toMatchObject({ ok: true, models })
+      await restart.routes.initializeDefault()
+      for (const fixture of [connect, restart]) {
+        expect(fixture.selection).toEqual({ provider: RELAY_PROVIDER_ID, model: expected })
+        expect(fixture.saveSelection).toHaveBeenCalledOnce()
+      }
+      expect(restart.fetchImpl).not.toHaveBeenCalled()
+    } finally { connect.routes.dispose(); restart.routes.dispose() }
+  })
+
+  it('uses the exact discovered Flash ID in implicit relay reservations and preserves explicit choices', async () => {
+    const { settings, fetchImpl, routes, call } = setup({}, 'saved')
+    const models = ['other-model', 'deepseek-v4.1-flash'].map(id => ({ id, name: id }))
+    Object.assign(settings.value.providers as object, { [RELAY_PROVIDER_ID]: relayProviderProfile(models) })
+    try {
+      await call(RELAY_DESKTOP_GROWTH_RESERVE_PATH, {})
+      await call(RELAY_DESKTOP_GROWTH_RESERVE_PATH, { model: 'other-model' })
+      expect(fetchImpl.mock.calls.map(([, opts]) => JSON.parse(String(opts?.body)).model))
+        .toEqual(['deepseek-v4.1-flash', 'other-model'])
+    } finally { routes.dispose() }
   })
 
   it('seeds the first-user bai route without inventing models, credentials or external requests', async () => {

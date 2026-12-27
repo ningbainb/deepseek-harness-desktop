@@ -92,6 +92,39 @@ describe('isolated workspace checkpoints', () => {
     } finally { engine.dispose(); collect.mockRestore() }
   })
 
+  it('accounts for retained bytes before writing a changed blob and frees space on deletion', async () => {
+    let changed!: (event: string, filename: string) => void
+    const { workspace, homePath } = await fixture(null)
+    const engine = fixtureEngine({ homePath, gitPath, maxFileBytes: 8, retention: { maxBytes: 8 } }, (_root, onChange) => {
+      changed = onChange
+      return () => {}
+    })
+    const draft = join(workspace, 'draft.txt')
+    const kept = join(workspace, 'kept.txt')
+    const capture = () => engine.capture(workspace, { sessionId, source: 'post-tool' })
+    await writeFile(kept, '12345')
+    await writeFile(draft, '123')
+    await capture()
+    await writeFile(draft, 'abc')
+    changed('change', 'draft.txt')
+    expect((await capture())?.stats.filesChanged).toBe(1)
+    const save = vi.spyOn(git, 'writeGitObject')
+    try {
+      await writeFile(draft, 'abcd')
+      changed('change', 'draft.txt')
+      await expect(capture()).rejects.toThrow('checkpoint storage quota')
+      expect(save).not.toHaveBeenCalled()
+    } finally { save.mockRestore() }
+    await writeFile(draft, 'abc')
+    changed('change', 'draft.txt')
+    expect(await capture()).toBeUndefined()
+    await rm(kept)
+    await writeFile(draft, 'abcdefgh')
+    changed('rename', 'kept.txt')
+    changed('change', 'draft.txt')
+    expect((await capture())?.stats.filesChanged).toBe(2)
+  })
+
   it('captures a same-size rewrite when the native backend cannot observe it immediately', async () => {
     const { workspace, engine } = await fixture(null)
     const path = join(workspace, 'draft.txt')

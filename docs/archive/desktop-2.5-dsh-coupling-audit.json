@@ -2631,6 +2631,15 @@
       "path": "packages/dsh-desktop-compat/src/tool-call-normalization.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/tool-call-normalization.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
       "typeOnly": true,
       "count": 1,
       "classification": "compatibility-patch",

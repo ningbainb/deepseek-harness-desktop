@@ -70,7 +70,7 @@ export interface MobileApiProxy {
     prompt(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
     queue?(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<MobileQueue>>
     updateQueue?(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
-    models(request: { readonly rpcId: string; readonly payload: unknown; readonly signal?: AbortSignal }): Promise<MobileProxyResponse<unknown>>
+    models(request: { readonly rpcId: string; readonly payload: unknown; readonly signal?: AbortSignal; readonly freshSelection?: boolean }): Promise<MobileProxyResponse<unknown>>
     selectModel(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
     rename(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
   }

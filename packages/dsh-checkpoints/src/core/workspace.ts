@@ -30,6 +30,7 @@ export interface WorkspaceEntry extends GitEntry {
 
 export interface WorkspaceScan {
   entries: Map<string, WorkspaceEntry>
+  bytes: number
   skippedLargeFiles: string[]
 }
 
@@ -239,7 +240,7 @@ export async function snapshotFiles(workspace: string, repository: string, candi
   }
   await Promise.all(Array.from({ length: Math.min(FILE_WORKERS, candidates.length) }, worker))
   if (failure) throw failure
-  return { entries, skippedLargeFiles: skippedLargeFiles.toSorted() }
+  return { entries, bytes, skippedLargeFiles: skippedLargeFiles.toSorted() }
 }
 
 export async function restoreTarget(workspace: string, path: string, createParents = false): Promise<string> {

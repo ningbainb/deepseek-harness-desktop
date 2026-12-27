@@ -153,11 +153,14 @@ export async function writeGitObject(repository: string, type: 'blob' | 'tree', 
   }
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const temporary = join(directory, '.object-' + randomUUID())
+  const data = await compress(Buffer.concat([header, bytes]))
+  let published = false
   try {
-    const data = await compress(Buffer.concat([header, bytes]))
     await writeFile(temporary, data, { flag: 'wx', mode: 0o600 })
-    try { await rename(temporary, target) }
-    catch (error) {
+    try {
+      await rename(temporary, target)
+      published = true
+    } catch (error) {
       // Another file worker can publish the same content-addressed object
       // first. Windows may deny replacement if the winner is in use.
       const winner = await lstat(target).catch(() => undefined)
@@ -165,7 +168,7 @@ export async function writeGitObject(repository: string, type: 'blob' | 'tree', 
     }
     return id
   } finally {
-    await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error })
+    if (!published) await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error })
   }
 }
 

@@ -48,17 +48,19 @@ function headersObject(headers) {
   return Object.fromEntries(new Headers(headers).entries())
 }
 
-async function connect(identity, signal, { binaryFragments = false } = {}) {
+async function connect(identity, signal, { binaryFragments = false, retryConnect = false } = {}) {
   assertAddress(identity.address)
   assertToken(identity.token, 'runtime pipe token')
   assertToken(identity.generation, 'runtime pipe generation')
   if (signal?.aborted) throw signal.reason ?? new Error('runtime pipe operation was cancelled')
   const socket = createConnection(identity.address)
+  let opening = true
   const abort = () => socket.destroy(signal.reason instanceof Error ? signal.reason : new Error('runtime pipe operation was cancelled'))
   signal?.addEventListener('abort', abort, { once: true })
   try {
     await new Promise((resolve, reject) => {
       const connected = () => {
+        opening = false
         socket.removeListener('error', failed)
         resolve()
       }
@@ -93,6 +95,12 @@ async function connect(identity, signal, { binaryFragments = false } = {}) {
   } catch (error) {
     signal?.removeEventListener('abort', abort)
     socket.destroy()
+    // A busy named pipe can time out before connect. No hello, request
+    // metadata or body has been written yet. Never replay an opened socket.
+    if (retryConnect && opening && !signal?.aborted && error?.syscall === 'connect'
+      && error.code === 'ETIMEDOUT' && error.address === identity.address) {
+      return connect(identity, signal, { binaryFragments })
+    }
     throw error
   }
 }
@@ -211,7 +219,7 @@ export class RuntimePipeClient {
 
   async fetch(input, init = {}) {
     const request = input instanceof Request ? input : new Request(input, init)
-    const connection = await connect(this.identity, request.signal)
+    const connection = await connect(this.identity, request.signal, { retryConnect: true })
     this.lastHello = Object.freeze({ ...connection.hello })
     let handedOff = false
     const close = () => {

@@ -97,7 +97,7 @@ export function createAsideAnswer(proxy: MobileApiProxy, getStream: (provider: s
         if (!page.result.ok || !isRecord(page.result.value) || !authorized() || signal.aborted) throw new Error('unavailable')
         snapshot = visibleSnapshot(page.result.value.events)
       }
-      const directory = await proxy.sessions.models({ rpcId: 'aside-model', payload: { sessionId: id }, signal })
+      const directory = await proxy.sessions.models({ rpcId: 'aside-model', payload: { sessionId: id }, signal, freshSelection: true })
       if (!directory.result.ok || !isRecord(directory.result.value)) throw new Error('unavailable')
       const { current, routable } = directory.result.value
       if (!isRecord(current) || routable !== true || typeof current.provider !== 'string'

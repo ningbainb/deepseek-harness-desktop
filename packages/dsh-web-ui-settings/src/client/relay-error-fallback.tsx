@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
-  RELAY_PREFERRED_MODEL_ID,
+  preferredRelayModel,
   RELAY_PROVIDER_ID,
   RELAY_STATUS_PATH,
   type RelayStatusResponse,
@@ -176,7 +176,7 @@ export function installRelayErrorFallback(
         doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'error-fallback' } }))
         return
       }
-      const preferred = status.models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? status.models[0]
+      const preferred = preferredRelayModel(status.models)
       if (!preferred) return fail('errorNoModels')
       try {
         const choice = { provider: RELAY_PROVIDER_ID, model: preferred.id }

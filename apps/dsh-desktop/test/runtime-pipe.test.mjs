@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { createConnection, createServer } from 'node:net'
+import { createConnection, createServer, Socket } from 'node:net'
 import { test } from 'node:test'
 
 import {
@@ -124,6 +124,68 @@ test('runtime pipe transports cancellation-aware logical streams', async (t) => 
   }
   assert.equal(hostCancelled, true)
   assert.deepEqual(failures, [])
+})
+
+test('a timed-out pipe connection can be reopened once before any hello or request bytes', async (t) => {
+  const identity = createRuntimePipeIdentity()
+  const posts = []
+  let reads = 0
+  const server = await createRuntimePipeServer({
+    identity, runtimeVersion: '0.4.0-alpha.1', profile: 'desktop',
+    async fetch(request) {
+      if (request.method === 'GET') {
+        reads++
+        return new Response('loaded')
+      }
+      posts.push(await request.text())
+      if (posts.at(-1) === 'upstream failure') throw Object.assign(new Error('connect failed'), { code: 'ETIMEDOUT' })
+      return new Response('ok')
+    },
+    openStream: async function * () {},
+  })
+  t.after(() => server.close())
+  const client = new RuntimePipeClient(identity)
+  const open = Socket.prototype.connect
+  let attempts = 0
+  let failures = 1
+  let cancel
+  let address = identity.address
+  t.mock.method(Socket.prototype, 'connect', function (...args) {
+    const options = Array.isArray(args[0]) ? args[0][0] : args[0]
+    if ((options?.path ?? options) !== identity.address) return open.apply(this, args)
+    attempts++
+    if (failures-- <= 0) return open.apply(this, args)
+    queueMicrotask(() => {
+      this.destroy(Object.assign(new Error('pipe busy'), { code: 'ETIMEDOUT', syscall: 'connect', address }))
+      cancel?.abort()
+    })
+    return this
+  })
+  const post = body => client.fetch('http://dsh.internal/api/session/prompt', { method: 'POST', body, signal: cancel?.signal })
+  assert.equal(await (await post('one user message')).text(), 'ok')
+  assert.equal(attempts, 2)
+  assert.deepEqual(posts, ['one user message'])
+  await assert.rejects(post('upstream failure'))
+  assert.equal(attempts, 3)
+  assert.deepEqual(posts, ['one user message', 'upstream failure'])
+  failures = 2
+  await assert.rejects(post('still busy'), { code: 'ETIMEDOUT' })
+  assert.equal(attempts, 5)
+  failures = 1
+  cancel = new AbortController()
+  await assert.rejects(post('cancelled'))
+  assert.equal(attempts, 6)
+  assert.deepEqual(posts, ['one user message', 'upstream failure'])
+  failures = 1
+  address = 'unrelated'
+  await assert.rejects(client.fetch('http://dsh.internal/'), { code: 'ETIMEDOUT' })
+  assert.equal(attempts, 7)
+  assert.equal(reads, 0)
+  failures = 1
+  address = identity.address
+  assert.equal(await (await client.fetch('http://dsh.internal/')).text(), 'loaded')
+  assert.equal(attempts, 9)
+  assert.equal(reads, 1)
 })
 
 test('runtime pipe rejects the wrong generation before dispatch', async (t) => {

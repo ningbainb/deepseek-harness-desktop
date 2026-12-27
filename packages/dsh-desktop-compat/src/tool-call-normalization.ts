@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
-import type { GenerateOptions, StreamChunk, ToolCallBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk, ToolCallBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 
 /**
@@ -344,24 +345,71 @@ function repeatsToolResult(options: GenerateOptions, replay: unknown, calls: Map
   return false
 }
 
+/** Use the SDK's terminal-block precedence and delta assembly rules on the
+ * normalized tool stream. Do not copy text or reasoning into a second buffer. */
+async function* guardRelayTools(options: GenerateOptions, source: AsyncIterable<StreamChunk>): AsyncGenerator<StreamChunk> {
+  let tools: BlockAssembler | undefined
+  const closed = new Set<number>()
+  let invalidCall = false
+  for await (const chunk of source) {
+    if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')
+      || (chunk.type === 'block-end' && chunk.block.type === 'tool-call')) {
+      tools ??= new BlockAssembler()
+      if (chunk.type === 'block-end') {
+        invalidCall ||= closed.has(chunk.index)
+        closed.add(chunk.index)
+      }
+      // Never let the assembler invent a usable identity for a missing id.
+      tools.push(chunk.type === 'tool-call-delta' && chunk.id == null ? { ...chunk, id: ToolCallId('') } : chunk)
+    } else if (tools && chunk.type === 'block-end') {
+      tools.push(chunk)
+    } else if (tools && chunk.type === 'finish' && (chunk.reason.kind === 'tool-calls' || chunk.reason.kind === 'stop')) {
+      tools.push(chunk)
+      const calls = new Map<ToolCallId, ToolCallBlock>()
+      for (const block of tools.blocks()) {
+        if (block.type !== 'tool-call') continue
+        invalidCall ||= typeof block.id !== 'string' || !block.id.trim() || typeof block.name !== 'string'
+          || !block.name.trim() || calls.has(block.id)
+        calls.set(block.id, block)
+      }
+      if (invalidCall || repeatsToolResult(options, chunk.replayState, calls)) {
+        const message = invalidCall
+          ? '中转站返回的工具名称或调用编号缺失，或编号重复。本批工具未执行。'
+          : '中转站重复返回上一阶段已处理的工具调用。本批工具未再次执行，请先核对已有结果。'
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS', message } } }
+        return
+      }
+    }
+    yield chunk
+  }
+}
+
 /**
  * Normalize model tool-call payloads before dsh-agent-loop parses raw JSON.
  * Complete `block-end` calls are transformed in place. Delta-only calls are
  * held until they close for envelope recovery, while canonical Artifact
  * arguments stream live. Non-recovered deltas are preserved byte-for-byte.
  */
-export async function* normalizeToolCallArgumentStream(
+export function normalizeToolCallArgumentStream(
   options: GenerateOptions,
   source: AsyncIterable<StreamChunk>,
   diagnostic?: (diagnostic: ToolCallNormalizationDiagnostic) => void,
   permissionMode: string | undefined = process.env.DSH_PERMISSION_MODE,
 ): AsyncGenerator<StreamChunk> {
+  const normalized = normalizeArguments(options, source, diagnostic, permissionMode)
+  return options.provider === 'project-relay' ? guardRelayTools(options, normalized) : normalized
+}
+
+async function* normalizeArguments(
+  options: GenerateOptions,
+  source: AsyncIterable<StreamChunk>,
+  diagnostic: ((diagnostic: ToolCallNormalizationDiagnostic) => void) | undefined,
+  permissionMode: string | undefined,
+): AsyncGenerator<StreamChunk> {
   const lookup = buildToolSchemaLookup(options.tools)
   const buffered = new Map<number, BufferedToolCall>()
   const liveArtifacts = new Set<number>()
   const artifactAvailable = lookup.get('render_artifact')?.kind === 'found'
-  let relayCalls: Map<ToolCallId, ToolCallBlock> | undefined
-  let invalidCall = false
 
   try {
     for await (const chunk of source) {
@@ -395,16 +443,7 @@ export async function* normalizeToolCallArgumentStream(
             diagnostic,
             permissionMode,
           )
-          const block = { ...chunk.block, arguments: arguments_ }
-          if (options.provider === 'project-relay') {
-            // The id and name can arrive after the argument deltas. Validate
-            // final blocks as a batch before the SDK executes the first tool.
-            relayCalls ??= new Map()
-            invalidCall ||= typeof block.id !== 'string' || !block.id.trim() || typeof block.name !== 'string'
-              || !block.name.trim() || relayCalls.has(block.id)
-            relayCalls.set(block.id, block)
-          }
-          yield { ...chunk, block }
+          yield { ...chunk, block: { ...chunk.block, arguments: arguments_ } }
           continue
         }
 
@@ -419,14 +458,6 @@ export async function* normalizeToolCallArgumentStream(
         // assistant message must preserve first-seen tool-call ordering.
         for (const index of [...buffered.keys()]) {
           yield* flushBufferedToolCall(index, buffered, options, lookup, diagnostic, permissionMode)
-        }
-        if (relayCalls && (chunk.reason.kind === 'tool-calls' || chunk.reason.kind === 'stop')
-          && (invalidCall || repeatsToolResult(options, chunk.replayState, relayCalls))) {
-          const message = invalidCall
-            ? '中转站返回的工具名称或调用编号缺失，或编号重复。本批工具未执行。'
-            : '中转站重复返回上一阶段已处理的工具调用。本批工具未再次执行，请先核对已有结果。'
-          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS', message } } }
-          return
         }
         yield chunk
         continue

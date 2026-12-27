@@ -117,10 +117,11 @@ export function installModelRetryGuard(ctx: Context): void {
   }
 
   function beginRelay(prior: StepRoute | undefined, turn: number, step: number, resend = false): RelayAttempt {
-    // A tool result is sent automatically in a new step. Keep its account
-    // and endpoint across that boundary without freezing the next model.
+    // The SDK can assemble a tool from deltas after visible text. Carry the
+    // account and endpoint across automatic continuations of any accepted
+    // output, without freezing the model or the user's next turn.
     const sameAccount = prior?.turn === turn && (prior.step === step
-      || (prior.step < step && prior.relay?.output === 'tool' && !prior.relay.blocked))
+      || (prior.step < step && prior.relay?.output !== undefined && !prior.relay.blocked))
     const source = sameAccount ? prior.relay : undefined
     return { credentialRevision: source?.credentialRevision ?? credentialRevision, endpoint: source?.endpoint, resend }
   }

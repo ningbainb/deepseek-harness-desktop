@@ -57,6 +57,21 @@ test('Windows x64 retains the active database, PDF, diagram and archive extracti
   for (const file of omit) assert.equal(await f.exists(file), false, file)
 })
 
+test('pruning removes only the Windows CUA helper runtime log in direct and nested installations', async t => {
+  const f = await fixture(t)
+  const bin = '@deepseek-ai/dsh-cua-windows/native/bin/win-x64/'
+  const log = bin + 'dsh-cua-windows.log'
+  const omit = [log, 'parent/node_modules/' + log]
+  const retain = [bin + 'dsh-cua-windows.exe', bin + 'dsh-cua-windows.exe.config', bin + 'CuaProtocol.dll',
+    bin + 'other.log', log + '.1', log.replace('win-x64', 'win-arm64'), log.replace('@deepseek-ai', '@other'), 'other/' + log]
+  for (const file of [...omit, ...retain]) await f.put(file)
+  const report = await afterPack.prunePackagedRuntime(f.root)
+  for (const file of omit) assert.equal(await f.exists(file), false, file)
+  for (const file of retain) assert.ok(await f.exists(file), file)
+  assert.equal(report.categories['cua-runtime-log'], omit.length)
+  assert.equal((await afterPack.prunePackagedRuntime(f.root)).removedFiles, 0)
+})
+
 test('unreviewed versions, additional consumers, missing workers or new backends preserve all database variants', async t => {
   for (const change of [
     f => f.pkg(db, '2.0.0'),

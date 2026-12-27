@@ -186,6 +186,7 @@ const AST_GRAMMARS = Object.freeze({ c: '0.0.6', cpp: '0.0.6', csharp: '0.0.6', 
   java: '0.0.7', json: '0.0.7', python: '0.0.6', rust: '0.0.7' })
 
 const DEFAULT_PACKING_TARGET = Object.freeze({ platform: 'win32', arch: 'x64' })
+const WINDOWS_CUA_LOG = '@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.log'
 const ELECTRON_BUILDER_ARCH_NAMES = Object.freeze({
   0: 'ia32',
   1: 'x64',
@@ -270,6 +271,8 @@ function classifyPrunableFile(relativePath, target = DEFAULT_PACKING_TARGET) {
   const { packageName, packageParts } = splitPackagePath(normalized)
   const fileName = packageParts.at(-1) ?? ''
 
+  // The helper writes local diagnostics beside its executable during source runs.
+  if (normalized === WINDOWS_CUA_LOG || normalized.endsWith('/node_modules/' + WINDOWS_CUA_LOG)) return 'cua-runtime-log'
   if (/\.d\.(?:ts|mts|cts)$/u.test(fileName)) return 'type-declaration'
   if (iconParser(normalized)) return undefined
   if (packageParts.some((part) => DEVELOPMENT_DIRECTORIES.has(part))) return 'development-material'

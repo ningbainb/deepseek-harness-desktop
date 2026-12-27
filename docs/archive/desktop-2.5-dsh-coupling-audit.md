@@ -16,7 +16,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | --- | ---: |
 | public-stable | 498 |
 | public-experimental | 234 |
-| compatibility-patch | 146 |
+| compatibility-patch | 147 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -308,6 +308,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/skill-release-provider.ts | 1 | static-import | @deepseek-ai/dsh-skill | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |

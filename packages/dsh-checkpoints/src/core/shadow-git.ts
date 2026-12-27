@@ -13,7 +13,7 @@ import type {
 } from './types.ts'
 import {
   assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, MAX_WORKSPACE_FILES, pathKey, PROTECTED_PATTERNS, readWorkspaceFile, restoreTarget, snapshotFiles, snapshotIgnoreRules,
-  type GitEntry, type WorkspaceEntry,
+  type GitEntry, type WorkspaceEntry, type WorkspaceScan,
 } from './workspace.ts'
 
 export type {
@@ -50,10 +50,8 @@ interface Repository {
   manifest: Manifest
 }
 
-interface WorkspaceTree {
+interface WorkspaceTree extends WorkspaceScan {
   hash: string
-  entries: Map<string, WorkspaceEntry>
-  skippedLargeFiles: string[]
   ignoredPaths: string
   unchangedExclusion(path: string, event: string): boolean
   visited: number
@@ -288,29 +286,29 @@ export class ShadowGit {
     const changes = [...state.changes]
     if (!changes.length) return prior
     if (changes.some(path => prior.isIgnored(path) || prior.isIgnored(path, true))) return
-    const affected = changes
     const skipped = new Set(prior.skippedLargeFiles)
     let visited = prior.visited
-    for (const path of affected) {
+    let retainedBytes = prior.bytes
+    for (const path of changes) {
       const parent = path.slice(0, path.lastIndexOf('/') + 1)
       if (!prior.hasDirectory(parent) || prior.hasDirectory(path + '/')) return
       const info = await fileInfo(join(repository.workspace, ...path.split('/')))
       if (info?.isDirectory()) return
-      if (info && !prior.entries.has(path) && !skipped.has(path) && ++visited > MAX_WORKSPACE_FILES) return
+      const old = prior.entries.get(path)
+      if (old) retainedBytes -= Number(old.fingerprint.split(':', 3)[2])
+      else if (info && !skipped.has(path) && ++visited > MAX_WORKSPACE_FILES) return
     }
     if (state.rescan || state.changes.size !== changes.length) return
     state.changes.clear()
-    const difference = await snapshotFiles(repository.workspace, repository.directory, affected,
-      prior.entries, this.#maxFileBytes, this.#maxBytes, signal)
+    // Reserve the unchanged files' share before writing any changed blobs.
+    const difference = await snapshotFiles(repository.workspace, repository.directory, changes,
+      prior.entries, this.#maxFileBytes, this.#maxBytes - retainedBytes, signal)
     const entries = new Map(prior.entries)
-    for (const path of affected) { entries.delete(path); skipped.delete(path) }
+    for (const path of changes) { entries.delete(path); skipped.delete(path) }
     for (const path of difference.skippedLargeFiles) skipped.add(path)
     for (const [path, entry] of difference.entries) entries.set(path, entry)
-    let bytes = 0
-    for (const item of entries.values()) bytes += Number(item.fingerprint.split(':')[2])
-    if (bytes > this.#maxBytes) throw new Error('Workspace exceeds the checkpoint storage quota')
     const hash = sameEntries(prior.entries, entries) ? prior.hash : await writeGitTree(repository.directory, entries)
-    return { ...prior, entries, hash, visited, skippedLargeFiles: [...skipped].sort() }
+    return { ...prior, entries, bytes: retainedBytes + difference.bytes, hash, visited, skippedLargeFiles: [...skipped].sort() }
   }
 
   async #workingTree(repository: Repository, signal?: AbortSignal, forceFull = false): Promise<WorkspaceTree> {

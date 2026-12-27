@@ -14,6 +14,7 @@ import type {
   SessionPage,
   SessionState,
   SessionProjectionBaseline,
+  SessionProjectionsValue,
   SessionSummary,
   SessionWireEvent,
 } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -395,11 +396,23 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
         const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : ''
         try {
           const catalog = await readModelCatalog(gateway, request.signal)
-          if (!projections.has(sessionId)) await snapshot(sessionId, 1, request.signal)
-          const current = selectionFrom(projections.get(sessionId), catalog.default)
+          let baseline = projections.get(sessionId)
+          if (request.freshSelection) {
+            // A desktop model switch can bypass the mobile mux. Read only
+            // the live projections, leaving history and its cursor untouched.
+            const live = await invoke<SessionProjectionsValue>(gateway, 'session', 'projections', {
+              request: { sessionId },
+            }, request.signal)
+            if (live?.kind !== 'sequenced' || request.signal?.aborted) return failed(request.rpcId)
+            baseline = live
+          } else if (!baseline) {
+            baseline = (await snapshot(sessionId, 1, request.signal)).projections
+          }
+          const current = selectionFrom(baseline, catalog.default)
           const value: SessionModels = {
             current,
-            routable: catalog.routableProviders.includes(current.provider),
+            routable: catalog.routableProviders.includes(current.provider)
+              && catalog.groups.some(group => group.id === current.provider && group.models.some(model => model.id === current.model)),
             groups: catalog.groups,
             failures: catalog.failures,
           }

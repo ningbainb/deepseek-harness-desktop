@@ -3,6 +3,7 @@ import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client
 import type { ConversationController } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { deferred } from './deferred.ts'
+import { relayEn, relayZh } from '../src/client/locales.ts'
 import { installRelaySendGuard, readRelaySelection, RELAY_SIGN_IN_REQUIRED_EVENT } from '../src/client/relay-send-guard.ts'
 import type { RelayStatusResponse } from '../src/relay-protocol.ts'
 
@@ -21,11 +22,93 @@ function fixture(blank = true, provider?: string, defaultProvider?: string) {
   document.addEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, required)
   disposers.push(() => document.removeEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, required))
   const readSelection = vi.fn(async () => state.next ?? state.default)
-  const dispose = installRelaySendGuard(conversation, document, () => '暂未登录', readStatus, readSelection)
+  const dispose = installRelaySendGuard(conversation, document, key => key === 'notSignedIn' ? '暂未登录' : key, readStatus, readSelection)
   disposers.push(dispose)
   const send = (signal?: AbortSignal) => conversation.sendSession(session, 'fixture prompt', [], 'queue', signal)
   return { state, session, original, conversation, readStatus, readSelection, required, dispose, send }
 }
+
+function available(...ids: string[]): RelayStatusResponse {
+  return {
+    ...status, configured: true, credentialConfigured: true, profileConfigured: true, firstRun: false,
+    modelCount: ids.length, models: ids.map(id => ({ id, name: id })),
+  }
+}
+
+it.each([
+  ['session', 'deepseek-flash'], ['default', 'deepseek-v4-flash'], ['session', 'deepseek-v4.1-flash-preview'],
+])('keeps a draft and attachments when the %s model %s is retired', async (source, model) => {
+  const test = fixture(false)
+  const saved = { provider: 'project-relay', model }
+  if (source === 'session') test.state.next = saved
+  else test.state.default = saved
+  const catalog = available('claude-opus-4-6', 'deepseek-v4.1-flash')
+  catalog.models[0]!.name = model
+  test.readStatus.mockResolvedValue(catalog)
+  const accept = vi.fn()
+  const attachments = ['local-file'] as unknown as Parameters<Sender['sendSession']>[2]
+  const result = await test.conversation.sendSession(test.session, 'original draft', attachments, 'steer', undefined, accept)
+  expect(result).toEqual({ kind: 'error', text: 'errorRelayModelUnavailable' })
+  expect(attachments).toEqual(['local-file'])
+  expect(test.state.next ?? test.state.default).toEqual({ provider: 'project-relay', model })
+  expect(test.original).not.toHaveBeenCalled()
+  expect(test.required).not.toHaveBeenCalled()
+  expect(accept).not.toHaveBeenCalled()
+  expect(test.readStatus).toHaveBeenCalledOnce()
+  test.state.next = { provider: 'project-relay', model: 'claude-opus-4-6' }
+  expect(await test.send()).toEqual({ kind: 'success' })
+  expect(test.original).toHaveBeenCalledOnce()
+})
+
+it('explains model unavailability and draft retention in both languages', () => {
+  expect(relayZh.errorRelayModelUnavailable).toMatch(/模型.*草稿.*选择/)
+  expect(relayEn.errorRelayModelUnavailable).toMatch(/model.*draft.*select/i)
+})
+
+it.each(['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4.1-flash', 'claude-opus-4-6'])(
+  'keeps the exact explicitly selected model %s when the account still offers it', async model => {
+    const test = fixture(false, 'project-relay')
+    test.state.next!.model = model
+    test.readStatus.mockResolvedValue(available('other', model))
+    expect(await test.send()).toEqual({ kind: 'success' })
+    expect(test.original).toHaveBeenCalledOnce()
+    expect(test.state.next?.model).toBe(model)
+  })
+
+it.each([
+  ['deepseek-flash', 'project-relay', 'deepseek-v4.1-flash', 'success'],
+  ['deepseek-flash', 'official', 'unrelated', 'success'],
+  ['deepseek-v4.1-flash', 'project-relay', 'deepseek-flash', 'error'],
+])('checks a switch from %s to %s/%s during the status read', async (before, provider, model, result) => {
+  const test = fixture(false, undefined, 'project-relay')
+  test.state.default!.model = before
+  test.readStatus.mockImplementation(async () => {
+    test.state.next = { provider, model }
+    return available('other', 'deepseek-v4.1-flash')
+  })
+  expect((await test.send()).kind).toBe(result)
+  expect(test.original).toHaveBeenCalledTimes(result === 'success' ? 1 : 0)
+  expect(test.required).not.toHaveBeenCalled()
+})
+
+it.each([
+  available(), { ...available('other'), modelCount: 2 },
+  { ...available('other'), models: [{ id: '', name: 'invalid' }] },
+])('passes through incomplete or empty model metadata without assuming removal', async info => {
+  const test = fixture(false, 'project-relay')
+  test.readStatus.mockResolvedValue(info)
+  expect(await test.send()).toEqual({ kind: 'success' })
+  expect(test.original).toHaveBeenCalledOnce()
+  expect(test.required).not.toHaveBeenCalled()
+})
+
+it('prioritizes a confirmed authentication failure over the missing model', async () => {
+  const test = fixture(false, 'project-relay')
+  test.readStatus.mockResolvedValue({ ...available('other'), sync: { phase: 'failed', error: 'relay-auth' } })
+  expect(await test.send()).toEqual({ kind: 'error', text: '暂未登录' })
+  expect(test.required).toHaveBeenCalledOnce()
+  expect(test.original).not.toHaveBeenCalled()
+})
 
 it('does not promote bai or probe authorization on an untouched first send without a bai selection', async () => {
   const test = fixture()

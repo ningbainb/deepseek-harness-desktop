@@ -31,7 +31,6 @@ import {
   RELAY_DESKTOP_OVERVIEW_PATH,
   RELAY_DESKTOP_PRICES_PATH,
   RELAY_DESKTOP_USAGE_PATH,
-  RELAY_MAX_MODELS,
   RELAY_PROVIDER_ID,
   RELAY_PENDING_MODEL_ID,
   RELAY_PREFERRED_MODEL_ID,
@@ -43,6 +42,8 @@ import {
   type RelayModelView,
   type RelayStatusResponse,
   normalizeRelayModels,
+  preferredRelayModel,
+  relayFlashModel,
   relayProfileModels,
   relayProviderProfile,
 } from './relay-protocol.ts'
@@ -191,26 +192,14 @@ function profileFromSettings(settings: SettingsFace): RecordLike | undefined {
 }
 
 function modelViewsFromProfile(profile: RecordLike | undefined): RelayModelView[] {
-  if (!isRecord(profile) || !Array.isArray(profile.models)) return []
-  const models: RelayModelView[] = []
-  const seen = new Set<string>()
-  for (const entry of profile.models) {
-    if (!isRecord(entry) || typeof entry.id !== 'string') continue
-    const id = entry.id.trim()
-    if (id === '' || id.length > 256 || /[\u0000-\u001f\u007f]/u.test(id) || seen.has(id)) continue
-    seen.add(id)
-    const rawName = typeof entry.name === 'string' ? entry.name.trim() : ''
-    models.push({ id, name: rawName === '' || rawName.length > 256 ? id : rawName })
-    if (models.length >= RELAY_MAX_MODELS) break
-  }
-  return models
+  return normalizeRelayModels({ data: profile?.models })
 }
 
-function managedProfile(profile: RecordLike | undefined): boolean {
+function managedProfile(profile: RecordLike | undefined, models = modelViewsFromProfile(profile)): boolean {
   return profile?.apiKeyEnv === RELAY_CREDENTIAL_REF
     && profile.api === 'openai-completions'
     && profile.baseURL === RELAY_BASE_URL
-    && modelViewsFromProfile(profile).length > 0
+    && models.length > 0
 }
 
 async function statusOf(deps: RelayRouteDeps): Promise<RelayStatusResponse> {
@@ -222,8 +211,8 @@ async function statusOf(deps: RelayRouteDeps): Promise<RelayStatusResponse> {
   } catch {
     credential = { configured: false, writable: false }
   }
-  const profileConfigured = managedProfile(profile)
   const models = modelViewsFromProfile(profile)
+  const profileConfigured = managedProfile(profile, models)
   return {
     ok: true,
     configured: profileConfigured && credential.configured,
@@ -329,14 +318,14 @@ async function setFirstDefault(
   deps: RelayRouteDeps, models: readonly RelayModelView[], confirmCredential: () => Promise<void>,
 ): Promise<void> {
   const before = deps.defaultModel?.currentSelection()
-  const firstRun = before && models[0] && await isFirstRun(deps)
+  const preferred = preferredRelayModel(models)
+  const firstRun = before && preferred && await isFirstRun(deps)
   // Both the catalog write and account discovery may outlive a credential.
   // Validate even when a user-selected default prevents a selection change.
   await confirmCredential()
   if (!deps.defaultModel || !before || !firstRun) return
   const current = deps.defaultModel.currentSelection()
   if (before.provider !== current.provider || before.model !== current.model) return
-  const preferred = models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? models[0]
   try { await deps.defaultModel.saveSelection({ provider: RELAY_PROVIDER_ID, model: preferred.id }) }
   catch { throw new RelayRouteError('default-save-failed') }
 }
@@ -463,7 +452,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
     if (!status.writable || signal.aborted) return
     const latest = deps.defaultModel.currentSelection()
     if (latest.provider !== before.provider || latest.model !== before.model) return
-    const model = status.configured ? (status.models.find(model => model.id === RELAY_PREFERRED_MODEL_ID) ?? status.models[0])?.id : RELAY_PENDING_MODEL_ID
+    const model = status.configured ? preferredRelayModel(status.models)?.id : RELAY_PENDING_MODEL_ID
     if (!model || (latest.provider === RELAY_PROVIDER_ID && latest.model === model)) return
     await deps.defaultModel.saveSelection({ provider: RELAY_PROVIDER_ID, model })
   }
@@ -695,7 +684,11 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
           ? body.idempotencyKey.trim()
           : `res-${randomUUID()}`
         const provider = typeof body.provider === 'string' ? body.provider : RELAY_PROVIDER_ID
-        const model = typeof body.model === 'string' ? body.model : RELAY_PREFERRED_MODEL_ID
+        // A reservation with no explicit model must never follow an unrelated
+        // first catalog item. Keep the legacy default if no Flash ID is known.
+        const implicit = body.model === undefined && provider === RELAY_PROVIDER_ID
+          ? relayFlashModel(modelViewsFromProfile(profileFromSettings(deps.settings))) : undefined
+        const model = typeof body.model === 'string' ? body.model : implicit?.id ?? RELAY_PREFERRED_MODEL_ID
         const maxRequests = typeof body.maxRequests === 'number' ? body.maxRequests : 10
         writeJson(response, 200, await desktopV1.reserveGrowthBudget(key, {
           idempotencyKey,
