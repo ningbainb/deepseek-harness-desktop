@@ -1,0 +1,30 @@
+{
+  "version": "9.0.0",
+  "platform": "Windows x64",
+  "stage": "Electron source regression on the released commit",
+  "sourceCommit": "b79bcc6c7c54c3a090b8dc8aa565c2684305532b",
+  "release": "https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0",
+  "data": "Isolated projects and synthetic messages",
+  "images": [
+    {
+      "file": "desktop-9.0.0-previous-work.png",
+      "width": 1282,
+      "height": 348,
+      "sha256": "f761a38656915435f6ddf715035748b2b1228044155b198666f886ac01890bbe"
+    },
+    {
+      "file": "desktop-9.0.0-drafts.png",
+      "width": 1282,
+      "height": 460,
+      "sha256": "1086de471b38c56c90959bef4511cbf3bfe9a7f6f72325ec0efbaa43df3ca625"
+    },
+    {
+      "file": "desktop-9.0.0-work-home.webp",
+      "width": 1279,
+      "height": 752,
+      "sha256": "0955879be0c28960982e8be9be247f3973d95ec89555d26334063c904554e607",
+      "originalSha256": "687544e0953b6b715ed6eb71d81152cb34e6533136fb1a8e6f5dce8c3e06a061",
+      "conversion": "Lossless WebP with matching RGBA bytes"
+    }
+  ]
+}

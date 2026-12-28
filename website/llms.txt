@@ -1,17 +1,20 @@
 # DeepSeek Harness Desktop
 
-> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 8.0.4 includes the official DSH 0.3.0-rc.2 release candidate runtime.
+> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 9.0.0 includes the official DSH 0.4.0-alpha.1 runtime.
 
-## Desktop 8.0.4
+## Desktop 9.0.0
 
-- Release tag: desktop-v8.0.4
-- Published: 2026-12-24 (Asia/Shanghai)
-- Source commit: b0043350e27e609ad237ff272d268f5c3bab76e6
-- Native checks: https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/51802259063
+- Release tag: desktop-v9.0.0
+- Published: 2026-12-28 (Asia/Shanghai)
+- Source commit: b79bcc6c7c54c3a090b8dc8aa565c2684305532b
+- Native checks: https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/52249876372
 - Platforms: Windows 10/11 x64, macOS 13+ on Apple Silicon (Preview), Linux x64 (Preview)
 - License: BSD-3-Clause
 
 ### Highlights
+
+- Press Ctrl+K to find a project, conversation or setting. Recover drafts and resume your last workspace after a restart.
+- Branch from a message without resending it. Browse inactive projects separately without moving files.
 
 - Windows Setup retries temporary file locks and can resume an interrupted rollback in the original installation folder.
 
@@ -42,13 +45,13 @@
 - Repository: https://github.com/ningbainb/deepseek-harness-desktop
 - Chinese README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.md
 - English README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.en.md
-- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4
-- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-Setup-8.0.4-x64.exe
-- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.dmg
-- macOS arm64 ZIP: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.zip
-- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-amd64.deb
+- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0
+- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-Setup-9.0.0-x64.exe
+- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.dmg
+- macOS arm64 ZIP: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.zip
+- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-amd64.deb
 - Windows installer SHA-256: 2c60933c3f66e2dc69d311afe2a83c7cb76f9bf8e21ee6c6172f83d14e57da80
-- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/SHA256SUMS.txt
-- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/release-manifest.json
-- Windows 8.0.4 release screenshot provenance: https://1521003.xyz/assets/desktop-8.0.4-preview-provenance.json
+- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/SHA256SUMS.txt
+- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/release-manifest.json
+- Windows 9.0.0 test screenshot provenance: https://1521003.xyz/assets/desktop-9.0.0-preview-provenance.json
 - Privacy: https://1521003.xyz/privacy.html

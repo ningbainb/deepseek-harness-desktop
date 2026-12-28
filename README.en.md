@@ -6,19 +6,19 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-**9.0.0 release candidate**  Press Ctrl+K to find projects and tools, resume a draft or return to your last chat. Branch from a message and group inactive projects. [Read the release notes](docs/launch/release-notes.md)
+**9.0.0 stable release**  Press Ctrl+K to find projects and tools, resume a draft or return to your last chat. Branch from a message and group inactive projects. [Read the release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0)
 
-**Runtime**  Desktop 9.0.0 uses [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1). See the [desktop manifest](apps/dsh-desktop/package.json) for the pinned dependencies. The stable 8.0.4 downloads below still use DSH `0.3.0-rc.2`.
+**Runtime**  Desktop 9.0.0 uses [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1). See the [desktop manifest](apps/dsh-desktop/package.json) for the pinned dependencies.
 
-[Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 8.0.4 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-Setup-8.0.4-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Accelerated downloads](https://1521003.xyz/#download) · [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 9.0.0 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-Setup-9.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
 Windows x64 (398.3 MiB) supports in-app updates from Help > Check for updates. Once the update is ready, save your work and select Restart and install. If the download stops, switch download sources and check again. If recovery was interrupted, keep the backup and temporary files. Close programs using those files, then run Setup with the same Windows account in the original folder without uninstalling first. Update macOS and Linux previews manually.
 
-[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4#english) · [Native checks](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/51802259063) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/release-manifest.json)
+[Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0#english) · [Native checks](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/52249876372) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/release-manifest.json)
 
-![Work home in Desktop 8.0.4 for Windows with a sample quarterly review task](website/assets/desktop-8.0.4-work-home.webp)
+![Desktop 9.0.0 draft list with sample projects](website/assets/desktop-9.0.0-drafts.png)
 
-[Windows 8.0.4 screenshot details](website/assets/desktop-8.0.4-preview-provenance.json)
+[Screenshot details](website/assets/desktop-9.0.0-preview-provenance.json)
 
 ## 7.0.0 Stable Release (archive)
 

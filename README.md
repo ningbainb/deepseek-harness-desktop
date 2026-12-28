@@ -6,19 +6,19 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、本机记忆、插件和任务自动化。
 
-**9.0.0 候选版**  按 Ctrl+K 查找项目和功能、继续草稿或回到上次的工作。支持对话分支和闲置项目分组。[查看本版说明](docs/launch/release-notes.md)
+**9.0.0 正式版**  按 Ctrl+K 查找项目和功能、继续草稿或回到上次的工作。支持对话分支和闲置项目分组。[查看本版说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0)
 
-**内核版本**  9.0.0 使用 [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。具体版本见[桌面依赖清单](apps/dsh-desktop/package.json)。下方可下载的 8.0.4 正式版使用 DSH `0.3.0-rc.2`。
+**内核版本**  9.0.0 使用 [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。具体版本见[桌面依赖清单](apps/dsh-desktop/package.json)。
 
-[加速下载](https://1521003.xyz/#download) · [下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 8.0.4 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-Setup-8.0.4-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+[加速下载](https://1521003.xyz/#download) · [下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 9.0.0 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-Setup-9.0.0-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
 
 Windows x64 安装包为 398.3 MiB。在「帮助」菜单选择「检查更新」。下载完成后，保存工作并点击「重启并安装」。如果下载中断，可切换下载线路并点击「重新检查」。如上次恢复失败，请保留备份和临时文件，关闭占用文件的程序后，用原账号在原目录覆盖安装，无需卸载。macOS 和 Linux 预览版请手动更新。
 
-[发行说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4#中文) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/51802259063) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/SHA256SUMS.txt) · [签名状态](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/release-manifest.json)
+[发行说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0#中文) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/52249876372) · [SHA-256](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/SHA256SUMS.txt) · [签名状态](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/release-manifest.json)
 
-![8.0.4 Windows 正式版工作首页，使用模拟的季度复盘任务](website/assets/desktop-8.0.4-work-home.webp)
+![9.0.0 Windows 草稿箱，使用模拟项目](website/assets/desktop-9.0.0-drafts.png)
 
-[查看 8.0.4 正式版截图来源](website/assets/desktop-8.0.4-preview-provenance.json)
+[查看截图来源](website/assets/desktop-9.0.0-preview-provenance.json)
 
 ## 7.0.0 正式版（历史版本）
 
