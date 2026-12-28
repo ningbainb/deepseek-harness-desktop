@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setImmediate as yieldToIO } from 'node:timers/promises'
 import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
 import { createDesktopDisplayLookup, createSourceDisplayLookup } from './runtime-community-display.mjs'
@@ -129,7 +130,28 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
     }
     return value
   })
-  async function read(operation, fullListing = true) {
+  // The SDK reads presentation data synchronously in list(). Fill this request's
+  // existing cache in small slices, so child-process replies can run between
+  // slow HMR and filesystem lookups. Let the SDK read all live state itself.
+  const changed = Symbol('inventory changed')
+  async function prepareInventory(loader, scan) {
+    let until = performance.now() + 8
+    let count = 0
+    for (const entry of loader.entries()) {
+      if (entry.options.group) continue
+      const base = entry.parent.tree.ctx.baseUrl
+      if (base === undefined) continue
+      packages.metaOf(entry.options.name, base)
+      if (++count < 16 && performance.now() < until) continue
+      await yieldToIO()
+      if (disposed) throw new DOMException('Desktop plugin listing cancelled', 'AbortError')
+      if (scan !== recent || scan.resolution !== packages.resolution) return false
+      count = 0
+      until = performance.now() + 8
+    }
+    return scan === recent && scan.resolution === packages.resolution && scan.revision === getRevision()
+  }
+  async function read(operation, fullListing = true, loader) {
     // Changing resolution releases the previous worker's waiters. Join the
     // replacement before scanning, so an old caller cannot block its messages.
     while (!disposed && source && fullListing && getRevision() !== undefined) {
@@ -156,6 +178,7 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
     clearTimeout(expiry)
     scan.pending++
     try {
+      if (loader && !await context.run(request, prepareInventory, loader, scan)) return changed
       return await context.run(request, operation)
     } finally {
       request.active = false
@@ -171,11 +194,17 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
   function attach(service, key) {
     const original = service?.[key]
     if (typeof original !== 'function') return () => {}
-    return overrideServiceMethod(service, key, function (...args) {
-      // RC2 reads the full Host inventory during client startup, before
-      // listPlugins. Prepare only display resources off the Host thread.
-      // The SDK still reads live entries and mutation preconditions each time.
-      return read(() => original.apply(this, args), key === 'listPlugins' || key === 'list')
+    return overrideServiceMethod(service, key, async function (...args) {
+      const list = () => original.apply(this, args)
+      const loader = key === 'list' ? this.ctx?.loader : undefined
+      // A settings save may replace the profile while the scan yields. Rejoin
+      // the current revision before calling the SDK. Only retry preparation,
+      // never the operation, and bound this work if the profile keeps changing.
+      if (loader) for (let attempt = 0; attempt < 2; attempt++) {
+        const value = await read(list, true, loader)
+        if (value !== changed) return value
+      }
+      return read(list, key === 'listPlugins' || key === 'list')
     })
   }
   return { read, attach, invalidate, get resolution() { return packages.resolution },

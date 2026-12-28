@@ -108,6 +108,20 @@ type Destination = {
   open(active: () => boolean): Promise<boolean>
 }
 
+function HistoryHit({ hit, t, session }: { hit: SessionMatch; t: Translate; session?: Destination }) {
+  return <>
+    <div className={styles.quickHitHead}>
+      <strong>{session?.title || hit.title || hit.sessionId}</strong>
+      <span className={styles.muted}>{t('search.turn')} {hit.turn}</span>
+    </div>
+    <p className={styles.quickHitExcerpt}>{hit.excerpt}</p>
+    <div className={styles.searchStatus}>
+      {session?.detail && <span>{session.detail}</span>}
+      {hit.reasons.map(reason => <span key={reason}>{t(('search.reason.' + reason) as MemoryLocaleKey)}</span>)}
+    </div>
+  </>
+}
+
 /** Optional Cordis service. The memory plugin still works without the desktop workspace UI. */
 export interface WorkspaceSearch {
   find(query: string, workspaceId: string, draftsOnly: boolean): Destination[]
@@ -151,9 +165,19 @@ function SearchPanel({ t, onOpenSession, navigation }: {
   const [hits, setHits] = useState<SessionMatch[]>()
   const [progress, setProgress] = useState<'idle' | 'loading' | 'indexing'>('idle')
   const [error, setError] = useState(false)
-  const destinations = useMemo(() => navigation?.find(query, workspaceId, drafts) ?? [],
-    [navigation, query, workspaceId, drafts, revision])
-  const choices = destinations.filter(choice => choice.kind !== 'session' || !hits?.some(hit => hit.sessionId === choice.id))
+  const term = query.trim()
+  const historyQuery = drafts ? '' : term
+  const choices = useMemo(() => navigation?.find(term, workspaceId, drafts) ?? [],
+    [navigation, term, workspaceId, drafts, revision])
+  // Enrich the existing title button in place. Removing it when history arrives
+  // would drop keyboard focus or change the first Enter target.
+  const sessions = new Map(choices.filter(item => item.kind === 'session').map(item => [item.id, item]))
+  const previews = new Map<string, SessionMatch>()
+  const history = hits?.filter(hit => {
+    if (!sessions.has(hit.sessionId) || previews.has(hit.sessionId)) return true
+    previews.set(hit.sessionId, hit)
+    return false
+  })
 
   useEffect(() => {
     const node = dialog.current
@@ -175,7 +199,7 @@ function SearchPanel({ t, onOpenSession, navigation }: {
     if (results.current) results.current.scrollTop = 0
   }
 
-  async function choose(item: Destination) {
+  async function choose(item: Destination | string) {
     if (pending.current) return
     const node = dialog.current
     const token = selection.current
@@ -184,7 +208,11 @@ function SearchPanel({ t, onOpenSession, navigation }: {
     pending.current = true
     setOpenError(false)
     try {
-      const opened = await item.open(active)
+      let opened: boolean
+      if (typeof item === 'string') {
+        onOpenSession?.(item)
+        opened = !!onOpenSession
+      } else opened = await item.open(active)
       if (!active()) return
       if (opened) setDialogOpen(false)
       else setOpenError(true)
@@ -199,7 +227,7 @@ function SearchPanel({ t, onOpenSession, navigation }: {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const input = event.target === inputRef.current
-    if (event.key === 'Enter' && input && (drafts || query.trim())) {
+    if (event.key === 'Enter' && input && (drafts || term)) {
       event.preventDefault()
       results.current?.querySelector<HTMLButtonElement>('[data-dsh-quick-result]')?.click()
       return
@@ -223,11 +251,10 @@ function SearchPanel({ t, onOpenSession, navigation }: {
   }, [workspaceId])
 
   useEffect(() => {
-    const trimmed = drafts ? '' : query.trim()
     setHits(undefined)
     setError(false)
-    setProgress(trimmed ? 'loading' : 'idle')
-    if (!trimmed) return
+    setProgress(historyQuery ? 'loading' : 'idle')
+    if (!historyQuery) return
     const controller = new AbortController()
     const filter = { workspaceId: workspaceId || undefined }
     const { signal } = controller
@@ -244,7 +271,7 @@ function SearchPanel({ t, onOpenSession, navigation }: {
           }
         }
         const result = await postLocalSearch<{ hits: SessionMatch[]; indexing: boolean }>('sessions', {
-          ...filter, query: trimmed, limit: 20,
+          ...filter, query: historyQuery, limit: 20,
         }, signal)
         if (signal.aborted) return
         setHits(result.hits)
@@ -261,7 +288,7 @@ function SearchPanel({ t, onOpenSession, navigation }: {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [drafts, query, workspaceId])
+  }, [historyQuery, workspaceId])
 
   return (
     <dialog
@@ -285,7 +312,10 @@ function SearchPanel({ t, onOpenSession, navigation }: {
             maxLength={1200}
             aria-label={t(drafts ? 'search.drafts' : 'search.history')}
             placeholder={t(drafts ? 'search.draftPlaceholder' : navigation ? 'search.allPlaceholder' : 'search.quickPlaceholder')}
-            onChange={event => { clearResults(); setQuery(event.target.value) }}
+            onChange={event => {
+              if (event.target.value.trim() !== term) clearResults()
+              setQuery(event.target.value)
+            }}
           />
         </div>
         <button type="button" className={styles.button} onClick={() => setDialogOpen(false)}>
@@ -319,49 +349,42 @@ function SearchPanel({ t, onOpenSession, navigation }: {
       <div ref={results} className={styles.quickResults}>
         {openError && <p className={styles.error} role="alert">{t('search.openFailed')}</p>}
         {choices.length > 0 && <div className={styles.destinations} role="group" aria-label={t('search.shortcuts')}>
-          {choices.map(item => <button type="button" key={item.kind + ':' + item.id}
-            data-dsh-quick-result={item.kind} className={styles.destination}
-            onClick={() => { void choose(item) }}>
-            {item.kind !== 'draft' && <span className={styles.destinationLabel}>{t(destinationKeys[item.kind])}</span>}
-            <span className={styles.destinationText}>
-              <strong>{item.title || t('search.untitled')}</strong>
-              {item.detail && item.detail !== item.title && <small>{item.detail}</small>}
-            </span>
-          </button>)}
+          {choices.map(item => {
+            const hit = item.kind === 'session' && previews.get(item.id)
+            return <button type="button" key={item.kind + ':' + item.id}
+              data-dsh-quick-result={item.kind} className={hit ? styles.quickHitBtn : styles.destination}
+              onClick={() => { void choose(item) }}>
+              {hit ? <HistoryHit hit={hit} t={t} session={item} /> : <>
+                {item.kind !== 'draft' && <span className={styles.destinationLabel}>{t(destinationKeys[item.kind])}</span>}
+                <span className={styles.destinationText}>
+                  <strong>{item.title || t('search.untitled')}</strong>
+                  {item.detail && item.detail !== item.title && <small>{item.detail}</small>}
+                </span>
+              </>}
+            </button>
+          })}
         </div>}
-        {drafts && !choices.length && <p className={styles.muted} role="status">{t(query.trim() ? 'search.noMatches' : 'search.emptyDrafts')}</p>}
+        {drafts && !choices.length && <p className={styles.muted} role="status">{t(term ? 'search.noMatches' : 'search.emptyDrafts')}</p>}
         {!drafts && error && <p className={styles.error} role="alert">{t('search.unavailable')}</p>}
-        {!drafts && !choices.length && !query.trim() && <p className={styles.muted}>{t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint')}</p>}
-        {!drafts && query.trim() && (workspaceId
-          ? <KnowledgeResults key={JSON.stringify([workspaceId, query.trim()])} t={t} workspaceId={workspaceId} query={query.trim()} />
+        {!drafts && !choices.length && !term && <p className={styles.muted}>{t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint')}</p>}
+        {historyQuery && (workspaceId
+          ? <KnowledgeResults key={JSON.stringify([workspaceId, historyQuery])} t={t} workspaceId={workspaceId} query={historyQuery} />
           : !choices.length && <p className={styles.muted}>{t('search.quickScope')}</p>)}
         {!drafts && progress !== 'idle' && <p className={styles.muted} role="status">{t(progress === 'indexing' ? 'search.indexing' : 'settings.loading')}</p>}
-        {!drafts && !choices.length && progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (
+        {historyQuery && !choices.length && progress === 'idle' && !error && hits && hits.length === 0 && (
           <p className={styles.muted} role="status">{t('search.noMatches')}</p>
         )}
-        {!drafts && hits && hits.length > 0 && (
+        {!drafts && history && history.length > 0 && (
           <ul className={styles.searchHits} aria-label={t('search.history')}>
-            {hits.map(hit => (
+            {history.map(hit => (
               <li key={`${hit.sessionId}:${hit.seq}:${hit.excerpt}`}>
                 <button
                   type="button"
                   data-dsh-quick-result="history"
                   className={styles.quickHitBtn}
-                  onClick={() => {
-                    onOpenSession?.(hit.sessionId)
-                    setDialogOpen(false)
-                  }}
+                  onClick={() => { void choose(sessions.get(hit.sessionId) ?? hit.sessionId) }}
                 >
-                  <div className={styles.quickHitHead}>
-                    <strong>{hit.title || hit.sessionId}</strong>
-                    <span className={styles.muted}>{t('search.turn')} {hit.turn}</span>
-                  </div>
-                  <p className={styles.quickHitExcerpt}>{hit.excerpt}</p>
-                  <div className={styles.searchStatus}>
-                    {hit.reasons.map(reason => (
-                      <span key={reason}>{t(('search.reason.' + reason) as MemoryLocaleKey)}</span>
-                    ))}
-                  </div>
+                  <HistoryHit hit={hit} t={t} />
                 </button>
               </li>
             ))}

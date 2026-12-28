@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { installSessionDraftIndicator } from '../src/client/SessionDraftIndicator.tsx'
 import { en, type WebUIPluginsKey } from '../src/client/locales.ts'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); localStorage.clear() })
 
 function store<T>(initial: T) {
   let state = initial
@@ -28,7 +28,7 @@ type Input = { draft: string; attachmentIds: string[] }
 type RowProps = { sessionId: string; t(key: WebUIPluginsKey): string }
 type DockProps = { sessionId: string; useInput(select: (value: Input) => boolean): boolean }
 
-function fixture() {
+function fixture(withNavigation = false) {
   const inputs = new Map<string, ReturnType<typeof store<Input>>>()
   function input(id: string) {
     if (!inputs.has(id)) inputs.set(id, store<Input>({ draft: '', attachmentIds: [] }))
@@ -44,7 +44,12 @@ function fixture() {
   const scope = vi.fn((id: string) => id)
   const retain = vi.fn()
   const mounted = new Map<string, ComponentType<never>>()
-  const stop = installSessionDraftIndicator({
+  const disposers: Array<() => void> = []
+  const dispose = installSessionDraftIndicator({
+    inject: withNavigation && ((_: unknown, mount: (scope: unknown) => void) => mount({
+      ...services, sessions: { list, scope, retain }, provide() {},
+      effect(fn: () => () => void) { disposers.push(fn()) },
+    })) || undefined,
     get: (key: keyof typeof services) => services[key],
     sessions: { list, scope, retain },
     conversation: { input: { for: (id: string) => ({ state: input(id) }) } },
@@ -56,15 +61,16 @@ function fixture() {
       },
     },
   } as unknown as Context)
+  const stop = () => { dispose(); disposers.forEach(off => off()) }
   const Mark = mounted.get('sidebar.session.row.trailing') as ComponentType<RowProps>
   const Hint = mounted.get('sidebar.session.row.hover') as ComponentType<RowProps>
   const Dock = mounted.get('conversation.input.dock') as ComponentType<DockProps>
   const dock = render(<></>)
   const t = vi.fn((key: WebUIPluginsKey) => en[key])
-  function visit(id: string) {
+  function visit(id: string, phase = 'ready') {
     const session = input(id)
     act(() => list.set({
-      phase: 'ready',
+      phase,
       ids: [...inputs.keys()],
       byId: Object.fromEntries([...inputs.keys()].map(key => [key, { id: key, title: 'Title ' + key, retainedBy: key === id ? { mainView: 1 } : { recent: 1 } }])),
     }))
@@ -75,6 +81,37 @@ function fixture() {
   const Hero = mounted.get('conversation.hero.options') as ComponentType<RowProps>
   return { Mark, Hint, Hero, visit, edit, input, scope, retain, list, mounted, t, stop, dock, projects, openSession }
 }
+
+it.each(['workspaces', 'sessions'])('remembers the mounted conversation when the first %s list arrives late', owner => {
+  const { projects, list, visit, Hero, t, stop, retain } = fixture(true)
+  if (owner === 'workspaces') projects.set({ ...projects.getSnapshot(), phase: 'pending' })
+  visit('a', owner === 'sessions' ? 'pending' : 'ready')
+  act(() => {
+    if (owner === 'workspaces') projects.set({ ...projects.getSnapshot(), phase: 'ready' })
+    else list.set({ ...list.getSnapshot(), phase: 'ready' })
+  })
+  visit('start')
+  render(<Hero sessionId="start" t={t} />)
+  try {
+    expect(screen.getByRole('button').title).toContain('Title a')
+    expect(retain).not.toHaveBeenCalled()
+  } finally { act(stop) }
+})
+
+it('drops a released draft marker when another window clears its saved text', () => {
+  const { Mark, visit, edit, list, t, stop } = fixture(true)
+  render(<Mark sessionId="a" t={t} />)
+  visit('a')
+  edit('a', 'saved text')
+  visit('start')
+  const snapshot = list.getSnapshot()
+  act(() => list.set({ ...snapshot, byId: { ...snapshot.byId, a: { id: 'a', retainedBy: {} } } }))
+  try {
+    expect(screen.getByText(en.sessionDraft)).toBeTruthy()
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'dsh.conversation.a' })) })
+    expect(screen.queryByText(en.sessionDraft)).toBeNull()
+  } finally { act(stop) }
+})
 
 it('shows a quiet accessible draft only on a different row and keeps native row interaction', () => {
   const { Mark, Hint, visit, edit, t, input, scope, retain, stop } = fixture()

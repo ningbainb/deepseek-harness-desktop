@@ -132,6 +132,7 @@ export class AcpAgentManager {
   private readonly probes = new AcpStartupProbes()
   private readonly probeLifetime = new AbortController()
   private readonly probeSnapshots = new Set<Set<string>>()
+  private readonly probeRequests = new Map<string, { agentId: string; result: Promise<AcpProbeResult> }>()
   private activeSessions = new Map<string, ActiveSessionRecord>()
   private readonly startingSessions = new Set<string>()
 
@@ -218,6 +219,7 @@ export class AcpAgentManager {
 
   private invalidateProbe(agentId: string): void {
     for (const snapshot of this.probeSnapshots) snapshot.add(agentId)
+    for (const [key, request] of this.probeRequests) if (request.agentId === agentId) this.probeRequests.delete(key)
     this.probes.invalidateAgent(agentId)
   }
 
@@ -228,7 +230,7 @@ export class AcpAgentManager {
   }
 
   async probeAllAgents(opts: { deep?: boolean; cwd?: string } = {}): Promise<AcpProbeResult[]> {
-    if (opts.deep) this.principalId()
+    const principal = opts.deep ? this.principalId() : undefined
     const deadline = Date.now() + (opts.deep ? ACP_PROBE_BUDGET_MS : ACP_QUICK_PROBE_BUDGET_MS)
     const lifetime = this.probeLifetime.signal
     return this.withProbeSnapshot(async changed => {
@@ -240,7 +242,7 @@ export class AcpAgentManager {
       }
       const results = await Promise.allSettled(agents.map(async (agent): Promise<AcpProbeResult> => {
         try {
-          if (opts.deep) return await this.probeResolvedAgent(agent, deadline, changed, { cwd: opts.cwd })
+          if (principal !== undefined) return await this.probeResolvedAgent(principal, agent, deadline, changed, { cwd: opts.cwd })
           const [launch, authHint] = await withinProbeBudget(deadline, signal => Promise.all([
             this.resolveLaunch(agent, opts.cwd, undefined, signal), getAcpAuthHint(agent.id),
           ]), lifetime)
@@ -258,18 +260,28 @@ export class AcpAgentManager {
 
   async probeAgent(agentId: string, opts: { cwd?: string; commandOverride?: string; force?: boolean } = {}): Promise<AcpProbeResult> {
     const deadline = Date.now() + ACP_PROBE_BUDGET_MS
-    this.principalId()
-    return this.withProbeSnapshot(async changed => {
+    const principal = this.principalId()
+    // A slow lookup could otherwise finish after a sibling's subprocess exited and force a second launch.
+    const { cwd, commandOverride, force = false } = opts
+    const key = JSON.stringify([principal, agentId, cwd, commandOverride?.trim(), force])
+    const pending = this.probeRequests.get(key)
+    if (pending) return pending.result
+    const result = this.withProbeSnapshot(async changed => {
       try {
         const base = await withinProbeBudget(deadline, () => this.getAgent(agentId), this.probeLifetime.signal)
-        return await this.probeResolvedAgent(base, deadline, changed, opts)
+        return await this.probeResolvedAgent(principal, base, deadline, changed, { cwd, commandOverride, force })
       } catch (error) {
         return probeFailure(agentId, error)
       }
     })
+    this.probeRequests.set(key, { agentId, result })
+    try { return await result } finally {
+      if (this.probeRequests.get(key)?.result === result) this.probeRequests.delete(key)
+    }
   }
 
   private async probeResolvedAgent(
+    principal: string,
     base: AcpAgentDefinition,
     deadline: number,
     changed: Set<string>,
@@ -288,7 +300,7 @@ export class AcpAgentManager {
     }
     if (!launch && !this.launch) return { agentId, state: 'not-installed' }
     const args = launch?.args ?? base.args
-    const key = createHash('sha256').update(JSON.stringify([agentId, launch?.fingerprint ?? resolved, args, base.env, opts.cwd])).digest('hex')
+    const key = createHash('sha256').update(JSON.stringify([principal, agentId, launch?.fingerprint ?? resolved, args, base.env, opts.cwd])).digest('hex')
     return this.probes.request({ agentId, key, deadline, force: opts.force,
       negotiate: signal => this.runProbe({ ...base, command: resolved, args }, opts.cwd, deadline, signal),
     })

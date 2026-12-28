@@ -17,11 +17,11 @@ function queued(value: unknown) {
 /** Assistant replies already have the SDK's turn-end action. Human prompts use their own inclusive cut. */
 export function messageBranches(ctx: ProjectServices) {
   let disposed = false
-  let busy = false
+  let stopWatching: (() => void) | undefined
+  function finish() { stopWatching?.(); stopWatching = undefined }
   async function run(id: UserAction['sessionId'], message: UserAction['messageId']): Promise<Result> {
     if (disposed) return 'unavailable'
-    if (busy) return 'busy'
-    busy = true
+    if (stopWatching) return 'busy'
     let created: UserAction['sessionId'] | undefined
     try {
       const source = workspaceSessions(ctx)
@@ -45,24 +45,30 @@ export function messageBranches(ctx: ProjectServices) {
       }
       if (atSeq === undefined) return 'unavailable'
       const before = new Set(source.catalog.ids)
+      const { workspaceId, path, defaultEnvironmentId } = source.main.project
+      // A retained session can be selected again while the child is being named.
+      // The intervening navigation takes precedence even if the binding survived.
+      let left = false
+      stopWatching = ctx.sessions.list.subscribe(() => {
+        if (!ctx.sessions.list.getSnapshot().byId[id]?.retainedBy.mainView) left = true
+      })
       const child = await ctx.uiWorkspace.forkSession(id, next => { created = next }, { atSeq })
-      if (child === id || before.has(child) || (created && created !== child) || !active()) return 'created'
+      if (left || child === id || before.has(child) || (created && created !== child) || !active()) return 'created'
       const fresh = workspaceSessions(ctx)
-      const workspace = source.main.project
       const target = fresh?.sessions.get(child)
       if (!target || fresh?.main?.row.id !== id || fresh.main.row.running
-        || fresh.main.project.workspaceId !== workspace.workspaceId || target.project.workspaceId !== workspace.workspaceId
-        || target.project.path !== workspace.path || target.project.defaultEnvironmentId !== workspace.defaultEnvironmentId) return 'created'
+        || fresh.main.project !== target.project || target.project.workspaceId !== workspaceId
+        || target.project.path !== path || target.project.defaultEnvironmentId !== defaultEnvironmentId) return 'created'
       ctx.uiWorkspace.openSession(child)
       return 'opened'
     } catch {
       // The SDK can report a title update failure after the child already exists.
       return created ? 'created' : 'failed'
     } finally {
-      busy = false
+      finish()
     }
   }
-  return { run, dispose() { disposed = true } }
+  return { run, dispose() { disposed = true; finish() } }
 }
 
 type Props = UserAction & PropsLocale<'web-ui-plugins'> & { branch: ReturnType<typeof messageBranches>['run'] }

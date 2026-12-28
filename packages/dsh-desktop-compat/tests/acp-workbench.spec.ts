@@ -219,6 +219,65 @@ it('coalesces simultaneous forced checks of the same ACP launch', async () => {
   }
 })
 
+it('coalesces forced probes before discovery even when one lookup would outlive the first process', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-delayed-discovery-'))
+  const launch = vi.fn<typeof spawn>((...args) => spawn(...args))
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let resolutions = 0
+  const lookup: typeof resolveAcpLaunch = async (...args) => {
+    if (++resolutions === 6) await pending
+    return resolveAcpLaunch(...args)
+  }
+  const manager = new AcpAgentManager(new Context(), { dshHome: home, launch, resolveLaunch: lookup })
+  try {
+    await manager.upsertCustomAgent({ id: 'slow', name: 'Slow', command: process.execPath,
+      args: [mockServer, '--probe-ready'], authMode: 'custom' })
+    const read = vi.spyOn(manager, 'getAgent')
+    const probes = Array.from({ length: 6 }, () => manager.probeAgent('slow', { cwd: home, force: true }))
+    await Promise.race(probes)
+    release()
+    expect((await Promise.all(probes)).map(result => result.state)).toEqual(Array(6).fill('ready'))
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(resolutions).toBe(1)
+    expect(await manager.probeAgent('slow', { cwd: home })).toMatchObject({ state: 'ready' })
+    expect(launch).toHaveBeenCalledTimes(1)
+  } finally {
+    release()
+    await manager.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('does not join discovery or reuse a negotiated probe across desktop principals', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-profile-probes-'))
+  let owner = 'first'
+  const scope = {
+    availabilityState: () => 'ready',
+    currentScope: () => ({ source: 'desktop', principalId: owner }),
+    localPrincipal: () => ({ id: owner }),
+  }
+  const ctx = { get: (key: string) => key === 'userScope' ? scope : undefined } as unknown as Context
+  const launch = vi.fn<typeof spawn>((...args) => spawn(...args))
+  const manager = new AcpAgentManager(ctx, { dshHome: home, launch })
+  try {
+    await manager.upsertCustomAgent({ id: 'local', name: 'Local', command: process.execPath,
+      args: [mockServer, '--probe-overlap'], authMode: 'custom' })
+    const first = manager.probeAgent('local', { cwd: home })
+    owner = 'second'
+    const second = manager.probeAgent('local', { cwd: home })
+    expect((await Promise.all([first, second])).map(result => result.state)).toEqual(['ready', 'ready'])
+    expect(launch).toHaveBeenCalledTimes(2)
+    owner = 'third'
+    expect(await manager.probeAgent('local', { cwd: home })).toMatchObject({ state: 'ready' })
+    expect(launch).toHaveBeenCalledTimes(3)
+  } finally {
+    await manager.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 it('limits deep probe subprocesses and drains them when the manager is disposed', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-acp-probe-dispose-'))
   const children: ChildProcess[] = []

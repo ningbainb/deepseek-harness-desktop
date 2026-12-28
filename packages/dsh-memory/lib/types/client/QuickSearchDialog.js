@@ -1,4 +1,4 @@
-import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { postLocalSearch } from "./local-search-api.js";
 import styles from './memory.module.css';
@@ -76,6 +76,9 @@ function KnowledgeResults({ t, workspaceId, query }) {
         return _jsx("p", { className: styles.muted, children: t('search.knowledgeEmpty') });
     return (_jsxs("details", { className: styles.knowledgeGroup, open: true, children: [_jsxs("summary", { children: [t('search.kbSectionTitle'), " \u00B7 ", hits.length] }), _jsx("ul", { className: styles.searchHits, "aria-label": t('search.kbSectionTitle'), children: hits.map(hit => _jsx(KnowledgeExcerpt, { hit: hit, t: t }, hit.id)) })] }));
 }
+function HistoryHit({ hit, t, session }) {
+    return _jsxs(_Fragment, { children: [_jsxs("div", { className: styles.quickHitHead, children: [_jsx("strong", { children: session?.title || hit.title || hit.sessionId }), _jsxs("span", { className: styles.muted, children: [t('search.turn'), " ", hit.turn] })] }), _jsx("p", { className: styles.quickHitExcerpt, children: hit.excerpt }), _jsxs("div", { className: styles.searchStatus, children: [session?.detail && _jsx("span", { children: session.detail }), hit.reasons.map(reason => _jsx("span", { children: t(('search.reason.' + reason)) }, reason))] })] });
+}
 const noSubscribe = () => () => { };
 const noVersion = () => 0;
 const destinationKeys = {
@@ -103,8 +106,19 @@ function SearchPanel({ t, onOpenSession, navigation }) {
     const [hits, setHits] = useState();
     const [progress, setProgress] = useState('idle');
     const [error, setError] = useState(false);
-    const destinations = useMemo(() => navigation?.find(query, workspaceId, drafts) ?? [], [navigation, query, workspaceId, drafts, revision]);
-    const choices = destinations.filter(choice => choice.kind !== 'session' || !hits?.some(hit => hit.sessionId === choice.id));
+    const term = query.trim();
+    const historyQuery = drafts ? '' : term;
+    const choices = useMemo(() => navigation?.find(term, workspaceId, drafts) ?? [], [navigation, term, workspaceId, drafts, revision]);
+    // Enrich the existing title button in place. Removing it when history arrives
+    // would drop keyboard focus or change the first Enter target.
+    const sessions = new Map(choices.filter(item => item.kind === 'session').map(item => [item.id, item]));
+    const previews = new Map();
+    const history = hits?.filter(hit => {
+        if (!sessions.has(hit.sessionId) || previews.has(hit.sessionId))
+            return true;
+        previews.set(hit.sessionId, hit);
+        return false;
+    });
     useEffect(() => {
         const node = dialog.current;
         if (!node || node.open)
@@ -136,7 +150,13 @@ function SearchPanel({ t, onOpenSession, navigation }) {
         pending.current = true;
         setOpenError(false);
         try {
-            const opened = await item.open(active);
+            let opened;
+            if (typeof item === 'string') {
+                onOpenSession?.(item);
+                opened = !!onOpenSession;
+            }
+            else
+                opened = await item.open(active);
             if (!active())
                 return;
             if (opened)
@@ -157,7 +177,7 @@ function SearchPanel({ t, onOpenSession, navigation }) {
             || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
             return;
         const input = event.target === inputRef.current;
-        if (event.key === 'Enter' && input && (drafts || query.trim())) {
+        if (event.key === 'Enter' && input && (drafts || term)) {
             event.preventDefault();
             results.current?.querySelector('[data-dsh-quick-result]')?.click();
             return;
@@ -182,11 +202,10 @@ function SearchPanel({ t, onOpenSession, navigation }) {
         return () => controller.abort();
     }, [workspaceId]);
     useEffect(() => {
-        const trimmed = drafts ? '' : query.trim();
         setHits(undefined);
         setError(false);
-        setProgress(trimmed ? 'loading' : 'idle');
-        if (!trimmed)
+        setProgress(historyQuery ? 'loading' : 'idle');
+        if (!historyQuery)
             return;
         const controller = new AbortController();
         const filter = { workspaceId: workspaceId || undefined };
@@ -205,7 +224,7 @@ function SearchPanel({ t, onOpenSession, navigation }) {
                     }
                 }
                 const result = await postLocalSearch('sessions', {
-                    ...filter, query: trimmed, limit: 20,
+                    ...filter, query: historyQuery, limit: 20,
                 }, signal);
                 if (signal.aborted)
                     return;
@@ -226,21 +245,25 @@ function SearchPanel({ t, onOpenSession, navigation }) {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [drafts, query, workspaceId]);
+    }, [historyQuery, workspaceId]);
     return (_jsxs("dialog", { ref: dialog, className: styles.quickDialog, "data-dsh-quick-search-dialog": "true", "aria-label": t('search.quickOpen'), onKeyDown: navigate, onClose: () => setDialogOpen(false), onClick: event => {
             if (event.target === event.currentTarget)
                 setDialogOpen(false);
-        }, children: [_jsxs("header", { className: styles.quickHeader, children: [_jsxs("div", { className: styles.quickSearchBox, children: [_jsx(SearchGlyph, {}), _jsx("input", { ref: inputRef, type: "search", value: query, maxLength: 1200, "aria-label": t(drafts ? 'search.drafts' : 'search.history'), placeholder: t(drafts ? 'search.draftPlaceholder' : navigation ? 'search.allPlaceholder' : 'search.quickPlaceholder'), onChange: event => { clearResults(); setQuery(event.target.value); } })] }), _jsx("button", { type: "button", className: styles.button, onClick: () => setDialogOpen(false), children: t('search.close') })] }), _jsxs("div", { className: styles.quickControls, children: [_jsxs("select", { "aria-label": t('settings.workspace'), value: workspaceId, onChange: event => { clearResults(); setWorkspaceId(event.target.value); }, children: [_jsx("option", { value: "", children: t('search.allWorkspaces') }), status?.workspaces.map(ws => _jsx("option", { value: ws.id, children: ws.title }, ws.id))] }), navigation && _jsx("button", { type: "button", className: styles.draftFilter, "data-dsh-quick-drafts": "", "aria-pressed": drafts, onClick: () => {
+        }, children: [_jsxs("header", { className: styles.quickHeader, children: [_jsxs("div", { className: styles.quickSearchBox, children: [_jsx(SearchGlyph, {}), _jsx("input", { ref: inputRef, type: "search", value: query, maxLength: 1200, "aria-label": t(drafts ? 'search.drafts' : 'search.history'), placeholder: t(drafts ? 'search.draftPlaceholder' : navigation ? 'search.allPlaceholder' : 'search.quickPlaceholder'), onChange: event => {
+                                    if (event.target.value.trim() !== term)
+                                        clearResults();
+                                    setQuery(event.target.value);
+                                } })] }), _jsx("button", { type: "button", className: styles.button, onClick: () => setDialogOpen(false), children: t('search.close') })] }), _jsxs("div", { className: styles.quickControls, children: [_jsxs("select", { "aria-label": t('settings.workspace'), value: workspaceId, onChange: event => { clearResults(); setWorkspaceId(event.target.value); }, children: [_jsx("option", { value: "", children: t('search.allWorkspaces') }), status?.workspaces.map(ws => _jsx("option", { value: ws.id, children: ws.title }, ws.id))] }), navigation && _jsx("button", { type: "button", className: styles.draftFilter, "data-dsh-quick-drafts": "", "aria-pressed": drafts, onClick: () => {
                             setDrafts(!drafts);
                             clearResults();
                             setQuery('');
                             inputRef.current?.focus();
-                        }, children: t('search.drafts') }), !drafts && status && (_jsxs("div", { className: styles.searchStatus, children: [_jsx("span", { children: status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25' }), _jsxs("span", { children: [t('search.sessionCount'), " ", status.status.counts.sessions] }), _jsxs("span", { children: [t('search.chunkCount'), " ", status.status.counts.knowledge] })] }))] }), _jsxs("div", { ref: results, className: styles.quickResults, children: [openError && _jsx("p", { className: styles.error, role: "alert", children: t('search.openFailed') }), choices.length > 0 && _jsx("div", { className: styles.destinations, role: "group", "aria-label": t('search.shortcuts'), children: choices.map(item => _jsxs("button", { type: "button", "data-dsh-quick-result": item.kind, className: styles.destination, onClick: () => { void choose(item); }, children: [item.kind !== 'draft' && _jsx("span", { className: styles.destinationLabel, children: t(destinationKeys[item.kind]) }), _jsxs("span", { className: styles.destinationText, children: [_jsx("strong", { children: item.title || t('search.untitled') }), item.detail && item.detail !== item.title && _jsx("small", { children: item.detail })] })] }, item.kind + ':' + item.id)) }), drafts && !choices.length && _jsx("p", { className: styles.muted, role: "status", children: t(query.trim() ? 'search.noMatches' : 'search.emptyDrafts') }), !drafts && error && _jsx("p", { className: styles.error, role: "alert", children: t('search.unavailable') }), !drafts && !choices.length && !query.trim() && _jsx("p", { className: styles.muted, children: t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint') }), !drafts && query.trim() && (workspaceId
-                        ? _jsx(KnowledgeResults, { t: t, workspaceId: workspaceId, query: query.trim() }, JSON.stringify([workspaceId, query.trim()]))
-                        : !choices.length && _jsx("p", { className: styles.muted, children: t('search.quickScope') })), !drafts && progress !== 'idle' && _jsx("p", { className: styles.muted, role: "status", children: t(progress === 'indexing' ? 'search.indexing' : 'settings.loading') }), !drafts && !choices.length && progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (_jsx("p", { className: styles.muted, role: "status", children: t('search.noMatches') })), !drafts && hits && hits.length > 0 && (_jsx("ul", { className: styles.searchHits, "aria-label": t('search.history'), children: hits.map(hit => (_jsx("li", { children: _jsxs("button", { type: "button", "data-dsh-quick-result": "history", className: styles.quickHitBtn, onClick: () => {
-                                    onOpenSession?.(hit.sessionId);
-                                    setDialogOpen(false);
-                                }, children: [_jsxs("div", { className: styles.quickHitHead, children: [_jsx("strong", { children: hit.title || hit.sessionId }), _jsxs("span", { className: styles.muted, children: [t('search.turn'), " ", hit.turn] })] }), _jsx("p", { className: styles.quickHitExcerpt, children: hit.excerpt }), _jsx("div", { className: styles.searchStatus, children: hit.reasons.map(reason => (_jsx("span", { children: t(('search.reason.' + reason)) }, reason))) })] }) }, `${hit.sessionId}:${hit.seq}:${hit.excerpt}`))) }))] })] }));
+                        }, children: t('search.drafts') }), !drafts && status && (_jsxs("div", { className: styles.searchStatus, children: [_jsx("span", { children: status.status.vectorCount > 0 ? `BM25 + ${t('search.vector')}` : 'BM25' }), _jsxs("span", { children: [t('search.sessionCount'), " ", status.status.counts.sessions] }), _jsxs("span", { children: [t('search.chunkCount'), " ", status.status.counts.knowledge] })] }))] }), _jsxs("div", { ref: results, className: styles.quickResults, children: [openError && _jsx("p", { className: styles.error, role: "alert", children: t('search.openFailed') }), choices.length > 0 && _jsx("div", { className: styles.destinations, role: "group", "aria-label": t('search.shortcuts'), children: choices.map(item => {
+                            const hit = item.kind === 'session' && previews.get(item.id);
+                            return _jsx("button", { type: "button", "data-dsh-quick-result": item.kind, className: hit ? styles.quickHitBtn : styles.destination, onClick: () => { void choose(item); }, children: hit ? _jsx(HistoryHit, { hit: hit, t: t, session: item }) : _jsxs(_Fragment, { children: [item.kind !== 'draft' && _jsx("span", { className: styles.destinationLabel, children: t(destinationKeys[item.kind]) }), _jsxs("span", { className: styles.destinationText, children: [_jsx("strong", { children: item.title || t('search.untitled') }), item.detail && item.detail !== item.title && _jsx("small", { children: item.detail })] })] }) }, item.kind + ':' + item.id);
+                        }) }), drafts && !choices.length && _jsx("p", { className: styles.muted, role: "status", children: t(term ? 'search.noMatches' : 'search.emptyDrafts') }), !drafts && error && _jsx("p", { className: styles.error, role: "alert", children: t('search.unavailable') }), !drafts && !choices.length && !term && _jsx("p", { className: styles.muted, children: t(workspaceId ? 'search.quickScopedHint' : 'search.quickHint') }), historyQuery && (workspaceId
+                        ? _jsx(KnowledgeResults, { t: t, workspaceId: workspaceId, query: historyQuery }, JSON.stringify([workspaceId, historyQuery]))
+                        : !choices.length && _jsx("p", { className: styles.muted, children: t('search.quickScope') })), !drafts && progress !== 'idle' && _jsx("p", { className: styles.muted, role: "status", children: t(progress === 'indexing' ? 'search.indexing' : 'settings.loading') }), historyQuery && !choices.length && progress === 'idle' && !error && hits && hits.length === 0 && (_jsx("p", { className: styles.muted, role: "status", children: t('search.noMatches') })), !drafts && history && history.length > 0 && (_jsx("ul", { className: styles.searchHits, "aria-label": t('search.history'), children: history.map(hit => (_jsx("li", { children: _jsx("button", { type: "button", "data-dsh-quick-result": "history", className: styles.quickHitBtn, onClick: () => { void choose(sessions.get(hit.sessionId) ?? hit.sessionId); }, children: _jsx(HistoryHit, { hit: hit, t: t }) }) }, `${hit.sessionId}:${hit.seq}:${hit.excerpt}`))) }))] })] }));
 }
 export function QuickSearchSidebarEntry({ wide, t, onOpenSession }) {
     const label = t('search.quickOpen');

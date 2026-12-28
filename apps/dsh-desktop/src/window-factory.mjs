@@ -201,6 +201,7 @@ export function createDesktopWindowFactory({
   const windows = new Map()
   const dockSettingsWebContents = new Set()
   let communityWindowPromise
+  let extensionRequest
   let dockSettings
 
   const recordSurface = (name) => {
@@ -247,6 +248,7 @@ export function createDesktopWindowFactory({
       if (windows.get(key) === browserWindow) windows.delete(key)
     })
     return browserWindow.loadFile(filePath, { query: { ...query, theme: chromeTheme } }).then(() => {
+      requireCurrentWindow(key, browserWindow)
       const currentMain = getMainWindow()
       const theme = currentMain && !currentMain.isDestroyed() ? getWindowChromeTheme(currentMain) : chromeTheme
       const palette = getWindowPalette(currentMain)
@@ -259,12 +261,27 @@ export function createDesktopWindowFactory({
     const window = windows.get(key)
     return window && !window.isDestroyed() ? window : undefined
   }
+  const requireCurrentWindow = (key, window) => {
+    if (getAuxiliaryWindow(key) !== window) throw new Error(`Desktop ${key} window closed while opening`)
+  }
 
-  const createExtensionWindow = async (options = {}) => {
+  // Registration happens before loadFile finishes. Queue reuse behind the
+  // previous caller so its destination is delivered before a later tab.
+  const createExtensionWindow = options => {
+    const request = openExtensionWindow(options).finally(() => {
+      if (extensionRequest === request) extensionRequest = undefined
+    })
+    extensionRequest = request
+    return request
+  }
+
+  const openExtensionWindow = async (options = {}) => {
     recordSurface('extensions')
     const tab = normalizeDockTab(typeof options === 'object' && options !== null ? options.tab : undefined)
     const existing = getAuxiliaryWindow('extensions')
     if (existing) {
+      if (extensionRequest) await extensionRequest
+      requireCurrentWindow('extensions', existing)
       if (existing.isMinimized()) existing.restore()
       existing.show()
       existing.focus()
@@ -309,16 +326,26 @@ export function createDesktopWindowFactory({
       publishWindowMotion(mainWindow.webContents, active)
       dockSettings?.setInteracting(active)
     })
-    await configureSecondaryWindow({
-      key: 'extensions',
-      browserWindow,
-      surface: DESKTOP_SURFACES.EXTENSIONS,
-      filePath: extensionsPath,
-      chromeTheme,
-      query: tab ? { tab } : {},
-      permissionCheck: false,
-    })
-    return browserWindow
+    const closed = Promise.withResolvers()
+    browserWindow.once('closed', closed.resolve)
+    try {
+      await Promise.race([closed.promise, configureSecondaryWindow({
+        key: 'extensions',
+        browserWindow,
+        surface: DESKTOP_SURFACES.EXTENSIONS,
+        filePath: extensionsPath,
+        chromeTheme,
+        query: tab ? { tab } : {},
+        permissionCheck: false,
+      })])
+      requireCurrentWindow('extensions', browserWindow)
+      return browserWindow
+    } catch (error) {
+      if (!browserWindow.isDestroyed()) browserWindow.destroy()
+      throw error
+    } finally {
+      browserWindow.removeListener('closed', closed.resolve)
+    }
   }
 
   const createHandoffWindow = async () => {

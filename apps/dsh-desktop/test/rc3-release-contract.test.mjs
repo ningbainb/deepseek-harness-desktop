@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 8.0.4 pins the official 0.4.0 alpha 1 core', () => {
-  assert.equal(manifest.version, '8.0.4')
+test('Desktop 9.0.0 pins the official 0.4.0 alpha 1 core', () => {
+  assert.equal(manifest.version, '9.0.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.4.0-alpha.1')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.4.0-alpha.1')
@@ -103,7 +103,7 @@ test('the 7.1.0 development guide preserves the 7.0 feature cards and catalog', 
 })
 
 test('8.0 builds on the full 7.1 catalog with localized work system highlights', () => {
-  const current = getReleaseGuide(manifest.version)
+  const current = getReleaseGuide('8.0.4')
   const previous = getReleaseGuide('7.1.0')
   for (const locale of ['zh', 'en']) {
     assert.match(current[locale].title, /8\.0\.4/u)
@@ -112,6 +112,19 @@ test('8.0 builds on the full 7.1 catalog with localized work system highlights',
     assert.match(getReleaseGuide('8.0.2')[locale].title, /8\.0\.2/u)
     assert.deepEqual(current[locale].items.map(item => item.id), ['work-home', 'trusted-delivery', 'local-apps', 'model-efficiency'])
     assert.deepEqual(current[locale].groups.slice(1), previous[locale].groups)
+  }
+})
+
+test('9.0 explains continuity, keeps previous actions and includes the complete 8.0 catalog', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('8.0.4')
+  for (const locale of ['zh', 'en']) {
+    assert.equal(current[locale].title, 'DeepSeek Harness Desktop 9.0.0')
+    assert.match(current[locale].subtitle, /Ctrl\+K/u)
+    assert.deepEqual(current[locale].items.map(item => item.actionKind), previous[locale].items.map(item => item.actionKind))
+    assert.deepEqual(current[locale].groups.slice(1), previous[locale].groups)
+    const items = current[locale].items.map(item => item.description).join(' ')
+    for (const word of locale === 'zh' ? ['草稿箱', '30 天', '分支', '外部助手'] : ['Drafts', '30 days', 'branch', 'external assistant']) assert.ok(items.includes(word), word)
   }
 })
 

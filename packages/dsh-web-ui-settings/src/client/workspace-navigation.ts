@@ -1,10 +1,11 @@
 import { listDockDestinations, openDesktopSurface, type DesktopDockDestination } from '@ningbainb/dsh-desktop-client'
 import {
-  openProject, projectMatches, readVisits, recordVisit, sameVisit, workspaceSessions,
+  openProject, projectMatches, readVisits, recordVisit, sameVisit, visitKey, workspaceSessions,
   type ProjectServices, type WorkspaceSession,
 } from './project-list.ts'
 
 type SessionId = WorkspaceSession['row']['id']
+export const conversationKey = 'dsh.conversation.'
 type Choice = {
   kind: 'project' | 'session' | 'draft' | 'restore' | 'feature'
   id: string
@@ -15,9 +16,9 @@ type Choice = {
 
 // The SDK owns this document and restores it on open. Read presence only, never
 // the editor HTML or a transcript. Unknown formats cannot be offered as drafts.
-function storedDraft(id: SessionId) {
+export function storedDraft(id: SessionId) {
   try {
-    const item = localStorage.getItem('dsh.conversation.' + id)
+    const item = localStorage.getItem(conversationKey + id)
     if (!item) return false
     const draft = JSON.parse(item)?.draft
     if (typeof draft === 'string') return /\S/u.test(draft)
@@ -44,7 +45,10 @@ export function workspaceNavigation(ctx: ProjectServices, drafts: ReadonlyMap<Se
     visits = recordVisit(visits, selected)
     generation++
     saved.clear()
+    return true
   }
+
+  const hasDraft = (id: SessionId) => drafts.has(id) || storedDraft(id)
 
   function find(query: string, workspace: string, draftsOnly: boolean): Choice[] {
     if (disposed) return []
@@ -80,6 +84,7 @@ export function workspaceNavigation(ctx: ProjectServices, drafts: ReadonlyMap<Se
           if (!fresh || fresh.project.workspaceId !== workspaceId || fresh.project.path !== path
             || fresh.project.defaultEnvironmentId !== defaultEnvironmentId) return false
           if (kind === 'draft' && (drafts.get(id)?.key !== key || (key === undefined && !storedDraft(id)))) return false
+          if (kind === 'restore' && fresh.row.blank && !hasDraft(id)) return false
           ctx.uiWorkspace.openSession(id)
           return true
         },
@@ -110,7 +115,7 @@ export function workspaceNavigation(ctx: ProjectServices, drafts: ReadonlyMap<Se
       for (const visit of visits) {
         const item = index.sessions.get(visit.id)
         if (!item || item.row.id === origin || !included(item.project.workspaceId) || !sameVisit(visit, item.project)) continue
-        if (item.row.blank && !drafts.has(visit.id) && !storedDraft(visit.id)) continue
+        if (item.row.blank && !hasDraft(visit.id)) continue
         sessionChoice('restore', item)
         break
       }
@@ -156,6 +161,13 @@ export function workspaceNavigation(ctx: ProjectServices, drafts: ReadonlyMap<Se
 
   return {
     find, visit, prepare,
+    storageChanged(key: string | null) {
+      if (key === null || key === visitKey) visits = readVisits()
+      if (key === null) saved.clear()
+      else if (key.startsWith(conversationKey)) saved.delete(key.slice(conversationKey.length) as SessionId)
+      else if (key !== visitKey) return false
+      return true
+    },
     clear() { saved.clear() },
     dispose() { disposed = true; saved.clear() },
   }

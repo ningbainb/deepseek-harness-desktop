@@ -752,11 +752,35 @@ const PREVIOUS_RELEASE_GUIDES = Object.freeze({
 
 export const RELEASE_GUIDES = Object.freeze({
   ...PREVIOUS_RELEASE_GUIDES,
+  '9.0.0': Object.freeze({
+    zh: guideWithReleaseHighlights(PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, {
+      id: 'desktop-9-0-0', title: 'DeepSeek Harness Desktop 9.0.0',
+      subtitle: '用 Ctrl+K 找回草稿、对话和常用功能。从历史消息创建分支，原对话仍在。',
+      topic: '9.0 项目与对话',
+      items: [
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[0], id: 'resume-drafts', title: '找回没写完的消息', description: '按 Ctrl+K 打开草稿箱，按项目或会话名称查找。重启后仍可接着写已保存的文字。点「恢复上次工作」可返回上次的项目、对话和页签。' },
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[1], id: 'workspace-activity', title: '让常用项目更好找', description: '「选择工作区」把 30 天无活动的项目单独列出，不移动文件。当前项目和有置顶、运行中或待确认任务的项目仍在手边。' },
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[2], id: 'try-a-branch', title: '从原问题试另一种方案', description: '在问题或已完成的回复旁创建分支，原对话和草稿都保留，问题不会自动重发。例如，设计私人表格时可以另试一套字段。' },
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[3], id: 'jump-to-tools', title: '用键盘直达常用功能', description: '按 Ctrl+K 输入项目路径、对话标题或功能名，例如「模型设置」。用方向键选择，按回车打开。并发检查同一个外部助手只启动一次。' },
+      ],
+    }),
+    en: guideWithReleaseHighlights(PREVIOUS_RELEASE_GUIDES['8.0.0'].en, {
+      id: 'desktop-9-0-0', title: 'DeepSeek Harness Desktop 9.0.0',
+      subtitle: 'Use Ctrl+K to find drafts, chats and tools. Branch from an earlier message and keep the original conversation.',
+      topic: '9.0 Projects and conversations',
+      items: [
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[0], id: 'resume-drafts', title: 'Pick up an unfinished message', description: 'Open Drafts with Ctrl+K and search by project or chat name. Saved text survives a restart. Choose Resume previous work to reopen your last project, chat and tab.' },
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[1], id: 'workspace-activity', title: 'Keep active projects close', description: 'The workspace picker groups projects after 30 days of inactivity without moving files. Your current project and projects with pins, running tasks or pending requests stay active.' },
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[2], id: 'try-a-branch', title: 'Explore another approach', description: 'Create a branch from a question or a completed reply. The original chat and draft stay intact, and the question is not resent. Try a second set of fields for a private table, for example.' },
+        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[3], id: 'jump-to-tools', title: 'Open tools from the keyboard', description: 'Press Ctrl+K and type a project path, chat title or feature such as Model settings. Use the arrow keys and Enter to open a result. Concurrent checks of the same external assistant share one launch.' },
+      ],
+    }),
+  }),
   '8.0.4': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.4',
-      subtitle: '按 Ctrl+K 查找项目、对话和功能，找回草稿或恢复上次工作。从历史消息创建分支，原对话仍保留。使用 Windows 系统代理时，登录错误提示更清晰。' }),
+      subtitle: '修复聚合模型中转（bai）一键登录在 Windows 系统代理下的连接失败，透出具体错误原因并识别隐私护盾严格离线模式。' }),
     en: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en, title: 'DeepSeek Harness Desktop 8.0.4',
-      subtitle: 'Press Ctrl+K to find a project, chat, feature or draft and resume work. Branch from a message without changing the original chat. Sign-in errors are clearer when using a Windows system proxy.' }),
+      subtitle: 'Supports Windows system proxies during bai relay sign-in and runtime requests, surfaces actionable sign-in error feedback, and detects Privacy Shield strict offline mode.' }),
   }),
   '8.0.3': Object.freeze({
     zh: Object.freeze({ ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, title: 'DeepSeek Harness Desktop 8.0.3',

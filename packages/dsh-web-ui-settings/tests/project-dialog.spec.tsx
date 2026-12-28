@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { normalizeProjectPath, ProjectDialog } from '../src/client/ProjectDialog.tsx'
+import { visitKey } from '../src/client/project-list.ts'
 import { installBrowserClose, installProjectDialog } from '../src/client/desktop-interactions.tsx'
 import { deferred } from './deferred.ts'
 
@@ -110,6 +111,37 @@ it('never opens a stale selection after changing project groups', () => {
   expect(screen.queryByText('New project')).toBeNull()
   expect(screen.queryByRole('button', { name: '打开已有项目' })).toBeNull()
   expect(api.uiWorkspace.openSession).not.toHaveBeenCalled()
+})
+
+it('removes a newly visited project from the open inactive list after another window uses it', () => {
+  const old = Date.now() - 31 * 86400_000
+  const items = ['Quiet', 'Reopened'].map(title => ({ workspaceId: title, title, path: 'D:/work/' + title, sessionIds: [title] }))
+  const api = services(items, items.map(item => session(item.title, old)))
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /闲置项目.*2/ }))
+  localStorage.setItem(visitKey, JSON.stringify([{ id: 'Reopened', owner: 'Reopened', at: Date.now() }]))
+  try {
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: visitKey })) })
+    expect(screen.queryByText('Reopened')).toBeNull()
+    expect(screen.getByText('Quiet')).toBeTruthy()
+  } finally { localStorage.removeItem(visitKey) }
+})
+
+it('protects an active session and child task while the status view is catching up', () => {
+  const old = Date.now() - 31 * 86400_000
+  const items = ['Working', 'Parent', 'Quiet'].map(title => ({
+    workspaceId: title, title, path: 'D:/work/' + title, sessionIds: [title],
+  }))
+  const api = services(items, [...items.map(item => session(item.title, old)), session('child', old)])
+  const catalog = api.sessions.list.getSnapshot()
+  Object.assign(catalog.byId.Working!, { running: true })
+  Object.assign(catalog.byId.child!, { running: true })
+  Object.assign(catalog, { projectionsBySession: { Parent: { values: { subagentCatalog: [{ id: 'child' }] } } } })
+  const statuses = new Map(['Working', 'child'].map(id => [id, { running: false }]))
+  Object.assign(api, { get: () => ({ getSnapshot: () => statuses, subscribe: () => () => {} }) })
+  render(<ProjectDialog services={api as never} chooseExisting onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /闲置项目/ }))
+  expect(screen.getAllByText(/^D:\/work\//).map(row => row.textContent)).toEqual(['D:/work/Quiet'])
 })
 
 it('rejects a connection already owned by another workspace even if both folders have the same path', async () => {
@@ -230,6 +262,18 @@ it('delegates an exact blank in the new environment to the SDK once', async () =
   submit()
   await waitFor(() => expect(ui.openSession).toHaveBeenCalledExactlyOnceWith('draft'))
   expect(ui.connectWorkspace).toHaveBeenCalledExactlyOnceWith('p')
+})
+
+it('stays on the active draft rather than reconnecting to another blank in the same folder', async () => {
+  const { ui, submit } = selectProject([
+    session('other', 3, { blank: true, cwd: 'D:/old' }),
+    session('active', 1, { blank: true, active: true, cwd: 'D:/old' }),
+  ])
+  ui.connectWorkspace.mockResolvedValueOnce('other')
+  submit()
+  await waitFor(() => expect(ui.openSession).toHaveBeenCalledOnce())
+  expect(ui.openSession).toHaveBeenCalledWith('active')
+  expect(ui.connectWorkspace).not.toHaveBeenCalled()
 })
 
 it('does not create a second blank while the first one still lacks its directory', async () => {

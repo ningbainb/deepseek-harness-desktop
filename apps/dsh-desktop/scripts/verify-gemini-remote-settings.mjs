@@ -98,7 +98,8 @@ try {
 
   const probeStarts = join(temporary, 'acp-probe-starts.txt')
   const probeServer = fileURLToPath(new URL('../../../packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs', import.meta.url))
-  const forcedProbes = await page.evaluate(async ({ command, probeServer, probeStarts, cwd }) => {
+  let probing = true
+  const probeBatch = page.evaluate(async ({ command, probeServer, probeStarts, cwd }) => {
     const id = 'desktop-probe-fixture'
     const headers = { 'x-dsh-acp': '1', 'content-type': 'application/json' }
     const request = async (path, method, data) => {
@@ -114,8 +115,27 @@ try {
     } finally {
       await request('/agents/custom', 'DELETE', { id })
     }
-  }, { command: process.execPath, probeServer, probeStarts, cwd: workspacePath })
-  assert.deepEqual(forcedProbes.map(result => result.state), Array(6).fill('ready'))
+  }, { command: process.execPath, probeServer, probeStarts, cwd: workspacePath }).finally(() => { probing = false })
+  // Two startup clients list plugins at once. Exercise the real SDK scans while
+  // the child is negotiating, including uncached worktree and profile plugins.
+  const duringHandshake = async () => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      if (await readFile(probeStarts, 'utf8').catch(() => '')) {
+        const inventories = await Promise.all([rpc(page, 'pluginInventory/list'), rpc(page, 'pluginInventory/list')])
+        for (const { entries } of inventories) assert.ok(entries.length > 0)
+        return
+      }
+      if (!probing) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(probing, false, 'Timed out waiting for the ACP probe subprocess')
+    const results = await probeBatch
+    assert.fail('Missing ACP probe start marker: ' + results.map(result => result.error ?? result.state).join(', '))
+  }
+  const [forcedProbes] = await Promise.all([probeBatch, duringHandshake()])
+  assert.deepEqual(forcedProbes.map(result => result.state), Array(6).fill('ready'),
+    'ACP probes during plugin inventory: ' + forcedProbes.map(result => result.error ?? result.state).join(', '))
   assert.equal(await readFile(probeStarts, 'utf8'), 'start\n')
   console.log('PASS forced ACP route checks share one local probe subprocess')
 

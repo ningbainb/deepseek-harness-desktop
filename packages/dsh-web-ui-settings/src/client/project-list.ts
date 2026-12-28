@@ -39,14 +39,20 @@ export async function openProject(services: ProjectServices, target: Project, ac
   const fresh = services.workspaces.list.getSnapshot()
   const catalog = services.sessions.list.getSnapshot()
   if (fresh.phase !== 'ready' || fresh.state === 'error' || catalog.phase !== 'ready') return 'unavailable'
+  const row = catalog.byId[id]
   if (fresh.archivedSessionIds.includes(id)
     || fresh.items.some(item => item.workspaceId !== project.workspaceId && item.sessionIds?.includes(id))
-    || !matchesProjectFolder(catalog.byId[id], project.path)) return 'changed'
+    || (row && (!catalog.ids.includes(id) || !isConversation(row, id)))
+    || !matchesProjectFolder(row, project.path)) return 'changed'
   services.uiWorkspace.openSession(id)
   return 'opened'
 }
 
 export type WorkspaceSession = { row: Session; project: Project }
+
+function isConversation(row: Session, id: Session['id']) {
+  return row.id === id && row.origin !== 'subagent' && row.origin !== 'side'
+}
 
 function identifiableProject({ workspaceId: id }: Project) {
   return typeof id === 'string' && !!id.trim() && id.length <= 256 && id !== 'shared' && id !== 'legacy'
@@ -71,8 +77,8 @@ export function workspaceSessions(services: ProjectServices) {
       }
       owners.add(id)
       const row = catalog.byId[id]
-      if (!known || !listed.has(id) || excluded.has(id) || !row || row.id !== id || row.origin === 'subagent'
-        || row.origin === 'side' || !matchesProjectFolder(row, project.path)) continue
+      if (!known || !listed.has(id) || excluded.has(id) || !row || !isConversation(row, id)
+        || !matchesProjectFolder(row, project.path)) continue
       sessions.set(id, { project, row })
     }
   }
@@ -90,7 +96,7 @@ export function protectedProjects(registry: WorkspaceSnapshot, catalog: SessionS
   const pinned = new Set(registry.pinnedSessionIds)
   const needsAttention = (id: Session['id']) => {
     const status = statuses?.get(id)
-    return status?.pendingInteraction || (status?.running ?? catalog.byId[id]?.running)
+    return status?.pendingInteraction || status?.running || catalog.byId[id]?.running
   }
   return new Set(registry.items.filter(project => project.sessionIds?.some(id =>
     pinned.has(id) || catalog.byId[id]?.retainedBy.mainView || needsAttention(id)
@@ -99,7 +105,7 @@ export function protectedProjects(registry: WorkspaceSnapshot, catalog: SessionS
 }
 
 type Visit = { id: Session['id']; owner: Project['workspaceId']; environment: Project['defaultEnvironmentId']; at: number }
-const visitKey = 'dsh.workspace.visits.v1'
+export const visitKey = 'dsh.workspace.visits.v1'
 const maxVisits = 64
 
 /** Session identities only. Titles, paths, chat, draft and view state stay with their SDK owners. */
@@ -117,9 +123,13 @@ export function readVisits(): Visit[] {
 
 export function recordVisit(visits: Visit[], { row, project }: WorkspaceSession) {
   const next = { id: row.id, owner: project.workspaceId, environment: project.defaultEnvironmentId, at: Date.now() }
-  const updated = [next, ...visits.filter(item => item.id !== row.id)].slice(0, maxVisits)
-  try { localStorage.setItem(visitKey, JSON.stringify(updated)) } catch { /* Keep the window-local list. */ }
-  return updated
+  const prepend = (list: Visit[]) => [next, ...list.filter(item => item.id !== row.id)].slice(0, maxVisits)
+  try {
+    // Another window may have written a visit before its storage event arrived.
+    const updated = prepend(readVisits())
+    localStorage.setItem(visitKey, JSON.stringify(updated))
+    return updated
+  } catch { return prepend(visits) }
 }
 
 export function sameVisit(visit: Visit, project: Project) {
@@ -195,18 +205,14 @@ export function projectSession(project: Project, workspaces: WorkspaceSnapshot, 
   let pending = false
   for (const id of project.sessionIds ?? []) {
     const row = sessions.byId[id]
-    if (!row || !listed.has(id) || archived.has(id) || row.origin === 'subagent' || row.origin === 'side') continue
+    if (!row || !listed.has(id) || archived.has(id) || !isConversation(row, id)) continue
     if (!matchesProjectFolder(row, project.path)) continue
     // connectWorkspace names a blank only on an exact cwd match. Passing a
     // placeholder or alternate spelling through it can create another blank.
-    if (row.blank && row.cwd !== project.path) {
-      if (!row.cwd) pending = true
-      else if (row.retainedBy?.mainView) return id
-      else equivalentBlank ??= row
-      continue
-    }
-    if (row.retainedBy?.mainView) return row.blank ? undefined : id
-    if (row.blank) hasBlank = true
+    if (row.blank && !row.cwd) { pending = true; continue }
+    if (row.retainedBy?.mainView) return id
+    if (row.blank && row.cwd !== project.path) equivalentBlank ??= row
+    else if (row.blank) hasBlank = true
     else if (!latest || row.updatedAt > latest.updatedAt) latest = row
   }
   return hasBlank ? undefined : latest?.id ?? equivalentBlank?.id ?? (pending ? null : undefined)

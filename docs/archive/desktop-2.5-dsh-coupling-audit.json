@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "desktopVersion": "8.0.4",
+  "desktopVersion": "9.0.0",
   "upstreamVersion": "0.4.0-alpha.1",
   "lockfileSha256": "4974bc9e851c4aa81b3d64e7f60572de87744ca330039fb8b91b97bd94b7ef0b",
   "policy": {
@@ -10885,6 +10885,12 @@
     {
       "category": "session",
       "path": "packages/dsh-doc-ingest/src/host/media-tools.ts",
+      "operation": "get",
+      "count": 1
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-memory/src/client/QuickSearchDialog.tsx",
       "operation": "get",
       "count": 1
     },

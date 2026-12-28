@@ -6,9 +6,9 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、本机记忆、插件和任务自动化。
 
-**ningbainb 8.0.4 正式版** · 修复聚合模型中转（bai）一键登录在 Windows 系统代理下的连接失败，透出具体错误原因并识别隐私护盾严格离线模式。[查看本版说明](docs/launch/release-notes.md)
+**9.0.0 候选版**  按 Ctrl+K 查找项目和功能、继续草稿或回到上次的工作。支持对话分支和闲置项目分组。[查看本版说明](docs/launch/release-notes.md)
 
-**开发预览**  本分支在 8.0.4 基础上适配 [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。具体版本见[桌面依赖清单](apps/dsh-desktop/package.json)。下方的 8.0.4 正式版下载仍使用 DSH `0.3.0-rc.2`。
+**内核版本**  9.0.0 使用 [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。具体版本见[桌面依赖清单](apps/dsh-desktop/package.json)。下方可下载的 8.0.4 正式版使用 DSH `0.3.0-rc.2`。
 
 [加速下载](https://1521003.xyz/#download) · [下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 8.0.4 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-Setup-8.0.4-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v8.0.4/DeepSeek-Harness-Desktop-8.0.4-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
 

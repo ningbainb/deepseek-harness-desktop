@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react'
 import type { Context, PropsRuntime } from './settings-sdk-adapter.ts'
 import { workspaceSessions } from './project-list.ts'
 import type { WebUIPluginsKey } from './locales.ts'
-import { workspaceNavigation } from './workspace-navigation.ts'
+import { conversationKey, storedDraft, workspaceNavigation } from './workspace-navigation.ts'
 import css from './session-draft-indicator.module.css'
 
 type Dock = PropsRuntime<'conversation.input.dock'>
@@ -29,6 +29,13 @@ export function installSessionDraftIndicator(ctx: Context) {
   let nextKey = 0
   let disposed = false
   let navigation: ReturnType<typeof workspaceNavigation> | undefined
+  let pendingVisit: SessionId | undefined
+
+  // Either list can become ready after the composer mounted. Only the still
+  // mounted session can complete a pending visit.
+  function flushVisit() {
+    if (pendingVisit && navigation?.visit(pendingVisit)) pendingVisit = undefined
+  }
 
   function updateHero() {
     revision++
@@ -55,6 +62,7 @@ export function installSessionDraftIndicator(ctx: Context) {
   }
 
   function refresh() {
+    flushVisit()
     if (!drafts.size) {
       if (hero.size) updateHero()
       return
@@ -114,8 +122,10 @@ export function installSessionDraftIndicator(ctx: Context) {
   function ObserveDraft({ sessionId, useInput }: Pick<Dock, 'sessionId' | 'useInput'>) {
     const present = useInput(hasDraft)
     useLayoutEffect(() => {
-      navigation?.visit(sessionId as SessionId)
+      pendingVisit = sessionId as SessionId
+      flushVisit()
       updateHero()
+      return () => { if (pendingVisit === sessionId) pendingVisit = undefined }
     }, [sessionId])
     useLayoutEffect(() => {
       if (present) return remember(sessionId as SessionId)
@@ -238,12 +248,23 @@ export function installSessionDraftIndicator(ctx: Context) {
       subscribe(listener: () => void) {
         const off = subscribeHero(listener)
         void index.prepare().then(() => { if (hero.has(listener)) updateHero() })
-        const sync = () => { index.clear(); updateHero() }
-        window.addEventListener('storage', sync)
-        return () => { window.removeEventListener('storage', sync); index.clear(); off() }
+        return () => { index.clear(); off() }
       },
     })
+    const sync = ({ key, storageArea }: StorageEvent) => {
+      if ((storageArea && storageArea !== window.localStorage) || !index.storageChanged(key)) return
+      for (const [id, entry] of drafts) {
+        // Only detached markers depend entirely on the shared text store.
+        if (entry.visible && !entry.unsubscribe && (key === null || key === conversationKey + id) && !storedDraft(id)) forget(id)
+      }
+      updateHero()
+    }
+    flushVisit()
+    const stopVisits = scope.workspaces.list.subscribe(flushVisit)
+    window.addEventListener('storage', sync)
     scope.effect(() => () => {
+      window.removeEventListener('storage', sync)
+      stopVisits()
       index.dispose()
       if (navigation === index) navigation = undefined
     })

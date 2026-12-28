@@ -1,6 +1,6 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 8.0.4.
+Authoritative Desktop version: 9.0.0.
 
 Stable DSH package version: 0.4.0-alpha.1.
 
@@ -1402,6 +1402,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | session | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 2 | get |
 | session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 3 | get |
 | session | packages/dsh-doc-ingest/src/host/media-tools.ts | 1 | get |
+| session | packages/dsh-memory/src/client/QuickSearchDialog.tsx | 1 | get |
 | session | packages/dsh-memory/src/index.ts | 1 | get |
 | session | packages/dsh-memory/src/index.ts | 1 | list |
 | session | packages/dsh-mode-switcher/src/client/mode-controller.ts | 1 | create |

@@ -31,9 +31,9 @@ function fixture() {
   }
   const make = () => workspaceNavigation(services as never, drafts as never)
   const nav = make()
-  function visit(id: string) {
+  function visit(id: string, window = nav) {
     for (const row of rows) row.retainedBy.mainView = Number(row.id === id)
-    nav.visit(id as never)
+    window.visit(id as never)
   }
   visit('alpha')
   return { scope, nav, visit, registry, items, catalog, drafts, openSession, connectWorkspace, make }
@@ -94,6 +94,41 @@ it('restores the last viewed real conversation, not a background update or an em
   f.visit('alpha')
   expect(await result.open()).toBe(false)
   expect(f.openSession).toHaveBeenCalledTimes(1)
+})
+
+it('preserves newer visits from a second window when switching in a window opened earlier', () => {
+  const f = fixture()
+  const second = f.make()
+  f.visit('beta')
+  f.visit('alpha-more', second)
+  expect(f.make().find('', '', false)[0]?.id).toBe('beta')
+})
+
+it('declines a blank restore target if its last saved text disappeared after the result was rendered', async () => {
+  const f = fixture()
+  f.catalog.byId.beta!.blank = true
+  localStorage.setItem('dsh.conversation.beta', JSON.stringify({ draft: 'draft' }))
+  f.visit('beta')
+  f.visit('alpha-more')
+  const target = f.nav.find('', '', false)[0]!
+  expect(target.id).toBe('beta')
+  localStorage.removeItem('dsh.conversation.beta')
+  expect(await target.open()).toBe(false)
+  expect(f.openSession).not.toHaveBeenCalled()
+  expect(f.nav.find('', '', false)[0]?.id).toBe('alpha')
+})
+
+it.each(['side', 'subagent'])('does not open a %s session returned by a late workspace connection', async origin => {
+  const f = fixture()
+  const pending = deferred<string>()
+  f.items[1]!.sessionIds = []
+  f.connectWorkspace.mockReturnValue(pending.promise)
+  const opening = f.nav.find('project beta', '', false)[0]!.open()
+  f.catalog.byId.beta!.origin = origin
+  f.items[1]!.sessionIds = ['beta']
+  pending.resolve('beta')
+  expect(await opening).toBe(false)
+  expect(f.openSession).not.toHaveBeenCalled()
 })
 
 it.each(['duplicate', 'archived', 'removed', 'environment', 'directory', 'subagent', 'side', 'pending', 'disposed'])(

@@ -5,6 +5,7 @@ import test from 'node:test'
 import {
   attachedWindowBounds,
   centeredWindowBounds,
+  createDesktopWindowFactory,
   createMainWindow,
   installAttachedWindowPlacement,
   secondaryWindowWebPreferences,
@@ -33,6 +34,72 @@ class FakeWindow extends EventEmitter {
 
   isDestroyed() { return this.destroyed }
 }
+
+function dockFixture() {
+  const windows = []
+  class Dock extends FakeWindow {
+    loading = Promise.withResolvers()
+    messages = []
+    initialized = false
+    webContents = Object.assign(new EventEmitter(), {
+      session: { setPermissionRequestHandler() {} },
+      setWindowOpenHandler() {},
+      executeJavaScript: async () => { this.initialized = true },
+      send: (channel, payload) => this.messages.push([channel, payload]),
+    })
+    setIcon() {}
+    isMinimized() { return false }
+    show() {}
+    focus() {}
+    loadFile() { windows.push(this); return this.loading.promise }
+    destroy() { this.destroyed = true; this.emit('closed') }
+  }
+  const factory = createDesktopWindowFactory({ BrowserWindow: Dock, surfaceRegistry: { register: () => () => {} } })
+  return { windows, open: factory.createExtensionWindow }
+}
+
+test('Ctrl+K and tab opens wait for the same Dock renderer and navigate in request order', async () => {
+  const { windows, open } = dockFixture()
+  const first = open().then(dock => { dock.webContents.send('extensions:navigate', { destination: 'memory' }); return dock })
+  const second = open({ tab: 'skills' })
+  const third = open({ tab: 'plugins' })
+  const [dock] = windows
+  await new Promise(setImmediate)
+  const early = dock.messages.slice()
+  dock.loading.resolve()
+  const opened = await Promise.all([first, second, third])
+  assert.deepEqual(early, [])
+  assert.equal(windows.length, 1)
+  assert.ok(opened.every(window => window === dock))
+  assert.deepEqual(dock.messages, [
+    ['extensions:navigate', { destination: 'memory' }],
+    ['extensions:navigate', { tab: 'skills' }],
+    ['extensions:navigate', { tab: 'plugins' }],
+  ])
+})
+
+for (const mode of ['close', 'failure']) test(`Dock ${mode} before ready releases queued opens without affecting a retry`, async () => {
+  const { windows, open } = dockFixture()
+  let finished = false
+  const pending = Promise.allSettled([open(), open({ tab: 'skills' })]).then(results => { finished = true; return results })
+  const [old] = windows
+  if (mode === 'close') old.destroy()
+  else old.loading.reject(new Error('load failed'))
+  await new Promise(setImmediate)
+  const released = finished
+  const next = open()
+  old.loading.resolve()
+  windows[1]?.loading.resolve()
+  const [results, fresh] = await Promise.all([pending, next])
+  assert.equal(released, true)
+  assert.deepEqual(results.map(result => result.status), ['rejected', 'rejected'])
+  assert.equal(old.isDestroyed(), true)
+  assert.equal(old.initialized, false)
+  assert.deepEqual(old.messages, [])
+  assert.equal(fresh, windows[1])
+  assert.equal(fresh.initialized, true)
+  assert.equal(await open(), fresh)
+})
 
 test('primary and secondary window constructors preserve the hardened security contract', () => {
   const created = []

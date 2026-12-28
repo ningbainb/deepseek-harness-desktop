@@ -5,7 +5,10 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import css from './desktop-interactions.module.css'
 import { reportFeatureEvent } from './feature-telemetry.ts'
-import { currentProject, idleProjects, IDLE_PROJECT_DAYS, normalizeProjectPath, openProject, projectFolders, projectMatches, readVisits, recentProjects, RECENT_PROJECT_LIMIT, type ProjectServices } from './project-list.ts'
+import {
+  currentProject, idleProjects, IDLE_PROJECT_DAYS, normalizeProjectPath, openProject, projectFolders, projectMatches,
+  readVisits, recentProjects, RECENT_PROJECT_LIMIT, visitKey, type ProjectServices,
+} from './project-list.ts'
 
 export { normalizeProjectPath }
 
@@ -35,7 +38,13 @@ export function ProjectDialog({ services, onClose, language = 'zh', pickFolder, 
   const projects = chooseExisting ? projectFolders(services, snapshot.items) : []
   const largeList = projects.length > RECENT_PROJECT_LIMIT
   const registryView = { ...snapshot, items: projects }
-  const [visits] = useState(readVisits)
+  const [visits, setVisits] = useState(readVisits)
+  useEffect(() => {
+    if (!chooseExisting) return
+    const sync = ({ key }: StorageEvent) => { if (key === null || key === visitKey) setVisits(readVisits()) }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [chooseExisting])
   const idle = chooseExisting ? idleProjects(registryView, catalog, statuses, visits) : []
   const showIdle = group === 'idle' && idle.length > 0
   const showAll = group === 'all' || (!largeList && !showIdle)

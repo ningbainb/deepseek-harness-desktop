@@ -1,14 +1,15 @@
-# DeepSeek Harness Desktop 8.0.4
+# DeepSeek Harness Desktop 9.0.0
 
 ## 中文
 
 ### 本次亮点
 
-- **用一个快捷键找项目、对话和功能。** 按 Ctrl+K，输入项目名、文件夹路径、对话标题或功能名，用方向键选择，按回车打开。
-- **从草稿箱接着写。** 在 Ctrl+K 里点「草稿箱」，按项目或会话名称筛选。打开一行就能继续编辑原来的消息，重启后也能找回已保存的文字草稿。
-- **从历史消息试另一种思路。** 在发过的问题旁创建分支，或从已完成的回答继续。原对话保留，问题不会自动重发。
-- **单独查看闲置项目。** 「选择工作区」会把 30 天没有活动的项目归组。当前项目、置顶或仍有任务在处理的项目会保留，文件位置不变。
-- **回到上次停下的地方。** 在空白页或 Ctrl+K 里点「恢复上次工作」，回到上次查看的项目、对话和页签。
+#### 9.0 项目与对话
+
+- **找回没写完的消息** 按 Ctrl+K 打开草稿箱，按项目或会话名称查找。重启后仍可接着写已保存的文字。点「恢复上次工作」可返回上次的项目、对话和页签。
+- **让常用项目更好找** 「选择工作区」把 30 天无活动的项目单独列出，不移动文件。当前项目和有置顶、运行中或待确认任务的项目仍在手边。
+- **从原问题试另一种方案** 在问题或已完成的回复旁创建分支，原对话和草稿都保留，问题不会自动重发。例如，设计私人表格时可以另试一套字段。
+- **用键盘直达常用功能** 按 Ctrl+K 输入项目路径、对话标题或功能名，例如「模型设置」。用方向键选择，按回车打开。并发检查同一个外部助手只启动一次。
 
 #### 8.0.3 修复回顾
 
@@ -181,14 +182,14 @@ Windows 本地测试使用两个隔离工作区和模拟模型。实际重启应
 
 本文介绍当前社区预览构建。以下渠道用于正式发布，已发布的同版本安装包可能与本次预览不同。
 
-- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 8.0.4 安装包。无需先卸载。
+- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 9.0.0 安装包。无需先卸载。
 - **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。本次 Linux 提供 x64 deb 包。
-- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 8.0.4 或下载中断，请使用 [GitHub 8.0.4 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4)。
+- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 9.0.0 或下载中断，请使用 [GitHub 9.0.0 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0)。
 - **文件校验** 将安装包的 SHA-256 与 GitHub 同版的 `SHA256SUMS.txt` 中对应文件名的记录比对。Windows 可用 PowerShell 的 `Get-FileHash` 计算。实际签名状态见 `release-manifest.json`。校验不符时请勿运行。
 
 ### 说明
 
-本次 8.0.4 社区预览使用官方 DSH 内核 `0.4.0-alpha.1`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+社区版 9.0.0 使用官方 DSH 内核 `0.4.0-alpha.1`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
 
 启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
@@ -196,11 +197,12 @@ Windows 本地测试使用两个隔离工作区和模拟模型。实际重启应
 
 ### Highlights
 
-- **Find projects, chats and features in one place.** Press Ctrl+K or Cmd+K on macOS, enter a project name, folder path, conversation title or feature, then use the arrow keys and Enter to open it.
-- **Keep writing in Drafts.** Choose Drafts in quick search, filter by project or chat name and open the original editor. Saved text drafts survive a restart.
-- **Try another approach.** Branch from a sent question or a completed answer. The original conversation stays intact and the question is never resent automatically.
-- **See inactive projects together.** The workspace picker groups projects with no activity for 30 days. Current projects and those with pinned conversations, running tasks or pending requests stay active. Files stay in their original folders.
-- **Return to your last task.** Use the resume action in a blank chat or quick search to return to the project, conversation and tab you last viewed.
+#### 9.0 Projects and conversations
+
+- **Pick up an unfinished message** Open Drafts with Ctrl+K and search by project or chat name. Saved text survives a restart. Choose Resume previous work to reopen your last project, chat and tab.
+- **Keep active projects close** The workspace picker groups projects after 30 days of inactivity without moving files. Your current project and projects with pins, running tasks or pending requests stay active.
+- **Explore another approach** Create a branch from a question or a completed reply. The original chat and draft stay intact, and the question is not resent. Try a second set of fields for a private table, for example.
+- **Open tools from the keyboard** Press Ctrl+K and type a project path, chat title or feature such as Model settings. Use the arrow keys and Enter to open a result. Concurrent checks of the same external assistant share one launch.
 
 #### Fixes in 8.0.3
 
@@ -373,13 +375,13 @@ Publication requires native builds, launch checks and release asset verification
 
 These notes cover the current community preview. The channels below distribute public releases. Existing downloads with the same version number may differ from this preview.
 
-- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 8.0.4 installer in the original folder without uninstalling first.
+- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 9.0.0 installer in the original folder without uninstalling first.
 - **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. The Linux download is an x64 deb package.
-- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 8.0.4 is missing or a download stops, use the [GitHub 8.0.4 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v8.0.4).
+- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 9.0.0 is missing or a download stops, use the [GitHub 9.0.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0).
 - **File verification** Compare the installer's SHA-256 with the matching filename in `SHA256SUMS.txt` from the same GitHub release. On Windows, use PowerShell's `Get-FileHash`. See `release-manifest.json` for signature status. Do not run a file whose checksum differs.
 
 ### Notice
 
-This community preview of Desktop 8.0.4 uses the official DSH kernel `0.4.0-alpha.1` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+Desktop 9.0.0 uses the official DSH kernel `0.4.0-alpha.1` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
 
 With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

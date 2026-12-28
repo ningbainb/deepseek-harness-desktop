@@ -1360,6 +1360,38 @@ async function verifyWorkspaceNavigation(relaunch) {
   await tab('对话').click({ timeout })
   await checkDraft(first.sessionId, draftA)
   dialog = await open()
+  // A slower full-text hit must enrich the live title row without taking away its keyboard focus.
+  const prefix = title.slice(0, 4)
+  await page.evaluate(({ prefix, title, sessionId }) => {
+    const original = window.fetch
+    const held = Promise.withResolvers()
+    const search = window.titleLookup = { calls: 0, release: held.resolve, restore: () => { window.fetch = original } }
+    window.fetch = (input, init) => {
+      if (!String(input).endsWith('/api/dsh-local-search/sessions') || JSON.parse(init.body).query !== prefix) {
+        return original.call(window, input, init)
+      }
+      search.calls++
+      return held.promise.then(() => Response.json({ ok: true, indexing: false, hits: [
+        { sessionId, title, turn: 1, seq: 1, excerpt: 'Delayed title match', reasons: [] },
+      ] }))
+    }
+  }, { prefix, title, sessionId: second.sessionId })
+  try {
+    const box = dialog.getByRole('searchbox')
+    await box.fill(prefix)
+    await page.waitForFunction(() => window.titleLookup.calls === 1, undefined, { timeout })
+    await box.press('ArrowDown')
+    await page.evaluate(() => window.titleLookup.release())
+    await dialog.getByText('Delayed title match', { exact: true }).waitFor({ timeout })
+    const focused = dialog.locator('[data-dsh-quick-result]').filter({ hasText: title })
+    assert.equal(await focused.count(), 1)
+    assert.ok(await focused.evaluate(node => node === document.activeElement))
+    await box.fill(prefix + ' ')
+    await delay(250)
+    assert.equal(await page.evaluate(() => window.titleLookup.calls), 1)
+  } finally {
+    await page.evaluate(() => { window.titleLookup.restore(); delete window.titleLookup })
+  }
   await dialog.getByRole('searchbox').fill(title)
   await dialog.locator('[data-dsh-quick-result]').filter({ hasText: title }).first().waitFor({ timeout })
   await dialog.getByRole('searchbox').press('Enter')

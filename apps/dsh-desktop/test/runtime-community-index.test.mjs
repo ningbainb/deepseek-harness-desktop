@@ -323,6 +323,88 @@ test('unknown SDK inventory formats remain readable without rewriting them', asy
   assert.deepEqual(presentWorkbenchBundles([{ name: suiteCatalog.name, rows: [null, { future: true }] }])[0].rows, [null, { future: true }])
 })
 
+function inventoryRows() {
+  return Array.from({ length: 48 }, (_, id) => ({
+    options: { name: 'example-' + id }, parent: { tree: { ctx: { baseUrl: 'file:///demo/' } } },
+  }))
+}
+
+test('a full SDK inventory yields to pending I/O without caching live plugin state or repeating metadata', async () => {
+  const { bindDesktopDisplayMetadata } = await import(moduleUrl)
+  const rows = inventoryRows()
+  const reads = []
+  let enabled = false
+  let resumedAt = 0
+  const packages = { resolution: {}, metaOf(name) {
+    reads.push(name)
+    if (reads.length === 1) setImmediate(() => { resumedAt = reads.length; enabled = true })
+    return { title: { en: name } }
+  } }
+  const service = {
+    ctx: { loader: { entries: () => rows } },
+    async list() {
+      return this.ctx.loader.entries().map(({ options, parent }) =>
+        ({ enabled, meta: packages.metaOf(options.name, parent.tree.ctx.baseUrl) }))
+    },
+  }
+  const metadata = bindDesktopDisplayMetadata(packages, () => 'rev')
+  const detach = metadata.attach(service, 'list')
+  try {
+    const result = await service.list()
+    assert.ok(resumedAt > 0 && resumedAt < rows.length, 'let pending child IPC run before finishing metadata')
+    assert.ok(result.every(row => row.enabled), 'the SDK must read the current state after yielding')
+    assert.deepEqual(reads, rows.map(row => row.options.name))
+    result[0].meta.title.en = 'changed'
+    assert.equal((await service.list())[0].meta.title.en, 'example-0')
+  } finally { detach(); metadata.dispose() }
+})
+
+test('a profile change during two inventory scans refreshes metadata before the SDK reads live state', async () => {
+  const { bindDesktopDisplayMetadata } = await import(moduleUrl)
+  const entries = inventoryRows()
+  let revision = 1
+  let inline = 0
+  let calls = 0
+  let inList = false
+  const packages = { resolution: {}, metaOf() {
+    if (inList) inline++
+    return { title: { en: String(revision) } }
+  } }
+  const inventory = {
+    ctx: { loader: { entries: () => entries } },
+    async list() {
+      calls++
+      inList = true
+      try { return entries.map(row => packages.metaOf(row.options.name, row.parent.tree.ctx.baseUrl).title.en) }
+      finally { inList = false }
+    },
+  }
+  const metadata = bindDesktopDisplayMetadata(packages, () => revision)
+  const detach = metadata.attach(inventory, 'list')
+  try {
+    setImmediate(() => { revision++ })
+    const lists = await Promise.all([inventory.list(), inventory.list()])
+    assert.equal(calls, 2)
+    assert.ok(lists.flat().every(name => name === '2'))
+    assert.equal(inline, 0, 'never fall back to a whole synchronous scan after a settings change')
+  } finally { detach(); metadata.dispose() }
+})
+
+test('disposing during a yielding inventory stops the scan before calling the SDK', async () => {
+  const { bindDesktopDisplayMetadata } = await import(moduleUrl)
+  let reads = 0
+  const packages = { resolution: {}, metaOf() { reads++; return { title: { en: 'Example' } } } }
+  const metadata = bindDesktopDisplayMetadata(packages, () => 'one')
+  const rows = inventoryRows()
+  const inventory = { ctx: { loader: { entries: () => rows } }, list() { assert.fail('disposed inventory was called') } }
+  const detach = metadata.attach(inventory, 'list')
+  const pending = inventory.list()
+  detach()
+  metadata.dispose()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.ok(reads > 0 && reads < rows.length)
+})
+
 test('source listing uses physical pnpm SDK resources only for the active installation', async t => {
   const { bindDesktopDisplayMetadata } = await import(moduleUrl)
   const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-source-display-'))

@@ -6,7 +6,7 @@ function setup() {
   const source = { id: 'a', cwd: 'D:/work', running: false, retainedBy: { mainView: 1 } }
   const child = { id: 'c', cwd: 'D:/work', retainedBy: {} }
   const list = { phase: 'ready', ids: ['a'], byId: { a: source, c: child } }
-  const project = { workspaceId: 'w', path: source.cwd, sessionIds: ['a'] }
+  const project = { workspaceId: 'w', path: source.cwd, defaultEnvironmentId: 'original', sessionIds: ['a'] }
   const registry = { phase: 'ready', state: 'idle', archivedSessionIds: [] as string[], items: [project] }
   const inbox: unknown[] = []
   const state = { sessionId: 'a', openState: 'open', running: false, pendingSubmissions: [] as string[] }
@@ -27,14 +27,18 @@ function setup() {
     onCreated(id)
     return id
   })
+  const listeners = new Set<() => void>()
   const api = {
-    sessions: { binding: vi.fn(() => binding), list: { getSnapshot: () => list } },
+    sessions: { binding: vi.fn(() => binding), list: {
+      getSnapshot: () => list,
+      subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    } },
     workspaces: { list: { getSnapshot: () => registry } },
     uiWorkspace: { forkSession, openSession },
   }
   const controller = messageBranches(api as never)
   const run = (id = 'old') => controller.run('a' as never, id as never)
-  return { run, controller, forkSession, openSession, pending, source, registry, project, child, entries, inbox, api, state, binding }
+  return { run, controller, forkSession, openSession, pending, source, registry, project, child, entries, inbox, api, state, binding, listeners }
 }
 
 it('forks once at the selected durable user message, including its prompt but none of the later reply', async () => {
@@ -46,6 +50,7 @@ it('forks once at the selected durable user message, including its prompt but no
   f.pending.resolve('c')
   expect(await first).toBe('opened')
   expect(f.openSession).toHaveBeenCalledExactlyOnceWith('c')
+  expect(f.listeners.size).toBe(0)
 })
 
 it.each(['wrong user', 'synthetic', 'replacement', 'duplicate', 'running', 'pending', 'queued', 'archive', 'moved', 'ambiguous', 'disposed'])(
@@ -71,12 +76,18 @@ it.each(['wrong user', 'synthetic', 'replacement', 'duplicate', 'running', 'pend
   },
 )
 
-it.each(['leave', 'generation', 'archive', 'other path', 'dispose', 'same id'])(
+it.each(['leave', 'leave and return', 'environment', 'generation', 'archive', 'other path', 'dispose', 'same id'])(
   'never takes focus on a stale or invalid branch response (%s)', async mode => {
     const f = setup()
     const first = f.run()
     switch (mode) {
       case 'leave': f.source.retainedBy.mainView = 0; break
+      case 'leave and return':
+        f.source.retainedBy.mainView = 0
+        f.listeners.forEach(listener => listener())
+        f.source.retainedBy.mainView = 1
+        break
+      case 'environment': f.project.defaultEnvironmentId = 'moved'; break
       case 'generation': f.api.sessions.binding.mockReturnValue({ ...f.binding }); break
       case 'archive': f.registry.archivedSessionIds.push('c'); break
       case 'other path': f.child.cwd = 'D:/elsewhere'; break
@@ -85,6 +96,7 @@ it.each(['leave', 'generation', 'archive', 'other path', 'dispose', 'same id'])(
     f.pending.resolve(mode === 'same id' ? 'a' : 'c')
     expect(await first).not.toBe('opened')
     expect(f.openSession).not.toHaveBeenCalled()
+    expect(f.listeners.size).toBe(0)
   },
 )
 

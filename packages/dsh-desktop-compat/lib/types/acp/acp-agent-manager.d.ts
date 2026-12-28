@@ -22,6 +22,7 @@ export declare class AcpAgentManager {
     private readonly probes;
     private readonly probeLifetime;
     private readonly probeSnapshots;
+    private readonly probeRequests;
     private activeSessions;
     private readonly startingSessions;
     constructor(ctx: Context, deps?: AcpAgentManagerDeps);
