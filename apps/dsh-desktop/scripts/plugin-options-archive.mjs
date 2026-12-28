@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path'
 
 export const PLUGIN_OPTIONS_FIXTURE = Object.freeze({
   name: 'dsh-free-search',
-  version: '1.2.2',
-  tarball: 'https://registry.npmjs.org/dsh-free-search/-/dsh-free-search-1.2.2.tgz',
-  integrity: 'sha512-/qo6B3BLQVJlkPAAUz0THU51WGmZgUrbTEWPLCcWpL4yfkuj7yS3dYG4W/oJaayoXwaZIIbhIwOQzS6kAJ45jg==',
+  version: '1.6.9',
+  tarball: 'https://registry.npmjs.org/dsh-free-search/-/dsh-free-search-1.6.9.tgz',
+  integrity: 'sha512-f4JIfA/lxTmZvp5NmZ2bpXvcN8yoLzvdqyxWwrcooQYGZH7psQJHXdiRbfPJhfl4oJd1sMcnO6drc1xcEO2GAA==',
   maxBytes: 2 * 1024 * 1024,
 })
 

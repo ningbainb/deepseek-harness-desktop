@@ -17,6 +17,7 @@ import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migrat
 import { captureProfileSnapshot, readPublishedProfileSnapshot, RestoreProfileConflict, runProfileManifestPublication } from '../profile-files.mjs'
 import { assertExternalPluginDescriptor, externalPluginInstallIdentity } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
+import { evaluatePluginCompatibility, readProfileVersionExemptions } from '../skill-market-sdk-adapter.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
 import { canonicalDesktopPackage, canonicalPackageEntries, legacyDesktopPackage } from '../desktop-package-identity.mjs'
 
@@ -637,7 +638,20 @@ export class PluginManager {
     return this.runtimeGraphValidator(profileDir, options)
   }
 
-  async #verifyExactInstall(profileDir, items) {
+  #assertBundle(name, installed, enabled = true) {
+    if (typeof installed?.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
+    if (!enabled || PROTECTED_PACKAGES.has(name)) return
+    // A healthy host can silently skip an incompatible bundle. Match its
+    // admission rules before activating the staged profile.
+    const issue = evaluatePluginCompatibility(installed, readProfileVersionExemptions(this.profileDir))
+    if (issue && !issue.exempted) {
+      const error = new Error(`${name} ${issue.version} 不支持当前内核 ${issue.runtimeVersion}，请使用兼容的插件版本。`)
+      error.code = 'PLUGIN_RUNTIME_INCOMPATIBLE'
+      throw error
+    }
+  }
+
+  async #verifyExactInstall(profileDir, items, enabledNames) {
     let integrities
     if (items.some(item => typeof item.integrity === 'string')) {
       const lock = await readFileIfPresent(join(profileDir, 'pnpm-lock.yaml'), 'utf8')
@@ -652,7 +666,7 @@ export class PluginManager {
       if (installed?.name !== name || installed?.version !== version) {
         throw new Error(`installed package identity does not match ${spec}`)
       }
-      if (typeof installed.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
+      this.#assertBundle(name, installed, enabledNames === undefined || enabledNames.has(name))
     }
   }
 
@@ -675,7 +689,7 @@ export class PluginManager {
         // dependencies in the clone before validating or stopping the runtime.
         await this.#runPnpm([...addArgs, '--prefer-offline'], staged.stageDir)
       }
-      await this.#verifyExactInstall(staged.stageDir, items)
+      await this.#verifyExactInstall(staged.stageDir, items, enabledNames)
       const manifest = await readManifest(staged.stageDir)
       const bundles = new Set(getProfileBundles(manifest))
       for (const item of items) {
@@ -1215,7 +1229,7 @@ export class PluginManager {
           version: prepared.version,
           spec: prepared.spec,
           integrity: prepared.manifest?.dist?.integrity,
-        }])
+        }], prepared.enabled === false ? new Set() : undefined)
         const manifest = await readManifest(this.profileDir)
         const bundles = new Set(getProfileBundles(manifest))
         if (prepared.enabled === false) bundles.delete(prepared.name)
@@ -1492,9 +1506,7 @@ export class PluginManager {
           join(this.profileDir, 'node_modules', ...packagePathSegments(parsed.name), 'package.json'),
           'utf8',
         ))
-        if (typeof packageManifest.dsh?.bundle?.patch !== 'string') {
-          throw new Error(`${parsed.name} is not a DSH bundle package`)
-        }
+        this.#assertBundle(parsed.name, packageManifest)
         const manifest = await readManifest(this.profileDir)
         const bundles = new Set(getProfileBundles(manifest))
         bundles.add(parsed.name)
@@ -1534,7 +1546,7 @@ export class PluginManager {
     if (installed?.name !== packageName) {
       throw new Error(`external plugin identity changed: installed manifest does not match ${packageName}`)
     }
-    if (typeof installed.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
+    this.#assertBundle(name, installed, enabled)
     const bundles = new Set(getProfileBundles(manifest))
     if (enabled) bundles.add(name)
     else bundles.delete(name)
@@ -1762,7 +1774,7 @@ export class PluginManager {
       }
       if (enabled) {
         const installed = await readInstalledManifest(this.profileDir, name)
-        if (typeof installed?.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
+        this.#assertBundle(name, installed)
       }
       const bundles = new Set(getProfileBundles(manifest))
       const bundleWasEnabled = bundles.has(name) || AGGREGATED_BUNDLES.includes(name)

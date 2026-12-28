@@ -101,7 +101,7 @@ export class UserScopeStore {
       if (!parsed.ok) this.throwParseFailure(this.ownershipFilename, parsed)
       await this.writeJson(this.ownershipFilename, parsed.value)
       return parsed.value
-    })
+    }, { waitMs: this.lockWaitMs })
   }
 
   private async ensureRoot(): Promise<void> {

@@ -11,6 +11,10 @@ The service listens to the official `SessionStore` lifecycle and rebuilds
 ownership for already-live sessions from the public `WorkspaceRegistry`
 projection; the memory plugin is not responsible for authorization writes.
 
+When an agent starts, it waits for its own session registration before the
+first tool snapshot. Restored sessions use the saved profile identity.
+A failed write or ownership conflict leaves existing access rules in force.
+
 Persistent state is kept below `DSH_HOME/user-scope/` in private JSON files.
 Writes use the official atomic-write and file-lock SDKs. Unknown newer schema
 versions fail closed and are never rewritten by this package.

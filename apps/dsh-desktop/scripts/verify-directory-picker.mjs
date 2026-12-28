@@ -12,7 +12,7 @@ import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { verifyLocalPanelControls, waitForNativeSidebarCollapsed } from './panel-layout-fixture.mjs'
-import { rpc } from './runtime-rpc-fixture.mjs'
+import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packagedExecutable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -152,15 +152,22 @@ try {
   if (startedCollapsed) await expandLeftSidebar.click()
   await collapseLeftSidebar.waitFor({ state: 'visible' })
   const scope = page.locator('button[data-dsh-project-scope]')
-  assert.equal(await scope.count(), 0, 'a short project list needs no extra action')
   const group = '[data-sidebar-list-area] [role="treeitem"][data-row-key^="workspace:"]'
-  const initial = await page.locator(group).count()
+  const rows = page.locator(group)
+  // On first use the sidebar shell can mount before the default workspace.
+  await rows.first().waitFor({ state: 'visible', timeout: runtimeReadyTimeoutMs })
+  assert.equal(await scope.count(), 0, 'a short project list needs no extra action')
+  const rowKeys = () => rows.evaluateAll(items => items.map(item => item.dataset.rowKey).sort())
+  const expected = await rowKeys()
+  const initial = expected.length
+  assert.equal(initial, 1, 'a fresh profile must have its default workspace')
   for (let index = 0; index < 7; index++) {
     const path = resolve(temporary, 'recent-fixture-' + index)
     await mkdir(path)
-    await rpc(page, 'workspace/create', { path })
+    expected.push('workspace:' + await createFixtureWorkspace(page, path))
   }
-  await page.locator(group).nth(initial + 6).waitFor({ state: 'attached' })
+  await rows.nth(initial + 6).waitFor({ state: 'attached' })
+  assert.deepEqual(await rowKeys(), expected.sort(), 'each registered workspace must appear exactly once')
   await scope.waitFor({ state: 'visible' })
   assert.equal(await page.locator(group + ':visible').count(), 5)
   const older = await page.locator('[data-dsh-project-folded] [data-row-key^="workspace:"]')

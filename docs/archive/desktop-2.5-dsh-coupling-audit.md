@@ -4,7 +4,7 @@ Authoritative Desktop version: 9.0.0.
 
 Stable DSH package version: 0.4.0-alpha.1.
 
-Lockfile SHA-256: `4974bc9e851c4aa81b3d64e7f60572de87744ca330039fb8b91b97bd94b7ef0b`.
+Lockfile SHA-256: `e9797b7a8abbf11ae686d28a68b7ca3a6f3f3f63a438b2cb587e05fd31061139`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -14,7 +14,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 498 |
+| public-stable | 500 |
 | public-experimental | 234 |
 | compatibility-patch | 148 |
 | private-high-risk | 1 |
@@ -744,10 +744,12 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 1 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-user-scope/src/index.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-user-scope/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-user-scope/src/index.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
 | packages/dsh-user-scope/src/store.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
 | packages/dsh-user-scope/src/store.ts | 1 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
+| packages/dsh-user-scope/tests/lifecycle.spec.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-user-scope/tests/lifecycle.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | packages/dsh-user-scope/tests/lifecycle.spec.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
 | packages/dsh-utility-kit/src/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-attachment | yes | public-stable | yes |
@@ -1093,7 +1095,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 27 | profileDir |
 | profile-home | apps/dsh-desktop/src/extensions/plugin-compatibility.mjs | 4 | profileDir |
 | profile-home | apps/dsh-desktop/src/extensions/plugin-staging.mjs | 24 | profileDir |
-| profile-home | apps/dsh-desktop/src/extensions/plugins.mjs | 85 | profileDir |
+| profile-home | apps/dsh-desktop/src/extensions/plugins.mjs | 86 | profileDir |
 | profile-home | apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs | 5 | profileDir |
 | profile-home | apps/dsh-desktop/src/legacy-credential-compat.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/legacy-credential-compat.mjs | 1 | DSH_PROFILE |
@@ -1160,7 +1162,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/migration-runtime-environment.test.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/packaged-direct-start-matrix.test.mjs | 3 | profileDir |
 | profile-home | apps/dsh-desktop/test/plugin-compatibility.test.mjs | 3 | profileDir |
-| profile-home | apps/dsh-desktop/test/plugin-manager-staging.test.mjs | 87 | profileDir |
+| profile-home | apps/dsh-desktop/test/plugin-manager-staging.test.mjs | 91 | profileDir |
 | profile-home | apps/dsh-desktop/test/plugin-recovery.test.mjs | 4 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/plugin-recovery.test.mjs | 195 | profileDir |
 | profile-home | apps/dsh-desktop/test/plugin-staging.test.mjs | 2 | ensureDesktopProfile |

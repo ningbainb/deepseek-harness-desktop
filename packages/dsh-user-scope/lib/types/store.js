@@ -88,7 +88,7 @@ export class UserScopeStore {
                 this.throwParseFailure(this.ownershipFilename, parsed);
             await this.writeJson(this.ownershipFilename, parsed.value);
             return parsed.value;
-        });
+        }, { waitMs: this.lockWaitMs });
     }
     async ensureRoot() {
         await mkdir(this.rootDir, { recursive: true, mode: USER_SCOPE_DIR_MODE });

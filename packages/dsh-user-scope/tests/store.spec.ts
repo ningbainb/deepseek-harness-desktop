@@ -84,6 +84,20 @@ describe('UserScopeStore', () => {
     }
   })
 
+  it('uses the configured wait when an ownership update outlasts the SDK default lock wait', async () => {
+    const store = new UserScopeStore({ rootDir: root, lockWaitMs: 4_000 })
+    const lock = store.ownershipFilename + '.lock'
+    await writeFile(lock, String(process.pid), 'utf8')
+    const release = setTimeout(() => { void rm(lock, { force: true }) }, 2_300)
+    try {
+      const snapshot = emptyOwnershipSnapshot(local)
+      await expect(store.updateOwnership(() => snapshot)).resolves.toEqual(snapshot)
+      expect(await store.loadOwnership()).toEqual(snapshot)
+    } finally {
+      clearTimeout(release)
+    }
+  })
+
   it('does not overwrite an unknown newer schema', async () => {
     const store = new UserScopeStore({ rootDir: root })
     const future = JSON.stringify({ version: 2, principals: [], devices: [], grants: [], sessions: [] })

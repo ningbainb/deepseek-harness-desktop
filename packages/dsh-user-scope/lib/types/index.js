@@ -262,9 +262,8 @@ export class UserScopeService extends Service {
  * route registers them with its checked workspace after the Host call.
  */
 function registerLiveSession(service, session, workspaceRegistry) {
-    const scope = service.currentScope() ?? service.desktopScope();
-    if (scope === undefined)
-        return;
+    // registerSession resolves the default local principal after boot completes.
+    const scope = service.currentScope();
     let workspaceId;
     try {
         workspaceId = workspaceRegistry.list()
@@ -275,28 +274,38 @@ function registerLiveSession(service, session, workspaceRegistry) {
         // session. Local registration can still be attempted and will fail
         // closed if user-scope storage is unavailable.
     }
-    if (scope.source === 'remote' && workspaceId === undefined)
+    if (scope?.source === 'remote' && workspaceId === undefined)
         return;
-    void service.registerSession({
+    return service.registerSession({
         sessionId: String(session.id),
         ...(workspaceId === undefined ? {} : { workspaceId }),
-        createdByPrincipalId: scope.principalId,
+        createdByPrincipalId: scope?.principalId,
         createdAt: session.header.createdAt,
     }).catch(() => {
-        // Lifecycle observers are non-blocking. The authoritative route checks
-        // the persisted registry before returning any remote resource.
+        // A storage fault or ownership collision leaves the registry unchanged.
     });
 }
 /** Cordis plugin entry; the service registration is intentionally host-only. */
 export function apply(ctx, config = {}) {
     const service = new UserScopeService(ctx, config);
-    ctx.on('session/created', (session) => {
-        registerLiveSession(service, session, ctx.workspaceRegistry);
-    });
-    // Recover ownership for sessions that were already live when this plugin
-    // mounted. Persisted ownership remains authoritative on restart; a
-    // collision is rejected by UserScopeRegistry rather than reassigned.
-    for (const session of ctx.sessions.list()) {
-        registerLiveSession(service, session, ctx.workspaceRegistry);
+    const pending = new Map();
+    function track(session) {
+        const write = registerLiveSession(service, session, ctx.workspaceRegistry);
+        if (!write)
+            return;
+        pending.set(session.id, write);
+        void write.then(() => {
+            if (pending.get(session.id) === write)
+                pending.delete(session.id);
+        });
     }
+    ctx.on('session/created', track);
+    // The SDK captures tools before agent/pre-step. Only this agent needs
+    // to wait for its own session, and failed writes never grant access.
+    ctx.on('agent/created', async ({ agent }) => {
+        await pending.get(agent.session.id);
+        return undefined;
+    });
+    for (const session of ctx.sessions.list())
+        track(session);
 }

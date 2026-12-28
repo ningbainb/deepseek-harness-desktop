@@ -8,9 +8,9 @@ import { PLUGIN_OPTIONS_FIXTURE, preparePluginOptionsArchive, verifyPluginOption
 
 test('plugin configuration verification pins a public NPM version and its immutable archive integrity', () => {
   assert.equal(PLUGIN_OPTIONS_FIXTURE.name, 'dsh-free-search')
-  assert.equal(PLUGIN_OPTIONS_FIXTURE.version, '1.2.2')
-  assert.equal(PLUGIN_OPTIONS_FIXTURE.tarball, 'https://registry.npmjs.org/dsh-free-search/-/dsh-free-search-1.2.2.tgz')
-  assert.equal(PLUGIN_OPTIONS_FIXTURE.integrity, 'sha512-/qo6B3BLQVJlkPAAUz0THU51WGmZgUrbTEWPLCcWpL4yfkuj7yS3dYG4W/oJaayoXwaZIIbhIwOQzS6kAJ45jg==')
+  assert.equal(PLUGIN_OPTIONS_FIXTURE.version, '1.6.9')
+  assert.equal(PLUGIN_OPTIONS_FIXTURE.tarball, 'https://registry.npmjs.org/dsh-free-search/-/dsh-free-search-1.6.9.tgz')
+  assert.equal(PLUGIN_OPTIONS_FIXTURE.integrity, 'sha512-f4JIfA/lxTmZvp5NmZ2bpXvcN8yoLzvdqyxWwrcooQYGZH7psQJHXdiRbfPJhfl4oJd1sMcnO6drc1xcEO2GAA==')
   assert.ok(Object.isFrozen(PLUGIN_OPTIONS_FIXTURE))
 })
 

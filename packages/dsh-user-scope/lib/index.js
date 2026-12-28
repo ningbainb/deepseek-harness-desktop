@@ -512,7 +512,7 @@ var UserScopeStore = class {
 			if (!parsed.ok) this.throwParseFailure(this.ownershipFilename, parsed);
 			await this.writeJson(this.ownershipFilename, parsed.value);
 			return parsed.value;
-		});
+		}, { waitMs: this.lockWaitMs });
 	}
 	async ensureRoot() {
 		await mkdir(this.rootDir, {
@@ -854,27 +854,36 @@ var UserScopeService = class extends Service {
 * route registers them with its checked workspace after the Host call.
 */
 function registerLiveSession(service, session, workspaceRegistry) {
-	const scope = service.currentScope() ?? service.desktopScope();
-	if (scope === void 0) return;
+	const scope = service.currentScope();
 	let workspaceId;
 	try {
 		workspaceId = workspaceRegistry.list().find((workspace) => workspace.sessionIds.some((sessionId) => String(sessionId) === String(session.id)))?.id;
 	} catch {}
-	if (scope.source === "remote" && workspaceId === void 0) return;
-	service.registerSession({
+	if (scope?.source === "remote" && workspaceId === void 0) return;
+	return service.registerSession({
 		sessionId: String(session.id),
 		...workspaceId === void 0 ? {} : { workspaceId },
-		createdByPrincipalId: scope.principalId,
+		createdByPrincipalId: scope?.principalId,
 		createdAt: session.header.createdAt
 	}).catch(() => {});
 }
 /** Cordis plugin entry; the service registration is intentionally host-only. */
 function apply(ctx, config = {}) {
 	const service = new UserScopeService(ctx, config);
-	ctx.on("session/created", (session) => {
-		registerLiveSession(service, session, ctx.workspaceRegistry);
+	const pending = /* @__PURE__ */ new Map();
+	function track(session) {
+		const write = registerLiveSession(service, session, ctx.workspaceRegistry);
+		if (!write) return;
+		pending.set(session.id, write);
+		write.then(() => {
+			if (pending.get(session.id) === write) pending.delete(session.id);
+		});
+	}
+	ctx.on("session/created", track);
+	ctx.on("agent/created", async ({ agent }) => {
+		await pending.get(agent.session.id);
 	});
-	for (const session of ctx.sessions.list()) registerLiveSession(service, session, ctx.workspaceRegistry);
+	for (const session of ctx.sessions.list()) track(session);
 }
 //#endregion
 export { CorruptUserScopeError, OPAQUE_ID_PATTERN, USER_SCOPE_DIR_MODE, USER_SCOPE_FILE_MODE, UnsupportedSchemaVersionError, UserScopeRegistry, UserScopeRequestContext, UserScopeService, UserScopeStore, UserScopeStoreError, UserScopeUnavailableError, apply, asDeviceId, asPrincipalId, asSessionId, asWorkspaceId, decideAccess, inject, name, requireDeviceId, requirePrincipalId, requireSessionId, requireWorkspaceId };

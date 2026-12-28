@@ -5,6 +5,7 @@ import { join, sep } from 'node:path'
 import test from 'node:test'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
+import { evaluatePluginCompatibility } from '../src/skill-market-sdk-adapter.mjs'
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { createHostCompatibility } from '../src/extensions/plugin-compatibility.mjs'
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
@@ -330,6 +331,48 @@ test('plugin removal is fully resolved in staging before activation', async () =
   } finally {
     if (value) await rm(value.root, { recursive: true, force: true })
   }
+})
+
+test('a bundle the kernel would skip cannot be reported as enabled', async t => {
+  const name = 'dsh-free-search'
+  const legacy = { ...candidate(name, '1.2.2'), engines: { dsh: '>=0.2.1-rc.2 <0.4.0-0' } }
+  const value = await fixture({
+    registry: { fetchManifest: async () => legacy },
+    runner: async ({ args, profileDir }) => {
+      if (args[0] === 'add') await materializePackage(profileDir, legacy)
+    },
+  })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const spec = name + '@' + legacy.version
+  const descriptor = await resolveExternalPluginSource(spec)
+  const manifest = join(value.profileDir, 'package.json')
+  const original = await readFile(manifest, 'utf8')
+  const incompatible = { code: 'PLUGIN_RUNTIME_INCOMPATIBLE', message: /dsh-free-search.*1\.2\.2.*内核/u }
+  await assert.rejects(value.manager.prepareFullAccessExternal(descriptor), incompatible)
+  await assert.rejects(value.manager.prepare(spec, { allowIncompatible: true }), incompatible)
+  assert.equal(await readFile(manifest, 'utf8'), original)
+  assert.equal((await value.stagingManager.list()).length, 0)
+
+  const disabled = await value.manager.prepareFullAccessExternal(descriptor, { enabled: false })
+  const transaction = await value.manager.applyPreparedFullAccessExternal(disabled)
+  await transaction.validateActivated()
+  await transaction.markRuntimeStarting()
+  await transaction.markRuntimeHealthy()
+  await transaction.commit()
+  const saved = await readFile(manifest, 'utf8')
+  assert.ok(!JSON.parse(saved).dsh.profile.bundles.includes(name))
+  await assert.rejects(value.manager.setEnabled(name, true), incompatible)
+  assert.equal(await readFile(manifest, 'utf8'), saved)
+
+  // Only an existing exact SDK exemption for this profile permits activation.
+  const runtime = evaluatePluginCompatibility(legacy).runtimeVersion
+  const policy = join(value.profileDir, 'compatibility.json')
+  await writeFile(policy, JSON.stringify({ [name + '@1.2.1']: [runtime] }))
+  await assert.rejects(value.manager.setEnabled(name, true), incompatible)
+  await writeFile(policy, JSON.stringify({ [spec]: [runtime] }))
+  const admitted = await value.manager.setEnabled(name, true)
+  assert.equal(admitted.result.enabled, true)
+  await admitted.rollback()
 })
 
 test('full-access local plugins materialize and validate in staging before Runtime downtime', async () => {

@@ -9,6 +9,9 @@
 服务直接监听官方 `SessionStore` 的公开生命周期，并从公开的
 `WorkspaceRegistry` 投影恢复已有会话归属；memory 插件不再承担权限登记职责。
 
+助手启动时会等待当前会话完成归属登记，再读取首次可用工具。恢复会话时使用已保存的本地身份。
+登记失败或归属冲突时，原有权限保持不变。
+
 持久化数据位于 `DSH_HOME/user-scope/` 下的私有 JSON 文件中，写入统一使用
 官方 atomic-write 与文件锁 SDK。遇到未知的新 schema 版本时会 fail closed，
 不会用旧版本覆盖新文件。

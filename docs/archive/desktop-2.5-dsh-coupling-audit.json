@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "desktopVersion": "9.0.0",
   "upstreamVersion": "0.4.0-alpha.1",
-  "lockfileSha256": "4974bc9e851c4aa81b3d64e7f60572de87744ca330039fb8b91b97bd94b7ef0b",
+  "lockfileSha256": "e9797b7a8abbf11ae686d28a68b7ca3a6f3f3f63a438b2cb587e05fd31061139",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -6554,6 +6554,15 @@
     {
       "path": "packages/dsh-user-scope/src/index.ts",
       "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-user-scope/src/index.ts",
+      "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
       "typeOnly": true,
       "count": 1,
@@ -6583,6 +6592,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-home-paths",
       "typeOnly": false,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-user-scope/tests/lifecycle.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "typeOnly": true,
       "count": 1,
       "classification": "public-stable",
       "controlled": false
@@ -9038,7 +9056,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/plugins.mjs",
       "operation": "profileDir",
-      "count": 85
+      "count": 86
     },
     {
       "category": "profile-home",
@@ -9440,7 +9458,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/plugin-manager-staging.test.mjs",
       "operation": "profileDir",
-      "count": 87
+      "count": 91
     },
     {
       "category": "profile-home",
