@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentModel, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -5,6 +6,10 @@ import { createScheduledSessionFixture, replayScheduledSessionFixture, type Sess
 
 import { createDesktopTaskBoardHostScheduleRunner, sampleMachineCpuBusyRatio, type DesktopTaskBoardHostScheduleRunnerOptions } from '../src/background-scheduler-runner.ts'
 import { createQueueRecoveryScheduler } from '../src/recovery.ts'
+
+// The scheduler requires a native absolute path before accepting the workspace.
+const projectRoot = resolve('workspace')
+const routinesRoot = resolve('routines')
 
 const input = {
   task: { prompt: 'Summarize the current workspace.' },
@@ -28,7 +33,7 @@ function fixture({
   migrationRequired = false,
   persistenceError = undefined as Error | undefined,
   persistedPrompt = false,
-  persistedCwd = 'C:\\workspace',
+  persistedCwd = projectRoot,
   replayedEvents = undefined as readonly SessionEvent[] | undefined,
   laterTurn = false,
   blankHistory = false,
@@ -156,7 +161,7 @@ function fixture({
     } as never),
     workspaceRegistry: {
       get: () => workspace
-        ? { path: 'C:\\workspace', status: async () => workspaceStatus }
+        ? { path: projectRoot, status: async () => workspaceStatus }
         : undefined,
     } as never,
     personalWorkspace,
@@ -270,17 +275,17 @@ describe('Desktop Task Board Host scheduler runner', () => {
 
   it('runs opted-in personal routines in the per-owner workspace without a project', async () => {
     const { calls, runner } = fixture({ personalWorkspace: async (owner?: string) => owner === 'local-owner'
-      ? { id: 'routine-workspace', path: 'C:\\routines' } : undefined })
+      ? { id: 'routine-workspace', path: routinesRoot } : undefined })
     const task = { prompt: input.task.prompt, personalRoutineOwner: 'local-owner' }
     expect(await runner.canOwnTask({ task })).toBe(true)
     expect(await runner.canOwnTask({ task: { ...task, personalRoutineOwner: 'another-owner' } })).toBe(false)
     expect(await runner.canOwnTask({ task, project: input.project })).toBe(false)
     expect(await runner.run({ ...input, project: undefined, task })).toMatchObject({ outcome: 'succeeded', workspaceId: 'routine-workspace' })
-    expect(calls.create).toEqual([expect.objectContaining({ meta: { cwd: 'C:\\routines' } })])
+    expect(calls.create).toEqual([expect.objectContaining({ meta: { cwd: routinesRoot } })])
   })
 
   it.each([false, true])('tracks a personal routine before submission and through disposal (resumed: %s)', async persisted => {
-    const personalWorkspace = async () => ({ id: 'routine-workspace', path: 'C:\\workspace' })
+    const personalWorkspace = async () => ({ id: 'routine-workspace', path: projectRoot })
     const release = vi.fn(() => {
       expect(calls.flush).toHaveLength(1)
       expect(calls.dispose).toHaveLength(1)
@@ -299,7 +304,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('blocks personal routine submission when accounting is unavailable and keeps project runs independent', async () => {
-    const personalWorkspace = async () => ({ id: 'routine-workspace', path: 'C:\\routines' })
+    const personalWorkspace = async () => ({ id: 'routine-workspace', path: routinesRoot })
     const trackRoutineBudget = vi.fn(() => undefined)
     const { calls, runner } = fixture({ personalWorkspace, trackRoutineBudget })
     const task = { ...input.task, personalRoutineOwner: 'local-owner' }
@@ -317,7 +322,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   it('preserves the budget denial code when the SDK records a failed personal routine turn', async () => {
     const code = 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED'
     const { runner } = fixture({
-      personalWorkspace: async () => ({ id: 'routine-workspace', path: 'C:\\routines' }),
+      personalWorkspace: async () => ({ id: 'routine-workspace', path: routinesRoot }),
       trackRoutineBudget: () => () => {},
       reason: { kind: 'error', error: { code, message: 'Routine request allowance exhausted.' } },
     })
@@ -328,7 +333,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('rejects a personal routine with a ledger project even when no Project object resolves', async () => {
-    const { calls, runner } = fixture({ personalWorkspace: async () => ({ id: 'routine-workspace', path: 'C:\\routines' }) })
+    const { calls, runner } = fixture({ personalWorkspace: async () => ({ id: 'routine-workspace', path: routinesRoot }) })
     const task = { prompt: input.task.prompt, personalRoutineOwner: 'local-owner', projectId: 'removed-project' }
     const candidate = { ...input, project: undefined, task, run: { ...input.run, workspaceId: 'scheduled' } }
 
@@ -356,7 +361,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(calls.create).toHaveLength(1)
     expect(calls.create[0]).toMatchObject({
       sessionId: 'task-board-session-1',
-      meta: { cwd: 'C:\\workspace' },
+      meta: { cwd: projectRoot },
       agentOptions: { provider: 'deepseek', model: 'deepseek-chat' },
     })
     expect(calls.followup[0]).toMatchObject({
@@ -442,7 +447,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(await fromStored().runner.run(input)).toMatchObject({ outcome: 'succeeded', run: { finishedAt: completedAt } })
 
     for (const options of [
-      { replayedEvents: unresolved }, { persisted: false }, { migrationRequired: true }, { persistedCwd: 'C:\\other-workspace' },
+      { replayedEvents: unresolved }, { persisted: false }, { migrationRequired: true }, { persistedCwd: resolve('other-workspace') },
     ]) {
       const unavailable = fromStored(options)
       expect(await unavailable.runner.observeSettled!(input)).toBeUndefined()
@@ -451,7 +456,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('reconciles completed personal work without sending anything through a changed outbound policy', async () => {
-    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: projectRoot })
     const personal = { ...input, task: { ...input.task, personalRoutineOwner: 'owner-1' }, project: undefined }
     const initial = fixture({ personalWorkspace })
     await initial.runner.run(personal)
@@ -480,7 +485,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('sets the approved personal routine title before submitting the model prompt', async () => {
-    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: projectRoot })
     const { calls, runner } = fixture({ personalWorkspace })
     const personalTask = { ...input.task, personalRoutineOwner: 'owner-1', title: 'Morning summary' }
 
@@ -490,7 +495,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('keeps a title already recorded for the stored personal routine session', async () => {
-    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: projectRoot })
     const { calls, runner } = fixture({ personalWorkspace, persisted: true, blankHistory: true, existingTitle: 'User rename' })
     const personalTask = { ...input.task, personalRoutineOwner: 'owner-1', title: 'Morning summary' }
 
@@ -501,7 +506,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('still runs an approved personal routine if its optional title cannot be saved', async () => {
-    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: projectRoot })
     const { calls, runner } = fixture({ personalWorkspace, titleError: new Error('title service unavailable') })
     const personalTask = { ...input.task, personalRoutineOwner: 'owner-1', title: 'Morning summary' }
 
@@ -585,7 +590,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     const session = createScheduledSessionFixture()
     if (queued) session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
     const resumed = fixture({
-      persisted: true, persistedCwd: 'C:\\old-workspace', replayedEvents: session.snapshotEvents(),
+      persisted: true, persistedCwd: resolve('old-workspace'), replayedEvents: session.snapshotEvents(),
       queuedMessages: queued ? [message] : [], recoverOnResume: true,
     })
     expect(await resumed.runner.run(input)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/original workspace/u) })
@@ -593,7 +598,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('checks the queued personal prompt before the general idle recovery can send it', async () => {
-    const personalWorkspace = async () => ({ id: 'routine-workspace', path: 'C:\\routines' })
+    const personalWorkspace = async () => ({ id: 'routine-workspace', path: routinesRoot })
     const task = { ...input.task, personalRoutineOwner: 'local-owner' }
     const routine = { ...input, task, project: undefined, run: { ...input.run, workspaceId: 'scheduled' } }
     const initial = fixture({ personalWorkspace })
@@ -602,7 +607,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     const session = createScheduledSessionFixture()
     session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
     const resumed = fixture({
-      persisted: true, persistedCwd: 'C:\\routines', replayedEvents: session.snapshotEvents(),
+      persisted: true, persistedCwd: routinesRoot, replayedEvents: session.snapshotEvents(),
       queuedMessages: [message], recoverOnResume: true, personalWorkspace,
       preparePersonalPrompt: (_selection, prompt) => prompt === task.prompt ? undefined : prompt,
     })
@@ -612,7 +617,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('settles a completed historical attempt in its original workspace without reopening the queue', async () => {
-    const { calls, runner } = fixture({ persisted: true, persistedPrompt: true, persistedCwd: 'C:\\old-workspace' })
+    const { calls, runner } = fixture({ persisted: true, persistedPrompt: true, persistedCwd: resolve('old-workspace') })
     const project = { ...input.project, workspaceId: 'new-workspace' }
     expect(await runner.run({ ...input, project })).toMatchObject({
       outcome: 'succeeded', workspaceId: input.run.workspaceId,
@@ -682,7 +687,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
       sessions: { flush: async () => true } as never,
       sessionPersistence: { stat: async () => undefined } as never,
       sessionQuery: { readSession: async () => ({ session: { id: 'x' }, inheritedEventCount: 0, events: [] }) } as never,
-      workspaceRegistry: { get: () => ({ path: 'C:\\workspace', status: async () => 'ok' }) } as never,
+      workspaceRegistry: { get: () => ({ path: projectRoot, status: async () => 'ok' }) } as never,
     })
     expect(await restricted.canOwnTask({ task: input.task, project: input.project })).toBe(false)
     const result = await restricted.run(input)
