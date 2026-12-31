@@ -1,0 +1,40 @@
+name: Verify public desktop downloads
+
+on:
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Installed stable version to check for an in-app update
+        required: true
+        default: '9.0.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  public-update:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ningbainb/deepseek-harness-desktop'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Read the public release inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" > "$env:RUNNER_TEMP/latest-release.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compare public bytes and run the installed updater
+        env:
+          DSH_DESKTOP_PREVIOUS_RELEASE_VERSION: ${{ inputs.previous }}
+        run: node apps/dsh-desktop/scripts/verify-public-update.mjs
