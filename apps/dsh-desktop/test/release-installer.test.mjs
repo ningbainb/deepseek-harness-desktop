@@ -113,7 +113,7 @@ async function uninstallFixture(context) {
   const sentinel = join(fixture.root, 'user-data-sentinel.json')
   const userDataBytes = Buffer.from('user-data-sentinel')
   await writeFile(sentinel, userDataBytes)
-  return { ...fixture, installDirectory, paths, settings, session: join(fixture.dshHome, session.path), sentinel, userDataBytes }
+  return { ...fixture, hasRegistration: async () => false, installDirectory, paths, settings, session: join(fixture.dshHome, session.path), sentinel, userDataBytes }
 }
 
 test('uninstall acceptance waits for detached cleanup of the full application payload', async context => {
@@ -136,6 +136,42 @@ test('uninstall acceptance waits for detached cleanup of the full application pa
   } finally {
     await cleanup
   }
+})
+
+test('uninstall waits for a delete-pending archive and registration cleanup after the files disappear', async context => {
+  const fixture = await uninstallFixture(context)
+  const stat = fsPromises.lstat
+  let locked = true
+  const probe = context.mock.method(fsPromises, 'lstat', async (file, ...args) => {
+    if (file === fixture.paths[1] && locked) {
+      locked = false
+      throw Object.assign(new Error('delete pending'), { code: 'EPERM' })
+    }
+    return stat(file, ...args)
+  })
+  syncBuiltinESMExports()
+  let checks = 0
+  try {
+    const result = await installerAcceptance.verifyInstallerUninstall({
+      ...fixture, timeoutMs: 2_000, pollingMs: 2,
+      runUninstaller: () => Promise.all(fixture.paths.map(file => rm(file))),
+      hasRegistration: async () => ++checks === 1,
+    })
+    assert.equal(locked, false)
+    assert.equal(result.removedFiles, 3)
+    assert.ok(checks >= 2, 'the next installer must not start while NSIS is clearing registration')
+  } finally {
+    probe.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('uninstall rejects residual registration even with the whole payload removed', async context => {
+  const fixture = await uninstallFixture(context)
+  await assert.rejects(installerAcceptance.verifyInstallerUninstall({
+    ...fixture, timeoutMs: 0, hasRegistration: async () => true,
+    runUninstaller: () => Promise.all(fixture.paths.map(file => rm(file))),
+  }), /registration remains/iu)
 })
 
 test('uninstall acceptance rejects residual payload after the desktop executable is removed', async context => {

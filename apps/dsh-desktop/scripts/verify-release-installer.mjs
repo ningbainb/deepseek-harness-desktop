@@ -11,6 +11,7 @@ import { zstdCompressSync } from 'node:zlib'
 import { parseDocument } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
 import { isExactStableDesktopVersion } from '../../../website/desktop-release-version.mjs'
+import { DESKTOP_DISTRIBUTION_IDENTITY } from '../src/distribution-identity.mjs'
 import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
 import { parseReleaseChecksumRow } from '../src/release-checksum-rows.mjs'
 import { readReleaseFileDigests } from '../src/release-file-digests.mjs'
@@ -138,7 +139,25 @@ function installedApplicationPaths(directory) {
   }
 }
 
+async function hasSetupRegistration() {
+  // Setup is per-user. NSIS deletes both keys after removing the installed files.
+  const { installerGuid } = DESKTOP_DISTRIBUTION_IDENTITY
+  const paths = [
+    'HKCU:\\Software\\' + installerGuid,
+    'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\' + installerGuid,
+  ]
+  const { stdout } = await promisify(execFile)('powershell.exe', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+    "$ErrorActionPreference = 'Stop'; Test-Path -LiteralPath " + paths.map(path => "'" + path + "'").join(','),
+  ], { windowsHide: true, timeout: 15_000 })
+  const present = stdout.trim().split(/\s+/u)
+  assert.equal(present.length, paths.length)
+  assert.ok(present.every(value => value === 'True' || value === 'False'))
+  return present.includes('True')
+}
+
 export async function verifyInstallerUninstall({ dshHome, installDirectory, sentinel, userDataBytes, runUninstaller,
+  hasRegistration = hasSetupRegistration,
   timeoutMs = 90_000, pollingMs = 250 }) {
   const payload = Object.values(installedApplicationPaths(installDirectory))
   await Promise.all(payload.map(path => access(path)))
@@ -150,11 +169,18 @@ export async function verifyInstallerUninstall({ dshHome, installDirectory, sent
   for (;;) {
     const remaining = (await Promise.all(payload.map(async path => {
       try { await lstat(path); return relative(installDirectory, path) }
-      catch (error) { if (error.code !== 'ENOENT') throw error; return undefined }
+      catch (error) {
+        if (error.code === 'ENOENT') return undefined
+        // A delete-pending file can reject even lstat. Only ENOENT proves removal.
+        if (['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) return relative(installDirectory, path) + ' (' + error.code + ')'
+        throw error
+      }
     }))).filter(path => path !== undefined)
-    if (remaining.length === 0) break
+    if (remaining.length === 0 && !await hasRegistration()) break
     const timeLeft = deadline - performance.now()
-    assert.ok(timeLeft > 0, `Installed application payload remains after uninstall: ${remaining.join(', ')}`)
+    assert.ok(timeLeft > 0, remaining.length
+      ? 'Installed application payload remains after uninstall: ' + remaining.join(', ')
+      : 'Setup registration remains after uninstall')
     await delay(Math.min(pollingMs, timeLeft))
   }
   await assertHomeFilesPreserved(before, 'Uninstall must preserve current Home bytes')

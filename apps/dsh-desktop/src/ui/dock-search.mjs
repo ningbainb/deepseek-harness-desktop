@@ -3,7 +3,7 @@ export const dockSearchEntries = Object.freeze([
   ['社区工作包', 'Community work packs', '工作包 场景工作包 开发者 办公 学习研究 内容创作 发布前变更审阅 费用明细核对 来源证据笔记 可发布内容审稿 操作剧本 小应用 模板 场景', 'work-packs-tab'],
   ['本机成长中心', 'Local growth center', '成长 成长中心 本机成长概览 成长报告 复盘 记忆复盘 任务复盘 技能草案 30天 趋势 失败归因', 'personal-prompt-tab', 'personal-prompt', undefined, 'growth-center'],
   ['皮肤与壁纸', 'Skins and wallpaper', '外观 试穿 配色 背景 Wallpaper 主题 15套皮肤 赛博 二次元', 'skins-page-tab'],
-  ['模型与能力', 'Models and capabilities', '模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 聚合中转 Model Relay Claude GPT Gemini DeepSeek 一键接入 一键登录 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
+  ['模型与能力', 'Models and capabilities', '模型设置 模型与登录 模型配置 Model settings Models and sign-in 模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 聚合中转 Model Relay Claude GPT Gemini DeepSeek 一键接入 一键登录 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
   ['用量与余额', 'Usage and balance', '统计 token 额度 套餐 费用 供应商 缓存命中 消费 省流 对话缓存 重复操作防护 死循环 效率 委派费用', 'usage-tab'],
   ['会话管理', 'Conversation management', '聊天历史 搜索 归档 恢复 清理 检查点 导出 回放', 'sessions-tab'],
   ['共享浏览器', 'Shared browser', '独立组件 下载 取消 重试 浏览器权限 网页抓取', 'shared-browser-tab'],

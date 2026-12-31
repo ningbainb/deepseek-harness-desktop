@@ -1427,6 +1427,8 @@ async function verifyWorkspaceNavigation(relaunch) {
   } finally { page.off('request', record) }
 
   dialog = await open()
+  await dialog.getByRole('searchbox').fill('模型设置')
+  await dialog.locator('[data-dsh-quick-result="feature"]').filter({ hasText: '模型与能力' }).waitFor({ timeout })
   await dialog.getByRole('searchbox').fill('插件设置')
   const feature = dialog.locator('[data-dsh-quick-result="feature"]').filter({ hasText: '插件设置' })
   await feature.waitFor({ timeout })

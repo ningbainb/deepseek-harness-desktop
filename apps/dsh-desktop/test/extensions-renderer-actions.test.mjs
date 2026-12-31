@@ -688,7 +688,7 @@ test('feature search hides every navigation and restores only the primary plus s
   context.dockSearchEntries = dockSearchEntries
   vm.runInContext(section('const searchEntries =', "nativePluginGrid?.addEventListener('click'"), context)
   const search = document.querySelector('#dock-search')
-  for (const query of ['bai', '聚合中转', '连接聚合中转', '中转站', 'Claude', 'Model Relay']) {
+  for (const query of ['模型设置', '模型与登录', 'Model settings', 'bai', '聚合中转', '连接聚合中转', '中转站', 'Claude', 'Model Relay']) {
     search.value = query
     search.dispatchEvent(new dom.window.Event('input'))
     const first = document.querySelector('#dock-search-items button span')
