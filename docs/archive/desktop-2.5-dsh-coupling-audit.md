@@ -1046,6 +1046,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-profile-migration.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-profile-migration.mjs | 11 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-proxy-routing.mjs | 1 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-public-update.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-region-screenshot.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 1 | DSH_HOME |
