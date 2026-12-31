@@ -10,18 +10,18 @@
     "clientSlotScan": "scripts/audit-dsh-coupling.mjs"
   },
   "desktop": {
-    "version": "9.0.0",
-    "rootVersion": "9.0.0",
+    "version": "9.1.0",
+    "rootVersion": "9.1.0",
     "nodeEngine": "^24.22.3 || >=26.13.1",
     "packageManager": "pnpm@11.22.0"
   },
   "runtime": {
     "packageName": "@deepseek-ai/dsh",
-    "version": "0.4.0-alpha.1",
-    "integrity": "sha512-eKYEVAZzrTwGUa2dxWD6Gwc3jWJPj0zrnuyYVIjfkUFg+Cb6dxSsrHDDGhFjTuOzq6ZK/Y/YB+ldmkU0mr+tjw==",
+    "version": "0.4.0-rc.2",
+    "integrity": "sha512-n5YMXGD3N7V6EtogLmrHo7zGZvLMU6NbLnDn5yFBEaZAyGocSGbWIiLa/Yr0mksP9BAbniGJtEMszHIwIQPNyg==",
     "files": {
-      "package.json": "6aea8b79374f6f795bc256f75e5538cc88f7d71fd2944c80ed5ba5160345c984",
-      "lib/bin.js": "9559b435616f1363a0766f87120c8b772c4a43950abf8ee40e81bbac7fa151d1"
+      "package.json": "d2265df79a667dcbc1a30f8ad529578636c6bd5a48b53c4d36254fda4cdbb0c5",
+      "lib/bin.js": "7f0c57bfbfc30cd2f939b9a41453a8f047c31d89fe35c4af1686300d1d161b81"
     },
     "bin": {
       "dsh": "lib/bin.js"
@@ -38,12 +38,12 @@
   },
   "lockfile": {
     "path": "pnpm-lock.yaml",
-    "sha256": "e9797b7a8abbf11ae686d28a68b7ca3a6f3f3f63a438b2cb587e05fd31061139"
+    "sha256": "99922d461514af5e690525fff23a44b5cfc1b423d0903a3fa51cd68a4b7d5ed4"
   },
   "provider": {
     "providerId": "dsh-cli-provider-v1",
     "supportStatus": "supported",
-    "upstreamVersion": "0.4.0-alpha.1",
+    "upstreamVersion": "0.4.0-rc.2",
     "capabilities": [
       {
         "id": "runtime.lifecycle",
@@ -89,7 +89,7 @@
   },
   "compatPatches": {
     "registry": "packages/dsh-desktop-compat/src/patch-registry.ts",
-    "sha256": "bd0d391c92733307d5c04161a73435be35412a0295aae59d2d8be70578ef1a39",
+    "sha256": "48e237b92c3420800dc16fc496a1909d149a89adea0c9e1513696392daac941e",
     "ids": [
       "cancellation-presentation",
       "cold-blank-session-checkpoint",

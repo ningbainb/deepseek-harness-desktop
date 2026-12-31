@@ -12,6 +12,7 @@ import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from '.
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { prepareSourceSkins } from './prepare-source-skins.mjs'
 import { selectSkinRegression, switchToRegressionSkin } from './skin-regression-fixture.mjs'
 
 const dir = await mkdtemp(join(tmpdir(), 'privacy-surface-'))
@@ -95,6 +96,7 @@ try {
   }))
   const cwd = resolve(import.meta.dirname, '..')
   const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
+  if (!executable) await prepareSourceSkins()
   app = await electron.launch({ executablePath: executable || electronPath, cwd, args: executable ? [] : [join(cwd,'src/main.mjs')], timeout: 240000,
     env: {...process.env, NODE_ENV: 'test', DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(dir,'agents'),
       DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_PRIVACY_FIXTURE_TOKEN: 'offline-test-provider'} })
@@ -265,33 +267,41 @@ try {
   assert.equal(missingHeader,403)
   const preview = panel.locator('details').filter({has:page.locator('summary').filter({hasText:/隐藏的变量键名|Hidden variable names/})})
   await preview.locator('summary').click()
-  await preview.getByRole('button',{name:/DSH_PRIVACY_FIXTURE_TOKEN/}).click()
+  async function saveSetting(control, group, field) {
+    const [response] = await Promise.all([page.waitForResponse(res =>
+      new URL(res.url()).pathname === '/api/dsh-privacy-shield/config' && res.request().method() === 'PUT'
+      && Object.hasOwn(res.request().postDataJSON()?.[group] ?? {}, field)), control.click()])
+    assert.equal(response.status(), 200)
+    await response.finished()
+    const value = response.request().postDataJSON()[group][field]
+    assert.deepEqual((await response.json()).effectivePolicy[group][field], value, group + '.' + field)
+    return value
+  }
+  const allowed = await saveSetting(preview.getByRole('button',{name:/DSH_PRIVACY_FIXTURE_TOKEN/}), 'environment', 'allowedEnvKeys')
+  assert.ok(allowed.includes('DSH_PRIVACY_FIXTURE_TOKEN'))
   await preview.getByRole('button',{name:/DSH_PRIVACY_FIXTURE_TOKEN/}).waitFor({state:'hidden'})
   assert.equal((await panel.innerText()).includes('offline-test-provider'),false)
   check('owner-only route and key-name-only allowlist action')
   const rule = panel.getByRole('switch',{name:/本机回环模型免打扰|Bypass checks for loopback models/})
-  async function toggle(control, expected) {
+  async function toggle(control, expected, group, field, stored = expected) {
     assert.equal(await control.isChecked(), !expected)
-    const [response] = await Promise.all([page.waitForResponse(res =>
-      new URL(res.url()).pathname === '/api/dsh-privacy-shield/config' && res.request().method() === 'PUT'), control.click()])
-    assert.equal(response.status(), 200)
-    await response.finished()
+    assert.equal(await saveSetting(control, group, field), stored)
     await page.waitForFunction(({ el, expected }) => (el.tagName === 'INPUT' ? el.checked : el.getAttribute('aria-checked') === 'true') === expected,
       {el:await control.elementHandle(), expected})
   }
-  await toggle(rule, false)
+  await toggle(rule, false, 'dlp', 'bypassForLoopbackModels')
   const proxy = panel.getByRole('switch',{name:/子进程代理域名白名单|Use an allowlist for the child process proxy/})
-  await toggle(proxy,true)
-  await toggle(proxy,false)
+  await toggle(proxy, true, 'network', 'subprocessProxyEnabled')
+  await toggle(proxy, false, 'network', 'subprocessProxyEnabled')
   await panel.getByRole('tab',{name:/实际出站域名|Outbound domains/}).click()
   check('proxy control, send policy and live outbound tab')
   const blocked = panel.getByRole('switch',{name:/禁止随模型请求上传 Session Log|Block Session Log uploads with model requests/})
-  await toggle(blocked,false)
+  await toggle(blocked, false, 'officialKernel', 'blockSessionLogUpload')
   const dialog = page.locator('[data-shortcut-modal="settings"]')
   await dialog.getByRole('button',{name:/^(通用|General)$/}).click()
   const official = dialog.getByRole('switch',{name:/上传 Session Log|Upload Session Log/})
   await page.waitForFunction(() => [...document.querySelectorAll('[role="switch"]')].some(e => /Session Log/.test(e.getAttribute('aria-label') || '') && e.getAttribute('aria-checked') === 'true'))
-  await toggle(official,false)
+  await toggle(official, false, 'officialKernel', 'blockSessionLogUpload', true)
   const language = dialog.getByRole('button',{name:/^(中文|English)$/})
   await language.click()
   await page.getByRole('menuitem',{name:'English',exact:true}).click()

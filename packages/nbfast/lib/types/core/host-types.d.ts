@@ -77,6 +77,10 @@ export interface WorkspacesServiceLike {
     list?: () => ReadonlyArray<WorkspaceEntryLike>;
 }
 export interface WorkingDirectoryServiceLike {
+    host?: (session: AgentSessionLike) => {
+        readonly id: string;
+        readonly cwd: string;
+    } | undefined;
     get?: (session: AgentSessionLike) => string;
     ensure: (agent: AgentLike, signal?: AbortSignal) => Promise<string>;
 }

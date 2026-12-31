@@ -170,6 +170,7 @@ import { RepairTransactionManager } from './repair-transaction.mjs'
 import { createRegisteredRepairChecks, RepairVerifier } from './repair-verifier.mjs'
 import { StartupRepairCoordinator } from './startup-repair-coordinator.mjs'
 import { formatStartupActivity } from './startup-activity.mjs'
+import { particleBootCss } from './ui/whale-particles.mjs'
 import { openWorkspaceFile } from './workspace-files.mjs'
 import { assertRuntimeIntegrity, resolveRuntimeCriticalFiles } from './runtime-integrity.mjs'
 import {
@@ -431,6 +432,31 @@ export function beginDesktopStartup({ loadShell, startRuntime, holdRuntime = fal
   const shellPromise = Promise.resolve().then(loadShell)
   const runtimePromise = holdRuntime ? undefined : Promise.resolve().then(startRuntime)
   return Object.freeze({ shellPromise, runtimePromise })
+}
+
+/** A hidden window can finish loading without delivering its first paint signal. */
+export function revealMainWindowOnStartup(window, canShow) {
+  const contents = window.webContents
+  const stopEvents = ['show', 'hide', 'minimize', 'closed']
+  let fallback
+  function cancel() {
+    clearTimeout(fallback)
+    contents.off('did-finish-load', loaded)
+    window.off('ready-to-show', reveal)
+    for (const event of stopEvents) window.off(event, cancel)
+  }
+  function reveal() {
+    if (!canShow() || window.isDestroyed() || window.isMinimized() || window.isVisible()) return cancel()
+    window.show()
+  }
+  function loaded() {
+    // Give the normal first paint priority. Never hold up runtime startup.
+    fallback = setTimeout(() => { cancel(); reveal() }, 1_000)
+    fallback.unref()
+  }
+  for (const event of stopEvents) window.once(event, cancel)
+  window.once('ready-to-show', reveal)
+  contents.once('did-finish-load', loaded)
 }
 
 /** Keep local startup-page navigations from cancelling one another. */
@@ -1105,6 +1131,7 @@ export async function startElectronApp(metadata) {
   mainWindow.on('show', resumeLaunch)
   mainWindow.on('restore', resumeLaunch)
   launchContents.on('dom-ready', publishLaunchVisibility)
+  const voyageEnabled = process.env.DSH_DESKTOP_STARTUP_ANIMATION === 'voyage'
   let approach, readyAt = 0
   launchContents.ipc.on('desktop:whale-approach', (event, frames) => {
     if (!readyAt || approach || performance.now() - readyAt > 850 ||
@@ -1126,6 +1153,10 @@ export async function startElectronApp(metadata) {
     return { frames: pass.frames, atlas, first: pass.first ?? 0 }
   })
   launchContents.on('did-navigate', (_event, url) => {
+    if (!voyageEnabled && activeOrigin && desktopRuntimeOrigin(url) === activeOrigin) {
+      void launchContents.insertCSS(particleBootCss()).catch(() => {})
+      return
+    }
     if (!approach || isStartupDocument(url)) return
     // Continue from the last visible pose. Time spent swapping documents is
     // not screen time and must not skip the turn or the near shoulder.
@@ -1135,6 +1166,9 @@ export async function startElectronApp(metadata) {
     capture: () => runtimePresentation.capture(),
     load: async (options) => {
       if (!mainWindow || mainWindow.isDestroyed()) return
+      if (voyageEnabled) {
+        options = { ...options, query: { ...options?.query, animation: 'voyage' } }
+      }
       await mainWindow.loadURL(desktopLocalSurfaceUrl(STARTUP_PATH, options))
     },
   })
@@ -1172,9 +1206,7 @@ export async function startElectronApp(metadata) {
       },
     })
   }
-  mainWindow.once('ready-to-show', () => {
-    if (!updateShutdownCoordinator.requested) mainWindow.show()
-  })
+  revealMainWindowOnStartup(mainWindow, () => !quitInProgress && !updateShutdownCoordinator.requested)
   mainWindow.on('closed', () => { mainWindow = undefined })
   await showDirectStartupState('preparing')
   if (communityHomeMigrationResult?.usable === false) {
@@ -2881,7 +2913,7 @@ export async function startElectronApp(metadata) {
     // The regular public status broadcast also reads plugin recovery state.
     // Signal actual readiness here so the final label can paint before commit.
     if (isStartupDocument(mainWindow.webContents.getURL())) {
-      readyAt = performance.now()
+      readyAt = voyageEnabled ? performance.now() : 0
       approach = undefined
       mainWindow.webContents.send('desktop:status', { state: 'ready', phase: 'ready' })
     }

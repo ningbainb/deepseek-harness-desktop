@@ -1,5 +1,4 @@
 import { useState, useSyncExternalStore } from 'react'
-import type {} from '@ningbainb/dsh-client-ui-model-preferences/client'
 import type { Context } from './settings-sdk-adapter.ts'
 import styles from './encrypted-sync.module.css'
 

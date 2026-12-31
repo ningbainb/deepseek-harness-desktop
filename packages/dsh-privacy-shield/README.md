@@ -17,6 +17,8 @@ The active desktop profile's local policy is stored under `<DSH_HOME>/privacy-sh
 
 By default, Desktop blocks optional Session Log uploads and preserves the content you send to the selected model. Text masking and sensitive file approvals are separate opt-ins. With prompt protection enabled, rules cover recognizable credentials, private keys, and credentialed connection strings. Generic entropy detection is optional. In confirmation mode, the Host masks history and tool results automatically. The current message can be approved for one send, and requests that cannot be fully masked still require explicit approval. Saved custom choices continue to apply.
 
+With sensitive file approvals enabled, ordinary local previews open directly. Protected files require approval for each read. A remote execution host resolves its own paths and symbolic links, so each preview or tool call accessing a file there needs one-time approval. The desktop never resolves that remote path against a local directory.
+
 The opt-in subprocess proxy requires a per-listener credential. It checks every resolved origin address, pins the connection to a verified address, and uses that address when tunneling through the Runtime's selected HTTP or HTTPS proxy. The original allowlist still controls explicit loopback literals.
 
 Side and BTW questions use the Host policy immediately before inference. It checks the question, visible session context and prior side messages. A flagged request in confirmation mode stays local. Edit the question or exclude earlier context, then retry. Reversible redaction uses short-lived placeholders. The existing configured loopback exemption also applies.

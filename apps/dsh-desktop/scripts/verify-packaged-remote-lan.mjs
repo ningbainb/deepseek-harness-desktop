@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 
 import { dismissKnownStartupNotices } from './dismiss-onboarding-fixture.mjs'
@@ -17,7 +19,8 @@ const appPath = resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
 // mode exercises the exact packaged remote authorization surface when the
 // official DSH runtime rejects all-interface binding; it never changes the
 // production Host configuration or bypasses that guard.
-const loopbackMode = process.argv.includes('--loopback')
+const source = process.argv.includes('--source')
+const loopbackMode = source || process.argv.includes('--loopback')
 const runtimeHost = loopbackMode ? '127.0.0.1' : '0.0.0.0'
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-packaged-remote-lan-'))
 const userData = join(temporary, 'user-data')
@@ -25,12 +28,24 @@ const dshHome = join(temporary, 'dsh-home')
 const workspaceAPath = join(temporary, 'workspace-a')
 const workspaceBPath = join(temporary, 'workspace-b')
 let app
+const model = 'mobile-fixture'
+const provider = createServer((req, res) => {
+  req.resume()
+  if (req.url === '/v1/models') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return res.end(JSON.stringify({ object: 'list', data: [{ id: model, object: 'model' }] }))
+  }
+  if (req.url !== '/v1/chat/completions') return res.writeHead(404).end()
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  const choices = [{ index: 0, delta: { role: 'assistant', content: 'Local reply' }, finish_reason: 'stop' }]
+  res.end('data: ' + JSON.stringify({ id: randomUUID(), object: 'chat.completion.chunk', model, choices }) + '\n\ndata: [DONE]\n\n')
+})
 
 async function launch() {
   await seedPrimaryRuntimePermissionForTest({ userData })
   const instance = await electron.launch({
-    executablePath: appPath,
-    args: ['--force-renderer-accessibility'],
+    executablePath: source ? electronPath : appPath,
+    args: [...(source ? [join(appDir, 'src/main.mjs')] : []), '--force-renderer-accessibility'],
     cwd: appDir,
     env: {
       ...process.env,
@@ -40,11 +55,8 @@ async function launch() {
       DSH_DESKTOP_REMOTE_HOST: runtimeHost,
       DSH_HOME: dshHome,
       DSH_AGENTS_HOME: join(userData, 'agents'),
-      // The isolated DSH Home intentionally has no user credentials. This
-      // placeholder satisfies the bounded startup availability check without
-      // exposing or charging a real account; the test never awaits a model
-      // response and only verifies the packaged remote authorization surface.
-      DEEPSEEK_API_KEY: 'desktop-e2e-invalid-placeholder',
+      DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
+      DSH_MOBILE_FIXTURE_KEY: 'offline-fixture',
     },
   })
   // Retain the handle before any readiness assertion so a failed startup
@@ -59,7 +71,9 @@ async function launch() {
   page.on('console', message => {
     if (message.type() !== 'error') return
     if (/style-src 'self'/u.test(message.text())) return
-    errors.push(`console:${message.text()}`)
+    const sourceUrl = message.location().url
+    const path = URL.canParse(sourceUrl) && /^https?:/.test(sourceUrl) ? new URL(sourceUrl).pathname : ''
+    errors.push(`console:${message.text()} ${path}`)
   })
   try {
     // Explicit Remote Gateway mode is HTTP even though the default local mode
@@ -90,6 +104,8 @@ async function requestJson(url, options = {}) {
   }
   const response = await fetch(url, {
     method: options.method ?? 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
     headers,
     ...(body === undefined ? {} : { body }),
   })
@@ -132,13 +148,8 @@ function cookieFromAccept(result) {
 async function waitForSearch(origin, cookie, query, sessionId) {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const result = await rpc(origin, 'session.search', { query }, { mobile: true, cookie })
-    if (result.status === 200
-      && result.data?.result?.ok === false
-      && result.data.result.error?.code === 'forbidden') return 'safely-disabled'
-    if (result.status === 200 && result.data?.result?.ok === true) {
-      const items = result.data.result.value?.items ?? []
-      if (items.some(item => item.sessionId === sessionId)) return 'found'
-    }
+    const { items } = rpcValue(result, 'paired session search')
+    if (items.some(item => item.sessionId === sessionId && item.snippet.includes(query))) return 'found'
     await new Promise(resolveDelay => setTimeout(resolveDelay, 250))
   }
   return 'not-found'
@@ -174,6 +185,14 @@ try {
   await mkdir(workspaceAPath, { recursive: true })
   await mkdir(workspaceBPath, { recursive: true })
 
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
+  await mkdir(dshHome, { recursive: true })
+  await writeFile(join(dshHome, 'settings.yaml'), JSON.stringify({
+    'llm-pi-ai': { providers: { [model]: {
+      api: 'openai-completions', baseURL: 'http://127.0.0.1:' + provider.address().port + '/v1',
+      apiKeyEnv: 'DSH_MOBILE_FIXTURE_KEY', displayName: 'Mobile fixture', models: [{ id: model, name: 'Mobile fixture' }],
+    } } },
+  }))
   const launched = await launch()
   app = launched.instance
   const loopbackOrigin = new URL(await launched.page.url()).origin
@@ -182,6 +201,7 @@ try {
     .map(({ name, value }) => `${name}=${value}`)
     .join('; ')
   assert.notEqual(desktopCookie, '', 'authenticated desktop browser cookie was not issued')
+  const ownerRequest = (path, body) => requestJson(loopbackOrigin + path, { method: 'POST', cookie: desktopCookie, body })
 
   // Pairing deliberately refuses to mint a dead loopback-only QR by default.
   // For the packaged authorization run, configure the documented manual
@@ -190,20 +210,14 @@ try {
   // the URL is used only to satisfy QR construction while all test traffic
   // stays on the real packaged loopback /m/api and SSE handlers.
   if (loopbackMode) {
-    const described = await requestJson(`${loopbackOrigin}/api/dsh-web-ui-settings/describe`, {
-      method: 'POST',
-      body: {},
-    })
+    const described = await ownerRequest('/api/dsh-web-ui-settings/describe', {})
     assert.equal(described.status, 200, `settings bridge unavailable: ${described.text.slice(0, 240)}`)
     const remoteNamespace = described.data?.value?.namespaces?.find(entry => entry.ns === 'remote-web-ui')
     assert.ok(remoteNamespace, 'remote-web-ui settings namespace was not exposed')
-    const configured = await requestJson(`${loopbackOrigin}/api/dsh-web-ui-settings/mutate`, {
-      method: 'POST',
-      body: {
-        ns: 'remote-web-ui',
-        ops: [{ op: 'set', path: ['publicBaseUrl'], value: 'https://packaged-loopback.invalid' }],
-        expectedRevision: remoteNamespace.revision,
-      },
+    const configured = await ownerRequest('/api/dsh-web-ui-settings/mutate', {
+      ns: 'remote-web-ui',
+      ops: [{ op: 'set', path: ['publicBaseUrl'], value: 'https://packaged-loopback.invalid' }],
+      expectedRevision: remoteNamespace.revision,
     })
     assert.equal(configured.status, 200, `loopback publicBaseUrl mutation failed: ${configured.text.slice(0, 240)}`)
     assert.equal(configured.data?.ok, true, 'loopback publicBaseUrl was rejected')
@@ -212,7 +226,7 @@ try {
 
   // The first issue call is intentionally only a LAN capability probe. The
   // token is replaced immediately before each real A/B pairing below.
-  const probeIssue = await requestJson(`${loopbackOrigin}/api/pair/issue`, { method: 'POST', body: {} })
+  const probeIssue = await ownerRequest('/api/pair/issue', {})
   assert.equal(probeIssue.status, 200, `LAN bind was not active: ${probeIssue.text.slice(0, 240)}`)
   const lanAddresses = Array.isArray(probeIssue.data?.lanAddresses)
     ? probeIssue.data.lanAddresses
@@ -241,12 +255,9 @@ try {
   assert.notEqual(workspaceAId, workspaceBId)
 
   async function pair(workspaceId) {
-    const issued = await requestJson(`${loopbackOrigin}/api/pair/issue`, {
-      method: 'POST',
-      body: {
-        workspaceId,
-        ...(loopbackMode ? {} : { address: lanAddress }),
-      },
+    const issued = await ownerRequest('/api/pair/issue', {
+      workspaceId,
+      ...(loopbackMode ? {} : { address: lanAddress }),
     })
     assert.equal(issued.status, 200, 'pair issue failed')
     assert.equal(typeof issued.data?.token, 'string')
@@ -255,12 +266,25 @@ try {
       body: { token: issued.data.token },
     })
     assert.equal(accepted.status, 200, `pair accept failed: ${accepted.text.slice(0, 240)}`)
-    return { cookie: cookieFromAccept(accepted), deviceId: accepted.data.deviceId }
+    const reused = await requestJson(`${lanOrigin}/api/pair/accept`, {
+      method: 'POST', body: { token: issued.data.token },
+    })
+    assert.equal(reused.status, 409, 'a pairing token must be single-use')
+    const cookie = cookieFromAccept(accepted)
+    const heartbeat = await requestJson(`${lanOrigin}/api/pair/heartbeat`, { method: 'POST', cookie, body: {} })
+    assert.equal(heartbeat.status, 200)
+    return { cookie, deviceId: accepted.data.deviceId }
   }
 
+  const unpaired = await rpc(lanOrigin, 'mobile.preferences', {}, { mobile: true })
+  assert.equal(unpaired.status, 403)
+  assert.equal((await requestJson(lanOrigin + '/m')).status, 200)
+  assert.equal((await requestJson(lanOrigin + '/m/mobile.js')).status, 200)
   const deviceA = await pair(workspaceAId)
   const deviceB = await pair(workspaceBId)
   assert.notEqual(deviceA.cookie, deviceB.cookie)
+  const admin = await requestJson(lanOrigin + '/api/pair/devices', { cookie: deviceA.cookie })
+  assert.ok([401, 403].includes(admin.status), 'the pairing cookie is not a desktop credential')
 
   const workspacesA = rpcValue(await rpc(lanOrigin, 'workspace.list', {}, { mobile: true, cookie: deviceA.cookie }), 'A workspace list')
   const workspacesB = rpcValue(await rpc(lanOrigin, 'workspace.list', {}, { mobile: true, cookie: deviceB.cookie }), 'B workspace list')
@@ -287,10 +311,13 @@ try {
   assert.deepEqual(sessionListA.items.map(item => item.sessionId), [sessionA])
   assert.deepEqual(sessionListB.items.map(item => item.sessionId), [sessionB])
 
-  // The Host search contract indexes message events, not session titles. Add
-  // a harmless unique user message so this check proves scoped search rather
-  // than accidentally relying on rename metadata. If the optional index is
-  // unavailable or unhealthy, the remote route must fail closed instead.
+  // Search an actual message on the local fixture provider. A disabled
+  // index must not pass as a successful migration of a fresh profile.
+  const local = rpcValue(await rpc(lanOrigin, 'session.selectModel', {
+    sessionId: sessionA, provider: model, model,
+  }, { mobile: true, cookie: deviceA.cookie }), 'A fixture model')
+  assert.equal(local.selected.provider, model)
+  assert.equal(local.selected.model, model)
   const searchMarker = `packaged-remote-search-${randomUUID()}`
   const markerSend = rpcValue(await rpc(lanOrigin, 'session.prompt', {
     sessionId: sessionA,
@@ -299,17 +326,10 @@ try {
   }, { mobile: true, cookie: deviceA.cookie }), 'A search marker send')
   assert.equal(markerSend.accepted, true)
   const searchResult = await waitForSearch(lanOrigin, deviceA.cookie, searchMarker, sessionA)
-  let searchMode
-  if (searchResult === 'safely-disabled') {
-    searchMode = 'safely-disabled'
-  } else {
-    assert.equal(searchResult, 'found', 'A search did not return its own message session')
-    const searchBForA = await rpc(lanOrigin, 'session.search', { query: searchMarker }, { mobile: true, cookie: deviceB.cookie })
-    assert.equal(searchBForA.status, 200)
-    assert.equal(searchBForA.data?.result?.ok, true)
-    assert.equal((searchBForA.data.result.value.items ?? []).some(item => item.sessionId === sessionA), false, 'B search returned A session')
-    searchMode = 'scoped'
-  }
+  assert.equal(searchResult, 'found', 'A search did not return its own message session')
+  const searchBForA = rpcValue(await rpc(lanOrigin, 'session.search', { query: searchMarker },
+    { mobile: true, cookie: deviceB.cookie }), 'B scoped search')
+  assert.deepEqual(searchBForA, { items: [], hasMore: false }, 'B search exposed a message from A')
 
   const sendA = rpcValue(await rpc(lanOrigin, 'session.prompt', {
     sessionId: sessionA,
@@ -339,10 +359,7 @@ try {
   await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
 
   const revokeStartedAt = performance.now()
-  const revoked = await requestJson(`${loopbackOrigin}/api/pair/device/revoke`, {
-    method: 'POST',
-    body: { deviceId: deviceA.deviceId },
-  })
+  const revoked = await ownerRequest('/api/pair/device/revoke', { deviceId: deviceA.deviceId })
   assert.equal(revoked.status, 200, 'device A revoke failed')
   const sseData = await sseClosed
   const sseCloseMs = Math.round(performance.now() - revokeStartedAt)
@@ -357,7 +374,7 @@ try {
   console.log(JSON.stringify({
     bind: { host: runtimeHost, loopbackOrigin, lanAddress, lanReachable: true, physicalLan: !loopbackMode },
     pairing: { distinctDevices: true, workspaceScoped: true },
-    isolation: { workspaceList: true, sessionList: true, historyDenied: true, search: searchMode, searchScoped: searchMode === 'scoped', crossWorkspaceCreateDenied: true },
+    isolation: { workspaceList: true, sessionList: true, historyDenied: true, search: 'scoped', searchScoped: true, crossWorkspaceCreateDenied: true },
     remoteOperations: { send: true, modelRead: true, modelSelect: true, rename: true },
     revoke: { deviceADeniedImmediately: true, deviceBStillAuthorized: true, sseClosedImmediately: true, sseCloseMs },
     pageErrorCount: launched.errors.length,
@@ -373,6 +390,8 @@ try {
     await app.close().catch(() => {})
     if (electronProcess !== undefined && electronProcess.exitCode === null) electronProcess.kill()
   }
+  provider.closeAllConnections()
+  await new Promise(resolve => provider.close(resolve))
   if (process.env.DSH_KEEP_TEMP === '1') {
     console.error(`temporary retained: ${temporary}`)
   } else {

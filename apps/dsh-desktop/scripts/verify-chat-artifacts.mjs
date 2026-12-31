@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import electronPath from 'electron'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8 } from 'fflate'
+import { readSavedOfficeArchive } from './verify-office-runtime.mjs'
 import { _electron as electron } from 'playwright'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -560,15 +561,7 @@ async function readOfficeDownload(card, buttonName, suggestedName, savedAs) {
     }
   }, filePath)
   await download.click({ timeout })
-  const deadline = Date.now() + timeout
-  let parts
-  while (!parts) {
-    try { parts = unzipSync(await readFile(filePath)) }
-    catch (error) {
-      if (!['ENOENT', 'EBUSY', 13].includes(error.code) || Date.now() >= deadline) throw error
-      await new Promise(resolve => setTimeout(resolve, 100))
-    }
-  }
+  const parts = await readSavedOfficeArchive(() => readFile(filePath), timeout)
   const defaultPath = await app.evaluate(() => globalThis.__artifactOfficeDownloadPath)
   assert.equal(defaultPath.split(/[\\/]/u).at(-1), suggestedName)
   return parts

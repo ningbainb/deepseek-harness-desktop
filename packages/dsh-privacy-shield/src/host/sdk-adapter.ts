@@ -1,5 +1,6 @@
 // Public SDK types for the host event and service contracts used by the shield.
 export type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+export type { WorkspaceFileScope, WorkspaceLocation } from '@deepseek-ai/dsh-api-workspace-files'
 export type { Agent } from '@deepseek-ai/dsh-agent'
 export { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-llm'

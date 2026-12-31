@@ -1,5 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@ningbainb/dsh-client-ui-model-preferences/client'
+import type { Context } from './settings-sdk-adapter.ts'
 import { openSessionAside, parseAsideCommand, type AsideMode } from './SessionAside.tsx'
 
 /** The SDK handles bare client commands and delegates lines with arguments to input triggers. */

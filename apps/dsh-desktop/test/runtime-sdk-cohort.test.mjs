@@ -62,9 +62,10 @@ test('only the five retired workflow leaves may remain outside the active SDK co
   assert.deepEqual(new Set(official.filter(key => !key.endsWith(`@${version}`))), allowed)
 })
 
-test('the 0.4 transport, computer control, native tools and agent each resolve the Desktop SDK peer', async () => {
+test('transport, computer control, native tools, agent and all three search consumers share the Desktop SDK peers', async () => {
   const manifest = join(root, 'apps/dsh-desktop/package.json')
-  assert.equal(await verifyRuntimePeerIdentity(manifest, version), 4)
+  assert.equal(desktop.dependencies['@deepseek-ai/dsh-session-search'], version)
+  assert.equal(await verifyRuntimePeerIdentity(manifest, version), 7)
   await assert.rejects(verifyRuntimePeerIdentity(manifest, '0.3.0-rc.2'), /SDK peer mismatch/u)
 })
 
@@ -90,5 +91,5 @@ test('runtime identity overrides match the reviewed official SDK cohort', () => 
   for (const name of ['@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-util-code-language', '@deepseek-ai/dsh-util-workspace-path']) {
     assert.equal(primitives.dependencies[name], version, name)
   }
-  for (const name of ['@shikijs/langs', 'shiki', 'katex', 'diff']) assert.ok(primitives.dependencies[name], name)
+  for (const name of ['@shikijs/langs', 'shiki', 'katex', 'diff', 'mdast-util-to-markdown']) assert.ok(primitives.dependencies[name], name)
 })

@@ -331,6 +331,7 @@ function attachWake() {
     ipcRenderer.removeListener('desktop:launch-paused', onPause)
     release()
   }, {once:true})
+  if (new URLSearchParams(location.search).get('animation') !== 'voyage') return
   document.addEventListener('visibilitychange',release)
   document.addEventListener('dsh-whale-end',release)
   document.addEventListener('dsh-whale-approach', ({target,detail}) => {
@@ -367,8 +368,10 @@ if (process.isMainFrame && location.protocol === 'dsh-runtime:' && location.host
     window.dispatchEvent(new CustomEvent('dsh-open-whale-island', { detail: view }))
   })
 
-  // Only the first workbench mount in this window follows the whale.
-  if (typeof MutationObserver==='function' && window.performance?.getEntriesByType('navigation')[0]?.type==='navigate') {
+  // The blue wave continues the voyage across documents. Particle mode
+  // can reveal the workbench directly without a second animation or IPC.
+  if (process.env?.DSH_DESKTOP_STARTUP_ANIMATION === 'voyage' &&
+      typeof MutationObserver === 'function' && window.performance?.getEntriesByType('navigation')[0]?.type === 'navigate') {
     let first=false
     try { first=!window.sessionStorage.getItem('dsh:arrival') } catch {}
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')

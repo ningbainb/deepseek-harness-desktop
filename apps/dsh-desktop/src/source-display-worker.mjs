@@ -5,8 +5,9 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { collectDisplayRecords } from './display-index-records.mjs'
+import { DISPLAY_READ } from './runtime-community-display.mjs'
 
-const { store, entries } = workerData
+const { store, entries, readState } = workerData
 const physical = realpathSync.native ?? realpathSync
 const root = physical(store)
 let records = Object.create(null)
@@ -24,9 +25,15 @@ for (const [name, folder] of entries) {
     if (isAbsolute(path) || parts.length !== 4
       || !(parts[0].startsWith(expected) || (shortened && expected.startsWith(shortened[1])))
       || join(root, parts[0], 'node_modules', name) !== dir) continue
-    collectDisplayRecords(name, dir, records)
-    roots[name] = dir
+    if (Atomics.compareExchange(readState, 0, DISPLAY_READ.idle, DISPLAY_READ.reading) !== DISPLAY_READ.idle) break
+    try {
+      collectDisplayRecords(name, dir, records)
+      roots[name] = dir
+    } finally {
+      Atomics.compareExchange(readState, 0, DISPLAY_READ.reading, DISPLAY_READ.idle)
+    }
   } catch { /* Incomplete installations stay on the SDK lookup. */ }
+  if (Atomics.load(readState, 0) === DISPLAY_READ.cancelled) break
   // Return completed batches even if a later filesystem operation stalls.
   if (++count % 48 === 0) {
     parentPort.postMessage({ records, roots, complete: false })
@@ -34,4 +41,4 @@ for (const [name, folder] of entries) {
     roots = Object.create(null)
   }
 }
-parentPort.postMessage({ records, roots, complete: true })
+if (Atomics.load(readState, 0) !== DISPLAY_READ.cancelled) parentPort.postMessage({ records, roots, complete: true })

@@ -12,6 +12,7 @@ import { stringify } from 'yaml'
 import { desktopProfileDirectory } from '../src/desktop-profile-identity.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { hasPromptPilotInstruction } from './conversation-import-provider-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, openDockSetting } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
@@ -127,6 +128,8 @@ const interruptedStreamStarted = Promise.withResolvers()
 const interruptedStreamClosed = Promise.withResolvers()
 const interruptedControllerWaiting = Promise.withResolvers()
 const fixtureFailure = Promise.withResolvers()
+let providerFailure, report
+let predictionRequests = 0
 const trace = []
 const reports = new Map()
 const workerRequests = new Map()
@@ -164,6 +167,16 @@ const server = createServer(async (request, response) => {
     const toolResult = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
     if (!tools.length && users.some(text => text.startsWith('Generate the session title from this JSON array of human messages:'))) {
       return reply('Synthetic ledger audit')
+    }
+
+    // Prompt Pilot independently asks for a draft after a completed turn.
+    // Only its pinned system instruction identifies that separate request.
+    if (hasPromptPilotInstruction(body)) {
+      assert.equal(body.model, 'controller')
+      assert.equal(tools.length, 0)
+      assert.deepEqual(body.messages.map(message => message.role), ['system', 'user'])
+      predictionRequests++
+      return reply('Check the totals again.')
     }
 
     const task = workerTasks.find(item => users.some(text => text.includes(item.prompt)))
@@ -280,6 +293,7 @@ const server = createServer(async (request, response) => {
     if (interruptedTurn) interruptedControllerWaiting.resolve()
     return call([toolCall(`wait-${turn.name}-${waitCount}`, 'wait_agent', { timeout_ms: 20_000 })])
   } catch (error) {
+    providerFailure ??= error
     fixtureFailure.resolve(error)
     response.writeHead(500).end()
   }
@@ -686,10 +700,10 @@ try {
   await page.locator('[data-dsh-usage-foot-card] button[data-dsh-part="foot-card-main"]').click({ timeout: 30_000 })
   const modal = page.locator('[role="dialog"].dsh-desktop-settings-window').last()
   const mainUsageCost = await assertDisplayedUsageCost(modal)
-  console.log(JSON.stringify({ passed: true, simpleRequests, directChildren: 0, trace, childSessionIds,
+  report = { simpleRequests, directChildren: 0, trace, childSessionIds,
     routedModels: { controller: 'controller', worker: 'worker' }, reports: tasks.map(task => reports.get(task.name)),
     finalReply: expectedReply, requestLimit, observedTurns, restart: restart.report, costEstimates, usageCostEstimates,
-    dockUsageCost, mainUsageCost }))
+    dockUsageCost, mainUsageCost }
 } catch (error) {
   const log = await readFile(join(userData, 'logs', 'runtime.log'), 'utf8').catch(() => '')
   const relevant = log.split(/\r?\n/u).filter(line => /subagent|agent\/request|wait_agent/iu.test(line)).slice(-12)
@@ -708,3 +722,6 @@ try {
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
 }
+// Include requests that settled between the final UI assertion and shutdown.
+if (providerFailure) throw providerFailure
+console.log(JSON.stringify({ passed: true, ...report, predictionRequests }))

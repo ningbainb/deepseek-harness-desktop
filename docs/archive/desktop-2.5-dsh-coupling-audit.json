@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
-  "desktopVersion": "9.0.0",
-  "upstreamVersion": "0.4.0-alpha.1",
-  "lockfileSha256": "e9797b7a8abbf11ae686d28a68b7ca3a6f3f3f63a438b2cb587e05fd31061139",
+  "desktopVersion": "9.1.0",
+  "upstreamVersion": "0.4.0-rc.2",
+  "lockfileSha256": "99922d461514af5e690525fff23a44b5cfc1b423d0903a3fa51cd68a4b7d5ed4",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -3195,6 +3195,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-doc-ingest/src/host/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-working-directory",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-doc-ingest/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
@@ -5186,6 +5195,15 @@
     {
       "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
       "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-api-workspace-files",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-host-webserver",
       "typeOnly": true,
       "count": 1,
@@ -5647,6 +5665,15 @@
       "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-llm",
       "typeOnly": false,
+      "count": 1,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/host-sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session-search",
+      "typeOnly": true,
       "count": 1,
       "classification": "public-stable",
       "controlled": true
@@ -7305,6 +7332,24 @@
       "typeOnly": true,
       "count": 1,
       "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-commands/client",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-experimental",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-input-trigger/client",
+      "typeOnly": true,
+      "count": 1,
+      "classification": "public-experimental",
       "controlled": true
     },
     {

@@ -11,6 +11,20 @@ import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/ty
 
 export type { SessionSummary, WorkspaceView }
 
+export interface MobileScopedSearchResult {
+  sessionId: string
+  snippet: string
+}
+
+export type MobileScopedSearch = (
+  query: string,
+  sessionIds: readonly string[],
+  signal: AbortSignal,
+) => Promise<{
+  items: readonly MobileScopedSearchResult[]
+  hasMore: boolean
+}>
+
 export interface SessionModels {
   readonly current: ModelSelection
   readonly routable: boolean

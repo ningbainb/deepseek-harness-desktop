@@ -8,12 +8,12 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 9.0.0 pins the official 0.4.0 alpha 1 core', () => {
-  assert.equal(manifest.version, '9.0.0')
+test('Desktop 9.1.0 pins the official 0.4.0 RC2 core', () => {
+  assert.equal(manifest.version, '9.1.0')
   assert.equal(rootManifest.version, manifest.version)
-  assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.4.0-alpha.1')
-  assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.4.0-alpha.1')
-  assert.equal(manifest.dependencies['@deepseek-ai/cordis'], '4.2.2-alpha.3')
+  assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.4.0-rc.2')
+  assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.4.0-rc.2')
+  assert.equal(manifest.dependencies['@deepseek-ai/cordis'], '4.3.0')
 })
 
 test('the 6.0 upgrade guide pairs its topics by locale and retains the 5.7 privacy guide', () => {
@@ -116,7 +116,7 @@ test('8.0 builds on the full 7.1 catalog with localized work system highlights',
 })
 
 test('9.0 explains continuity, keeps previous actions and includes the complete 8.0 catalog', () => {
-  const current = getReleaseGuide(manifest.version)
+  const current = getReleaseGuide('9.0.0')
   const previous = getReleaseGuide('8.0.4')
   for (const locale of ['zh', 'en']) {
     assert.equal(current[locale].title, 'DeepSeek Harness Desktop 9.0.0')
@@ -125,6 +125,20 @@ test('9.0 explains continuity, keeps previous actions and includes the complete 
     assert.deepEqual(current[locale].groups.slice(1), previous[locale].groups)
     const items = current[locale].items.map(item => item.description).join(' ')
     for (const word of locale === 'zh' ? ['草稿箱', '30 天', '分支', '外部助手'] : ['Drafts', '30 days', 'branch', 'external assistant']) assert.ok(items.includes(word), word)
+  }
+})
+
+test('9.1 keeps 9.0 actions and history and explains startup, mobile search and file approvals', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('9.0.0')
+  for (const locale of ['zh', 'en']) {
+    assert.equal(current[locale].title, 'DeepSeek Harness Desktop 9.1.0')
+    assert.deepEqual(current[locale].items.map(item => item.actionKind), previous[locale].items.map(item => item.actionKind))
+    assert.deepEqual(current[locale].groups.slice(1), previous[locale].groups)
+    const copy = current[locale].items.map(item => item.title + ' ' + item.description).join(' ')
+    for (const word of locale === 'zh' ? ['鲸鱼', '手机', '搜索', '文件', '插件'] : ['whale', 'phone', 'search', 'file', 'plugin']) {
+      assert.ok(copy.includes(word), word)
+    }
   }
 })
 

@@ -145,18 +145,36 @@ test('public model selection and slot contracts support one shared session direc
 })
 
 test('public command and atomic-write contracts support the planned seams', async () => {
-  const commandManifest = resolveManifest('@deepseek-ai/dsh-client-ui-commands', webAppRequire)
-  const commandTypes = await readPackageFile(commandManifest, 'lib/types/client/contract.d.ts')
+  // RC2 moved registration into the shared service. Model preferences
+  // still consume the type re-exports from the UI provider.
+  const uiManifest = resolveManifest('@deepseek-ai/dsh-client-ui-commands', webAppRequire)
+  const uiTypes = await readPackageFile(uiManifest, 'lib/types/client/index.d.ts')
+  const commandManifest = resolveManifest('@deepseek-ai/dsh-client-commands', webAppRequire)
+  const commandTypes = await readPackageFile(commandManifest, 'lib/types/types.d.ts')
+  const serviceTypes = await readPackageFile(commandManifest, 'lib/types/client/index.d.ts')
   const commandClient = await readPackageFile(commandManifest, 'lib/client.js')
   const atomicManifest = resolveManifest('@deepseek-ai/dsh-atomic-write')
   const atomicTypes = await readPackageFile(atomicManifest, 'lib/types/index.d.ts')
 
+  assert.match(uiTypes, /export type \{[^}]*CommandDecoration[^}]*CommandUiContract[^}]*\} from '@deepseek-ai\/dsh-client-commands\/client'/u)
   assert.match(commandTypes, /interface CommandDecoration/u)
-  assert.match(commandTypes, /decorate\(decoration: CommandDecoration\): \(\) => void/u)
+  assert.match(serviceTypes, /decorate\(decoration: CommandDecoration\): \(\) => void/u)
   assert.match(commandClient, /decorate\(decoration\)/u)
   assert.match(atomicTypes, /function writeFileAtomic\(filename: string, content: string/u)
   assert.match(atomicTypes, /function withFileLock<T>\(filename: string/u)
   assert.match(atomicTypes, /dirMode\?: number/u)
+})
+
+test('settings commands use the same input sources as the official composer', async () => {
+  const manifest = resolveManifest('@deepseek-ai/dsh-client-input-trigger', webAppRequire)
+  const settings = createRequire(new URL('../../../packages/dsh-web-ui-settings/package.json', import.meta.url))
+  for (const name of ['@deepseek-ai/dsh-client-commands', '@deepseek-ai/dsh-client-input-trigger']) {
+    assert.equal(await realpath(resolveManifest(name, settings)), await realpath(resolveManifest(name, webAppRequire)))
+  }
+  const contract = await readPackageFile(manifest, 'lib/types/client/contract.d.ts')
+  const sources = await readPackageFile(manifest, 'lib/types/types.d.ts')
+  assert.match(contract, /registerSource\(src: InputTriggerSource\): \(\) => void/u)
+  assert.match(sources, /matchEnter\?\(session: ClientSessionContext, line: string, signal: AbortSignal, envelope: SubmitEnvelope\): Promise<PickOutcome>/u)
 })
 
 test('public Workspace contract resolves paths through environments and retains the original Session cwd', async () => {

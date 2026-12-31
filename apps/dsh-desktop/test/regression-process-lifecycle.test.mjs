@@ -67,7 +67,7 @@ test('Windows source core schedules SSH, Composer/companion, LAN gateway and rel
   const suites = await loadRegressionSuiteMatrix()
   const sourceCore = suites({ source: true }).CORE_SUITES
   const defaultCore = suites().CORE_SUITES
-  for (const suffix of ['ssh', 'agent-work', 'local-lan-gateway']) {
+  for (const suffix of ['ssh', 'agent-work', 'remote-lan', 'local-lan-gateway']) {
     const script = `scripts/verify-packaged-${suffix}.mjs`
     assert.deepEqual(sourceCore.filter(suite => suite.script === script).map(suite => suite.args), [['--source']])
     assert.ok(defaultCore.every(suite => suite.script !== script))

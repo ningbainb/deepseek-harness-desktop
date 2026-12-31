@@ -1,6 +1,7 @@
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-working-directory'
 
 export type { Context } from '@deepseek-ai/cordis'
 export type { WebRoute } from '@deepseek-ai/dsh-host-webserver'

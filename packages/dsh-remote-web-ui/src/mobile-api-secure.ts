@@ -7,10 +7,11 @@
 import type { WorkbenchService } from './workbench/types.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import type { MobileApiProxy } from './mobile-contract.ts'
+import type { MobileApiProxy, MobileScopedSearch, MobileScopedSearchResult } from './mobile-contract.ts'
 import { asidePrivacyCode, type AsideAnswer } from './session-aside.ts'
 import { imageBytes, isImageEnvelope } from './mobile-images.ts'
 import type { PairingService } from './pairing.ts'
+import { isTrustedPhoneRequest, pairedDeviceAuth } from './routes.ts'
 import {
   canAccessSession,
   canAccessWorkspace,
@@ -58,6 +59,7 @@ export const MOBILE_API_PATHS = {
 export interface MobileApiDeps {
   aside?: AsideAnswer
   service: PairingService
+  lanAddresses?: readonly string[]
   apiProxy: MobileApiProxy
   userScope: MobileScopeAuthority
   mobileEnterToSend: () => boolean
@@ -67,19 +69,7 @@ export interface MobileApiDeps {
   eventsHeartbeatMs?: number
 }
 
-export interface MobileScopedSearchResult {
-  sessionId: string
-  snippet: string
-}
-
-export type MobileScopedSearch = (
-  query: string,
-  sessionIds: readonly string[],
-  signal: AbortSignal,
-) => Promise<{
-  items: readonly MobileScopedSearchResult[]
-  hasMore: boolean
-}>
+export type { MobileScopedSearch, MobileScopedSearchResult }
 
 type MobileResult =
   | { ok: true; value: unknown }
@@ -174,6 +164,9 @@ const MOBILE_RESTRICTED_MODEL_PROVIDERS = new Set(['antigravity-cli'])
 export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
   const { service, apiProxy, userScope, mobileEnterToSend, sessionSearch } = deps
   const eventsHeartbeatMs = deps.eventsHeartbeatMs ?? DEFAULT_EVENTS_HEARTBEAT_MS
+  const auth = pairedDeviceAuth(service)
+  const pairedScope = (req: IncomingMessage) => isTrustedPhoneRequest(req, service, deps.lanAddresses ?? [])
+    ? resolveMobileScope(req, service, userScope) : undefined
 
   const handleMethod = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (req.method !== 'POST') {
@@ -181,7 +174,7 @@ export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
       res.end()
       return
     }
-    const resolved = resolveMobileScope(req, service, userScope)
+    const resolved = pairedScope(req)
     if (resolved === undefined) {
       writeJson(res, 403, { ok: false, error: { code: 'unpaired', message: 'mobile session is not paired' } })
       return
@@ -295,7 +288,7 @@ export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
       res.end()
       return
     }
-    const resolved = resolveMobileScope(req, service, userScope)
+    const resolved = pairedScope(req)
     if (resolved === undefined) {
       res.writeHead(403)
       res.end('forbidden')
@@ -359,8 +352,8 @@ export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
   }
 
   return [
-    { kind: 'prefix', path: MOBILE_API_PREFIX, handler: handleMethod },
-    { kind: 'exact', path: MOBILE_API_PATHS.events, handler: handleEvents },
+    { kind: 'prefix', path: MOBILE_API_PREFIX, auth, handler: handleMethod },
+    { kind: 'exact', path: MOBILE_API_PATHS.events, auth, handler: handleEvents },
   ]
 }
 

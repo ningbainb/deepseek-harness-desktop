@@ -7,8 +7,8 @@
     "normalStartupNetwork": false
   },
   "verifiedAt": "2026-09-10",
-  "desktopVersion": "9.0.0",
-  "upstreamVersion": "0.4.0-alpha.1",
+  "desktopVersion": "9.1.0",
+  "upstreamVersion": "0.4.0-rc.2",
   "entries": [
     {
       "packageName": "@linxin666/dsh-client-ui-skin-blue-fantasy",
@@ -27,8 +27,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-blue-fantasy build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-blue-fantasy test"
@@ -70,8 +70,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-center build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-center test"
@@ -113,8 +113,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-dragon-heir build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-dragon-heir test"
@@ -156,8 +156,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-harbor build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-harbor test"
@@ -199,8 +199,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-miku build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-miku test"
@@ -242,8 +242,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-minecraft build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-minecraft test"
@@ -285,8 +285,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-qq2006 build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-qq2006 test"
@@ -328,8 +328,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-qq98 build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-qq98 test"
@@ -371,8 +371,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-ths build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-ths test"
@@ -414,8 +414,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-trading build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-trading test"
@@ -457,8 +457,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-whale-song build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-whale-song test"
@@ -500,8 +500,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-xp build",
           "pnpm --filter @linxin666/dsh-client-ui-skin-xp test"
@@ -543,8 +543,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-particle-theme build",
           "pnpm --filter @linxin666/dsh-particle-theme test",
@@ -587,8 +587,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-skins build"
         ]
@@ -629,8 +629,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-agent-inbox build",
           "pnpm --filter @ningbainb/dsh-agent-inbox test",
@@ -673,8 +673,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-chat-artifacts build",
           "pnpm --filter @ningbainb/dsh-chat-artifacts test",
@@ -717,8 +717,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-checkpoints build",
           "pnpm --filter @ningbainb/dsh-checkpoints test",
@@ -782,8 +782,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-aionui-panel build",
           "pnpm --filter @ningbainb/dsh-client-ui-aionui-panel test",
@@ -826,8 +826,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-git-graph build",
           "pnpm --filter @ningbainb/dsh-client-ui-git-graph test",
@@ -870,8 +870,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build",
           "pnpm --filter @ningbainb/dsh-client-ui-mode-switcher test",
@@ -914,8 +914,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-model-preferences build",
           "pnpm --filter @ningbainb/dsh-client-ui-model-preferences test",
@@ -976,8 +976,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-task-board build",
           "pnpm --filter @ningbainb/dsh-client-ui-task-board test",
@@ -1020,8 +1020,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-web-ui-settings build",
           "pnpm --filter @ningbainb/dsh-client-ui-web-ui-settings test",
@@ -1059,8 +1059,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-council build",
           "pnpm --filter @ningbainb/dsh-council test",
@@ -1103,8 +1103,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-data-location build",
           "pnpm --filter @ningbainb/dsh-data-location test",
@@ -1142,8 +1142,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-desktop-client-hmr build",
           "pnpm --filter @ningbainb/dsh-desktop-client-hmr test",
@@ -1186,8 +1186,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-desktop-compat build",
           "pnpm --filter @ningbainb/dsh-desktop-compat test",
@@ -1230,8 +1230,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-desktop-repair build",
           "pnpm --filter @ningbainb/dsh-desktop-repair test",
@@ -1274,8 +1274,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-doc-ingest build",
           "pnpm --filter @ningbainb/dsh-doc-ingest test",
@@ -1318,8 +1318,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-im-hub build",
           "pnpm --filter @ningbainb/dsh-im-hub test",
@@ -1362,8 +1362,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-liangshen build",
           "pnpm --filter @ningbainb/dsh-liangshen test",
@@ -1406,8 +1406,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-live-stats build",
           "pnpm --filter @ningbainb/dsh-live-stats test",
@@ -1450,8 +1450,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-llm-antigravity build",
           "pnpm --filter @ningbainb/dsh-llm-antigravity test",
@@ -1494,8 +1494,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-local-search build",
           "pnpm --filter @ningbainb/dsh-local-search test",
@@ -1538,8 +1538,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-memory build",
           "pnpm --filter @ningbainb/dsh-memory test",
@@ -1582,8 +1582,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-personal-prompt build",
           "pnpm --filter @ningbainb/dsh-personal-prompt test",
@@ -1626,8 +1626,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-pet build",
           "pnpm --filter @ningbainb/dsh-pet test",
@@ -1670,8 +1670,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-privacy-shield build",
           "pnpm --filter @ningbainb/dsh-privacy-shield test",
@@ -1709,8 +1709,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-release-plugin-adapter build",
           "pnpm --filter @ningbainb/dsh-release-plugin-adapter test",
@@ -1753,8 +1753,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-remote-web-ui build",
           "pnpm --filter @ningbainb/dsh-remote-web-ui test",
@@ -1797,8 +1797,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-ssh build",
           "pnpm --filter @ningbainb/dsh-ssh test",
@@ -1841,8 +1841,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-tool-describe-image build",
           "pnpm --filter @ningbainb/dsh-tool-describe-image test",
@@ -1885,8 +1885,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-user-scope build",
           "pnpm --filter @ningbainb/dsh-user-scope test",
@@ -1929,8 +1929,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-utility-kit build",
           "pnpm --filter @ningbainb/dsh-utility-kit test",
@@ -1973,8 +1973,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-value-mode build",
           "pnpm --filter @ningbainb/dsh-value-mode test",
@@ -2017,8 +2017,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-web-ui-all build",
           "pnpm --filter @ningbainb/dsh-web-ui-all test"
@@ -2060,8 +2060,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-win-control build",
           "pnpm --filter @ningbainb/dsh-win-control test",
@@ -2104,8 +2104,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/nbfast build",
           "pnpm --filter @ningbainb/nbfast test",
@@ -2143,8 +2143,8 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "9.0.0",
-        "upstreamVersion": "0.4.0-alpha.1",
+        "desktopVersion": "9.1.0",
+        "upstreamVersion": "0.4.0-rc.2",
         "commands": [
           "pnpm --filter @ningbainb/ningbainbdsh build",
           "pnpm --filter @ningbainb/ningbainbdsh test"

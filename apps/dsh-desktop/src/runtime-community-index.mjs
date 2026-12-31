@@ -208,7 +208,14 @@ export function bindDesktopDisplayMetadata(packages, getRevision, now = Date.now
     })
   }
   return { read, attach, invalidate, get resolution() { return packages.resolution },
-    dispose() { disposed = true; source?.dispose(); invalidate(); restore(); context.disable() } }
+    dispose() {
+      disposed = true
+      const drained = source?.dispose()
+      invalidate()
+      restore()
+      context.disable()
+      return drained
+    } }
 }
 
 // Official Discover decorates each entry from the same bundle inventory that
@@ -289,7 +296,7 @@ export function installDesktopWorkshopInventory(ctx, profileDir) {
     const metadata = bindDesktopDisplayMetadata(scope.get('pluginPackages'), profileRevision)
     if (metadata) {
       const detach = metadata.attach(manager, 'listPlugins')
-      scope.effect(() => () => { detach(); metadata.dispose() }, 'Desktop display metadata')
+      scope.effect(() => () => { detach(); return metadata.dispose() }, 'Desktop display metadata')
       scope.inject(['pluginInventory'], inventoryScope => {
         const inventory = inventoryScope.get('pluginInventory')
         inventoryScope.effect(() => metadata.attach(inventory, 'list'), 'Desktop inventory presentation')

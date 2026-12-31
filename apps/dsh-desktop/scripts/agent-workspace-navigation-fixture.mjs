@@ -38,6 +38,9 @@ export async function createSessionInWorkspace(page, workspaceId) {
   await group.hover()
   const newSession = group.locator('button').last()
   assert.match(await newSession.getAttribute('aria-label') ?? '', /会话|session/iu)
+  // The action strip appears only on row hover. Resolve its actual hit target
+  // before arming the one-shot click, even if the sidebar is still settling.
+  await newSession.hover()
   return selectCreatedSession(page, workspaceId, () => newSession.click())
 }
 

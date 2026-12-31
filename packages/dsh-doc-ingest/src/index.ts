@@ -71,6 +71,10 @@ function admittedWorkspace(ctx: Context, session: OrganizerSession) {
   if (!scope || !userScope.canAccess(scope, { kind: 'session', sessionId }).allowed) {
     throw new Error('Document access requires an authorized session.')
   }
+  // The registry can still point to a local directory after an execution host switch.
+  if (ctx.get('workingDirectory', false)?.host?.(session)) {
+    throw new Error('Document access requires a local workspace.')
+  }
   const registry = ctx.get('workspaceRegistry')
   const matches = registry?.list().filter(item => item.sessionIds.includes(session.id))
   const workspace = matches?.length === 1 ? matches[0] : undefined
@@ -261,7 +265,8 @@ async function readPdfWithVision(ctx: Context, value: unknown, exec: ToolRunCont
   activeVisionCalls++
   try {
     const primary = await prepareMainDocumentVision(scopedAgent(exec), exec.signal)
-    const fallback = primary ? undefined : ctx.get('documentVision' as never, false) as DocumentVision | undefined
+    const currentVision = (): DocumentVision | undefined => ctx.get('documentVision', false)
+    const fallback = primary ? undefined : currentVision()
     const sender = primary ?? await fallback?.prepare(exec.signal)
     if (!sender) throw new Error('PDF transcription requires a visual model or the configured Image understanding plugin.')
     const rendered = await withIngestJob(async () => {
@@ -289,7 +294,7 @@ async function readPdfWithVision(ctx: Context, value: unknown, exec: ToolRunCont
     for (const { pageNumber, jpeg } of rendered.pages) {
       signal.throwIfAborted()
       if (scopedWorkspace(ctx, exec) !== workspace) throw new Error('The document workspace changed during transcription.')
-      if (fallback && ctx.get('documentVision' as never, false) !== fallback) throw new Error('The vision service stopped during transcription.')
+      if (fallback && currentVision() !== fallback) throw new Error('The vision service stopped during transcription.')
       const text = await sender.transcribe(jpeg, signal)
       transcripts.push(`## Page ${pageNumber}\n\n${text}`)
     }

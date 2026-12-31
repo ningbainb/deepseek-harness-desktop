@@ -290,7 +290,7 @@ index da07c93..6af3382 100644
    "engines": {
      "node": ">=24.9",
 -    "dsh": "^0.2.2-rc.1"
-+    "dsh": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1"
++    "dsh": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1 || 0.4.0-rc.2"
    },
    "peerDependencies": {
      "@deepseek-ai/cordis": "^4.0.4",
@@ -298,8 +298,8 @@ index da07c93..6af3382 100644
 -    "@deepseek-ai/dsh-settings": "^0.2.2-rc.1",
 -    "react": "^18.2.0",
 -    "react-dom": "^18.2.0"
-+    "@deepseek-ai/dsh-client-locale": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
-+    "@deepseek-ai/dsh-settings": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1",
++    "@deepseek-ai/dsh-client-locale": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1 || 0.4.0-rc.2",
++    "@deepseek-ai/dsh-settings": "^0.2.2-rc.1 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.4.0-alpha.1 || 0.4.0-rc.2",
 +    "react": "^18.2.0 || 19.3.1",
 +    "react-dom": "^18.2.0 || 19.3.1"
    },

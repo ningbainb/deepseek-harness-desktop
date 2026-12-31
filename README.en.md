@@ -226,7 +226,7 @@ Online models may receive relevant messages and file contents. Official communit
 - **Contribute** [Contributing guide](CONTRIBUTING.md) · [Build on Windows](docs/windows-e-build-environment.md) · [Develop plugins](docs/plugins.md) · [Release workflow](docs/launch/desktop-release-workflow.md)
 - **Support** [Compatibility](docs/compatibility-policy.md) · [Runtime support](docs/runtime-support-policy.md) · [Star history](https://www.star-history.com/?repos=ningbainb%2Fdeepseek-harness-desktop&type=date)
 
-Desktop 9.0.0 ships with [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1). See the [desktop manifest](apps/dsh-desktop/package.json) for the version pinned in source.
+**Runtime**  The source tree targets [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2), a release candidate. The published Desktop 9.0.0 ships with 0.4.0-alpha.1. See the [desktop manifest](apps/dsh-desktop/package.json) for the pinned dependencies.
 
 Maintained by **ningbai牛逼** and licensed under [BSD-3-Clause](LICENSE). Third-party components retain their original licenses and credits. See [NOTICE](NOTICE.md).
 

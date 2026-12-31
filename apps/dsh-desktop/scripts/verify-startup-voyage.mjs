@@ -7,6 +7,7 @@ import { _electron as electron, expect } from 'playwright/test'
 import { formatStartupActivity } from '../src/startup-activity.mjs'
 
 const appDir = resolve(import.meta.dirname, '..')
+const particlesOnly = process.argv.includes('--particles')
 const framesOnly = process.argv.includes('--frames')
 const temporary = await mkdtemp(resolve(tmpdir(), 'dsh-startup-voyage-'))
 let electronApp
@@ -198,14 +199,124 @@ try {
       DSH_DESKTOP_USER_DATA: resolve(temporary, 'user-data'),
       DSH_DESKTOP_DISABLE_UPDATES: '1',
       DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
+      DSH_DESKTOP_STARTUP_ANIMATION: particlesOnly ? '' : 'voyage',
       DSH_DESKTOP_HOLD_STARTUP: '1',
       DSH_DESKTOP_STARTUP_PREVIEW_STATE: '',
     },
+  })
+  const voyageRequests = []
+  electronApp.context().on('request', request => {
+    if (/\/(voyage\/|startup-voyage\.)/u.test(request.url())) voyageRequests.push(request.url())
   })
   const page = await electronApp.firstWindow()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.waitForURL(/\/startup\.html\?directState=preparing/u)
+  if (particlesOnly) {
+    await verifyParticles(page)
+    expect(voyageRequests).toEqual([])
+    expect(errors).toEqual([])
+  } else {
+    await verifyVoyage(page, errors)
+  }
+} finally {
+  await electronApp?.close()
+  await rm(temporary, { recursive: true, force: true, maxRetries: 5 })
+}
+
+async function verifyParticles(page) {
+  const whale = page.locator('#whale-canvas')
+  const workerCount = () => page.workers().length
+  const moving = async () => {
+    await expect.poll(workerCount).toBe(1)
+    await expect.poll(() => whale.evaluate(sampleFrame, 'sky')).not.toBe('')
+    const before = await whale.evaluate(sampleFrame, 'sky')
+    await expect.poll(async () => {
+      const pixels = await whale.evaluate(sampleFrame, 'sky')
+      return pixels !== '' && pixels !== before
+    }).toBe(true)
+  }
+
+  await expect(whale).toBeAttached()
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'dark' })
+  await moving()
+  expect(page.workers()[0].url()).toMatch(/\/whale-renderer\.mjs$/u)
+  await expect(page.locator('[src*="voyage/"], #firmament, #tide, #dafeiyu')).toHaveCount(0)
+  await expect(whale).toHaveCSS('pointer-events', 'none')
+  await expect(page.locator('h1')).toHaveText('探索未至之境')
+  await checkMeter(page, 0, 8, 33)
+  await checkNoScrollbars(page)
+  await clickSky(page)
+  await send('desktop:status', { state: 'starting', phase: 'runtime-ready' })
+  await checkMeter(page, 1, 46, 71)
+  await expect(page.locator('#status-phase')).toBeVisible()
+  const activity = formatStartupActivity('stdout', '[runtime-startup] boot=25ms')
+  await send('desktop:startup-activity', activity)
+  await checkMeter(page, 2, 72, 90)
+  await expect(page.locator('#status-ticker')).toHaveText(activity.text)
+  await expect(page.locator('#status-ticker')).toBeVisible()
+
+  const shell = await electronApp.browserWindow(page)
+  await shell.evaluate(win => win.setContentSize(800, 600))
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+  await expect.poll(workerCount).toBe(0)
+  await expect(page.locator('.whale-still')).toBeVisible()
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+  await checkNoScrollbars(page)
+  await send('desktop:direct-state', { directState: 'repairing' })
+  await expect(page.locator('#startup-steps [aria-current]')).toHaveAttribute('data-startup-step', 'repair')
+  await expect(page.locator('#startup-steps [aria-current]')).toBeInViewport()
+  await send('desktop:direct-state', { directState: 'ready-builtins', directReason: 'missing-credentials' })
+  await expect(page.locator('#startup-guidance')).toContainText('填写 Key')
+  await expect(page.locator('#startup-guidance')).toBeInViewport({ ratio: 1 })
+  await checkMeter(page, 2, 100, 100)
+  // A long actionable hint and the tip at the end of the track must both fit.
+  await send('desktop:direct-state', { directState: 'ready-builtins', directReason: 'plugin-archive-blocked' })
+  await expect(page.locator('#startup-guidance')).toContainText('修复插件环境')
+  await expect(page.locator('#startup-guidance')).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('.meter-tip')).toBeInViewport({ ratio: 1 })
+  expect(await page.locator('.hero').evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await send('desktop:status', { state: 'starting', phase: 'runtime-ready' })
+  await moving()
+  for (const [pause, resume] of [['hide', 'show'], ['minimize', 'restore']]) {
+    await shell.evaluate((win, action) => win[action](), pause)
+    await expect.poll(workerCount).toBe(0)
+    await shell.evaluate((win, action) => win[action](), resume)
+    await moving()
+  }
+  await send('desktop:direct-state', { directState: 'installation-repair-required' })
+  await expect.poll(workerCount).toBe(0)
+  await send('desktop:direct-state', { directState: 'retrying-full' })
+  await moving()
+  await send('desktop:status', { state: 'crashed' })
+  await expect.poll(workerCount).toBe(0)
+  await send('desktop:status', { state: 'starting' })
+  await moving()
+  await send('desktop:status', { state: 'ready' })
+  await checkMeter(page, 2, 100, 100)
+  await expect.poll(workerCount).toBe(0)
+
+  // A refused worker must leave a readable, fully functional startup surface.
+  await page.addInitScript(() => {
+    window.Worker = class {
+      constructor() {
+        window.workerAttempts = (window.workerAttempts ?? 0) + 1
+        throw new Error('Worker unavailable')
+      }
+    }
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => window.workerAttempts)).toBe(1)
+  await expect(page.locator('.whale-still')).toBeVisible()
+  await send('desktop:status', { state: 'ready' })
+  await checkMeter(page, 2, 100, 100)
+  expect(await page.evaluate(() => window.workerAttempts)).toBe(1)
+  console.log('Particle whale verified with live IPC, theme changes, native pause, repair, worker fallback and handoff.')
+}
+
+async function verifyVoyage(page, errors) {
   if (framesOnly) {
     // Electron can still expose software WebGL when launched with GPU flags.
     // Simulate the actual API result on a machine with no WebGL2 context.
@@ -391,7 +502,4 @@ try {
   console.log('Motion, parallax, DSH startup signals, progress zoom and input checks passed at two window sizes.')
   expect(errors).toEqual([])
   console.log('Startup voyage verified: live IPC, mascot, star catch, milestones, compact layout, reduced motion, failure and readiness.')
-} finally {
-  await electronApp?.close()
-  await rm(temporary, { recursive: true, force: true, maxRetries: 5 })
 }

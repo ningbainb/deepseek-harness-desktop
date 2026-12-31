@@ -64,9 +64,13 @@ export async function verifyRuntimePeerIdentity(manifest, version, payloadModule
     ['dsh-cua', 'dsh-ptc-runtime-node'],
     ['dsh-tool-registry-native', 'dsh-tools'],
     ['dsh-agent', 'dsh-session'],
+    ['dsh-api-session-controller', 'dsh-session-search', 'dsh-web-app'],
+    ['dsh-session-search-sqlite', 'dsh-session-search', 'dsh-base'],
+    ['dsh-tool-session-query', 'dsh-session-search', 'dsh-experimental-session-search'],
   ]
-  for (const [consumer, peer] of pairs) {
-    const anchor = await realpath(sdk.resolve('@deepseek-ai/' + consumer + '/package.json'))
+  for (const [consumer, peer, parent] of pairs) {
+    const from = parent ? createRequire(sdk.resolve('@deepseek-ai/' + parent + '/package.json')) : sdk
+    const anchor = await realpath(from.resolve('@deepseek-ai/' + consumer + '/package.json'))
     const name = '@deepseek-ai/' + peer
     const resolved = await realpath(createRequire(anchor).resolve(name + '/package.json'))
     if (root) {

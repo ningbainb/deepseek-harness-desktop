@@ -1,8 +1,15 @@
-# DeepSeek Harness Desktop 9.0.0
+# DeepSeek Harness Desktop 9.1.0
 
 ## 中文
 
 ### 本次亮点
+
+#### 9.1 启动、手机与隐私
+
+- **启动时看见熟悉的鲸鱼** 粒子鲸鱼回到启动页。使用系统的减少动态效果设置时显示静态图。修复页面加载后主窗口偶尔没有显示的问题。
+- **在手机上查找历史消息** 手机配对后可以搜索已授权会话中的问题和回复。撤销设备授权后，该设备不能再读取对话。
+- **切换工作环境时保护文件** 处理文档和批量修改文件前会重新核对执行位置。开启敏感路径保护后，无法在本机核实的远程文件访问需要单次确认。
+- **更稳地切换插件和设置** 修复扫描插件时切换功能可能导致应用退出的问题。保存隐私设置时，后台刷新会等待保存结果。
 
 #### 9.0 项目与对话
 
@@ -174,28 +181,35 @@
 
 ### 验证
 
-Windows 本地测试使用两个隔离工作区和模拟模型。实际重启应用后可找回两份文字草稿。从旧问题创建分支只新增一条会话，原有回复与草稿保留，未触发新的模型对话。模拟 31 天无活动后，分组前后的项目登记文件逐字节一致。
+Windows 本地隔离测试覆盖启动窗口恢复、手机配对和授权撤销、隐私设置保存以及外部助手检测。
 
 正式发布须通过 Windows x64、macOS arm64 和 Linux x64 的原生构建、启动检查与发布资产校验。可在[三端发布工作流](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml)查看各平台记录。
 
 ### 下载与校验
 
-本文介绍当前社区预览构建。以下渠道用于正式发布，已发布的同版本安装包可能与本次预览不同。
+Windows 正式安装版默认使用稳定频道，下载线路为「自动」。加速源不可用时会尝试 GitHub。
 
-- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 9.0.0 安装包。无需先卸载。
+- **Windows x64** 已安装的旧版可在「帮助」菜单选择「检查更新」。下载完成后先保存工作，再按提示重启。如客户端无法启动或尚未检测到更新，请保留备份和临时文件，确认占用解除后，在原目录运行 9.1.0 安装包。无需先卸载。
 - **macOS arm64 和 Linux x64** 请手动更新。macOS 预览版未使用 Apple Developer ID 签名。本次 Linux 提供 x64 deb 包。
-- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 9.0.0 或下载中断，请使用 [GitHub 9.0.0 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0)。
+- **下载来源** 在[官网加速下载](https://1521003.xyz/#download)核对版本号。若未列出 9.1.0 或下载中断，请使用 [GitHub 9.1.0 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.1.0)。
 - **文件校验** 将安装包的 SHA-256 与 GitHub 同版的 `SHA256SUMS.txt` 中对应文件名的记录比对。Windows 可用 PowerShell 的 `Get-FileHash` 计算。实际签名状态见 `release-manifest.json`。校验不符时请勿运行。
 
 ### 说明
 
-社区版 9.0.0 使用官方 DSH 内核 `0.4.0-alpha.1`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
+社区版 9.1.0 使用官方 DSH 内核 `0.4.0-rc.2`，保留 7.1.0 的任务账本兼容路径。内核与桌面端共用电脑操作服务。启用内核的原生电脑操作时优先使用内核驱动，关闭后恢复桌面端原先选择的驱动。
 
 启用本机任务复盘后，近 30 天内同一工作区、同一指令且至少三天获验收的工作可产生建议。确认托管后须保持桌面开启，自动运行可能产生费用。模型复核仅检查可追溯的最终文字，不能确认外部操作或文件内容。私人表格支持 1 到 12 列和最多 512 行，仍受 5 MiB 限额约束。
 
 ## English
 
 ### Highlights
+
+#### 9.1 Startup, mobile search and privacy
+
+- **A familiar start** The particle whale is back on the startup screen. Reduced motion shows a still image. A startup fix brings the main window into view if it stays hidden after loading.
+- **Find messages on your phone** A paired phone can search questions and replies in authorized conversations. Revoking the device ends its access.
+- **Check file access when switching hosts** Document tools and batch edits recheck where work runs. With sensitive path protection on, remote file access that cannot be verified locally requires one-time approval.
+- **Switch plugins and save settings reliably** Fixed a possible exit when switching features during a plugin scan. Privacy settings now wait for the save result before refreshing.
 
 #### 9.0 Projects and conversations
 
@@ -367,21 +381,21 @@ The following sections recap the 8.0 feature set.
 
 ### Verification
 
-Windows tests used two isolated workspaces and a local model fixture. Both text drafts survived an application restart. Branching from a historical prompt created one new conversation, kept the original replies and draft, and triggered no new model turn. After simulating 31 days of inactivity, the workspace registry remained byte-for-byte identical.
+Isolated Windows checks covered startup window recovery, phone pairing and revocation, privacy settings and external assistant detection.
 
 Publication requires native builds, launch checks and release asset verification for Windows x64, macOS arm64 and Linux x64. See the [three-platform release workflow](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for each platform's results.
 
 ### Download and verification
 
-These notes cover the current community preview. The channels below distribute public releases. Existing downloads with the same version number may differ from this preview.
+Installed Windows builds use the stable channel and automatic source selection by default. GitHub is the fallback when the mirror is unavailable.
 
-- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 9.0.0 installer in the original folder without uninstalling first.
+- **Windows x64** In an installed version, select Check for updates in the Help menu. Once the download finishes, save your work and restart when prompted. If the app cannot start or the update does not appear, keep the backup and temporary files. Once other programs have released the files, run the 9.1.0 installer in the original folder without uninstalling first.
 - **macOS arm64 and Linux x64** Update manually. The macOS preview has no Apple Developer ID signature. The Linux download is an x64 deb package.
-- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 9.0.0 is missing or a download stops, use the [GitHub 9.0.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0).
+- **Downloads** Check the version on the [accelerated download page](https://1521003.xyz/#download). If 9.1.0 is missing or a download stops, use the [GitHub 9.1.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.1.0).
 - **File verification** Compare the installer's SHA-256 with the matching filename in `SHA256SUMS.txt` from the same GitHub release. On Windows, use PowerShell's `Get-FileHash`. See `release-manifest.json` for signature status. Do not run a file whose checksum differs.
 
 ### Notice
 
-Desktop 9.0.0 uses the official DSH kernel `0.4.0-alpha.1` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
+Desktop 9.1.0 uses the official DSH kernel `0.4.0-rc.2` and retains compatibility with the 7.1.0 task ledger. The runtime and Desktop share one computer control service. Enabling native computer control gives the runtime driver priority. Disabling it restores the driver previously selected in Desktop.
 
 With local review enabled, identical work accepted in one workspace on at least three separate days in the last 30 days can yield schedule suggestions. Confirmed schedules need Desktop open and can incur fees. Reviewers assess traceable final text only. Check files and external actions separately. Private tables support 1 to 12 columns and up to 512 rows within the existing 5 MiB limit.

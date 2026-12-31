@@ -45,7 +45,7 @@ test('installed ConfigEditor persists candidates and rollbacks before reconcilin
   const require = createRequire(import.meta.url)
   const sdkRequire = createRequire(require.resolve('@deepseek-ai/dsh/package.json'))
   const source = await readFile(sdkRequire.resolve('@deepseek-ai/dsh-config-editor'), 'utf8')
-  if (['0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1'].includes(sdkRequire('@deepseek-ai/dsh/package.json').version)) {
+  if (['0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1', '0.4.0-rc.2'].includes(sdkRequire('@deepseek-ai/dsh/package.json').version)) {
     // DSH 0.3 RC and 0.4 split validation, locking and both reloads across three shared
     // methods. Check the call path, not just the presence of each operation.
     const replace = source.indexOf('async replaceConfig(entry, change, requireActive)')

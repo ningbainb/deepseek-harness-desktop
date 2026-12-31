@@ -1,6 +1,8 @@
 import { createElement, type ComponentType } from 'react'
 import { openExternalUrl as openDesktopExternalUrl } from './open-external.ts'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-commands/client'
+import type {} from '@deepseek-ai/dsh-client-input-trigger/client'
 // Optional chat turn-tail contract. The client bundle mounts only if the host declares the slot.
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 export type { ISessions, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'

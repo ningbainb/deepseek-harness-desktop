@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
+import { FlateErrorCode, zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const text = 'DSH Office runtime verification 2026'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -27,6 +27,18 @@ export function createOfficeFixtures() {
  })
  return { docx, xlsx, text }
 }
+// Chrome can publish a path before the ZIP footer is visible or the Windows file handle closes.
+export async function readSavedOfficeArchive(readBytes, timeout) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    try { return unzipSync(await readBytes()) }
+    catch (error) {
+      if (!['ENOENT', 'EBUSY', FlateErrorCode.InvalidZipData].includes(error.code) || Date.now() >= deadline) throw error
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+}
+
 export function workbookValues(bytes) {
  const entries = unzipSync(bytes), sheets = Object.keys(entries).filter(path => /^xl\/worksheets\/sheet\d+\.xml$/u.test(path))
  assert.ok(sheets.length, 'recalculated workbook must contain a worksheet')
@@ -64,10 +76,10 @@ export async function resolveOfficeRuntime(resources) {
  await verifyLocation(officePath); await verifyLocation(kitPath)
  const cordisPath = officeRequire.resolve('@deepseek-ai/cordis/package.json'); await verifyLocation(cordisPath)
  const dshManifest = JSON.parse(await readFile(dshPath, 'utf8')), webAppManifest = JSON.parse(await readFile(webAppPath, 'utf8'))
- assert.equal(dshManifest.version, '0.4.0-alpha.1', 'smoke must use the selected DSH core')
+ assert.equal(dshManifest.version, '0.4.0-rc.2', 'smoke must use the selected DSH core')
  assert.equal(webAppManifest.version, dshManifest.version, 'web app must match the DSH core')
  const officeManifest = JSON.parse(await readFile(officePath, 'utf8')), kitManifest = JSON.parse(await readFile(kitPath, 'utf8'))
- assert.equal(officeManifest.version, '0.4.0-alpha.1', 'smoke must use the official 0.4 alpha 1 Office service')
+ assert.equal(officeManifest.version, '0.4.0-rc.2', 'smoke must use the official 0.4 RC2 Office service')
  assert.equal(kitManifest.version, '0.2.5', 'smoke must use the selected official engine cohort')
  return { officePath, kitPath, officeManifest, kitManifest,
   office: await import(pathToFileURL(officeRequire.resolve('@deepseek-ai/dsh-office-kit')).href),

@@ -1,10 +1,10 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 9.0.0.
+Authoritative Desktop version: 9.1.0.
 
-Stable DSH package version: 0.4.0-alpha.1.
+Stable DSH package version: 0.4.0-rc.2.
 
-Lockfile SHA-256: `e9797b7a8abbf11ae686d28a68b7ca3a6f3f3f63a438b2cb587e05fd31061139`.
+Lockfile SHA-256: `99922d461514af5e690525fff23a44b5cfc1b423d0903a3fa51cd68a4b7d5ed4`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -14,8 +14,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 500 |
-| public-experimental | 234 |
+| public-stable | 503 |
+| public-experimental | 236 |
 | compatibility-patch | 148 |
 | private-high-risk | 1 |
 
@@ -371,6 +371,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-doc-ingest/src/host/sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | yes |
 | packages/dsh-doc-ingest/src/host/sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | yes |
 | packages/dsh-doc-ingest/src/host/sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | yes |
+| packages/dsh-doc-ingest/src/host/sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-working-directory | yes | public-stable | yes |
 | packages/dsh-doc-ingest/src/index.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-doc-ingest/src/index.ts | 1 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | no |
 | packages/dsh-doc-ingest/src/index.ts | 1 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
@@ -592,6 +593,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-pet/tests/service-enabled.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-privacy-shield/src/host/outbound-dlp.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-agent | yes | public-stable | yes |
+| packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-api-workspace-files | yes | public-stable | yes |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-scope | no | public-stable | yes |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | yes |
@@ -644,6 +646,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-api-session-controller/types | yes | public-stable | yes |
 | packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
 | packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-llm | no | public-stable | yes |
+| packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-session-search | yes | public-stable | yes |
 | packages/dsh-remote-web-ui/src/index.ts | 1 | static-import | @deepseek-ai/dsh-api-gateway | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/index.ts | 1 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/index.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
@@ -828,6 +831,8 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | yes |
+| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-commands/client | yes | public-experimental | yes |
+| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-input-trigger/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-directory-picker-browse/client | yes | public-experimental | yes |

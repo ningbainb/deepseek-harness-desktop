@@ -6,7 +6,7 @@ function agentDirectory(agent) {
 async function resolveAgentWorkspace(ctx, agent, signal) {
     try {
         signal?.throwIfAborted();
-        const sessionAllowed = remoteSessionCheck(ctx, agent);
+        const sessionAllowed = localWorkspaceCheck(ctx, agent);
         if (!sessionAllowed())
             return undefined;
         const directory = getHostService(ctx, 'workingDirectory');
@@ -24,12 +24,15 @@ async function resolveAgentWorkspace(ctx, agent, signal) {
 export async function resolveCodeWorkspace(ctx, agent, signal) {
     return agent ? (await resolveAgentWorkspace(ctx, agent, signal))?.root : undefined;
 }
-function remoteSessionCheck(ctx, agent) {
+function localWorkspaceCheck(ctx, agent) {
     const users = () => getHostService(ctx, 'userScope');
     const { source, principalId, deviceId } = users()?.currentScope?.() ?? {};
     const session = agent.session;
     const sessionId = session?.id;
     return () => {
+        // ensure() still returns a local path when the session targets an execution host.
+        if (agent.session && getHostService(ctx, 'workingDirectory')?.host?.(agent.session))
+            return false;
         const service = users();
         const active = service?.currentScope?.();
         if (source === 'remote' && (active?.source !== 'remote'

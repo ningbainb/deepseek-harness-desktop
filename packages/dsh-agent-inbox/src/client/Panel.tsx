@@ -83,7 +83,12 @@ function subscribeReminders(listener: () => void) {
   }
 }
 
+function hasDesktopPipe() {
+  return typeof window !== 'undefined' && window.location.protocol === 'dsh-runtime:' && window.location.host === 'app'
+}
+
 async function request<T>(path: string, decision?: { id: string; value: string }, signal?: AbortSignal): Promise<T> {
+  if (!hasDesktopPipe()) throw new Error('inbox-unavailable')
   const response = await fetch('/api/dsh-agent-inbox/' + path, {
     method: decision ? 'POST' : 'GET',
     cache: 'no-store', signal,
@@ -322,7 +327,8 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     void desktop.hasCapability('notifications.show').then(available => {
       if (controller.signal.aborted || !available) return
       setDesktopAvailable(true)
-      void follow()
+      if (hasDesktopPipe()) void follow()
+      else setPendingError(true)
     }).catch(() => {})
     return () => { controller.abort(); clearTimeout(timer) }
   }, [])
@@ -599,7 +605,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
 export const inject = ['slots', 'locale', 'uiWorkspace', 'sessions']
 export function apply(ctx: Context) {
   ctx.effect(() => ctx.locale.register('agent-inbox', { zh, en }))
-  if (typeof window !== 'undefined' && window.location.protocol === 'dsh-runtime:' && window.location.hostname === 'app') {
+  if (hasDesktopPipe()) {
     ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
       name: 'conversation.session.header.actions', id: 'agent-workbench-activity', locale: 'agent-inbox',
     }, ({ t }: Locale) => <button type="button" className={css.activityEntry} data-workbench-activity

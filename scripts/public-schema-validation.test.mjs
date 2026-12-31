@@ -64,7 +64,7 @@ test('deep-link and preset schemas reject unsupported inputs with actionable ver
 test('schema validation fails deterministically when a registered patch test is absent', async () => {
   await assert.rejects(
     validatePublicSchemas({
-      today: '2026-12-15',
+      today: '2026-12-29',
       testExists: () => false,
     }),
     /references missing test/u,

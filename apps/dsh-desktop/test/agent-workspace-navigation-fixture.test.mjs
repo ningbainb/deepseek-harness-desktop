@@ -11,8 +11,10 @@ function fixture(options = {}) {
   const state = { selected: 'session-other-workspace', clicks: [], requests: [], selectionWaits: [] }
   let listener
   let projectSelected = false
+  let hovered = ''
   const click = action => async supplied => {
     assert.equal(supplied?.force, undefined, 'workspace navigation must use normal UI clicks')
+    if (action === 'fresh') assert.equal(hovered, 'new-session', 'the hover-only button must be under the pointer')
     state.clicks.push(action)
     if (action === 'choose-workspace') return
     if (action === 'choose-project') { projectSelected = true; return }
@@ -36,10 +38,14 @@ function fixture(options = {}) {
     listener.resolve(response)
     listener = undefined
   }
-  const freshButton = { getAttribute: async () => '在原工作区中新建会话', click: click('fresh') }
+  const freshButton = {
+    hover: async () => { assert.equal(hovered, 'workspace'); hovered = 'new-session' },
+    getAttribute: async () => '在原工作区中新建会话',
+    click: click('fresh'),
+  }
   const group = {
     waitFor: async settings => assert.deepEqual(settings, { state: 'visible', timeout: 30_000 }),
-    hover: async () => {},
+    hover: async () => { hovered = 'workspace' },
     locator: selector => { assert.equal(selector, 'button'); return { last: () => freshButton } },
   }
   const region = { getByRole: role => {

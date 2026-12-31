@@ -37,7 +37,7 @@ it('applies real SDK approval decisions to native tool dispatch and idle workspa
     const agent = { session }
     ctx.provide('desktopPrivacyShield', { getConfig: () => ({ environment: { foldUserHomeInPrompts: true, protectSensitivePaths: true } }),
       record: (...fields: unknown[]) => audit.push(fields) })
-    ctx.provide('workingDirectory', { get: () => root })
+    ctx.provide('workingDirectory', { get: () => root, host: () => undefined })
     ctx.provide('sessionController', { resolveAgent: async () => ({ agent }) })
     ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: root }) })
     ctx.provide('typert', { lookups: { register() {} } })
@@ -49,12 +49,18 @@ it('applies real SDK approval decisions to native tool dispatch and idle workspa
     const { WorkspaceFiles } = await moduleOf('@deepseek-ai/dsh-api-workspace-files', web)
     await ctx.plugin(WorkspaceFiles)
     const scope = await ctx.workspaceFiles.scopeOf(session.id, signal)
+    expect(scope.roots).toEqual([{ host: { kind: 'local' }, rootDir: root }])
+    const location = { path: secretPath }
+    const normalFile = join(root, 'notes.txt')
+    await writeFile(normalFile, 'ordinary document')
+    expect((await ctx.workspaceFiles.read(scope, { path: normalFile }, {}, signal)).text).toBe('ordinary document')
+    expect(requests).toEqual([])
 
-    await expect(ctx.workspaceFiles.read(scope, secretPath, {}, signal)).rejects.toThrow('not approved')
+    await expect(ctx.workspaceFiles.read(scope, location, {}, signal)).rejects.toThrow('not approved')
     outcome = 'allowed-once'
-    expect((await ctx.workspaceFiles.read(scope, secretPath, {}, signal)).text).toContain(fixture)
+    expect((await ctx.workspaceFiles.read(scope, location, {}, signal)).text).toContain(fixture)
     outcome = 'rejected'
-    await expect(ctx.workspaceFiles.readBytes(scope, secretPath, {}, signal)).rejects.toThrow('not approved')
+    await expect(ctx.workspaceFiles.readBytes(scope, location, {}, signal)).rejects.toThrow('not approved')
     expect(requests).toEqual(['workspaceFiles.read', 'workspaceFiles.read', 'workspaceFiles.readBytes'])
 
     const tools = await moduleOf('@deepseek-ai/dsh-tools', desktop)

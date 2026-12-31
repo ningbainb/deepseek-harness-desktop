@@ -71,7 +71,7 @@ export function makeMobileRoutes(): WebRoute[] {
     }
   }
   return [
-    { kind: 'exact', path: '/m', handler: handlePage },
-    { kind: 'exact', path: '/m/mobile.js', handler: handleBundle },
+    { kind: 'exact', path: '/m', auth: 'anonymous', handler: handlePage },
+    { kind: 'exact', path: '/m/mobile.js', auth: 'anonymous', handler: handleBundle },
   ]
 }

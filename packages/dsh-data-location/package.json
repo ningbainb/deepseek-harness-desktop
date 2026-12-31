@@ -41,19 +41,19 @@
     "@ningbainb/dsh-desktop-client": "workspace:*"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.2.2-alpha.3",
-    "@deepseek-ai/dsh-client-locale": "0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-alpha.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.2",
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.2-alpha.3",
-    "@deepseek-ai/dsh-client-locale": "0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-alpha.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.2",
     "react": "^19.3.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.4.0-rc.2",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.0",
     "lightningcss": "^1.32.0",

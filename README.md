@@ -226,7 +226,7 @@ Windows 默认使用 Stable 稳定频道，可主动切换到 Beta。更新前�
 - **参与开发**　[贡献指南](CONTRIBUTING.md) · [Windows 构建](docs/windows-e-build-environment.md) · [开发插件](docs/plugins.md) · [发布流程](docs/launch/desktop-release-workflow.md)
 - **兼容与支持**　[兼容性政策](docs/compatibility-policy.md) · [运行时支持](docs/runtime-support-policy.md) · [Star 历史](https://www.star-history.com/?repos=ningbainb%2Fdeepseek-harness-desktop&type=date)
 
-桌面版 9.0.0 使用 [DSH 0.4.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。源码依赖版本见[桌面依赖清单](apps/dsh-desktop/package.json)。
+**内核版本**  当前源码适配 [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 候选版。已发布的 9.0.0 使用 0.4.0-alpha.1。当前版本见[桌面依赖清单](apps/dsh-desktop/package.json)。
 
 项目由 **ningbai牛逼** 维护，采用 [BSD-3-Clause](LICENSE) 许可证。第三方组件保留原许可与署名，见 [NOTICE](NOTICE.md)。
 

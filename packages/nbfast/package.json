@@ -58,14 +58,14 @@
     "@ast-grep/napi": "0.51.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.2.2-alpha.3",
-    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.2",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.2-alpha.3",
-    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.2",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.0",

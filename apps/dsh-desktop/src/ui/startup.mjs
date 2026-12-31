@@ -1,15 +1,16 @@
 import {
   advanceStartupProgress,
   clampProgress,
+  createStartupMeter,
   createStartupStatusGate,
   initialProgressForState,
+  launchHidden,
   progressForActivity,
   progressForDirectState,
 } from './startup-progress.mjs'
 import { directStartupPresentation } from '../repair-state.mjs'
 import { STARTUP_PHASE_LABELS, isStartupPhase } from '../startup-phase.mjs'
-import { OFFICIAL_WHALE_PATH } from './whale-particles.mjs'
-import { launchHidden, mountVoyage } from './startup-voyage.mjs'
+import { mountParticleWhale, OFFICIAL_WHALE_PATH } from './whale-particles.mjs'
 
 const title = document.querySelector('#status-title')
 const detail = document.querySelector('#status-detail')
@@ -17,7 +18,37 @@ const version = document.querySelector('#version')
 const meter = document.querySelector('#startup-progress')
 const progressValue = document.querySelector('#progress-value')
 document.querySelector('#whale').setAttribute('d', OFFICIAL_WHALE_PATH)
-const voyage = mountVoyage(meter, progressValue)
+const params = new URLSearchParams(window.location.search)
+const theme = params.get('theme')
+if (theme === 'light' || theme === 'dark') document.documentElement.dataset.dshDesktopTheme = theme
+
+function mountParticles() {
+  const display = createStartupMeter(meter, progressValue)
+  const canvas = document.querySelector('#whale-canvas')
+  let stop
+  function dispose() {
+    stop?.()
+    stop = undefined
+  }
+  return {
+    set(value, blocked) {
+      display(value)
+      if (blocked || value === 100) dispose()
+      else stop ??= mountParticleWhale(canvas)
+    },
+    dispose,
+  }
+}
+
+let scene
+if (params.get('animation') === 'voyage') {
+  document.querySelector('link[rel="stylesheet"]').href = './voyage/voyage.css'
+  const { mountVoyage } = await import('./startup-voyage.mjs')
+  scene = mountVoyage(meter, progressValue)
+} else {
+  scene = mountParticles()
+}
+
 const startupStepsContainer = document.querySelector('#startup-steps')
 const startupSteps = [...document.querySelectorAll('[data-startup-step]')]
 const startupGuidance = document.querySelector('#startup-guidance')
@@ -27,10 +58,10 @@ const phaseLine = document.querySelector('#status-phase')
 const STARTUP_STALL_NOTICE_MS = 30_000
 
 const copy = {
-  stopped: ['正在准备本地环境', '完整 Harness 正在本地启动'],
-  starting: ['正在唤醒 Harness', '正在载入运行时、插件与技能'],
-  ready: ['探索界面已经就绪', '正在进入 DeepSeek Harness'],
-  stopping: ['正在安全停止服务', '请稍候，本地任务正在收束'],
+  stopped: ['正在准备本地环境', '正在读取本地配置'],
+  starting: ['正在启动工作台', '正在加载插件和技能'],
+  ready: ['正在打开工作台', ''],
+  stopping: ['正在安全停止服务', '正在结束本地任务'],
   restarting: ['正在重新连接', '正在恢复本地运行时'],
   crashed: ['正在自动处理启动问题', '应用会自动重试并保留原有数据'],
 }
@@ -93,7 +124,7 @@ function renderPhase(status, stalled) {
 
   const update = () => {
     const seconds = Math.max(0, Math.round((Date.now() - phaseStartedAtMs) / 1000))
-    phaseLine.textContent = `启动时间比平时更长 · 当前阶段：${label} · 已等待：${seconds} 秒`
+    phaseLine.textContent = `${label}，已等待 ${seconds} 秒`
   }
   update()
   stopElapsedTicker()
@@ -102,7 +133,8 @@ function renderPhase(status, stalled) {
 
 function renderProgress(value) {
   progress = clampProgress(value)
-  voyage.set(progress, currentState === 'crashed' || document.body.dataset.directState === 'installation-repair-required')
+  const blocked = currentState === 'crashed' || document.body.dataset.directState === 'installation-repair-required'
+  scene.set(progress, blocked)
 }
 
 function hideDirectProcess() {
@@ -182,7 +214,7 @@ function renderActivity(activity) {
     return
   }
   const next = progressForActivity(activity, progress)
-  voyage.notify({ activity })
+  scene.notify?.({ activity })
   if (next > progress) {
     renderProgress(next)
     scheduleProgress()
@@ -201,17 +233,18 @@ function render(status) {
   const stateChanged = currentState !== state
   latestStatus = status ?? { state }
   currentState = state
-  voyage.notify({ state, phase:status?.phase })
+  scene.notify?.({ state, phase: status?.phase })
   if (state === 'ready' || state === 'crashed') renderActivity(null)
   updateStartupStall(state, stateChanged || (startupStallTimer === undefined && !startupStalled))
   document.body.dataset.state = state
-  title.textContent = heading
   const stalled = startupStalled && startingState(state)
+  title.textContent = stalled ? '启动时间比平时更长' : heading
+  document.body.toggleAttribute('data-stalled', stalled)
   renderPhase(status, stalled)
   detail.textContent = status?.restartBlocked === 'repeated-crash'
     ? '已停止重复启动，应用正在准备下一步自动处理'
     : stalled
-    ? '启动耗时较长，应用仍在自动处理；原有数据会继续保留'
+    ? '应用仍在启动，原有数据会保留'
     : message
 
   if (Number.isFinite(status?.previewProgress)) renderProgress(status.previewProgress)
@@ -222,7 +255,7 @@ function render(status) {
 function scheduleProgress() {
   window.clearTimeout(progressTimer)
   if (launchHidden() || (currentState !== 'starting' && currentState !== 'restarting')) return
-  // Drift between real milestones, never through the next star on a timer.
+  // Only a real startup event can pass the next milestone.
   const ceiling = progress < 34 ? 33 : progress < 72 ? 71 : 90
   const next = Math.min(ceiling, advanceStartupProgress(currentState, progress))
   if (next <= progress) return
@@ -243,7 +276,7 @@ document.addEventListener('dsh-launch-visibility', handleVisibility)
 // Electron fires beforeunload at the start of navigation. The previous
 // document can still be visible while the local workbench loads.
 window.addEventListener('pagehide', () => {
-  voyage.dispose()
+  scene.dispose()
   window.clearTimeout(progressTimer)
   if (startupStallTimer !== undefined) window.clearTimeout(startupStallTimer)
   stopElapsedTicker()
@@ -273,15 +306,18 @@ function renderDirectState(directState, directReasonKey) {
   // The direct-start flow renders its own step list; a runtime phase line
   // would compete with it, so keep it hidden in this mode.
   hidePhase()
+  document.body.removeAttribute('data-stalled')
   renderDirectProcess(directState, presentation)
-  voyage.notify({ directState })
+  scene.notify?.({ directState })
   renderProgress(progressForDirectState(directState, progress))
   scheduleProgress()
 }
 
-const previewState = new URLSearchParams(window.location.search).get('preview')
-const initialDirectState = new URLSearchParams(window.location.search).get('directState')
-const initialDirectReasonKey = new URLSearchParams(window.location.search).get('directReason')
+const previewState = params.get('preview')
+const initialDirectState = params.get('directState')
+const initialDirectReasonKey = params.get('directReason')
+
+renderProgress(initialProgressForState(currentState))
 
 if (initialDirectState) {
   renderDirectState(initialDirectState, initialDirectReasonKey)

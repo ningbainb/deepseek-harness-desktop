@@ -32,6 +32,7 @@ function createHost(allowed = true, withSearch = false, withVision = false) {
   const indexMarkdownForAgent = vi.fn(async () => ({ chunks: 2 }))
   const transcribe = vi.fn(async () => 'Scan text with token=sample-credential')
   const documentVision = { prepare: vi.fn(async () => ({ origin: 'https://vision.example.com', maxBytes: 3 * 1024 * 1024, transcribe })) }
+  const executionHost = vi.fn<() => { id: string; cwd: string } | undefined>(() => undefined)
   const resolvePolicy = vi.fn(() => ({ mode: 'workspace-write', workspaceRoot: workspace }))
   const provide = vi.fn()
   const registerCapability = vi.fn((_id: string, _definitions: readonly ToolDefinition[], _producer: Context) => () => {})
@@ -40,6 +41,7 @@ function createHost(allowed = true, withSearch = false, withVision = false) {
     get: (key: string) => {
       if (key === 'userScope') return host.userScope
       if (key === 'workspaceRegistry') return host.workspaceRegistry
+      if (key === 'workingDirectory') return { host: executionHost }
       if (key === 'desktopCapabilities') return { register: registerCapability }
       if (key === 'fastOpsResults') return { putText }
       if (key === 'localSearch' && withSearch) return { indexMarkdownForAgent }
@@ -59,7 +61,8 @@ function createHost(allowed = true, withSearch = false, withVision = false) {
     },
     inject (_names: string[], callback: (ctx: Context) => () => void) { return callback(host as unknown as Context) },
   }
-  return { host: host as unknown as Context, tools, approval, putText, canAccess, provide, indexMarkdownForAgent, transcribe, documentVision, resolvePolicy, registerCapability }
+  const stopVision = () => { withVision = false }
+  return { host: host as unknown as Context, stopVision, executionHost, tools, approval, putText, canAccess, provide, indexMarkdownForAgent, transcribe, documentVision, resolvePolicy, registerCapability }
 }
 
 describe('document tool scope', () => {
@@ -119,7 +122,7 @@ describe('document tool scope', () => {
   })
 
   it('organizes only with live workspace write permission and one-time approval', async () => {
-    const { host, tools, approval, resolvePolicy } = createHost()
+    const { host, tools, approval, resolvePolicy, executionHost } = createHost()
     const profile = join(workspace, '.test-profile')
     vi.stubEnv('DSH_HOME', profile)
     await mkdir(profile)
@@ -150,6 +153,13 @@ describe('document tool scope', () => {
     await expect(organize.execute(args, toolRun)).rejects.toThrow(/write permission/i)
     await expect(readFile(join(workspace, 'notes.pdf'), 'utf8')).resolves.toBe('local report')
     resolvePolicy.mockReturnValue({ mode: 'workspace-write', workspaceRoot: workspace })
+    approval.mockImplementationOnce(async () => {
+      executionHost.mockReturnValue({ id: 'remote', cwd: '/project' })
+      return 'allowed-once'
+    })
+    await expect(organize.execute(args, toolRun)).rejects.toThrow(/local workspace/i)
+    await expect(readFile(join(workspace, 'notes.pdf'), 'utf8')).resolves.toBe('local report')
+    executionHost.mockReturnValue(undefined)
     approval.mockResolvedValue('allowed-once')
     await expect(organize.execute(args, toolRun)).resolves.toEqual({ id: args.id, moved: 1 })
     const session = toolRun.agent!.session
@@ -186,6 +196,30 @@ describe('document tool scope', () => {
     })
     expect(transcribe).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), expect.any(AbortSignal))
   }, 15_000)
+
+  it('never reads local documents for a remote execution host', async () => {
+    const { host, tools, approval, transcribe, executionHost } = createHost(true, false, true)
+    await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams([SCAN_IMAGE]))
+    apply(host, { tools: true })
+    executionHost.mockReturnValue({ id: 'remote', cwd: '/project' })
+    const scan = tools.get('doc_read_scan')!
+    await expect(scan.execute({ path: 'scan.pdf', pages: '1' }, toolRun)).rejects.toThrow(/local workspace/i)
+    expect(approval).not.toHaveBeenCalled()
+    expect(transcribe).not.toHaveBeenCalled()
+  })
+
+  it('does not send the page if the optional vision plugin stops while approval is open', async () => {
+    const { host, tools, approval, transcribe, stopVision } = createHost(true, false, true)
+    await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams([SCAN_IMAGE]))
+    apply(host, { tools: true })
+    approval.mockImplementationOnce(async () => {
+      stopVision()
+      return 'allowed-once'
+    })
+    const scan = tools.get('doc_read_scan')!
+    await expect(scan.execute({ path: 'scan.pdf', pages: '1' }, toolRun)).rejects.toThrow(/vision service stopped/i)
+    expect(transcribe).not.toHaveBeenCalled()
+  })
 
   it('uses the current visual model after one-time approval and never sends the page to the configured fallback', async () => {
     const { host, tools, approval, transcribe, documentVision } = createHost(true, false, true)

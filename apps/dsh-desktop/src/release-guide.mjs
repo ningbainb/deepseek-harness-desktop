@@ -750,29 +750,55 @@ const PREVIOUS_RELEASE_GUIDES = Object.freeze({
   }),
 })
 
+const RELEASE_GUIDE_900 = Object.freeze({
+  zh: guideWithReleaseHighlights(PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, {
+    id: 'desktop-9-0-0', title: 'DeepSeek Harness Desktop 9.0.0',
+    subtitle: '用 Ctrl+K 找回草稿、对话和常用功能。从历史消息创建分支，原对话仍在。',
+    topic: '9.0 项目与对话',
+    items: [
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[0], id: 'resume-drafts', title: '找回没写完的消息', description: '按 Ctrl+K 打开草稿箱，按项目或会话名称查找。重启后仍可接着写已保存的文字。点「恢复上次工作」可返回上次的项目、对话和页签。' },
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[1], id: 'workspace-activity', title: '让常用项目更好找', description: '「选择工作区」把 30 天无活动的项目单独列出，不移动文件。当前项目和有置顶、运行中或待确认任务的项目仍在手边。' },
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[2], id: 'try-a-branch', title: '从原问题试另一种方案', description: '在问题或已完成的回复旁创建分支，原对话和草稿都保留，问题不会自动重发。例如，设计私人表格时可以另试一套字段。' },
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[3], id: 'jump-to-tools', title: '用键盘直达常用功能', description: '按 Ctrl+K 输入项目路径、对话标题或功能名，例如「模型设置」。用方向键选择，按回车打开。并发检查同一个外部助手只启动一次。' },
+    ],
+  }),
+  en: guideWithReleaseHighlights(PREVIOUS_RELEASE_GUIDES['8.0.0'].en, {
+    id: 'desktop-9-0-0', title: 'DeepSeek Harness Desktop 9.0.0',
+    subtitle: 'Use Ctrl+K to find drafts, chats and tools. Branch from an earlier message and keep the original conversation.',
+    topic: '9.0 Projects and conversations',
+    items: [
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[0], id: 'resume-drafts', title: 'Pick up an unfinished message', description: 'Open Drafts with Ctrl+K and search by project or chat name. Saved text survives a restart. Choose Resume previous work to reopen your last project, chat and tab.' },
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[1], id: 'workspace-activity', title: 'Keep active projects close', description: 'The workspace picker groups projects after 30 days of inactivity without moving files. Your current project and projects with pins, running tasks or pending requests stay active.' },
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[2], id: 'try-a-branch', title: 'Explore another approach', description: 'Create a branch from a question or a completed reply. The original chat and draft stay intact, and the question is not resent. Try a second set of fields for a private table, for example.' },
+      { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[3], id: 'jump-to-tools', title: 'Open tools from the keyboard', description: 'Press Ctrl+K and type a project path, chat title or feature such as Model settings. Use the arrow keys and Enter to open a result. Concurrent checks of the same external assistant share one launch.' },
+    ],
+  }),
+})
+
 export const RELEASE_GUIDES = Object.freeze({
   ...PREVIOUS_RELEASE_GUIDES,
-  '9.0.0': Object.freeze({
-    zh: guideWithReleaseHighlights(PREVIOUS_RELEASE_GUIDES['8.0.0'].zh, {
-      id: 'desktop-9-0-0', title: 'DeepSeek Harness Desktop 9.0.0',
-      subtitle: '用 Ctrl+K 找回草稿、对话和常用功能。从历史消息创建分支，原对话仍在。',
-      topic: '9.0 项目与对话',
+  '9.0.0': RELEASE_GUIDE_900,
+  '9.1.0': Object.freeze({
+    zh: guideWithReleaseHighlights(RELEASE_GUIDE_900.zh, {
+      id: 'desktop-9-1-0', title: 'DeepSeek Harness Desktop 9.1.0',
+      subtitle: '粒子鲸鱼回到启动页。电脑按 Ctrl+K 找回草稿，手机也能搜索历史消息。',
+      topic: '9.1 启动、手机与隐私',
       items: [
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[0], id: 'resume-drafts', title: '找回没写完的消息', description: '按 Ctrl+K 打开草稿箱，按项目或会话名称查找。重启后仍可接着写已保存的文字。点「恢复上次工作」可返回上次的项目、对话和页签。' },
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[1], id: 'workspace-activity', title: '让常用项目更好找', description: '「选择工作区」把 30 天无活动的项目单独列出，不移动文件。当前项目和有置顶、运行中或待确认任务的项目仍在手边。' },
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[2], id: 'try-a-branch', title: '从原问题试另一种方案', description: '在问题或已完成的回复旁创建分支，原对话和草稿都保留，问题不会自动重发。例如，设计私人表格时可以另试一套字段。' },
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].zh.items[3], id: 'jump-to-tools', title: '用键盘直达常用功能', description: '按 Ctrl+K 输入项目路径、对话标题或功能名，例如「模型设置」。用方向键选择，按回车打开。并发检查同一个外部助手只启动一次。' },
+        { ...RELEASE_GUIDE_900.zh.items[0], id: 'whale-startup', title: '启动时看见熟悉的鲸鱼', description: '粒子鲸鱼回到启动页。使用系统的减少动态效果设置时显示静态图。修复页面加载后主窗口偶尔没有显示的问题。' },
+        { ...RELEASE_GUIDE_900.zh.items[1], id: 'phone-search', title: '在手机上查找历史消息', description: '手机配对后可以搜索已授权会话中的问题和回复。撤销设备授权后，该设备不能再读取对话。' },
+        { ...RELEASE_GUIDE_900.zh.items[2], id: 'host-file-access', title: '切换工作环境时保护文件', description: '处理文档和批量修改文件前会重新核对执行位置。开启敏感路径保护后，无法在本机核实的远程文件访问需要单次确认。' },
+        { ...RELEASE_GUIDE_900.zh.items[3], id: 'plugin-stability', title: '更稳地切换插件和设置', description: '修复扫描插件时切换功能可能导致应用退出的问题。保存隐私设置时，后台刷新会等待保存结果。' },
       ],
     }),
-    en: guideWithReleaseHighlights(PREVIOUS_RELEASE_GUIDES['8.0.0'].en, {
-      id: 'desktop-9-0-0', title: 'DeepSeek Harness Desktop 9.0.0',
-      subtitle: 'Use Ctrl+K to find drafts, chats and tools. Branch from an earlier message and keep the original conversation.',
-      topic: '9.0 Projects and conversations',
+    en: guideWithReleaseHighlights(RELEASE_GUIDE_900.en, {
+      id: 'desktop-9-1-0', title: 'DeepSeek Harness Desktop 9.1.0',
+      subtitle: 'The particle whale returns. Find drafts with Ctrl+K and search past messages on your phone.',
+      topic: '9.1 Startup, mobile search and privacy',
       items: [
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[0], id: 'resume-drafts', title: 'Pick up an unfinished message', description: 'Open Drafts with Ctrl+K and search by project or chat name. Saved text survives a restart. Choose Resume previous work to reopen your last project, chat and tab.' },
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[1], id: 'workspace-activity', title: 'Keep active projects close', description: 'The workspace picker groups projects after 30 days of inactivity without moving files. Your current project and projects with pins, running tasks or pending requests stay active.' },
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[2], id: 'try-a-branch', title: 'Explore another approach', description: 'Create a branch from a question or a completed reply. The original chat and draft stay intact, and the question is not resent. Try a second set of fields for a private table, for example.' },
-        { ...PREVIOUS_RELEASE_GUIDES['8.0.0'].en.items[3], id: 'jump-to-tools', title: 'Open tools from the keyboard', description: 'Press Ctrl+K and type a project path, chat title or feature such as Model settings. Use the arrow keys and Enter to open a result. Concurrent checks of the same external assistant share one launch.' },
+        { ...RELEASE_GUIDE_900.en.items[0], id: 'whale-startup', title: 'A familiar start', description: 'The particle whale is back on the startup screen. Reduced motion shows a still image. A startup fix brings the main window into view if it stays hidden after loading.' },
+        { ...RELEASE_GUIDE_900.en.items[1], id: 'phone-search', title: 'Find messages on your phone', description: 'A paired phone can search questions and replies in authorized conversations. Revoking the device ends its access.' },
+        { ...RELEASE_GUIDE_900.en.items[2], id: 'host-file-access', title: 'Check file access when switching hosts', description: 'Document tools and batch edits recheck where work runs. With sensitive path protection on, remote file access that cannot be verified locally requires one-time approval.' },
+        { ...RELEASE_GUIDE_900.en.items[3], id: 'plugin-stability', title: 'Switch plugins and save settings reliably', description: 'Fixed a possible exit when switching features during a plugin scan. Privacy settings now wait for the save result before refreshing.' },
       ],
     }),
   }),

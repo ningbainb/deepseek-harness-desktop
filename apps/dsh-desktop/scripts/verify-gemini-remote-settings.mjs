@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { createIsolatedFreshSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
-import { openDockSetting, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, openDockSetting, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { prepareWorkspaceStateProbe, readWorkspaceStateProbe } from './workspace-state-probe-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
@@ -96,6 +97,8 @@ try {
   const modelTriggerSelector = 'button[data-dsh-relay-model-entry="true"][aria-haspopup="menu"]'
   await page.locator('[data-conversation-session][data-conversation-region="chat"] [data-composer-card]').locator(modelTriggerSelector).waitFor({ timeout })
 
+  await dismissFirstRunModelChooserWhenShown(page)
+  await dismissRuntimeOnboarding(page)
   const probeStarts = join(temporary, 'acp-probe-starts.txt')
   const probeServer = fileURLToPath(new URL('../../../packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs', import.meta.url))
   let probing = true
@@ -167,8 +170,17 @@ try {
 
   const workspace = await rpc(page, 'workspace.create', { path: workspacePath })
   const project = workspace.workspace ?? workspace
+  await focusMainForInput()
+  let creations = 0
+  const countCreation = request => {
+    if (new URL(request.url()).pathname === '/api/session/create'
+      && request.postDataJSON()?.payload?.args?.request?.workspaceId === project.workspaceId) creations++
+  }
+  page.on('request', countCreation)
   const sessionId = await createIsolatedFreshSessionInWorkspace({ page, workspaceId: project.workspaceId,
     workspacePath: project.path ?? workspacePath, rpc, readWorkspace: () => readWorkspaceStateProbe(page) })
+  page.off('request', countCreation)
+  assert.equal(creations, 1, 'the native new-session click must create exactly one session')
   const conversation = page.locator(`[data-conversation-session="${sessionId}"][data-conversation-region="chat"]`)
 
   // Keep the renderer, router, session service and plugin configuration real.
@@ -473,11 +485,16 @@ try {
   await page.screenshot({ path: join(temporary, 'office-native-stats.png') })
 
   const nativeWindow = await app.browserWindow(page)
-  const originalSize = await nativeWindow.evaluate(browserWindow => browserWindow.getContentSize())
-  const narrowWidth = await nativeWindow.evaluate(browserWindow => {
+  const { originalSize, originalBounds, maximized } = await nativeWindow.evaluate(browserWindow => ({
+    originalSize: browserWindow.getContentSize(), originalBounds: browserWindow.getBounds(), maximized: browserWindow.isMaximized(),
+  }))
+  await nativeWindow.evaluate(browserWindow => {
+    browserWindow.unmaximize()
     browserWindow.setContentSize(780, 700)
-    return browserWindow.getContentSize()[0]
   })
+  // Native bounds and Chromium's viewport need not change in the same turn.
+  await page.waitForFunction(width => innerWidth < width && Math.abs(innerWidth - 780) <= 2, originalSize[0], { timeout })
+  const narrowWidth = await nativeWindow.evaluate(browserWindow => browserWindow.getContentSize()[0])
   assert.ok(narrowWidth < originalSize[0], 'the test window reached a narrower width')
   await page.waitForFunction(width => innerWidth === width, narrowWidth, { timeout })
   await verifyToolbar('office', 'narrow', { allowWrapping: true })
@@ -494,7 +511,11 @@ try {
   await nativeUsage.click({ timeout })
   await page.locator('[data-session-stats-usage]').waitFor({ timeout })
   await page.keyboard.press('Escape')
-  await nativeWindow.evaluate((browserWindow, [width, height]) => browserWindow.setContentSize(width, height), originalSize)
+  await nativeWindow.evaluate((browserWindow, { originalBounds, maximized }) => {
+    if (maximized) browserWindow.maximize()
+    else browserWindow.setBounds(originalBounds)
+  }, { originalBounds, maximized })
+  await page.waitForFunction(width => innerWidth === width, originalSize[0], { timeout })
 
   await page.locator('[data-mode-tab="dev"]').click()
   await nativeComposer.locator('[data-dsh-office-apps-trigger]').waitFor({ state: 'detached', timeout })

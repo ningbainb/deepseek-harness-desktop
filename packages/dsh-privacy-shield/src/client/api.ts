@@ -6,11 +6,18 @@ let state: PrivacyState | undefined
 let unavailable = false
 let revision = 0
 let reading = false
+let pendingWrites = 0
 let timer: ReturnType<typeof setInterval> | undefined
+
+// The owner-only policy service is never registered on an HTTP listener.
+function hasDesktopPipe() {
+  return typeof window !== 'undefined' && window.location.protocol === 'dsh-runtime:' && window.location.host === 'app'
+}
 
 function publish() { for (const notify of listeners) notify() }
 
 export async function privacyRequest<T>(action: string, method = 'GET', body?: unknown): Promise<T> {
+  if (!hasDesktopPipe()) throw new Error('privacy-request-unavailable')
   const response = await fetch(privacyRoute + '/' + action, {
     method, credentials: 'same-origin', cache: 'no-store',
     headers: { 'x-dsh-privacy-shield': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -21,7 +28,8 @@ export async function privacyRequest<T>(action: string, method = 'GET', body?: u
 }
 
 export async function refresh() {
-  if (reading || document.hidden) return
+  // The runtime can expose a change before the desktop has acknowledged it.
+  if (reading || pendingWrites || document.hidden) return
   reading = true
   const expected = revision
   try {
@@ -34,7 +42,7 @@ export async function refresh() {
 
 function subscribe(fn: () => void) {
   listeners.add(fn)
-  if (listeners.size === 1) {
+  if (listeners.size === 1 && hasDesktopPipe()) {
     void refresh()
     timer = setInterval(() => { void refresh() }, 3000)
     document.addEventListener('visibilitychange', refresh)
@@ -51,18 +59,19 @@ function subscribe(fn: () => void) {
 export function usePrivacyState() {
   const current = useSyncExternalStore(subscribe, () => state)
   const failed = useSyncExternalStore(subscribe, () => unavailable)
-  return { state: current, unavailable: failed }
+  return { state: current, unavailable: failed || !hasDesktopPipe() }
 }
 
 let writeTail = Promise.resolve()
 export function changePrivacy(action: PrivacyMutation, patch?: PolicyPatch): Promise<void> {
+  revision++
+  pendingWrites++
   const pending = writeTail.then(async () => {
-    revision++
     try {
       const next = await privacyRequest<PrivacyState>(action, action === 'config' ? 'PUT' : 'POST', patch)
       state = next
       unavailable = false
-    } finally { revision++; publish() }
+    } finally { pendingWrites--; publish() }
   })
   writeTail = pending.catch(() => {})
   return pending

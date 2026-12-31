@@ -2,6 +2,7 @@ import { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import { apply } from '../src/index.ts'
 import type { Context } from '@deepseek-ai/cordis'
+import { changePrivacy, privacyRequest, refresh } from '../src/client/api.ts'
 import { privacyRoute } from '../src/core/types.ts'
 
 function fixture(current: string | undefined = 'desktop', port = 0) {
@@ -24,6 +25,48 @@ function fixture(current: string | undefined = 'desktop', port = 0) {
 }
 
 describe('desktop privacy bridge', () => {
+  it('keeps desktop policy requests off HTTP surfaces and the wrong local authority', async () => {
+    const request = vi.fn(async () => Response.json({ ok: true }))
+    vi.stubGlobal('fetch', request)
+    try {
+      for (const url of ['http://127.0.0.1:8080/', 'https://remote.invalid/', 'dsh-runtime://foreign/']) {
+        vi.stubGlobal('window', { location: new URL(url) })
+        await expect(privacyRequest('state')).rejects.toThrow()
+      }
+      expect(request).not.toHaveBeenCalled()
+      vi.stubGlobal('window', { location: new URL('dsh-runtime://app/') })
+      await expect(privacyRequest('state')).resolves.toEqual({ ok: true })
+      expect(request).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps background reads behind a pending policy acknowledgement and resumes after failure', async () => {
+    const write = Promise.withResolvers<Response>()
+    const request = vi.fn()
+      .mockReturnValueOnce(write.promise)
+      .mockResolvedValue(Response.json({ effectivePolicy: {} }))
+    vi.stubGlobal('window', { location: new URL('dsh-runtime://app/') })
+    vi.stubGlobal('document', { hidden: false })
+    vi.stubGlobal('fetch', request)
+    try {
+      const saving = changePrivacy('config', { dlp: { bypassForLoopbackModels: false } })
+      await Promise.resolve()
+      expect(request).toHaveBeenCalledWith(privacyRoute + '/config', expect.objectContaining({ method: 'PUT' }))
+      await refresh()
+      const callsBeforeAck = request.mock.calls.length
+      write.resolve(new Response(null, { status: 503 }))
+      await expect(saving).rejects.toThrow('privacy-request-failed')
+      await refresh()
+      expect(callsBeforeAck).toBe(1)
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(request).toHaveBeenLastCalledWith(privacyRoute + '/state', expect.objectContaining({ method: 'GET' }))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('does not mount on the HTTP listener', () => expect(fixture('desktop', 8080).register).not.toHaveBeenCalled())
   it('requires local ownership, scoped pipe provenance and an explicit request header', async () => {
     for (const [source, header, kind] of [['remote','1','owner'],['','1','owner'],['desktop','','owner'],['desktop','1','guest']]) {

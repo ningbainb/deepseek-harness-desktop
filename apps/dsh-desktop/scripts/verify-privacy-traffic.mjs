@@ -148,6 +148,9 @@ try {
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180000 })
   await page.waitForSelector('[data-dsh-frame]', { timeout: 60000 })
   await assert.rejects(lstat(pendingPolicyPath), { code: 'ENOENT' })
+  // The frame mounts before the initial session is ready to accept mutations.
+  await page.locator('[data-conversation-session][data-conversation-region="chat"] [data-composer-card]')
+    .first().waitFor({ timeout: 60_000 })
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId } = await rpc(page, 'session.create', { workspaceId })
   const catalog = await page.evaluate(async () => {

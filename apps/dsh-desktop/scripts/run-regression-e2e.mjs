@@ -251,6 +251,10 @@ const CORE_SUITES = [
     args: [],
   },
   ...(SOURCE_ONLY && process.platform === 'win32' ? [{
+    name: 'Source Particle Whale Startup and Recovery',
+    script: 'scripts/verify-startup-voyage.mjs',
+    args: ['--particles'],
+  }, {
     name: 'Source SSH Host Trust, Terminal and Relaunch',
     script: 'scripts/verify-packaged-ssh.mjs',
     args: ['--source'],
@@ -262,6 +266,10 @@ const CORE_SUITES = [
     name: 'Source Region Screenshot, Native Shortcut and Conversation Draft Isolation',
     script: 'scripts/verify-region-screenshot.mjs',
     args: [],
+  }, {
+    name: 'Source Paired Mobile Search, Isolation and Revocation over Loopback',
+    script: 'scripts/verify-packaged-remote-lan.mjs',
+    args: ['--source'],
   }, {
     name: 'Source Paired Mobile Workbench over the LAN Gateway',
     script: 'scripts/verify-packaged-local-lan-gateway.mjs',

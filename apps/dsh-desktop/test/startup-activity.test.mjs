@@ -29,6 +29,12 @@ test('formatStartupActivity formats recognized startup activities into clear sub
   )
 })
 
+test('transport readiness markers never replace the last user-facing startup message', () => {
+  for (const line of ['dsh desktop pipe: ready', 'dsh desktop web: ready']) {
+    assert.equal(formatStartupActivity('stdout', '  ' + line + '\r\n'), undefined)
+  }
+})
+
 test('formatStartupActivity ignores non-string or whitespace-only lines', () => {
   assert.equal(formatStartupActivity('stdout', undefined), undefined)
   assert.equal(formatStartupActivity('stdout', '   \n  '), undefined)

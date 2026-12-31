@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import threads from 'node:worker_threads'
-import { createSourceDisplayLookup, desktopDisplayStamp } from '../src/runtime-community-display.mjs'
+import { createSourceDisplayLookup, desktopDisplayStamp, DISPLAY_READ } from '../src/runtime-community-display.mjs'
 import { bindDesktopDisplayMetadata } from '../src/runtime-community-index.mjs'
 
 function controlledWorkers(t) {
@@ -16,6 +16,7 @@ function controlledWorkers(t) {
     constructor(_url, { workerData, env }) {
       super()
       this.entries = workerData.entries
+      this.readState = workerData.readState
       this.env = env
       workers.push(this)
     }
@@ -79,6 +80,26 @@ test('a pending listing joins a replacement resolution and stops before invoking
   await assert.rejects(pending, { name: 'AbortError' })
   assert.equal(workers[2].stopped, true)
   assert.equal(calls.length, 2)
+})
+
+test('shutdown releases listings but waits for a native SDK metadata read to leave the worker', async t => {
+  const workers = controlledWorkers(t)
+  const { modules, entries } = sourceTree(tmpdir())
+  const service = { resolution: { entries }, packageOf() {}, metaOf() {} }
+  const binding = bindDesktopDisplayMetadata(service, () => 'active', Date.now, modules)
+  const listing = binding.read(() => assert.fail('disposed metadata must not reach the SDK'))
+  const [worker] = workers
+  assert.ok(worker.readState?.buffer instanceof SharedArrayBuffer)
+  Atomics.store(worker.readState, 0, DISPLAY_READ.reading)
+  let finished = false
+  const stopped = Promise.resolve(binding.dispose()).then(() => { finished = true })
+  await assert.rejects(listing, { name: 'AbortError' })
+  assert.equal(Atomics.load(worker.readState, 0), DISPLAY_READ.cancelled)
+  assert.ok(!worker.stopped, 'a worker in native code must not receive terminate()')
+  assert.equal(finished, false)
+  worker.emit('exit', 0)
+  await stopped
+  assert.equal(finished, true)
 })
 
 test('a timeout retry reads only missing packages and retains earlier batches through a second interruption', async t => {

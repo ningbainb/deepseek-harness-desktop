@@ -1,4 +1,4 @@
-import { phaseIndexForProgress } from './startup-progress.mjs'
+import { createStartupMeter, launchHidden } from './startup-progress.mjs'
 import { mountGuide } from './voyage/guide.mjs'
 import { mountSky } from './voyage/sky.mjs'
 import { createFrameClock } from './voyage/clock.mjs'
@@ -71,14 +71,22 @@ function paint(ctx, sheet, frame, lift, seconds, moving, burst) {
   ctx.globalAlpha = 1
 }
 
-export function launchHidden() {
-  return document.hidden || document.documentElement.hasAttribute('data-launch-paused')
-}
+export { launchHidden }
 
 export function mountVoyage(meter, output) {
-  const fill = meter.querySelector('.meter-fill')
-  const tip = meter.querySelector('.meter-tip')
   const stage = meter.closest('.launch-screen')
+  const heading = stage.querySelector('h1')
+  const name = stage.querySelector('.monogram')
+  const subtitle = document.createElement('p')
+  subtitle.className = 'hero-sub'
+  subtitle.textContent = heading.textContent
+  heading.after(subtitle)
+  heading.textContent = name.textContent
+  heading.lang = 'en'
+  name.textContent = 'DSH'
+  stage.querySelector('.atmosphere').replaceChildren(document.querySelector('#voyage-sky').content)
+  meter.querySelector('.meter-tip').prepend(document.querySelector('#voyage-guide').content)
+  const display = createStartupMeter(meter, output)
   const canvas = meter.querySelector('canvas')
   const poster = meter.querySelector('.poster')
   const ctx = canvas.getContext('2d')
@@ -105,19 +113,6 @@ export function mountVoyage(meter, output) {
   const interactive = () => !failed && !reduced.matches && target < 100 && !launchHidden()
   const guide = mountGuide(meter, interactive, wake, lifetime.signal)
   const sky = mountSky(meter, interactive, wake, lifetime.signal)
-
-  function display(value) {
-    // Transform the bar and its tip together without invalidating layout.
-    fill.style.transform = `scaleX(${value/100})`
-    tip.style.transform = `translate3d(${value}cqw,0,0)`
-    const phase = String(phaseIndexForProgress(value))
-    if (meter.dataset.phase !== phase) meter.dataset.phase = phase
-    const percent = value < 100 ? Math.min(99, Math.round(value)) : 100
-    if (meter.getAttribute('aria-valuenow') === String(percent)) return
-    meter.setAttribute('aria-valuenow', String(percent))
-    meter.setAttribute('aria-valuetext', `启动进度 ${percent}%`)
-    output.value = String(percent).padStart(2, '0') + '%'
-  }
 
   function load(name) {
     if (!motion || sheets.has(name)) return

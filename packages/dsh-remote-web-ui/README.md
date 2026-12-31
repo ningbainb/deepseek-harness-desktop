@@ -136,6 +136,10 @@ Electron main and is not renderer-controlled.
 
 ## Security model
 
+The phone loads a static page and exchanges a one-time pairing code for its own device cookie. Mobile requests and event streams require a live pairing and the matching user scope. The desktop still authenticates administrative operations such as issuing codes and revoking devices.
+
+Paired devices can search user messages and assistant replies in their authorized sessions. The host limits each query to the granted session IDs and rechecks access before returning excerpts. The search API excludes titles, reasoning and tool output. If the index is unavailable, the request stays blocked.
+
 In 5.6.0 the phone composer can send an ordinary turn, queue it while the Agent is busy, or steer at the next step. Expand **Pending** to withdraw a queued occurrence or turn it into steering. These actions use the Host inbox and require access to that session. If a prompt receipt is lost, keep the tab open and retry the original text in the same mode. The client checks recent history and reuses its request ID for Host deduplication. Atomic interrupt-and-prioritize is unavailable in this SDK.
 
 **Side conversation** keeps a short independent thread. **Quick read-only question** starts each question from a fresh snapshot. Both send up to six recent visible messages (4,800 characters total) to the session's model and expose no tools or local files. The Host checks pairing and session access again before returning an answer. Only direct inference routes from the supported DeepSeek and pi-ai adapters qualify. The desktop uses the same read-only operation. Side history lives in the client, with up to 20 lines per thread. Closing the application or leaving the mobile chat clears that history.

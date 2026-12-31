@@ -131,7 +131,7 @@ test('a timed-out pipe connection can be reopened once before any hello or reque
   const posts = []
   let reads = 0
   const server = await createRuntimePipeServer({
-    identity, runtimeVersion: '0.4.0-alpha.1', profile: 'desktop',
+    identity, runtimeVersion: '0.4.0-rc.2', profile: 'desktop',
     async fetch(request) {
       if (request.method === 'GET') {
         reads++

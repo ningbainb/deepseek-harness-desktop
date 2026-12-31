@@ -2535,7 +2535,7 @@ function agentDirectory(agent) {
 async function resolveAgentWorkspace(ctx, agent, signal) {
 	try {
 		signal?.throwIfAborted();
-		const sessionAllowed = remoteSessionCheck(ctx, agent);
+		const sessionAllowed = localWorkspaceCheck(ctx, agent);
 		if (!sessionAllowed()) return void 0;
 		const directory = getHostService(ctx, "workingDirectory");
 		const root = directory ? await directory.ensure(agent, signal) : agentDirectory(agent);
@@ -2553,12 +2553,13 @@ async function resolveAgentWorkspace(ctx, agent, signal) {
 async function resolveCodeWorkspace(ctx, agent, signal) {
 	return agent ? (await resolveAgentWorkspace(ctx, agent, signal))?.root : void 0;
 }
-function remoteSessionCheck(ctx, agent) {
+function localWorkspaceCheck(ctx, agent) {
 	const users = () => getHostService(ctx, "userScope");
 	const { source, principalId, deviceId } = users()?.currentScope?.() ?? {};
 	const session = agent.session;
 	const sessionId = session?.id;
 	return () => {
+		if (agent.session && getHostService(ctx, "workingDirectory")?.host?.(agent.session)) return false;
 		const service = users();
 		const active = service?.currentScope?.();
 		if (source === "remote" && (active?.source !== "remote" || active.principalId !== principalId || active.deviceId !== deviceId)) return false;

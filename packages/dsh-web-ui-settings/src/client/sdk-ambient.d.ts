@@ -27,28 +27,3 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
     mainView: unknown
   }
 }
-
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    inputTriggers: {
-      registerSource(source: {
-        trigger: string
-        name: string
-        candidates: (...args: any[]) => Promise<unknown[]>
-        onPick: (...args: any[]) => unknown
-        matchEnter?: (
-          session: { sessionId: string },
-          line: string,
-          signal: AbortSignal,
-          envelope: { attachments?: unknown },
-        ) => Promise<{
-          claim: {
-            name: string
-            token: string
-            submit: (value: string) => Promise<{ kind: 'success' | 'error'; text?: string }>
-          }
-        } | undefined>
-      }): () => void
-    }
-  }
-}

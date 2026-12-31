@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8 } from 'fflate'
+import { readSavedOfficeArchive } from './verify-office-runtime.mjs'
 import { _electron as electron } from 'playwright'
 import { imageSize } from '../../../packages/dsh-doc-ingest/src/host/media-image.ts'
 import { pdfWithStreams, SCAN_IMAGE } from '../../../packages/dsh-doc-ingest/tests/pdf-fixture.ts'
@@ -203,15 +204,7 @@ async function verifyDocx(conversation) {
     }
   }, path)
   await download.click({ timeout })
-  const deadline = Date.now() + timeout
-  let parts
-  while (!parts) {
-    try { parts = unzipSync(await readFile(path)) }
-    catch (error) {
-      if (!['ENOENT', 13].includes(error.code) || Date.now() >= deadline) throw error
-      await new Promise(resolve => setTimeout(resolve, 100))
-    }
-  }
+  const parts = await readSavedOfficeArchive(() => readFile(path), timeout)
   const documentXml = strFromU8(parts['word/document.xml'])
   assert.match(documentXml, /<w:pStyle w:val="Heading2"\/>.*Page 2/u)
   assert.ok(documentXml.includes(transcript))

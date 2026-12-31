@@ -161,6 +161,7 @@ export declare const zh: {
     "audit.target.path-guard.docker-credentials": string;
     "audit.target.path-guard.test-data": string;
     "audit.target.path-guard.dsh-credentials": string;
+    "audit.target.path-guard.remote-file": string;
     "audit.target.path-guard.dotenv": string;
     "audit.target.path-guard.private-key": string;
     "audit.target.path-guard.browser-credentials": string;

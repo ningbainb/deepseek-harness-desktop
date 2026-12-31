@@ -1,3 +1,6 @@
+import { RUNTIME_PIPE_READY_LINE } from './runtime-pipe.mjs'
+import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
+
 // Each timing is emitted when the named step has finished. Describe what
 // remains, without treating any log line as permission to open the workbench.
 const RUNTIME_ACTIVITY = new Map([
@@ -31,7 +34,7 @@ const KNOWN_ACTIVITIES = [
 export function formatStartupActivity(stream, line) {
   if (typeof line !== 'string') return undefined
   const trimmed = line.trim()
-  if (!trimmed) return undefined
+  if (!trimmed || trimmed === RUNTIME_PIPE_READY_LINE || trimmed === RUNTIME_HTTP_READY_LINE) return undefined
   if (stream === 'stdout' && trimmed.startsWith('[runtime-startup]')) {
     const phase = /^\[runtime-startup\] ([a-z-]+)=\d+ms$/u.exec(trimmed)?.[1]
     const text = RUNTIME_ACTIVITY.get(phase)

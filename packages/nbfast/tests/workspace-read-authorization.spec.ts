@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
-import { resolveCodeWorkspace } from '../src/host/edit-workspace.ts'
+import { resolveCodeWorkspace, withEditWorkspace } from '../src/host/edit-workspace.ts'
 
 function fixture() {
   const ctx = new Context() as Context & Record<string, unknown>
@@ -39,6 +39,33 @@ it('resolves permitted remote and unscoped local read directories', async () => 
   expect(await resolveCodeWorkspace(ctx, agent)).toBe(tmpdir())
   expect(canAccess).toHaveBeenCalledWith(scope, { kind: 'session', sessionId: 'session-a' })
   expect(await resolveCodeWorkspace(new Context(), { cwd: tmpdir() })).toBe(tmpdir())
+})
+
+it('does not fall back to a local path for a session on an execution host', async () => {
+  const { ctx, agent, ensure } = fixture()
+  ctx.workingDirectory = { ensure, host: () => ({ id: 'build-host', cwd: '/project' }) }
+  expect(await resolveCodeWorkspace(ctx, agent)).toBeUndefined()
+  expect(ensure).not.toHaveBeenCalled()
+})
+
+it('rechecks the execution host after resolution and before writing', async () => {
+  const { ctx, agent, ensure } = fixture()
+  const remote = { id: 'build-host', cwd: '/project' }
+  let host: typeof remote | undefined
+  ctx.workingDirectory = { ensure, host: () => host }
+  ensure.mockImplementationOnce(async () => {
+    host = remote
+    return tmpdir()
+  })
+  expect(await resolveCodeWorkspace(ctx, agent)).toBeUndefined()
+  host = undefined
+  const run = vi.fn(async (_root, _agent, checkWrite) => {
+    expect(checkWrite()).toBeUndefined()
+    host = remote
+    return checkWrite()
+  })
+  expect(await withEditWorkspace(ctx, { agent }, false, run)).toBe('workspace-unavailable')
+  expect(run).toHaveBeenCalledOnce()
 })
 
 it('propagates cancellation even if the directory service completes normally', async () => {

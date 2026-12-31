@@ -55,6 +55,13 @@ async function get(port: number, path: string): Promise<{ status: number; type: 
 }
 
 describe('mobile routes', () => {
+  it('serves only the static pairing page and bundle before pairing', () => {
+    expect(makeMobileRoutes().map(({ path, kind, auth }) => ({ path, kind, auth }))).toEqual([
+      { path: '/m', kind: 'exact', auth: 'anonymous' },
+      { path: '/m/mobile.js', kind: 'exact', auth: 'anonymous' },
+    ])
+  })
+
   it('serves the standalone page shell at /m with the bundle script tag', async () => {
     const server = await serve(makeMobileRoutes())
     try {

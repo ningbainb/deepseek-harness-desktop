@@ -90,6 +90,28 @@ export function phaseIndexForProgress(progress) {
   return 2
 }
 
+export function launchHidden() {
+  return document.hidden || document.documentElement.hasAttribute('data-launch-paused')
+}
+
+export function createStartupMeter(meter, output) {
+  const fill = meter.querySelector('.meter-fill')
+  const tip = meter.querySelector('.meter-tip')
+
+  return function display(value) {
+    // Transform the bar and its tip together without invalidating layout.
+    fill.style.transform = `scaleX(${value / 100})`
+    tip.style.transform = `translate3d(${value}cqw,0,0)`
+    const phase = String(phaseIndexForProgress(value))
+    if (meter.dataset.phase !== phase) meter.dataset.phase = phase
+    const percent = value < 100 ? Math.min(99, Math.round(value)) : 100
+    if (meter.getAttribute('aria-valuenow') === String(percent) && meter.hasAttribute('aria-valuetext')) return
+    meter.setAttribute('aria-valuenow', String(percent))
+    meter.setAttribute('aria-valuetext', `启动进度 ${percent}%`)
+    output.value = String(percent).padStart(2, '0') + '%'
+  }
+}
+
 /** Prevent an earlier IPC snapshot from overwriting a newer live status event. */
 export function createStartupStatusGate(renderStatus) {
   if (typeof renderStatus !== 'function') throw new TypeError('startup status renderer must be a function')

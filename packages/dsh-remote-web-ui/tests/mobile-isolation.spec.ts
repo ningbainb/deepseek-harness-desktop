@@ -1,7 +1,9 @@
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { createMobileSessionSearch } from '../src/host-sdk-adapter.ts'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { makeMobileApiRoutes } from '../src/mobile-api.ts'
 import type { MobileApiProxy } from '../src/mobile-contract.ts'
@@ -134,7 +136,7 @@ async function serve(routes: WebRoute[]): Promise<TestServer> {
   }
 }
 
-async function call(port: number, deviceId: string, method: string, payload: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+async function call(port: number, deviceId: string, method: string, payload: unknown, origin?: string): Promise<{ status: number; body: Record<string, unknown> }> {
   return await new Promise((resolve, reject) => {
     const body = JSON.stringify({ type: 'client-request', rpcId: `rpc-${method}`, method, payload })
     const request = httpRequest({
@@ -142,7 +144,7 @@ async function call(port: number, deviceId: string, method: string, payload: unk
       port,
       path: `/m/api/${method}`,
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), cookie: `${cookieName}=${deviceId}` },
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), cookie: `${cookieName}=${deviceId}`, ...(origin ? { origin } : {}) },
     }, response => {
       const chunks: Buffer[] = []
       response.on('data', chunk => chunks.push(chunk as Buffer))
@@ -154,6 +156,93 @@ async function call(port: number, deviceId: string, method: string, payload: unk
 }
 
 describe('mobile owner isolation', () => {
+  it('admits the phone using its live pairing cookie without acquiring an owner peer', () => {
+    const { service, revoke } = makePairingFixture()
+    const routes = makeMobileApiRoutes({
+      service, userScope: makeUserScope(), apiProxy: makeApiProxy([]), mobileEnterToSend: () => true,
+    })
+    const check = (headers: Headers | Record<string, string>) => routes.map(({ auth, path }) => {
+      if (typeof auth !== 'function') throw new Error('expected paired-device authorization for ' + path)
+      return auth({ url: new URL('http://localhost' + path), transport: 'http', headers })
+    })
+    expect(check({})).toEqual(['deny', 'deny'])
+    expect(check({ cookie: 'dsh_pair=unknown' })).toEqual(['deny', 'deny'])
+    const paired = { cookie: 'dsh_pair=device-a' }
+    expect(check(paired)).toEqual(['anonymous', 'anonymous'])
+    expect(check(new Headers(paired))).toEqual(['anonymous', 'anonymous'])
+    revoke('device-a')
+    expect(check(paired)).toEqual(['deny', 'deny'])
+  })
+
+  it('rejects requests from a foreign origin even with a paired device cookie', async () => {
+    const { service } = makePairingFixture()
+    const server = await serve(makeMobileApiRoutes({
+      service, userScope: makeUserScope(), apiProxy: makeApiProxy([]), mobileEnterToSend: () => true,
+    }))
+    try {
+      const denied = await call(server.port, 'device-a', 'mobile.preferences', {}, 'https://foreign.invalid')
+      expect(denied.status).toBe(403)
+      const same = await call(server.port, 'device-a', 'mobile.preferences', {}, 'http://127.0.0.1:' + server.port)
+      expect(same.status).toBe(200)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('restricts SDK search to visible sessions and message text for each paired principal', async () => {
+    const { service } = makePairingFixture()
+    const legacy = vi.fn(async () => { throw new Error('sessionQuery no longer owns search') })
+    const search = vi.fn(async () => ({
+      items: [
+        { sessionId: 's-a', match: { field: 'thinking', snippet: 'private reasoning' } },
+        { sessionId: 's-a', match: { field: 'prompt', snippet: 'user message' } },
+        { sessionId: 's-b', match: { field: 'tool-result', snippet: 'private tool output' } },
+        { sessionId: 's-b', match: { field: 'response', snippet: 'assistant reply' } },
+      ],
+      hasMore: true, complete: true,
+    }))
+    const provider = { capabilities: () => ({ enabled: true, maxLimit: 12 }), search }
+    const ctx = { get: (key: string) => key === 'sessionSearch' ? provider : { searchSessions: legacy } }
+    const routes = makeMobileApiRoutes({
+      service, userScope: makeUserScope(), apiProxy: makeApiProxy([]), mobileEnterToSend: () => true,
+      sessionSearch: createMobileSessionSearch(ctx as Pick<Context, 'get'>),
+    })
+    const server = await serve(routes)
+    try {
+      for (const [id, snippet] of [['a', 'user message'], ['b', 'assistant reply']] as const) {
+        const result = await call(server.port, 'device-' + id, 'session.search', { query: 'fixture' })
+        expect(result.body.result).toMatchObject({
+          ok: true, value: { items: [{ sessionId: 's-' + id, snippet }], hasMore: true },
+        })
+        expect(search).toHaveBeenLastCalledWith({
+          query: 'fixture', includeSessionIds: ['s-' + id], fields: ['prompt', 'response'], limit: 12,
+        }, { signal: expect.any(AbortSignal) })
+      }
+      expect(legacy).not.toHaveBeenCalled()
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('preserves legacy current-message search and never falls back when the modern service is disabled', async () => {
+    const hit = (sessionId: string, surface: string) => ({
+      header: { id: sessionId }, bestMatch: { sessionId, surface, type: 'user/message', snippet: 'found' },
+    })
+    const searchSessions = vi.fn(async () => ({
+      items: [hit('s-a', 'current'), hit('s-b', 'current'), hit('s-a', 'archived')], nextCursor: 'more',
+    }))
+    let disabled = false
+    const ctx = { get: (name: string) => name === 'sessionQuery' ? { searchSessions }
+      : disabled ? { capabilities: () => ({ enabled: false }) } : undefined }
+    const search = createMobileSessionSearch(ctx as Pick<Context, 'get'>)
+    const signal = new AbortController().signal
+    expect(await search('test', [], signal)).toEqual({ items: [], hasMore: false })
+    expect(await search('test', ['s-a'], signal)).toEqual({ items: [{ sessionId: 's-a', snippet: 'found' }], hasMore: true })
+    disabled = true
+    await expect(search('test', ['s-a'], signal)).rejects.toThrow(/disabled/)
+    expect(searchSessions).toHaveBeenCalledOnce()
+  })
+
   it('filters workspace/session results per principal and denies cross-owner resources before proxying', async () => {
     const calls: string[] = []
     const { service } = makePairingFixture()

@@ -24,6 +24,7 @@ import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { isTrustedApiRequest, makeRoutes } from './routes.ts'
 import { makeMobileRoutes } from './mobile-routes.ts'
 import { makeMobileApiRoutes } from './mobile-api.ts'
+import { createMobileSessionSearch } from './host-sdk-adapter.ts'
 import { createMobileGatewayProxy } from './mobile-gateway.ts'
 import { asideDesktopRoute, asidePrivacy, createAsideAnswer, isDirectAsideProvider } from './session-aside.ts'
 import { desktopLanGatewayBase, lanIPv4Addresses } from './lan.ts'
@@ -65,28 +66,6 @@ export const name = 'remote-web-ui'
 
 /** Services required before the pairing surfaces can mount. */
 export const inject = ['webServer', 'typertGateway', 'connection', 'userScope']
-
-/** Structural view of the official session-query service used for scoped mobile search. */
-interface SessionSearchEngine {
-  searchSessions(
-    request: {
-      query: string
-      sessionFilters?: readonly { kind: 'id'; values: readonly string[] }[]
-      eventFilters?: readonly (
-        | { kind: 'type'; values: readonly string[] }
-        | { kind: 'surface'; values: readonly string[] }
-      )[]
-      limit?: number
-    },
-    exec?: { signal?: AbortSignal },
-  ): Promise<{
-    items: readonly {
-      header: { id: string }
-      bestMatch: { sessionId: string; surface: string; type: string; snippet: string }
-    }[]
-    nextCursor?: string
-  }>
-}
 
 /**
  * Settings namespace of the remote-control capability — the section the web
@@ -313,29 +292,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     if (!llm || !isDirectAsideProvider(provider, llm.listConfigurableProviders())) return undefined
     return options => llm.stream(options)
   }, asidePrivacy(name => ctx.get(name), () => Boolean(process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION)))
-  const sessionQuery = ctx.get('sessionQuery') as SessionSearchEngine | undefined
-  const sessionSearch = sessionQuery === undefined ? undefined : async (
-    query: string,
-    sessionIds: readonly string[],
-    signal: AbortSignal,
-  ): Promise<{ items: { sessionId: string; snippet: string }[]; hasMore: boolean }> => {
-    if (sessionIds.length === 0) return { items: [], hasMore: false }
-    const page = await sessionQuery.searchSessions({
-      query,
-      sessionFilters: [{ kind: 'id', values: sessionIds }],
-      eventFilters: [
-        { kind: 'type', values: ['user/message', 'assistant/message'] },
-        { kind: 'surface', values: ['current'] },
-      ],
-      limit: 20,
-    }, { signal })
-    const items = page.items
-      .filter(hit => hit.header.id === hit.bestMatch.sessionId
-        && hit.bestMatch.surface === 'current'
-        && (hit.bestMatch.type === 'user/message' || hit.bestMatch.type === 'assistant/message'))
-      .map(hit => ({ sessionId: hit.header.id, snippet: Array.from(hit.bestMatch.snippet).slice(0, 240).join('') }))
-    return { items, hasMore: page.nextCursor !== undefined }
-  }
+  const sessionSearch = createMobileSessionSearch(ctx)
   // ── remote update ────────────────────────────────────────────────────────
   // The dsh-web-ui self-update surface: probe the npm registry for family
   // releases and run `pnpm update` in the owning profile. Resolutions anchor
@@ -388,7 +345,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     ...makeRoutes({ service, lanAddresses, control: pairControl }),
     ...makeMobileRoutes(),
     ...(userScope !== undefined
-      ? makeMobileApiRoutes({ service, apiProxy, userScope, sessionSearch, aside, workbench: () => ctx.get('agentWorkbench'), mobileEnterToSend: () => resolve().mobileEnterToSend })
+      ? makeMobileApiRoutes({ service, lanAddresses, apiProxy, userScope, sessionSearch, aside, workbench: () => ctx.get('agentWorkbench'), mobileEnterToSend: () => resolve().mobileEnterToSend })
       : []),
     ...(resolved.embeddedUpdateRoutes ? updateRoutes : []),
   ]

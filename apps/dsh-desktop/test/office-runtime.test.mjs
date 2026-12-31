@@ -4,8 +4,22 @@ import { nativeOfficeEnginePackage } from '../../../scripts/office-engine-packag
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createOfficeFixtures, workbookValues, assertRecalculatedWorkbook, resolveOfficeRuntime } from '../scripts/verify-office-runtime.mjs'
+import { createOfficeFixtures, readSavedOfficeArchive, workbookValues, assertRecalculatedWorkbook, resolveOfficeRuntime } from '../scripts/verify-office-runtime.mjs'
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate'
+test('saved Office files wait for the write lock and complete ZIP without ignoring permanent errors', async () => {
+  const { docx } = createOfficeFixtures()
+  const locked = Object.assign(new Error('fixture still saving'), { code: 'EBUSY' })
+  let reads = 0
+  const parts = await readSavedOfficeArchive(async () => {
+    if (++reads === 1) throw locked
+    return reads === 2 ? docx.subarray(0, 6) : docx
+  }, 2_000)
+  assert.deepEqual(parts['word/document.xml'], unzipSync(docx)['word/document.xml'])
+  assert.equal(reads, 3)
+  await assert.rejects(readSavedOfficeArchive(async () => { throw locked }, 0), { code: 'EBUSY' })
+  await assert.rejects(readSavedOfficeArchive(async () => { throw new Error('bad destination') }, 2_000), /bad destination/)
+})
+
 test('the Office workbook fixture starts with stale zeros and the verification rejects unchanged caches', () => {
  const fixture = createOfficeFixtures()
  assert.equal(strFromU8(unzipSync(fixture.docx)['word/document.xml']).includes(fixture.text), true)
@@ -21,7 +35,7 @@ test('Office runtime resolution uses the installed official DSH 0.4 service and 
  assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'darwin', 'arm64'), '@deepseek-ai/libreoffice-kit-darwin-arm64')
  assert.equal(nativeOfficeEnginePackage(runtime.kitManifest, 'win32', 'x64'), '@deepseek-ai/libreoffice-kit-win32-x64')
  assert.throws(() => nativeOfficeEnginePackage({}, 'linux', 'x64'), /not declared/u)
- assert.equal(runtime.officeManifest.version, '0.4.0-alpha.1'); assert.equal(runtime.kitManifest.version, '0.2.5')
+ assert.equal(runtime.officeManifest.version, '0.4.0-rc.2'); assert.equal(runtime.kitManifest.version, '0.2.5')
  assert.equal(typeof runtime.office.OfficeKit, 'function'); assert.equal(typeof runtime.kit.createConverter, 'function')
 })
 

@@ -245,6 +245,21 @@ export interface PairControl {
   revokeSession(principalId: string, sessionId: string): Promise<boolean>
 }
 
+/** The Host verifies its own Peer by default. Phones authenticate with the live
+ * pairing cookie instead and must still pass the handler's scope checks. */
+export function pairedDeviceAuth(service: PairingService): NonNullable<WebRoute['auth']> {
+  return ({ headers }) => {
+    const cookie = headers instanceof Headers ? headers.get('cookie') : headers.cookie
+    const device = typeof cookie === 'string' ? readCookie(cookie, service.config.cookieName) : undefined
+    return device && service.hasDevice(device) ? 'anonymous' : 'deny'
+  }
+}
+
+export function isTrustedPhoneRequest(req: IncomingMessage, service: PairingService, lanAddresses: readonly string[]) {
+  const publicHost = publicHostOf(service.publicBaseUrl)
+  return isTrustedApiRequest(req, publicHost === undefined ? lanAddresses : [...lanAddresses, publicHost])
+}
+
 /**
  * Build the /api/pair route family.
  * @param deps - service + fence inputs.
@@ -257,10 +272,7 @@ export function makeRoutes(deps: PairRoutesDeps): WebRoute[] {
   /** Loopback-only fence: the desktop panel's control endpoints. */
   const loopbackFence = (req: IncomingMessage): boolean => isTrustedApiRequest(req, [])
   /** Phone-facing fence: loopback, the derived LAN literals, or the configured public host. */
-  const lanFence = (req: IncomingMessage): boolean => {
-    const publicHost = publicHostOf(service.publicBaseUrl)
-    return isTrustedApiRequest(req, publicHost === undefined ? lanAddresses : [...lanAddresses, publicHost])
-  }
+  const lanFence = (req: IncomingMessage): boolean => isTrustedPhoneRequest(req, service, lanAddresses)
 
   const requireMethod = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
     if (req.method === method) return true
@@ -557,7 +569,8 @@ export function makeRoutes(deps: PairRoutesDeps): WebRoute[] {
 
   return [
     { kind: 'exact', path: PAIR_PATHS.issue, handler: handleIssue },
-    { kind: 'exact', path: PAIR_PATHS.accept, handler: handleAccept },
+    // The one-time token is the credential. Rate, origin and token checks run in handleAccept.
+    { kind: 'exact', path: PAIR_PATHS.accept, auth: 'anonymous', handler: handleAccept },
     { kind: 'exact', path: PAIR_PATHS.devices, handler: handleDevices },
     { kind: 'exact', path: PAIR_PATHS.revokeDevice, handler: handleRevokeDevice },
     { kind: 'exact', path: PAIR_PATHS.renameDevice, handler: handleRenameDevice },
@@ -566,7 +579,7 @@ export function makeRoutes(deps: PairRoutesDeps): WebRoute[] {
     { kind: 'exact', path: PAIR_PATHS.grantSession, handler: handleGrantSession },
     { kind: 'exact', path: PAIR_PATHS.revokeSession, handler: handleRevokeSession },
     { kind: 'exact', path: PAIR_PATHS.stop, handler: handleStop },
-    { kind: 'exact', path: PAIR_PATHS.heartbeat, handler: handleHeartbeat },
+    { kind: 'exact', path: PAIR_PATHS.heartbeat, auth: pairedDeviceAuth(service), handler: handleHeartbeat },
     { kind: 'exact', path: PAIR_PATHS.status, handler: handleStatus },
     { kind: 'exact', path: PAIR_PATHS.events, handler: handleEvents },
   ]

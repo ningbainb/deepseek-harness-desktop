@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,7 @@ import {
   SECONDARY_WINDOW_PARTITION,
   beginDesktopStartup,
   createSerializedStartupSurfaceLoader,
+  revealMainWindowOnStartup,
   desktopLocalSurfaceUrl,
   createDesktopShutdownLifecycle,
   prepareDesktopRuntimeStop,
@@ -191,6 +193,53 @@ test('runtime boot begins while the startup shell is still loading', async () =>
   await held.shellPromise
   assert.equal(held.runtimePromise, undefined)
   assert.equal(started.includes('unexpected-runtime'), false)
+})
+
+function startupWindow() {
+  const window = new EventEmitter()
+  window.webContents = new EventEmitter()
+  window.isDestroyed = () => false
+  window.isVisible = () => false
+  window.isMinimized = () => false
+  window.shows = 0
+  window.show = () => { window.shows++; window.emit('show') }
+  return window
+}
+
+test('main window opens on first paint or recovers once after a missed paint', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const normal = startupWindow()
+  revealMainWindowOnStartup(normal, () => true)
+  normal.emit('ready-to-show')
+  assert.equal(normal.shows, 1)
+  normal.webContents.emit('did-finish-load')
+  const delayed = startupWindow()
+  revealMainWindowOnStartup(delayed, () => true)
+  t.mock.timers.tick(5_000)
+  assert.equal(delayed.shows, 0, 'never display an unloaded window')
+  delayed.webContents.emit('did-finish-load')
+  t.mock.timers.tick(1_000)
+  assert.equal(delayed.shows, 1)
+  delayed.emit('ready-to-show')
+  delayed.webContents.emit('did-finish-load')
+  t.mock.timers.tick(1_000)
+  assert.equal(delayed.shows, 1)
+  assert.equal(normal.shows, 1)
+})
+
+test('late startup signals respect tray, minimize, close and update shutdown', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const action of ['show', 'hide', 'minimize', 'closed', 'quit', 'destroyed']) {
+    const window = startupWindow()
+    revealMainWindowOnStartup(window, () => action !== 'quit')
+    window.webContents.emit('did-finish-load')
+    if (action === 'destroyed') window.isDestroyed = () => true
+    else window.emit(action)
+    t.mock.timers.tick(1_000)
+    window.emit('ready-to-show')
+    assert.equal(window.shows, 0, action)
+    assert.equal(window.listenerCount('ready-to-show'), 0)
+  }
 })
 
 test('rapid direct-start states serialize local startup-page navigations', async () => {

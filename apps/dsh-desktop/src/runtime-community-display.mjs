@@ -4,6 +4,10 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
+// One state cell per source scan. Cancellation and entry into the synchronous
+// SDK resolver must be mutually exclusive, even before the first batch.
+export const DISPLAY_READ = Object.freeze({ idle: 0, reading: 1, cancelled: 2 })
+
 const ALLOWED_WORKER_ENV = [
   'SystemRoot', 'WINDIR', 'SystemDrive',
   'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR',
@@ -139,6 +143,7 @@ export function createSourceDisplayLookup(packages, nodeModulesRoot = fileURLToP
     || basename(app) !== 'dsh-desktop' || basename(dirname(app)) !== 'apps') return
   const store = resolve(app, '../../node_modules/.pnpm')
   const checked = new Map()
+  const draining = new Set()
   let generation, result, preparation, stop
   let retryAfter = 0
   let disposed = false
@@ -165,7 +170,8 @@ export function createSourceDisplayLookup(packages, nodeModulesRoot = fileURLToP
       .map(row => [row.name, row.packageDir])
     if (!entries.length) return
     preparation = new Promise(resolveJob => {
-      let worker, timer
+      let worker, timer, exited
+      const readState = new Uint8Array(new SharedArrayBuffer(1))
       const deadline = performance.now() + 15_000
       // Count the five seconds as idle time. Never throw away verified rows
       // just because the final package is on a slow disk.
@@ -181,16 +187,23 @@ export function createSourceDisplayLookup(packages, nodeModulesRoot = fileURLToP
         // failure. No background retry, and never loop on a broken install.
         if (!complete && !retry) retryAfter = Date.now() + 60_000
         clearTimeout(timer)
-        worker?.terminate().catch(() => {})
+        // Terminating the SDK's native module resolver inside readPluginMeta
+        // can abort the entire Host. Release callers now and join that read
+        // only when disposing. The worker cannot start another package.
+        if (Atomics.exchange(readState, 0, DISPLAY_READ.cancelled) === DISPLAY_READ.reading) {
+          draining.add(exited)
+          void exited.then(() => draining.delete(exited))
+        } else worker?.terminate().catch(() => {})
         resolveJob()
       }
       stop = finish
       try {
         worker = new Worker(new URL('./source-display-worker.mjs', import.meta.url), {
-          workerData: { entries, store }, execArgv: [],
+          workerData: { entries, store, readState }, execArgv: [],
           // Preserve OS temp/cache locations without exposing secrets to the worker.
           env: workerEnv(),
         })
+        exited = new Promise(resolve => worker.once('exit', resolve))
         worker.on('message', batch => {
           if (stop !== finish) return
           Object.assign(records, batch.records)
@@ -222,7 +235,13 @@ export function createSourceDisplayLookup(packages, nodeModulesRoot = fileURLToP
         if (files && isCurrent(dir, files, item.resources, checked)) return structuredClone(item.meta)
       } catch { /* The SDK reports broken links and invalid resources. */ }
     },
-    dispose() { disposed = true; stop?.(); result = undefined; checked.clear() },
+    dispose() {
+      disposed = true
+      stop?.()
+      result = undefined
+      checked.clear()
+      if (draining.size) return Promise.all(draining)
+    },
   }
 }
 

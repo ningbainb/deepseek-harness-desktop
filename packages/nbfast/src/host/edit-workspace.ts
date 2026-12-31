@@ -21,7 +21,7 @@ function agentDirectory(agent: AgentLike) {
 async function resolveAgentWorkspace(ctx: Context, agent: AgentLike, signal?: AbortSignal) {
   try {
     signal?.throwIfAborted()
-    const sessionAllowed = remoteSessionCheck(ctx, agent)
+    const sessionAllowed = localWorkspaceCheck(ctx, agent)
     if (!sessionAllowed()) return undefined
     const directory = getHostService<WorkingDirectoryServiceLike>(ctx, 'workingDirectory')
     const root = directory ? await directory.ensure(agent, signal) : agentDirectory(agent)
@@ -38,12 +38,14 @@ export async function resolveCodeWorkspace(ctx: Context, agent?: AgentLike, sign
   return agent ? (await resolveAgentWorkspace(ctx, agent, signal))?.root : undefined
 }
 
-function remoteSessionCheck(ctx: Context, agent: AgentLike) {
+function localWorkspaceCheck(ctx: Context, agent: AgentLike) {
   const users = () => getHostService<UserScopeServiceLike>(ctx, 'userScope')
   const { source, principalId, deviceId } = users()?.currentScope?.() ?? {}
   const session = agent.session
   const sessionId = session?.id
   return () => {
+    // ensure() still returns a local path when the session targets an execution host.
+    if (agent.session && getHostService<WorkingDirectoryServiceLike>(ctx, 'workingDirectory')?.host?.(agent.session)) return false
     const service = users()
     const active = service?.currentScope?.()
     if (source === 'remote' && (active?.source !== 'remote'

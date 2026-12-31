@@ -89,6 +89,15 @@ async function call(
 }
 
 describe('/api/pair routes', () => {
+  it('keeps administrative routes under desktop authentication and only accepts a pairing token at the phone entry', () => {
+    const routes = makeRoutes({ service: makeService(), lanAddresses: [] })
+    for (const route of routes) {
+      if (route.path === '/api/pair/accept') expect(route.auth).toBe('anonymous')
+      else if (route.path === '/api/pair/heartbeat') expect(typeof route.auth).toBe('function')
+      else expect(route.auth ?? 'required').toBe('required')
+    }
+  })
+
   it('runs the full flow: issue (loopback) → accept (LAN) → cookie → reuse refused', async () => {
     const service = makeService()
     const { port, close } = await serve(makeRoutes({ service, lanAddresses: ['192.168.1.5'] }))

@@ -101,7 +101,7 @@ export function PrivacySettingsPage({ t }: { t: Translate }) {
         <button type="button" disabled={busy} onClick={() => void act('repair-application')}>{t('repairApplication')}</button>
       </div>
       : state.recovered && <p role="status">{t('recovered')}</p>}
-    <fieldset aria-busy={busy} aria-label={t('title')}>
+    <fieldset aria-busy={busy} aria-disabled={busy} aria-label={t('title')}>
       <Section title={t('kernel')}>
         <p>{t('impact')}</p>
         {(['blockProductAnalytics','blockSessionLogUpload','blockPluginInventory','blockSessionTelemetryOtel'] as const).map(k =>
