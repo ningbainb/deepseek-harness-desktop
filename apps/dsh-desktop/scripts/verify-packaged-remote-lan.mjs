@@ -327,6 +327,11 @@ try {
   assert.equal(markerSend.accepted, true)
   const searchResult = await waitForSearch(lanOrigin, deviceA.cookie, searchMarker, sessionA)
   assert.equal(searchResult, 'found', 'A search did not return its own message session')
+  const phonePage = rpcValue(await rpc(lanOrigin, 'session.history', { sessionId: sessionA },
+    { mobile: true, cookie: deviceA.cookie }), 'A history after prompt')
+  const phoneInputs = phonePage.events.filter(entry => entry.event.type === 'user/message')
+  assert.equal(phoneInputs.length, 1, 'one mobile prompt must not create bubbles for kernel context')
+  assert.equal(phoneInputs[0].event.data.content[0].text, searchMarker)
   const searchBForA = rpcValue(await rpc(lanOrigin, 'session.search', { query: searchMarker },
     { mobile: true, cookie: deviceB.cookie }), 'B scoped search')
   assert.deepEqual(searchBForA, { items: [], hasMore: false }, 'B search exposed a message from A')

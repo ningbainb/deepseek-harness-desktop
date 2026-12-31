@@ -408,6 +408,41 @@ describe('mobile owner isolation', () => {
     }
   })
 
+  it('projects only real prompts into phone history, retaining retries, legacy messages and the paging cursor', async () => {
+    const { service } = makePairingFixture()
+    const proxy = makeApiProxy([])
+    const messages = ['user', 'retry', undefined, 'runtime-context', 'skill-catalog', 'time-context']
+    const events = messages.map((kind, seq) => ({
+      seq,
+      event: { type: 'user/message', seq, time: 10 + seq, data: {
+        ...(kind ? { source: { kind } } : {}),
+        content: [{ type: 'text', text: seq < 3 ? '<system-reminder>quoted by user' : 'private-context' }],
+      } },
+    }))
+    const apiProxy = {
+      ...proxy,
+      sessions: { ...proxy.sessions, history: async () => ({
+        rpcId: 'history', result: { ok: true, value: { events, items: events.map(row => row.event), hasMore: true } },
+      }) },
+    } as unknown as MobileApiProxy
+    const server = await serve(makeMobileApiRoutes({ service, apiProxy, userScope: makeUserScope(), mobileEnterToSend: () => true }))
+    try {
+      const reply = await call(server.port, 'device-a', 'session.history', { sessionId: 's-a' })
+      expect(reply.body.result).toMatchObject({ ok: true, value: { hasMore: true, events: [
+        ...events.slice(0, 3),
+        ...events.slice(3).map(({ seq }) => ({ seq, event: { seq, time: 10 + seq, ignorable: true, data: null } })),
+      ] } })
+      expect(reply.body.result).toMatchObject({ value: { items: [
+        ...events.slice(0, 3).map(row => row.event),
+        ...events.slice(3).map(({ seq }) => ({ seq, ignorable: true, data: null })),
+      ] } })
+      expect(JSON.stringify(reply.body.result)).not.toContain('private-context')
+      expect(events[3]!.event.data.content[0]!.text).toBe('private-context')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('forwards only authorized mux envelopes and closes immediately on device revocation', async () => {
     const { service, revoke } = makePairingFixture()
     let resolveStarted: (() => void) | undefined
@@ -417,6 +452,10 @@ describe('mobile owner isolation', () => {
       events: {
         mux: async function* (_request: unknown, signal: AbortSignal) {
           resolveStarted?.()
+          yield { rpcId: 'context', payload: { type: 'session/event', sessionId: 's-a', event: {
+            type: 'user/message', seq: 0, time: 1,
+            data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'private-context' }] },
+          } } }
           yield { rpcId: 'allowed', payload: { type: 'session/event', sessionId: 's-a', event: { type: 'test', seq: 1 } } }
           yield { rpcId: 'hidden', payload: { type: 'session/event', sessionId: 's-b', event: { type: 'secret', seq: 2 } } }
           yield { rpcId: 'error', payload: { type: 'stream/error', error: { code: 'internal', message: 'secret host detail', details: {} } } }
@@ -448,6 +487,9 @@ describe('mobile owner isolation', () => {
       expect(data).toContain('"sessionId":"s-a"')
       expect(data).not.toContain('"sessionId":"s-b"')
       expect(data).not.toContain('stream/error')
+      expect(data).toContain('"rpcId":"context"')
+      expect(data).toContain('"ignorable":true')
+      expect(data).not.toContain('private-context')
       expect(data).not.toContain('secret host detail')
       expect(data).not.toContain('should-not-forward')
       const revokedA = await call(server.port, 'device-a', 'session.list', {})

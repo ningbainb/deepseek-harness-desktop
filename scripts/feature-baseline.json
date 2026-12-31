@@ -815,6 +815,7 @@
       "desktopPatchId": "web-ui-remote-web-ui",
       "features": [
         "paired-mobile-search-restricts-both-sdk-queries-and-results-to-authorized-message-text",
+        "mobile-history-and-live-updates-omit-kernel-context-without-breaking-event-cursors",
         "mobile-pairing-uses-a-single-use-code-and-live-device-scope-without-desktop-credentials",
         "mobile-model-changes-invalidate-session-projections",
         "mobile-model-availability-requires-an-exact-provider-and-model-match",

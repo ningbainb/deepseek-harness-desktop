@@ -785,7 +785,7 @@ export const RELEASE_GUIDES = Object.freeze({
       topic: '9.1 启动、手机与隐私',
       items: [
         { ...RELEASE_GUIDE_900.zh.items[0], id: 'whale-startup', title: '启动时看见熟悉的鲸鱼', description: '粒子鲸鱼回到启动页。使用系统的减少动态效果设置时显示静态图。修复页面加载后主窗口偶尔没有显示的问题。' },
-        { ...RELEASE_GUIDE_900.zh.items[1], id: 'phone-search', title: '在手机上查找历史消息', description: '手机配对后可以搜索已授权会话中的问题和回复。撤销设备授权后，该设备不能再读取对话。' },
+        { ...RELEASE_GUIDE_900.zh.items[1], id: 'phone-search', title: '在手机上查找历史消息', description: '手机配对后可以搜索已授权的对话。修复了时间和工具提示被显示成用户消息的问题。撤销授权后设备不能再读取对话。' },
         { ...RELEASE_GUIDE_900.zh.items[2], id: 'host-file-access', title: '切换工作环境时保护文件', description: '处理文档和批量修改文件前会重新核对执行位置。开启敏感路径保护后，无法在本机核实的远程文件访问需要单次确认。' },
         { ...RELEASE_GUIDE_900.zh.items[3], id: 'plugin-stability', title: '更稳地切换插件和设置', description: '修复扫描插件时切换功能可能导致应用退出的问题。保存隐私设置时，后台刷新会等待保存结果。' },
       ],
@@ -796,7 +796,7 @@ export const RELEASE_GUIDES = Object.freeze({
       topic: '9.1 Startup, mobile search and privacy',
       items: [
         { ...RELEASE_GUIDE_900.en.items[0], id: 'whale-startup', title: 'A familiar start', description: 'The particle whale is back on the startup screen. Reduced motion shows a still image. A startup fix brings the main window into view if it stays hidden after loading.' },
-        { ...RELEASE_GUIDE_900.en.items[1], id: 'phone-search', title: 'Find messages on your phone', description: 'A paired phone can search questions and replies in authorized conversations. Revoking the device ends its access.' },
+        { ...RELEASE_GUIDE_900.en.items[1], id: 'phone-search', title: 'Find messages on your phone', description: 'A paired phone can search authorized conversations. Clock and tool notices no longer appear as your messages. Revoking the device ends its access.' },
         { ...RELEASE_GUIDE_900.en.items[2], id: 'host-file-access', title: 'Check file access when switching hosts', description: 'Document tools and batch edits recheck where work runs. With sensitive path protection on, remote file access that cannot be verified locally requires one-time approval.' },
         { ...RELEASE_GUIDE_900.en.items[3], id: 'plugin-stability', title: 'Switch plugins and save settings reliably', description: 'Fixed a possible exit when switching features during a plugin scan. Privacy settings now wait for the save result before refreshing.' },
       ],

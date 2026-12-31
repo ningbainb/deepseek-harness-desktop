@@ -2,6 +2,8 @@
 
 
 English | [中文](README.zh.md)
+Mobile history and live updates distinguish user input from kernel context by source. Runtime, clock and skill catalog events retain their sequence and time without sending internal prompt text to the phone. User text, retries and legacy input without a source remain visible.
+
 
 **DSH hosts** in the session header and remote panel lists the current local Runtime and its installed version. Registering an HTTPS origin saves an offline bookmark scoped to this profile. The catalog accepts local desktop requests only. A remote Host needs an authenticated transport and identity verification before it can serve sessions or approvals. The current SDK integration exposes local workbench capabilities; SSH entries and paired phones retain their own management screens.
 > 移动端远程控制 + 一键远程更新：扫码配对后用手机远程使用当前 dsh web 工作区；

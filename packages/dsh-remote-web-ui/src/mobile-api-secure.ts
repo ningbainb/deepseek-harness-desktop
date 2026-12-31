@@ -112,6 +112,32 @@ function safeProxyResponse(rpcId: string, value: unknown): MobileResponse {
   return denied(rpcId, 'internal')
 }
 
+// The kernel also encodes runtime context, Skills and time notices as user/message.
+// Keep their sequence slots for history pagination and SSE resumption, never their text.
+function projectPhoneEvent(event: unknown): unknown {
+  if (!isRecord(event) || event.type !== 'user/message' || !isRecord(event.data)) return event
+  const source = event.data.source
+  if (source === undefined || (isRecord(source) && (source.kind === 'user' || source.kind === 'retry'))) return event
+  return { type: 'mobile/omitted', seq: event.seq, time: event.time, ignorable: true, data: null }
+}
+
+function phoneHistory(rpcId: string, raw: unknown): MobileResponse {
+  const reply = safeProxyResponse(rpcId, raw)
+  if (!reply.result.ok) return reply
+  const page = reply.result.value
+  if (!isRecord(page)) return denied(rpcId, 'internal')
+  const value = { ...page }
+  for (const key of ['events', 'items']) {
+    const entries = page[key]
+    if (entries === undefined) continue
+    if (!Array.isArray(entries)) return denied(rpcId, 'internal')
+    value[key] = entries.map(entry => isRecord(entry) && 'event' in entry
+      ? { ...entry, event: projectPhoneEvent(entry.event) }
+      : projectPhoneEvent(entry))
+  }
+  return response(rpcId, { ok: true, value })
+}
+
 /**
  * Re-check the live process pairing before and after every awaited Host call.
  * The persistent user-scope revoke is intentionally asynchronous at the
@@ -338,7 +364,9 @@ export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
           type: 'server-request',
           rpcId: frame.rpcId,
           method: 'events.mux',
-          payload: frame.payload,
+          payload: frame.payload.type === 'session/event'
+            ? { ...frame.payload, event: projectPhoneEvent(frame.payload.event) }
+            : frame.payload,
         })}\n\n`)
       }
     } catch {
@@ -506,7 +534,7 @@ async function dispatch(deps: DispatchDeps): Promise<MobileResponse> {
   if (method === 'session.history') {
     if (!canUseSession()) return denied(rpcId)
     const raw = await apiProxy.sessions.history(request as never)
-    return canUseSession() ? safeProxyResponse(rpcId, raw) : denied(rpcId)
+    return canUseSession() ? phoneHistory(rpcId, raw) : denied(rpcId)
   }
   if (method === 'session.prompt') {
     if (!canUseSession()) return denied(rpcId)
