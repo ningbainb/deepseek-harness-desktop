@@ -1,0 +1,63 @@
+{
+  "version": "9.1.0",
+  "platform": "Windows x64",
+  "sourceCommit": "05f709bf23858da69520bc59f7dfecb838091c43",
+  "release": "https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.1.0",
+  "data": "Isolated profile and synthetic example data",
+  "conversion": "Lossless WebP with matching decoded RGBA bytes",
+  "images": [
+    {
+      "file": "desktop-9.1.0-startup.webp",
+      "width": 1440,
+      "height": 900,
+      "stage": "Startup capture using the desktop source and Electron",
+      "captureRevision": "612f6876fcce1bacaf30abef81314bdf7f9b5170",
+      "sha256": "dcbdb94c08a150749e8fa5dc582c8f64b65bc909a8f6300349f13ec76bda15fc",
+      "originalSha256": "cfa46826c5a9f4e7726d25ff9ff9193fb42ec825e7950c3123ebc227449030ee"
+    },
+    {
+      "file": "desktop-9.1.0-whale.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Desktop source run in Electron",
+      "captureRevision": "612f6876fcce1bacaf30abef81314bdf7f9b5170",
+      "sha256": "7d99b326afe9c55f109f7c406e8eae84dfaa538cf30c4527cb56c902e81279ee",
+      "originalSha256": "7a0521963d633d93a82635cb164b2a6a234f7b66dcded6f241088e609b42577a"
+    },
+    {
+      "file": "desktop-9.1.0-chat.webp",
+      "width": 585,
+      "height": 1146,
+      "stage": "Mobile browser viewport paired to the local desktop with a synthetic model response",
+      "captureRevision": "612f6876fcce1bacaf30abef81314bdf7f9b5170",
+      "sha256": "f0ccb65fac43460d484fda0ccc36f44177a2fc7c1599edba517d02944287e160",
+      "originalSha256": "90cf77a2144fa3b7f001f86729dc7cf014755ce6f99708ad9a46b8cd60172778"
+    },
+    {
+      "file": "desktop-9.1.0-models.webp",
+      "width": 585,
+      "height": 1146,
+      "stage": "Mobile browser viewport paired to the local desktop with a synthetic model response",
+      "captureRevision": "612f6876fcce1bacaf30abef81314bdf7f9b5170",
+      "sha256": "6cd06277f226b5d6ab65df1744b2509ca07b659a1539a358836a6c25a113d95a",
+      "originalSha256": "1f86ba16a8e74c95b09fde36606ac0bfe8cb84ac62e2e047b71675cb0e9a00f7"
+    },
+    {
+      "file": "desktop-9.1.0-sessions.webp",
+      "width": 585,
+      "height": 1146,
+      "stage": "Mobile browser viewport paired to the local desktop with a synthetic model response",
+      "captureRevision": "612f6876fcce1bacaf30abef81314bdf7f9b5170",
+      "sha256": "02755a567711a901fb78de8b6bfdd7a4efdc533a888b40fc226fcca68c6d047c",
+      "originalSha256": "6c37cf7170905c65e9746d0ce0ec17da1f7551962e81008a8e8d300e5f655764"
+    },
+    {
+      "file": "desktop-9.1.0-search.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Desktop source run in Electron",
+      "sha256": "c7d05a344a35aed07e86478af468a97ea45ebe49e291417f8fc21da86574316c",
+      "originalSha256": "9c134bbe41afe88a574eadb360b5c5f35915b4bb680c856297d42d77508c944e"
+    }
+  ]
+}

@@ -3,70 +3,50 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://1521003.xyz/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-8.0.0-work-home.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 8.0.0 Windows 开发版工作首页</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.1.0-startup.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.1.0 粒子鲸鱼启动画面</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-8.0.0-task-draft.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 8.0.0 Windows 开发版任务草稿</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.1.0-whale.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.1.0 鲸吟主题下的工作台</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-7.0.0-pilot-workflow.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 7.0.0 Windows Pilot 主动工作流</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.1.0-search.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.1.0 用 Ctrl+K 搜索「模型设置」</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-7.0.0-growth-center.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 7.0.0 Windows 本机成长中心</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.1.0-chat.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.1.0 手机查看桌面项目的回复</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-7.0.0-memory-management.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 7.0.0 Windows 本机记忆管理</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-schedule.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 设置每周执行的任务</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-6.2.0-model-settings.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 6.2.0 Windows 桌面设置</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-memory-settings.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 查找和管理已保存的记忆</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-6.2.0-automation.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 6.2.0 Windows 自动化设置</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-plugins.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 插件与创意工坊入口</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-5.6.0-main.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 5.6.0 Windows 会话工作台</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-files.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 在对话旁预览项目文档</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-5.6.0-dock.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 5.6.0 插件发现与创意工坊</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-git.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 查看分支与合并记录</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-5.6.0-memory.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 5.6.0 本地记忆</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-usage.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 用量、余额和消费记录</image:title>
     </image:image>
     <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-5.6.0-settings-dark.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 5.6.0 深色拓展坞</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-5.6.0-settings-light.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 5.6.0 浅色拓展坞</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-5.6.0-sidebar-cards.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 5.6.0 侧边卡片设置</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-3.2.0-value-mode-setup.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 3.2.0 性价比模式三步配置与专家主控</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-3.2.0-usage-dashboard.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 3.2.0 大模型用量与滚动 1 秒峰值看板</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://1521003.xyz/assets/desktop-3.2.0-project-import-preview.webp</image:loc>
-      <image:title>DeepSeek Harness Desktop 3.2.0 Claude Code 与 Codex 会话导入预览</image:title>
+      <image:loc>https://1521003.xyz/assets/desktop-9.0.0-import.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 9.0.0 从其他助手导入历史会话</image:title>
     </image:image>
   </url>
   <url>

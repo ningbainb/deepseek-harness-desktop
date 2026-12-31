@@ -1,0 +1,195 @@
+{
+  "version": "9.0.0",
+  "platform": "Windows x64",
+  "sourceCommit": "b79bcc6c7c54c3a090b8dc8aa565c2684305532b",
+  "release": "https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0",
+  "setupSha256": "e6d09a8844b134b9b13de2d45f193d4e50c71833a15578a9d98afb0b97c185bb",
+  "data": "Isolated profile and synthetic example data",
+  "conversion": "Lossless WebP with matching decoded RGBA bytes",
+  "images": [
+    {
+      "file": "desktop-9.0.0-fusion.webp",
+      "width": 1478,
+      "height": 1296,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "ae6baaf598fbd23173bfe98b806e939eb541a2b24643e997ff4d6755d73aa0ae",
+      "originalSha256": "38f8d93e9647ac1a71c3a04298e53fed30307380200f941cd0ee477ba5a40d95"
+    },
+    {
+      "file": "desktop-9.0.0-value.webp",
+      "width": 1478,
+      "height": 1296,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "d5d49817e132d1a95d43f141327f11164cfaf5e70ff6623985ddae7f44bc0195",
+      "originalSha256": "a4412d5dd2fe526787ce32f0f698cf8bf2d5240ed784ad3806b621f9cd19c372"
+    },
+    {
+      "file": "desktop-9.0.0-files.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "576d42d708ff278ebf6848ef2649de0d4621bc6907e977fc23bd15c2cb5d943d",
+      "originalSha256": "5a03ade6077db07da5fce3300095c91c8cd0047bca0b52206ba882cb17c19983"
+    },
+    {
+      "file": "desktop-9.0.0-git.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "b187960f89abc1f3e5e9f743a470e5ee83cb1221f0451ad56ae3097862004666",
+      "originalSha256": "b2870033af2f718266e8609d5b4bd7296b99cd8713a5af13df99ad21e40ce7cc"
+    },
+    {
+      "file": "desktop-9.0.0-import.webp",
+      "width": 1040,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "85930989016ad94a0dd07190a905667e5474d28ed01fd73ef06b5125a7a94fa0",
+      "originalSha256": "0b43160bc8ef7fed29888a4a4a437b834b1cfcb8e32b9e4f6acdbbcd6e5a5dd7"
+    },
+    {
+      "file": "desktop-9.0.0-usage.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "be3eac355df5a25544a5544e6f162e3c19385532e71264650a878d0fd19cb76c",
+      "originalSha256": "707faedd66714e4f7a9fed4d32b922ce18fff58dfa73a0621dcb111ca7ecfa90"
+    },
+    {
+      "file": "desktop-9.0.0-tasks.webp",
+      "width": 1279,
+      "height": 752,
+      "stage": "Source regression with a synthetic task and schedule",
+      "sha256": "2c2e39957a82120eb47300a21c0bb6adbef54cf8b27e2ff3d39be9d755a84171",
+      "originalSha256": "f88647e529adcdfd77684384c4d2c3ab17483934578aa3b84ce06b5c9607a52b"
+    },
+    {
+      "file": "desktop-9.0.0-schedule.webp",
+      "width": 1279,
+      "height": 752,
+      "stage": "Source regression with a synthetic task and schedule",
+      "sha256": "ade1fed56f7143d5acff8a23c3690000d9e80e628ee21c5b3b4433302db78dd7",
+      "originalSha256": "492e2fd1bb83f126b7ff40f0a18a341ed9ff596e4ba109d743627d7a6efd10d5"
+    },
+    {
+      "file": "desktop-9.0.0-growth-overview.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "7db99796189de86310a440583009a0e252c5394ce488ea6a4b8c10876dce36d2",
+      "originalSha256": "ea10ca535e928406c8fbcf985e242115ab023c484b3aaa870fa1ccc7ec2272ff"
+    },
+    {
+      "file": "desktop-9.0.0-memory-settings.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "02728a2c3e1ccc67e083a93095be223f086b211b4cd684fd01d6ed4c433ae717",
+      "originalSha256": "1828ff592b95ed1b533c349566372ffeeb8c21a4dd57d487000c8ed292768c73"
+    },
+    {
+      "file": "desktop-9.0.0-plugins.webp",
+      "width": 960,
+      "height": 680,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "463caf746a5390799c16421046074d9d296d339e4b9bb073733ef05e41b4586a",
+      "originalSha256": "66560f2837ba0098f3d80373039f8606e533ec52afec3d5fca6647c5d8b383f5"
+    },
+    {
+      "file": "desktop-9.0.0-skills.webp",
+      "width": 960,
+      "height": 680,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "b481bcf5f62b30c3089168e74ffe018f69726f70b9e58e5502d35fdc71f96a7f",
+      "originalSha256": "69b8c506b8d3f80cafefe3630afbcd19dca92c9ca14ac88d5258153dce2ddceb"
+    },
+    {
+      "file": "desktop-9.0.0-control.webp",
+      "width": 1478,
+      "height": 1296,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "23679a308d67886e887f01ebd6d2cf998f9b9b21bba362a2e2b0804b7a117f67",
+      "originalSha256": "1d2f4ceb5aa62a3abd5cab06fef3c6f14ef9969beacece7f10007755dcc7df69"
+    },
+    {
+      "file": "desktop-9.0.0-prompt.webp",
+      "width": 1478,
+      "height": 1296,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "0ee879ba1033a97ad530ab6d9f7b483576efab03c8398429916ea5084c165f5c",
+      "originalSha256": "670b4867ec938e14f65f0b328fcb050a8068c08660ec078b1455c6411fbbe6e4"
+    },
+    {
+      "file": "desktop-9.0.0-xp.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "138c407b2090f7cf68a7b7a82fdecbf82e504c591508bb8d72af8e22960b4c12",
+      "originalSha256": "184ff9b995b7f54f93700378ddca496b98fbf34a0a33fe2dac7db437f52125bf"
+    },
+    {
+      "file": "desktop-9.0.0-blue.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "7f7b6a9c7453e56e3b86ff037d92de5b3b411c3e5ef1a5caf252f9ffe024038c",
+      "originalSha256": "90f79d4f1ef8d6f3ee4fbf703c5ec0b9f5b4bf90d6860ac5cc2ce7cae03e15a5"
+    },
+    {
+      "file": "desktop-9.0.0-pet.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "5d5b5871a6113ccb0772bbf2fc20eff1c3f7d5f45cb5e8c07d313e1bcbe48848",
+      "originalSha256": "85d5892b1427145bf48278f6aee90cf9376b63d026740fb650eaff9f7b602fcf"
+    },
+    {
+      "file": "desktop-9.0.0-skins.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "e226b1b4c8cf3c794e8d136ff7c7c32b6eac60aa8d69e4934fa39af675b6c1e4",
+      "originalSha256": "813642e2fdcdee7e0e96b510edd3fbca216f42c8ab32787f45aba8a21c2fb790"
+    },
+    {
+      "file": "desktop-9.0.0-mint.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "f206a7c62f3007ded59129c192e40c1c19567c517da9cfe77b651c2b696652be",
+      "originalSha256": "bc7b3008132d2c96725ec8c63eb6aabf603743a9e353aed285e319068f3c7817"
+    },
+    {
+      "file": "desktop-9.0.0-blocks.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "0e4223884df461b7fc5c08505811a4cbda8f066af8e1cd4a42a4801c9f7066d6",
+      "originalSha256": "a1d925fd84f6133b5ab43d934c59a6f7972b80e8d6c51ac103980d40d4373bf6"
+    },
+    {
+      "file": "desktop-9.0.0-dock-light.webp",
+      "width": 1918,
+      "height": 1360,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "62ad11c9b4e964425281e0786a70e72e0215943d1f5a82b313dd7ec412dc6702",
+      "originalSha256": "a4437eee0bf1d5bd8c9c23658b4f55a10711e1d951d9caebdd0408b1e529d0bc"
+    },
+    {
+      "file": "desktop-9.0.0-dock-dark.webp",
+      "width": 1918,
+      "height": 1360,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "1f2cf21c3c13369c6fb539a598c294b45ccebe8f6bbffc57614fa5f996c722be",
+      "originalSha256": "9407ac6101fdc8becb4ce7690220ac72102cf0d751919419ede70f4a798fa0ef"
+    },
+    {
+      "file": "desktop-9.0.0-trading.webp",
+      "width": 1240,
+      "height": 720,
+      "stage": "Isolated run of the Windows application extracted from the public Setup executable",
+      "sha256": "7b14a16de12b2d23e0fcac3a920fef4468307d806e90af9c11749275bda354d4",
+      "originalSha256": "650023d22807bc6f59963a9a31d687335a20ee1798476aac4ad58a352ad02dd4"
+    }
+  ]
+}

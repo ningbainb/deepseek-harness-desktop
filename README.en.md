@@ -11,18 +11,22 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://1521003.xyz/#download">Download 9.0.0</a></strong> · <a href="https://github.com/ningbainb/deepseek-harness-desktop/releases/latest">GitHub</a> · <a href="https://1521003.xyz/">Website</a> · <a href="README.md">中文</a>
+  <strong><a href="https://1521003.xyz/#download">Download 9.1.0</a></strong> · <a href="https://github.com/ningbainb/deepseek-harness-desktop/releases/latest">GitHub</a> · <a href="https://1521003.xyz/">Website</a> · <a href="README.md">中文</a>
 </p>
 
-![The work home screen with a quarterly sales review, a handoff note, a link to the last conversation and a task board](website/assets/desktop-9.0.0-work-home.webp)
+![Blue particles forming a whale on the 9.1.0 startup screen](website/assets/desktop-9.1.0-startup.webp)
 
-*Windows screenshot · [Sample data](website/assets/desktop-9.0.0-preview-provenance.json) · [What’s new in 9.0.0](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.0.0)*
+**The particle whale is back in 9.1.0.** Search paired conversations on your phone and switch plugins or save privacy settings more reliably. [Release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v9.1.0)
 
 [Models](#model-collaboration) · [Office](#documents-and-spreadsheets) · [Code & Git](#code-and-git) · [Automation](#task-automation) · [Memory](#memory-and-search) · [Skills & control](#plugins-and-computer-control) · [Remote access](#mobile-and-remote-access) · [Themes & pets](#themes-and-desktop-pets)
 
 ## Pick up where you left off
 
 Halfway through a quarterly sales review, you leave yourself a note to check regional totals. The next morning, open the task on your home screen and follow the link to the last conversation. The figures and your earlier questions are right there.
+
+![The work home screen with a quarterly sales review, a handoff note, a link to the last conversation and a task board](website/assets/desktop-9.0.0-work-home.webp)
+
+*Work home · Windows 9.0.0 · [Sample data](website/assets/desktop-9.0.0-preview-provenance.json)*
 
 | What you need | How to do it |
 | --- | --- |
@@ -44,17 +48,17 @@ Halfway through a quarterly sales review, you leave yourself a note to check reg
 
 ## Download and install
 
-Use the [download mirror](https://1521003.xyz/#download) if GitHub is slow, or choose a 9.0.0 release asset below.
+Use the [download mirror](https://1521003.xyz/#download) if GitHub is slow, or choose a 9.1.0 release asset below.
 
 | Platform | Installer | Installation and updates |
 | --- | --- | --- |
-| Windows x64 | [Download EXE](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-Setup-9.0.0-x64.exe) | Includes DSH, Node.js, pnpm and Git. Choose **Check for Updates** in the **Help** menu. The app selects a download source automatically. |
-| macOS Apple Silicon | [Download DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.dmg) or [ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-arm64.zip) | Unsigned, unnotarized preview. Update manually. Read the [macOS guide](docs/macos-preview.md) first. |
-| Linux x64 | [Download DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/DeepSeek-Harness-Desktop-9.0.0-amd64.deb) | Preview. Install and update with your system package manager. See the [Linux guide](docs/linux-preview.md). |
+| Windows x64 | [Download EXE](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.1.0/DeepSeek-Harness-Desktop-Setup-9.1.0-x64.exe) | Includes DSH, Node.js, pnpm and Git. Choose **Check for Updates** in the **Help** menu. The app selects a download source automatically. |
+| macOS Apple Silicon | [Download DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.1.0/DeepSeek-Harness-Desktop-9.1.0-arm64.dmg) or [ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.1.0/DeepSeek-Harness-Desktop-9.1.0-arm64.zip) | Unsigned, unnotarized preview. Update manually. Read the [macOS guide](docs/macos-preview.md) first. |
+| Linux x64 | [Download DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.1.0/DeepSeek-Harness-Desktop-9.1.0-amd64.deb) | Preview. Install and update with your system package manager. See the [Linux guide](docs/linux-preview.md). |
 
-[Checksums](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.0.0/release-manifest.json) · [Build results](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/52249876372) · [Upgrades and rollback](docs/upgrade-and-rollback.md)
+[Checksums](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.1.0/SHA256SUMS.txt) · [Signing status](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v9.1.0/release-manifest.json) · [Build results](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/52938899029) · [Upgrades and rollback](docs/upgrade-and-rollback.md)
 
-Windows defaults to the Stable channel. You can opt into Beta. Save your work before choosing **Restart and Install**.
+**Already using 9.0.0 on Windows?** Open Help and select Check for Updates. When the download finishes, save your work and choose Restart and Install. Stable and automatic routing are the defaults. You can opt into Beta.
 
 ## Try it with your own project
 
@@ -66,7 +70,7 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 
 ## Explore the features
 
-*The screenshots below show earlier Windows and mobile interfaces. Open a gallery and select a screenshot for the full image.*
+*Select an image for the full view. Desktop examples use [9.0.0](website/assets/desktop-9.0.0-gallery-provenance.json). Startup and mobile views use [9.1.0](website/assets/desktop-9.1.0-preview-provenance.json).*
 
 ### Model collaboration
 
@@ -78,11 +82,11 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **Model selection** Use bai, a third-party API or a ChatGPT sign-in for eligible Codex models. Pin favorites and choose from the reasoning levels each model supports. Council and team runs can make multiple billable requests.
 
 <details>
-<summary>See collaboration and provider settings · Windows 5.0.0</summary>
+<summary>See model collaboration and Value Mode · Windows 9.0.0</summary>
 
 <p align="center">
-  <a href="website/assets/desktop-5.0.0-collaboration.webp"><img src="website/assets/desktop-5.0.0-collaboration.webp" width="48%" alt="Agent Team and Value Mode"></a>
-  <a href="website/assets/desktop-5.0.0-bai-models.webp"><img src="website/assets/desktop-5.0.0-bai-models.webp" width="48%" alt="Model and provider settings"></a>
+  <a href="website/assets/desktop-9.0.0-fusion.webp"><img src="website/assets/desktop-9.0.0-fusion.webp" width="48%" alt="9.0.0 · Multi-model settings"></a>
+  <a href="website/assets/desktop-9.0.0-value.webp"><img src="website/assets/desktop-9.0.0-value.webp" width="48%" alt="9.0.0 · Model roles in Value Mode"></a>
 </p>
 
 </details>
@@ -105,14 +109,19 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **Files and Git** Preview Markdown, HTML, code, CSV, images, PDFs and Office files in a split view. Stage, unstage or discard changes and trace commits in the branch graph. On Windows, choose PowerShell, PowerShell 7, CMD or WSL.
 - **Per-turn checkpoints** Open the changes under a reply to compare files side by side. Preview and restore one file or a whole turn. You can undo a restore, and checkpoints stay separate from Git history. [What checkpoints cover](packages/dsh-checkpoints/README.md)
 
+<p align="center">
+  <a href="website/assets/desktop-9.0.0-files.webp"><img src="website/assets/desktop-9.0.0-files.webp" width="48%" alt="9.0.0 · Preview a project document next to the chat"></a>
+  <a href="website/assets/desktop-9.0.0-git.webp"><img src="website/assets/desktop-9.0.0-git.webp" width="48%" alt="9.0.0 · Inspect branches and merges in the Git graph"></a>
+</p>
+
+<p align="center"><sub>Project document preview and Git history · Windows 9.0.0</sub></p>
+
 <details>
-<summary>See the file panel, Git graph, import preview and usage dashboard · Windows 3.2.0</summary>
+<summary>See conversation import and usage · Windows 9.0.0</summary>
 
 <p align="center">
-  <a href="docs/screenshots/19-right-panel.png"><img src="docs/screenshots/19-right-panel.png" width="48%" alt="File preview and Git changes"></a>
-  <a href="docs/screenshots/04-git-graph.png"><img src="docs/screenshots/04-git-graph.png" width="48%" alt="Branches and commits"></a>
-  <a href="docs/screenshots/3.2.0-project-import-preview.webp"><img src="docs/screenshots/3.2.0-project-import-preview.webp" width="48%" alt="Project import preview"></a>
-  <a href="docs/screenshots/3.2.0-usage-dashboard.webp"><img src="docs/screenshots/3.2.0-usage-dashboard.webp" width="48%" alt="Model usage and cache hits"></a>
+  <a href="website/assets/desktop-9.0.0-import.webp"><img src="website/assets/desktop-9.0.0-import.webp" width="48%" alt="9.0.0 · Import conversations from another assistant"></a>
+  <a href="website/assets/desktop-9.0.0-usage.webp"><img src="website/assets/desktop-9.0.0-usage.webp" width="48%" alt="9.0.0 · Usage, balance and spending"></a>
 </p>
 
 </details>
@@ -126,13 +135,11 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **Background runs** Enable personal schedules and background processing as needed. Keep the app in the system tray and get desktop, Feishu, DingTalk or WeCom notifications.
 
 <details>
-<summary>See workflows, task drafts and schedules · Windows 7.0.0 / 8.0.2</summary>
+<summary>See project handoffs and scheduled tasks · Windows 9.0.0</summary>
 
 <p align="center">
-  <a href="website/assets/desktop-7.0.0-pilot-workflow.webp"><img src="website/assets/desktop-7.0.0-pilot-workflow.webp" width="48%" alt="Pilot triggers and approvals"></a>
-  <a href="website/assets/desktop-8.0.2-task-draft.webp"><img src="website/assets/desktop-8.0.2-task-draft.webp" width="48%" alt="Task draft"></a>
-  <a href="docs/screenshots/09-task-board.png"><img src="docs/screenshots/09-task-board.png" width="48%" alt="Task board"></a>
-  <a href="docs/screenshots/10-task-board-detail-cron.png"><img src="docs/screenshots/10-task-board-detail-cron.png" width="48%" alt="Recurring schedule"></a>
+  <a href="website/assets/desktop-9.0.0-tasks.webp"><img src="website/assets/desktop-9.0.0-tasks.webp" width="48%" alt="9.0.0 · Current task and project handoff"></a>
+  <a href="website/assets/desktop-9.0.0-schedule.webp"><img src="website/assets/desktop-9.0.0-schedule.webp" width="48%" alt="9.0.0 · Scheduling a weekly task"></a>
 </p>
 
 </details>
@@ -145,11 +152,11 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **Growth reports** Choose which sources can be reviewed under personal preferences. Inspect reports and suggestions before accepting them. Encrypted conversation backup and sync are also available.
 
 <details>
-<summary>See growth reports and memory controls · Windows 7.0.0</summary>
+<summary>See local growth and memory settings · Windows 9.0.0</summary>
 
 <p align="center">
-  <a href="website/assets/desktop-7.0.0-growth-center.webp"><img src="website/assets/desktop-7.0.0-growth-center.webp" width="48%" alt="Local growth reports"></a>
-  <a href="website/assets/desktop-7.0.0-memory-management.webp"><img src="website/assets/desktop-7.0.0-memory-management.webp" width="48%" alt="Local memory and sources"></a>
+  <a href="website/assets/desktop-9.0.0-growth-overview.webp"><img src="website/assets/desktop-9.0.0-growth-overview.webp" width="48%" alt="9.0.0 · Local growth and memory settings"></a>
+  <a href="website/assets/desktop-9.0.0-memory-settings.webp"><img src="website/assets/desktop-9.0.0-memory-settings.webp" width="48%" alt="9.0.0 · Find and manage saved memories"></a>
 </p>
 
 </details>
@@ -163,12 +170,13 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **Computer Use** On supported systems, inspect windows and screenshots and approve mouse and keyboard actions individually. Manage browser and desktop controls separately.
 
 <details>
-<summary>See plugin discovery, Skills and the control center · Windows 5.6.0 / 5.0.0</summary>
+<summary>See plugins, Skills, computer control and personal preferences · Windows 9.0.0</summary>
 
 <p align="center">
-  <a href="website/assets/desktop-5.6.0-dock.webp"><img src="website/assets/desktop-5.6.0-dock.webp" width="48%" alt="Dock and plugin discovery"></a>
-  <a href="website/assets/desktop-5.0.0-skills.webp"><img src="website/assets/desktop-5.0.0-skills.webp" width="48%" alt="Skills in the composer"></a>
-  <a href="website/assets/desktop-5.6.0-control-center.webp"><img src="website/assets/desktop-5.6.0-control-center.webp" width="88%" alt="Browser and computer controls"></a>
+  <a href="website/assets/desktop-9.0.0-plugins.webp"><img src="website/assets/desktop-9.0.0-plugins.webp" width="48%" alt="9.0.0 · Plugins and the Workshop"></a>
+  <a href="website/assets/desktop-9.0.0-skills.webp"><img src="website/assets/desktop-9.0.0-skills.webp" width="48%" alt="9.0.0 · Skills library"></a>
+  <a href="website/assets/desktop-9.0.0-control.webp"><img src="website/assets/desktop-9.0.0-control.webp" width="48%" alt="9.0.0 · Computer control center"></a>
+  <a href="website/assets/desktop-9.0.0-prompt.webp"><img src="website/assets/desktop-9.0.0-prompt.webp" width="48%" alt="9.0.0 · Personal preferences"></a>
 </p>
 
 </details>
@@ -181,17 +189,12 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **SSH** Import hosts from `~/.ssh/config`, use the web terminal, transfer files with SFTP, forward local ports or run tasks on multiple hosts. Assistants can use configured connections.
 - **QQ Bot** Scan a code in the Dock to connect QQ direct messages and group conversations to your desktop workspace.
 
-<details>
-<summary>See mobile projects, conversations, chat and model selection · Earlier interface</summary>
-
 <p align="center">
-  <a href="docs/screenshots/20-mobile-workspaces.png"><img src="docs/screenshots/20-mobile-workspaces.png" width="23%" alt="Phone workspace"></a>
-  <a href="docs/screenshots/21-mobile-sessions.png"><img src="docs/screenshots/21-mobile-sessions.png" width="23%" alt="Mobile conversations"></a>
-  <a href="docs/screenshots/22-mobile-chat.png"><img src="docs/screenshots/22-mobile-chat.png" width="23%" alt="Mobile chat"></a>
-  <a href="docs/screenshots/23-mobile-model-sheet.png"><img src="docs/screenshots/23-mobile-model-sheet.png" width="23%" alt="Mobile model picker"></a>
+  <a href="website/assets/desktop-9.1.0-chat.webp"><img src="website/assets/desktop-9.1.0-chat.webp" width="29%" alt="9.1.0 · Reading a desktop reply on a phone"></a>
+  <a href="website/assets/desktop-9.1.0-models.webp"><img src="website/assets/desktop-9.1.0-models.webp" width="29%" alt="9.1.0 · Choosing a model on a phone"></a>
 </p>
 
-</details>
+<p align="center"><sub>Continue the conversation and switch models · 9.1.0 mobile browser view with sample messages</sub></p>
 
 ### Themes and desktop pets
 
@@ -200,16 +203,21 @@ Windows defaults to the Stable channel. You can opt into Beta. Save your work be
 - **Desktop companions** The whale companion changes animations as the assistant thinks, works, waits or finishes. Rename, drag or hide it. Explore the whale collection, wardrobe and 3D studio, or enable the Dafeiyu companion.
 - **Particle whale** Enable the full-window particle theme. It adapts to typing, dialogs, background activity and reduced-motion settings. Separate windows and project panels remember their layout.
 
+<p align="center">
+  <a href="website/assets/desktop-9.0.0-blue.webp"><img src="website/assets/desktop-9.0.0-blue.webp" width="48%" alt="9.0.0 · Blue Fantasy theme"></a>
+  <a href="website/assets/desktop-9.0.0-xp.webp"><img src="website/assets/desktop-9.0.0-xp.webp" width="48%" alt="9.0.0 · Windows XP theme"></a>
+</p>
+
+<p align="center"><sub>Blue Fantasy and Windows XP themes · Windows 9.0.0</sub></p>
+
 <details>
-<summary>See the pets, Skin Center and theme gallery · Earlier interface</summary>
+<summary>See desktop pets, the Skin Center and more themes · Windows 9.0.0</summary>
 
 <p align="center">
-  <a href="docs/screenshots/03-settings-skin-center.png"><img src="docs/screenshots/03-settings-skin-center.png" width="48%" alt="Skin Center"></a>
-  <a href="docs/screenshots/11-pet-new-chat.png"><img src="docs/screenshots/11-pet-new-chat.png" width="48%" alt="Start a chat from the desktop pet"></a>
-  <a href="docs/screenshots/12-pet-panel.png"><img src="docs/screenshots/12-pet-panel.png" width="48%" alt="Whale companion controls"></a>
-  <a href="docs/screenshots/24-skin-whale-song-light.png"><img src="docs/screenshots/24-skin-whale-song-light.png" width="48%" alt="Whale Song theme"></a>
-  <a href="docs/screenshots/16-skin-xp-light.png"><img src="docs/screenshots/16-skin-xp-light.png" width="48%" alt="Windows XP theme"></a>
-  <a href="docs/screenshots/29-skin-qq2006-dark.png"><img src="docs/screenshots/29-skin-qq2006-dark.png" width="48%" alt="Retro QQ theme"></a>
+  <a href="website/assets/desktop-9.0.0-pet.webp"><img src="website/assets/desktop-9.0.0-pet.webp" width="48%" alt="9.0.0 · Desktop pet and shortcuts"></a>
+  <a href="website/assets/desktop-9.0.0-skins.webp"><img src="website/assets/desktop-9.0.0-skins.webp" width="48%" alt="9.0.0 · Manage installed themes"></a>
+  <a href="website/assets/desktop-9.0.0-mint.webp"><img src="website/assets/desktop-9.0.0-mint.webp" width="48%" alt="9.0.0 · Mint theme"></a>
+  <a href="website/assets/desktop-9.0.0-blocks.webp"><img src="website/assets/desktop-9.0.0-blocks.webp" width="48%" alt="9.0.0 · Block World theme"></a>
 </p>
 
 </details>
@@ -226,7 +234,7 @@ Online models may receive relevant messages and file contents. Official communit
 - **Contribute** [Contributing guide](CONTRIBUTING.md) · [Build on Windows](docs/windows-e-build-environment.md) · [Develop plugins](docs/plugins.md) · [Release workflow](docs/launch/desktop-release-workflow.md)
 - **Support** [Compatibility](docs/compatibility-policy.md) · [Runtime support](docs/runtime-support-policy.md) · [Star history](https://www.star-history.com/?repos=ningbainb%2Fdeepseek-harness-desktop&type=date)
 
-**Runtime**  The source tree targets [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2), a release candidate. The published Desktop 9.0.0 ships with 0.4.0-alpha.1. See the [desktop manifest](apps/dsh-desktop/package.json) for the pinned dependencies.
+**Runtime** Desktop 9.1.0 includes the [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) release candidate. See the [desktop manifest](apps/dsh-desktop/package.json) for dependencies.
 
 Maintained by **ningbai牛逼** and licensed under [BSD-3-Clause](LICENSE). Third-party components retain their original licenses and credits. See [NOTICE](NOTICE.md).
 

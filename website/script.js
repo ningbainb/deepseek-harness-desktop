@@ -1,4 +1,4 @@
-import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=9.0.0-mirror'
+import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=9.1.0-mirror'
 import { stableDesktopVersionFromTag, parseDesktopVersionCore, compareDesktopVersionCores } from './desktop-release-version.mjs'
 import { DESKTOP_UPDATE_PROVIDER } from './release-downloads.mjs'
 
@@ -285,6 +285,7 @@ document.querySelectorAll('[data-theme-image]').forEach(button => {
     preview.style.opacity = '0'
     window.setTimeout(() => {
       preview.src = button.dataset.themeImage
+      preview.alt = `主题预览 · ${button.textContent.trim()}`
       preview.style.opacity = '1'
     }, 180)
   })
